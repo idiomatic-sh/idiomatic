@@ -1,5 +1,6 @@
 //! Compilation of `ProbeMark::Probed` 2-source semijoins into unified host registers or probes.
 
+use super::schema::ProbedJoinSpec;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
@@ -20,7 +21,6 @@ use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kin
 use crate::prepare::concepts::prefix_probes::service::{
     chain_to_existential_check, try_probed_sibling_check,
 };
-use crate::prepare::types::RelationInput;
 use ryo_symbols::Lookup;
 use ryo_tree::Presence;
 
@@ -36,24 +36,6 @@ struct ProbedConjuncts<'a> {
     probed: Vec<&'a Scalar>,
     /// Cross-source conjuncts (for sibling semijoins).
     cross: Vec<&'a Scalar>,
-}
-
-/// Bundled context for compiling a `ProbeMark::Probed` semijoin without excessive parameter lists.
-pub(crate) struct ProbedJoinSpec<'a> {
-    /// Left input chain (source 0).
-    pub left: &'a ChainState,
-    /// Right input chain (source 1).
-    pub right: &'a ChainState,
-    /// Probed source ordinal (`0` or `1`).
-    pub probed_side: SourceOrdinal,
-    /// Bound `Select` recipe.
-    pub selection: &'a Selection,
-    /// Merged `Elements` relation input.
-    pub elements_rel: Option<RelationInput>,
-    /// Merged `Edges` relation input.
-    pub edges_rel: Option<RelationInput>,
-    /// Whether the probed side came directly from a `BoundSource::Tree` or `Base(Tree)`.
-    pub probed_direct: Presence,
 }
 
 /// Update `unfiltered_text_source` on a register after its predicate expression is finalized.
@@ -174,7 +156,7 @@ fn split_probed_conjuncts<'a>(
 }
 
 /// Unify a 1-register `Elements` probed chain directly onto `next.regs[host_reg]`.
-fn unify_single_reg_probed(
+fn unify_register(
     next: &mut ChainState,
     probed_copy: &ChainState,
     host_reg: PrefixReg,
@@ -275,79 +257,111 @@ fn record_probed_upstream_buckets(
     }
 }
 
-/// Compile a `ProbeMark::Probed(probed_side)` semijoin.
-/// Unifies 1-register `Elements` semijoins directly onto `kept.regs[host_reg]` so their
-/// `required_kinds` and selective predicates become first-class rarest-kind anchors.
-pub(crate) fn compile_probed_semijoin(
-    spec: &ProbedJoinSpec<'_>,
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<ChainState> {
-    let kept_idx = 1 - usize::from(spec.probed_side);
-    let kept_ord = SourceOrdinal::from(kept_idx);
-    let (kept, probed) = if kept_idx == 0 {
-        (spec.left, spec.right)
-    } else {
-        (spec.right, spec.left)
-    };
-    let output_cols = project_kept_outputs(spec.selection, kept_ord, &kept.output_cols)?;
-    let kept_map = PrefixColMap::Side {
-        source: kept_ord,
-        cols: &kept.output_cols,
-    };
-    let probed_map = PrefixColMap::Side {
-        source: spec.probed_side,
-        cols: &probed.output_cols,
-    };
-    let split = split_probed_conjuncts(
-        &spec.selection.condition,
-        kept_ord,
-        spec.probed_side,
-        kept_map,
-        probed_map,
-    )?;
-    let mut next = kept.clone();
-    promote_rhs_to_upstream(&mut next);
-    next.elements_rel = spec.elements_rel;
-    next.edges_rel = spec.edges_rel;
-    for conjunct in split.kept {
-        apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
-    }
-    let mut probed_copy = probed.clone();
-    for conjunct in split.probed {
-        apply_one_conjunct(&mut probed_copy, conjunct, probed_map, symbols, compiler)?;
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::ProbedJoin for Owner
+{
+    fn unify_single_reg_probed(
+        &self,
+        next: &mut ChainState,
+        probed_copy: &ChainState,
+        host_reg: PrefixReg,
+        probed_direct: Presence,
+    ) -> Option<()> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::unify_single_reg_probed)).into();
+        let start = kit.enter(point);
+        let result = unify_register(next, probed_copy, host_reg, probed_direct);
+        let outcome = if result.is_some() {
+            stringify!(Unified)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
     }
 
-    if !split.cross.is_empty() {
-        let check = try_probed_sibling_check(
-            &next,
-            &probed_copy,
-            split.host_reg,
-            split.probed_anchor,
-            &split.cross,
+    /// Compile a `ProbeMark::Probed(probed_side)` semijoin.
+    /// Unifies 1-register `Elements` semijoins directly onto `kept.regs[host_reg]` so their
+    /// `required_kinds` and selective predicates become first-class rarest-kind anchors.
+    fn compile_probed_semijoin(
+        &self,
+        spec: &ProbedJoinSpec<'_>,
+        symbols: &impl Lookup,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        let kept_idx = 1 - usize::from(spec.probed_side);
+        let kept_ord = SourceOrdinal::from(kept_idx);
+        let (kept, probed) = if kept_idx == 0 {
+            (spec.left, spec.right)
+        } else {
+            (spec.right, spec.left)
+        };
+        let output_cols = project_kept_outputs(spec.selection, kept_ord, &kept.output_cols)?;
+        let kept_map = PrefixColMap::Side {
+            source: kept_ord,
+            cols: &kept.output_cols,
+        };
+        let probed_map = PrefixColMap::Side {
+            source: spec.probed_side,
+            cols: &probed.output_cols,
+        };
+        let split = split_probed_conjuncts(
+            &spec.selection.condition,
+            kept_ord,
+            spec.probed_side,
             kept_map,
             probed_map,
         )?;
-        record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
-        next.checks.push(check);
-    } else if probed_copy.regs.len() == 1
-        && probed_copy.links.is_empty()
-        && probed_copy.guards.is_empty()
-        && probed_copy.checks.is_empty()
-        && probed_copy.child_counts.is_empty()
-    {
-        unify_single_reg_probed(&mut next, &probed_copy, split.host_reg, spec.probed_direct)?;
-    } else {
-        let check = chain_to_existential_check(
-            &probed_copy,
-            split.probed_anchor,
-            split.host_reg,
-            CheckPolarity::Exists,
-        )?;
-        record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
-        next.checks.push(check);
+        let mut next = kept.clone();
+        promote_rhs_to_upstream(&mut next);
+        next.elements_rel = spec.elements_rel;
+        next.edges_rel = spec.edges_rel;
+        for conjunct in split.kept {
+            apply_one_conjunct(&mut next, conjunct, kept_map, symbols, compiler)?;
+        }
+        let mut probed_copy = probed.clone();
+        for conjunct in split.probed {
+            apply_one_conjunct(&mut probed_copy, conjunct, probed_map, symbols, compiler)?;
+        }
+
+        if !split.cross.is_empty() {
+            let check = try_probed_sibling_check(
+                &next,
+                &probed_copy,
+                split.host_reg,
+                split.probed_anchor,
+                &split.cross,
+                kept_map,
+                probed_map,
+            )?;
+            record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
+            next.checks.push(check);
+        } else if probed_copy.regs.len() == 1
+            && probed_copy.links.is_empty()
+            && probed_copy.guards.is_empty()
+            && probed_copy.checks.is_empty()
+            && probed_copy.child_counts.is_empty()
+        {
+            self.unify_single_reg_probed(
+                &mut next,
+                &probed_copy,
+                split.host_reg,
+                spec.probed_direct,
+            )?;
+        } else {
+            let check = chain_to_existential_check(
+                &probed_copy,
+                split.probed_anchor,
+                split.host_reg,
+                CheckPolarity::Exists,
+            )?;
+            record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
+            next.checks.push(check);
+        }
+        next.output_cols = output_cols;
+        finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
+        Some(next)
     }
-    next.output_cols = output_cols;
-    finalize_multiplicity(&mut next, spec.selection.multiplicity, kept.dedup);
-    Some(next)
 }

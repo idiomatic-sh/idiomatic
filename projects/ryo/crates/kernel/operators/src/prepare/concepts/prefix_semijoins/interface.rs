@@ -1,0 +1,25 @@
+//! Compile syntax semijoins for a retained and a probed source.
+use super::schema::ProbedJoinSpec;
+use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
+use crate::prepare::concepts::prefix::types::PrefixReg;
+use ryo_symbols::Lookup;
+use ryo_tree::Presence;
+
+/// Merge a probed input directly or lower a structural witness.
+pub(crate) trait ProbedJoin {
+    /// Compile a probe while retaining just the requested output columns.
+    fn compile_probed_semijoin(
+        &self,
+        spec: &ProbedJoinSpec<'_>,
+        symbols: &impl Lookup,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState>;
+    /// Unify the single probed register with the retained host.
+    fn unify_single_reg_probed(
+        &self,
+        next: &mut ChainState,
+        probed_copy: &ChainState,
+        host_reg: PrefixReg,
+        probed_direct: Presence,
+    ) -> Option<()>;
+}

@@ -169,6 +169,13 @@ pub(crate) enum SyntaxQuery {
         /// Grammar fields in dictionary order.
         fields: [String; 5],
     },
+    /// Match the first identifier only when another child follows it.
+    Sibling {
+        /// Kind and token text required on the first edge.
+        probe: [String; 2],
+        /// Grammar fields in dictionary order.
+        fields: [String; 5],
+    },
     /// Project a kind from each branch and combine distinct rows.
     Union {
         /// Kind spellings per branch.
@@ -252,6 +259,63 @@ fn edge_call(exclude: &str) -> ops::OperatorCall {
     })
 }
 
+/// The first probe keeps matching edges. The second requires a later sibling.
+fn sibling_calls(probe: &[String; 2]) -> [ops::OperatorCall; 2] {
+    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    use ops::Comparator::{Equal, Greater};
+    let left = ops::SourceAlias::Written("l".to_owned().into());
+    let right = ops::SourceAlias::Written("r".to_owned().into());
+    let column = |name: &str| col_expr(left.clone(), name);
+    let other = |name: &str| col_expr(right.clone(), name);
+    let literal = |value: &str| {
+        ops::PlanExpression::Literal(ops::PlanConstant::Text(value.to_owned().into()))
+    };
+    let select = |names: &[&str], condition: ops::PlanExpression| {
+        ops::OperatorCall::Select(ops::SelectArguments {
+            sources: vec![
+                ops::SelectSource {
+                    step: 0.into(),
+                    alias: left.clone(),
+                },
+                ops::SelectSource {
+                    step: 1.into(),
+                    alias: right.clone(),
+                },
+            ],
+            columns: ops::SelectedColumns::Items(
+                names
+                    .iter()
+                    .map(|name| select_item(left.clone(), name, name))
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+            condition: ops::RowCondition::Tested(condition.into()),
+            count: ops::CountMark::Unmarked,
+            probe: ops::ProbeMark::Probed(1.into()),
+        })
+    };
+    let [kind, text] = probe;
+    [
+        select(
+            &["parent", "child", "ordinal"],
+            and_expr(
+                and_expr(
+                    cmp_expr(Equal, column("child"), other("id")),
+                    cmp_expr(Equal, other("kind"), literal(kind)),
+                ),
+                cmp_expr(Equal, other("text"), literal(text)),
+            ),
+        ),
+        select(
+            &["parent", "child"],
+            and_expr(
+                cmp_expr(Equal, column("parent"), other("parent")),
+                cmp_expr(Greater, other("ordinal"), column("ordinal")),
+            ),
+        ),
+    ]
+}
+
 /// Recreate the captured graph in original node order.
 pub(crate) fn prefix_steps<'a>(
     query: &SyntaxQuery,
@@ -268,6 +332,12 @@ pub(crate) fn prefix_steps<'a>(
             steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
             steps.push((prefix_call(child, None), vec![Node(0.into())]));
             steps.push((edge_call(exclude), vec![Node(1.into()), Node(2.into())]));
+        }
+        SyntaxQuery::Sibling { probe, .. } => {
+            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            let [matching, later] = sibling_calls(probe);
+            steps.push((matching, vec![Node(1.into()), Node(0.into())]));
+            steps.push((later, vec![Node(2.into()), Node(1.into())]));
         }
         SyntaxQuery::Union { branches, .. } => {
             steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
@@ -312,9 +382,9 @@ impl PrefixInput {
         let grammar_kinds = TestTable::vocabulary(self.kinds.iter().map(&mut intern));
         let grammar_fields = match &self.query {
             SyntaxQuery::Single { .. } => TestTable::vocabulary([]),
-            SyntaxQuery::Union { fields, .. } | SyntaxQuery::Edge { fields, .. } => {
-                TestTable::vocabulary(fields.iter().map(intern))
-            }
+            SyntaxQuery::Union { fields, .. }
+            | SyntaxQuery::Sibling { fields, .. }
+            | SyntaxQuery::Edge { fields, .. } => TestTable::vocabulary(fields.iter().map(intern)),
         };
         if matches!(self.query, SyntaxQuery::Edge { .. }) {
             let _empty = dictionary.intern([].as_slice().into());
@@ -343,7 +413,7 @@ impl PrefixInput {
                     }
                     writer.leave_node(2.into());
                 }
-                SyntaxQuery::Union { .. } => {
+                SyntaxQuery::Union { .. } | SyntaxQuery::Sibling { .. } => {
                     writer.enter_node(0.into(), u16::MAX.into(), 0.into());
                     writer.enter_node(2.into(), 0.into(), 0.into());
                     for (&(kind, start, end), field) in self.tokens.iter().zip([0_u16, 1]) {
