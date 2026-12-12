@@ -244,7 +244,6 @@ where
                 .enter(PointName::from(MarkdownPoint::WalkSyntax));
             self.ports.syntax.read(
                 SyntaxSource(bytes),
-                request.path,
                 &mut scratch.decodings,
                 &mut scratch.walk,
                 tree,

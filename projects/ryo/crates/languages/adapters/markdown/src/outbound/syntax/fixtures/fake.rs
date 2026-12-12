@@ -6,7 +6,7 @@ use crate::domain::file_view::types::{Decodings, WalkBuffers};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::{FileTreeWriter, Offset, SourcePath, TreeWrite as _};
+use ryo_language::{FileTreeWriter, Offset, TreeWrite as _};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a document holding one paragraph of text.
 #[derive(Clone, Copy, Debug, Default)]
@@ -16,7 +16,6 @@ impl SyntaxPort for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        _at: SourcePath<'_>,
         _decodings: &mut Decodings,
         _walk: &mut WalkBuffers,
         builder: &mut FileTreeWriter<'_>,
