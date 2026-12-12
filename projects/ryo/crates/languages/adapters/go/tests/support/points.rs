@@ -192,6 +192,7 @@ fn check_file_demands() -> Result<(), String> {
     check_batches(b"package p\n", go_names, [0; 4])?;
     check_directives()?;
     check_statements()?;
+    check_literals()?;
     check_locations()?;
     let lookups = [
         (
@@ -497,4 +498,19 @@ fn check_link_demand(
         assert_eq!(observed, expected, "project phases for {relation:?}");
     }
     Ok(())
+}
+
+/// Literal decoding is one nested stream, including for files with only numeric literals.
+fn check_literals() -> Result<(), String> {
+    let literals = [(
+        ryo_language::Relation::StringLiteral,
+        "ryo_go::domain::literals::service::StringDecoder.decode_strings",
+        "ryo_go::domain::go_names::service::NameWriter.string_literal_rows",
+    )];
+    check_batches(
+        include_bytes!("../fixtures/relations/string_literal/input.go"),
+        literals,
+        [6],
+    )?;
+    check_batches(b"package p\nvar n=3\n", literals, [0])
 }

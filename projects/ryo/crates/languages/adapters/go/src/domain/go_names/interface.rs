@@ -28,12 +28,11 @@ pub(crate) trait GoNames {
     ) -> Option<Symbol>;
     /// Returns the `Token::String` child of a `BasicLit`, if present.
     fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position>;
-    /// Decodes and interns a string literal, or returns `Unresolved::NotText`.
+    /// Interns a string literal, or returns `Unresolved::NotText`.
     fn string_or_unknown(
         &self,
-        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
-        at: Position,
+        decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
     ) -> Symbol;
     /// Returns `Flag::Raised` if the string literal at `at` is an import specifier.
     fn specifier(&self, tree: &WalkedTree<'_>, at: Position) -> Flag;

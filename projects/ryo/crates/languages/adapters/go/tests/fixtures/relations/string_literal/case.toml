@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "c41603c2303658b1b1cad14c17cd0ac7e156f24dc6b1223dcc645a22591b1f49"
 
 [components]
+"literals.decode" = "src/domain/literals/service.rs"
 "rows.string_literal" = "src/domain/go_names/service.rs"
 "fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
 
 [operations]
+"literals.decode" = 1
 "rows.string_literal" = 1
 "fill.string_literal" = 1
 
@@ -27,10 +29,12 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"literals.decode" = ["decoded-rows"]
 "rows.string_literal" = ["decoded-rows"]
 "fill.string_literal" = ["decoded-rows"]
 
 [entry_clocks]
+"literals.decode" = "ryo_go::domain::literals::service::StringDecoder.decode_strings"
 "rows.string_literal" = "ryo_go::domain::go_names::service::NameWriter.string_literal_rows"
 
 [[points]]
@@ -42,5 +46,17 @@ counts = {}
 [[points]]
 operation = "fill.string_literal"
 point = "ryo_go::domain::go_names::service::NameWriter.string_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_go::domain::literals::service::StringDecoder.decode_strings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "literals.decode"
+point = "ryo_go::domain::literals::service::StringDecoder.decode_strings"
 calls = 1
 counts = {}

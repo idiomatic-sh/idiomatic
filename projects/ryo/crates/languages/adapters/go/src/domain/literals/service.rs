@@ -135,11 +135,41 @@ fn between(literal: Written<'_>, delimiter: Delimiter) -> Option<Written<'_>> {
 }
 
 impl Literals for LiteralsService {
+    type Decoder<'i, I: ryo_language::Instruments + 'i> = super::types::StringDecoder<'i, I>;
+    fn decoder<'i, I>(&self, instruments: &'i I) -> Self::Decoder<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::StringDecoder { instruments }
+    }
+
     fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
         if let Some(content) = between(literal, QUOTE) {
             interpreted(content)
         } else {
             between(literal, BACK_QUOTE).map(raw)
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::DecodeStrings
+    for super::types::StringDecoder<'_, I>
+{
+    fn decode_strings<'s>(
+        &self,
+        strings: impl Iterator<Item = super::types::StringOccurrence<'s>>,
+        mut emit: impl FnMut(ryo_language::Position, Option<Unquoted<'s>>),
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StringDecoder.decode_strings)
+            )));
+        for super::types::StringOccurrence { at, literal } in strings {
+            emit(at, LiteralsService.unquoted(literal));
+        }
+        self.instruments.leave(start, &[]);
     }
 }

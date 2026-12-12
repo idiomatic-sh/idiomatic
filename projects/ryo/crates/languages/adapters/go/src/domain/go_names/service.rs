@@ -6,6 +6,9 @@ use super::types::NameWriter;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
+use crate::domain::literals::interface::{DecodeStrings as _, Literals as _};
+use crate::domain::literals::service::LiteralsService;
+use crate::domain::literals::types::{StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
@@ -183,16 +186,13 @@ impl GoNames for GoNamesService {
 
     fn string_or_unknown(
         &self,
-        tree: &WalkedTree<'_>,
         symbols: &WalkWords<'_>,
-        at: Position,
+        decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
     ) -> Symbol {
-        self.string_token(tree, at)
-            .and_then(|tok| decoded_at(tree, tok))
-            .map_or_else(
-                || self.unknown(Unresolved::NotText),
-                |decoded| word(symbols, NameText::from(decoded.0.as_ref())),
-            )
+        decoded.map_or_else(
+            || self.unknown(Unresolved::NotText),
+            |decoded| word(symbols, NameText::from(decoded.0.as_ref())),
+        )
     }
 
     fn specifier(&self, tree: &WalkedTree<'_>, at: Position) -> Flag {
@@ -231,7 +231,10 @@ impl GoNames for GoNamesService {
         at: Position,
     ) -> Option<Symbol> {
         let path = nodes(tree, at).last()?;
-        Some(self.string_or_unknown(tree, symbols, path))
+        let decoded = self
+            .string_token(tree, path)
+            .and_then(|tok| decoded_at(tree, tok));
+        Some(self.string_or_unknown(symbols, decoded))
     }
 
     fn name_of(
@@ -492,22 +495,29 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
                 stringify!(::),
                 stringify!(NameWriter.string_literal_rows)
             )));
-        for &at in tree
+        let strings = tree
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::BasicLit)))
-        {
-            if GoNamesService.string_token(tree, at).is_none() {
-                continue;
-            }
-            rows.write(ryo_language::StringLiteralRow {
-                occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
-                value: GoNamesService.string_or_unknown(tree, words, at),
-                file: tree.file,
-                span: span_of(tree, at),
-                import: GoNamesService.specifier(tree, at),
+            .iter()
+            .filter_map(|&at| {
+                let token = GoNamesService.string_token(tree, at)?;
+                Some(StringOccurrence {
+                    at,
+                    literal: Written(written(tree, token).0),
+                })
             });
-        }
+        LiteralsService
+            .decoder(self.instruments)
+            .decode_strings(strings, |at, decoded| {
+                rows.write(ryo_language::StringLiteralRow {
+                    occurrence: node_cell(tree, at),
+                    owner: ScopesService.owner(tree, at),
+                    value: GoNamesService.string_or_unknown(words, decoded),
+                    file: tree.file,
+                    span: span_of(tree, at),
+                    import: GoNamesService.specifier(tree, at),
+                });
+            });
         self.instruments.leave(start, &[]);
     }
 }
