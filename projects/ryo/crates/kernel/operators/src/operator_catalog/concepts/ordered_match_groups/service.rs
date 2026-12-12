@@ -8,6 +8,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, open_column, opened_columns, ordinal, ordinals, row_numbers,
 };
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
 use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
@@ -268,39 +269,6 @@ where
     })
 }
 
-/// Merge rows in semantic key and signed order, consuming each right-hand row at most once.
-fn consume<K>(
-    left: &[OrderedKey<K>],
-    right: &[OrderedKey<K>],
-    mut emit: impl FnMut(RowNumber, RowNumber),
-) -> Result<(), OperatorFault>
-where
-    K: Ord,
-{
-    for side in [right, left] {
-        if side
-            .windows(2)
-            .any(|pair| matches!(pair, [first,second] if first.key == second.key && first.point.0 == second.point.0))
-        {
-            return Err(OperatorFault::DuplicateOrder);
-        }
-    }
-    let mut remaining = right.iter().peekable();
-    for entry in left {
-        while remaining
-            .next_if(|candidate| {
-                candidate.key < entry.key
-                    || (candidate.key == entry.key && candidate.point.0 <= entry.point.0)
-            })
-            .is_some()
-        {}
-        if let Some(matched) = remaining.next_if(|candidate| candidate.key == entry.key) {
-            emit(entry.point.1, matched.point.1);
-        }
-    }
-    Ok(())
-}
-
 /// A resolved output column uses the reader for its side.
 enum Pick<Left, Right> {
     /// A column of the left source.
@@ -349,60 +317,81 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-/// Consume matching inputs in key and order sequence using the cursors shared with projection.
-fn consume_inputs<'a, Rows>(
-    left: &Input<'a, Rows>,
-    right: &Input<'a, Rows>,
-    left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-    right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-    dictionary: &Dictionary,
-    mut emit: impl FnMut(RowNumber, RowNumber),
-) -> Result<(), OperatorFault>
-where
-    Rows: TableColumns,
-{
-    let kinds = key_kinds(left.shape, left.keys)?;
-    if kinds != key_kinds(right.shape, right.keys)? {
-        return Err(OperatorFault::ShapeMismatch);
-    }
-    let left_ids = ordinals(left.shape, left.keys)?;
-    let right_ids = ordinals(right.shape, right.keys)?;
-    match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
-        ([left_key], [right_key], [CellKind::Symbol]) => {
-            symbol_groups(
-                left,
-                right,
-                [*left_key, *right_key],
-                [left_opened, right_opened],
-                dictionary,
-                emit,
-            )?;
-        }
-        ([left_key], [right_key], [kind]) => {
-            let left = single_key(left, *left_key, *kind, dictionary, left_opened)?;
-            let right = single_key(right, *right_key, *kind, dictionary, right_opened)?;
-            consume(&left, &right, &mut emit)?;
-        }
-        ([left_a, left_b], [right_a, right_b], [CellKind::Number, CellKind::Number]) => {
-            let left = numeric_pair(left, [*left_a, *left_b], left_opened)?;
-            let right = numeric_pair(right, [*right_a, *right_b], right_opened)?;
-            consume(&left, &right, &mut emit)?;
-        }
-        _ => {
-            let left_keys = bind_columns(left_opened, left.rows, &left_ids);
-            let right_keys = bind_columns(right_opened, right.rows, &right_ids);
-            let left = composite_keys(left, left_keys.as_ref(), dictionary, &kinds, left_opened)?;
-            let right =
-                composite_keys(right, right_keys.as_ref(), dictionary, &kinds, right_opened)?;
-            consume(&left, &right, &mut emit)?;
-        }
-    }
-    Ok(())
-}
-
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::OrderedPairing for Owner
 {
+    fn consume_inputs<'a, Rows>(
+        &self,
+        left: &Input<'a, Rows>,
+        right: &Input<'a, Rows>,
+        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        dictionary: &Dictionary,
+        mut emit: impl FnMut(RowNumber, RowNumber),
+    ) -> Result<(), OperatorFault>
+    where
+        Rows: TableColumns,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::consume_inputs)).into(),
+            || {
+                let kinds = key_kinds(left.shape, left.keys)?;
+                if kinds != key_kinds(right.shape, right.keys)? {
+                    return Err(OperatorFault::ShapeMismatch);
+                }
+                let left_ids = ordinals(left.shape, left.keys)?;
+                let right_ids = ordinals(right.shape, right.keys)?;
+                match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
+                    ([left_key], [right_key], [CellKind::Symbol]) => {
+                        symbol_groups(
+                            left,
+                            right,
+                            [*left_key, *right_key],
+                            [left_opened, right_opened],
+                            dictionary,
+                            emit,
+                        )?;
+                    }
+                    ([left_key], [right_key], [kind]) => {
+                        let left = single_key(left, *left_key, *kind, dictionary, left_opened)?;
+                        let right = single_key(right, *right_key, *kind, dictionary, right_opened)?;
+                        self.merge_keys(&left, &right, &mut emit)?;
+                    }
+                    (
+                        [left_a, left_b],
+                        [right_a, right_b],
+                        [CellKind::Number, CellKind::Number],
+                    ) => {
+                        let left = numeric_pair(left, [*left_a, *left_b], left_opened)?;
+                        let right = numeric_pair(right, [*right_a, *right_b], right_opened)?;
+                        self.merge_keys(&left, &right, &mut emit)?;
+                    }
+                    _ => {
+                        let left_keys = bind_columns(left_opened, left.rows, &left_ids);
+                        let right_keys = bind_columns(right_opened, right.rows, &right_ids);
+                        let left = composite_keys(
+                            left,
+                            left_keys.as_ref(),
+                            dictionary,
+                            &kinds,
+                            left_opened,
+                        )?;
+                        let right = composite_keys(
+                            right,
+                            right_keys.as_ref(),
+                            dictionary,
+                            &kinds,
+                            right_opened,
+                        )?;
+                        self.merge_keys(&left, &right, &mut emit)?;
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
     fn pair_rows<Rows>(
         &self,
         left: &Input<'_, Rows>,
@@ -415,7 +404,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     where
         Rows: TableColumns,
     {
-        use instrumentation::Instruments as _;
         if left.keys.len() != right.keys.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
@@ -458,18 +446,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             );
         };
         match pairing {
-            Pairing::Consume(dictionary) => self.operation_observer().measure_result(
-                concat!(module_path!(), stringify!(::consume_inputs)).into(),
-                || {
-                    consume_inputs(
-                        left,
-                        right,
-                        &mut left_opened,
-                        &mut right_opened,
-                        dictionary,
-                        emit,
-                    )
-                },
+            Pairing::Consume(dictionary) => self.consume_inputs(
+                left,
+                right,
+                &mut left_opened,
+                &mut right_opened,
+                dictionary,
+                emit,
             )?,
             Pairing::Nearest(bound) => {
                 let left_ids = ordinals(left.shape, left.keys)?;

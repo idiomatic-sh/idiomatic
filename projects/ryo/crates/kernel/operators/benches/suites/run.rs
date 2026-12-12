@@ -466,6 +466,13 @@ pub(crate) fn historical_worker_replays(
             "kernel.ordered-groups",
             "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
         ),
+        (
+            OrderedMergeReplay,
+            OrderedMatch,
+            "ordered-match",
+            "kernel.merge-keys",
+            "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"
+        ),
         (OrderedMatchReplay, OrderedMatch, "ordered-match"),
         (RowsReplay, Rows, "rows"),
         (ClosureReplay, Closure, "closure"),
