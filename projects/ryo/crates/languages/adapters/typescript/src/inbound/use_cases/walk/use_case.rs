@@ -346,8 +346,9 @@ where
             );
             return Err(err);
         }
-        let (table, count) = self.ports.views.open(tree);
-        let elements = u64::try_from(usize::from(count)).unwrap_or(u64::MAX);
+        let opened = self.ports.views.open(tree);
+        let table = opened.table;
+        let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
         self.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {

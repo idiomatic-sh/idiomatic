@@ -267,3 +267,12 @@ pub(crate) struct FileViews<I> {
     /// Instruments supplied by the composition root.
     pub(crate) instruments: I,
 }
+
+/// Finalized tree and the number of elements available to the lazy file views.
+#[derive(Debug)]
+pub(crate) struct OpenedTree<'f> {
+    /// Numbered tree with the writer's pending nodes and postings completed.
+    pub table: &'f FileTree,
+    /// Count recorded for the enclosing syntax operation.
+    pub elements: ryo_language::Count,
+}

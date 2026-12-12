@@ -1,7 +1,7 @@
 //! The `file_view` service: implements `FileView` over a walked file's `FileTree`.
 
 use super::interface::{FileView, OpenFile};
-use super::types::{FileViews, TypeScriptFile};
+use super::types::{FileViews, OpenedTree, TypeScriptFile};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
@@ -58,15 +58,15 @@ impl FileView for FileViewService {
 }
 
 impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
-    fn open<'f>(
-        &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
-    ) -> (&'f ryo_language::FileTree, ryo_language::Count) {
+    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_>) -> OpenedTree<'f> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TypescriptPoint::WalkFinished,
         ));
         let table = ryo_language::finished(writer);
-        let view = (table, table.element_count());
+        let view = OpenedTree {
+            table,
+            elements: table.element_count(),
+        };
         self.instruments.leave(start, &[]);
         view
     }

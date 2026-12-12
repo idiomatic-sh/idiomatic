@@ -1,6 +1,6 @@
 //! Contract for reading a walked TypeScript file's numbered tree for relation fillers.
 
-use super::types::TypeScriptFile;
+use super::types::{OpenedTree, TypeScriptFile};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
@@ -37,8 +37,5 @@ pub(crate) trait FileView {
 /// Opens the shared numbered tree for the lazy TypeScript views.
 pub(crate) trait OpenFile {
     /// Commit the writer and report the final size of the view.
-    fn open<'f>(
-        &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
-    ) -> (&'f ryo_language::FileTree, ryo_language::Count);
+    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_>) -> OpenedTree<'f>;
 }
