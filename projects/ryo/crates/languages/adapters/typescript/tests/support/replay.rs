@@ -180,6 +180,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         PackageDependency, "package_dependency", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
         SourceDependency, "source_dependency", "workspace",
+            "ryo_typescript::domain::links::service::LinkResolver.linked" as "links.resolve";
+        SourceDependency, "source_dependency", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";

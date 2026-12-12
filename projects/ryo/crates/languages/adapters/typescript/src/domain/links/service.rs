@@ -4,7 +4,8 @@ use super::constants::{
     CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
     ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
 };
-use super::interface::Links;
+use super::interface::{Links, ResolveLinks};
+use super::types::LinkResolver;
 use super::types::{
     Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
     Unresolved,
@@ -141,6 +142,15 @@ fn bare(
 }
 
 impl Links for LinksService {
+    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
+
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        LinkResolver { instruments }
+    }
+
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
@@ -236,17 +246,26 @@ impl Links for LinksService {
         }
         bare(files, packages, path, specifier)
     }
+}
 
+impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinkResolver.linked)
+            )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
             let Some(note) = note else {
                 continue;
             };
-            let source = self.file_id(FilePlace(place));
+            let source = LinksService.file_id(FilePlace(place));
             found.analyzed.push(source);
             for import in &note.imports {
-                match self.outcome(
+                match LinksService.outcome(
                     files,
                     &packages,
                     RepositoryPath(file.as_ref()),
@@ -273,6 +292,7 @@ impl Links for LinksService {
             .dependencies
             .sort_by_key(|link| (link.source, link.start, link.target));
         found.packages = packages;
+        self.instruments.leave(start, &[]);
         found
     }
 }

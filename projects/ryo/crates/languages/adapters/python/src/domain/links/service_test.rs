@@ -1,13 +1,15 @@
 //! The `links` service's cases: where an import leads as Python's import system finds it, the module before a name, the package's own
 //! directories before the others', and a namespace package or a module outside the repository is no file and no doubt.
 
-use super::interface::Links as _;
+use super::interface::{Links as _, ResolveLinks as _};
 use super::service::LinksService;
 use super::types::{FilePlace, ImportOutcome, Listing};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level};
-use crate::domain::packages::types::PackageLocation;
-use ryo_language::{FilePath, Offset};
+use crate::domain::fact_notes::types::{
+    DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
+};
+use crate::domain::packages::types::{PackageLocation, PackageSet};
+use ryo_language::{FileId, FilePath, Offset};
 
 /// The files of the repository the cases import in, in the order of their paths, and the directories of its packages.
 const FILES: &[&str] = &[
@@ -147,4 +149,19 @@ fn subject((path, form, level, dotted): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+
+    // Only the file with a decoded note counts as analyzed, even when it has no imports.
+    let files = [
+        FilePath::from("missing.py".to_owned()),
+        FilePath::from("empty.py".to_owned()),
+    ];
+    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let found = resolver.linked(
+        &files,
+        &[None, Some(Note::default())],
+        PackageSet::default(),
+    );
+    assert_eq!(found.analyzed, [FileId::from(1_u32)]);
+    assert_eq!(found.dependencies, []);
+    assert_eq!(found.unresolved, []);
 }

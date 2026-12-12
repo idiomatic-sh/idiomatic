@@ -3,9 +3,8 @@
 //! each declares, and answers every manifest relation of ryo's catalog for Go.
 
 use crate::domain::fact_notes::types::Note;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
-use crate::domain::links::types::Linked;
+use crate::domain::links::interface::ResolveLinks as _;
+use crate::domain::links::types::{LinkResolver, Linked};
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
@@ -47,6 +46,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
 pub(crate) struct ProjectContract<P, I> {
+    /// Project link resolution over decoded notes.
+    links: LinkResolver<I>,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and per-file notes decoding.
@@ -59,8 +60,12 @@ where
 {
     /// Builds `ProjectContract` over the injected `ports`.
     #[must_use = "returns the constructed Go ProjectContract"]
-    pub(crate) const fn new(instruments: I, ports: P) -> Self {
-        Self { instruments, ports }
+    pub(crate) const fn new(instruments: I, links: LinkResolver<I>, ports: P) -> Self {
+        Self {
+            links,
+            instruments,
+            ports,
+        }
     }
 
     /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
@@ -153,7 +158,8 @@ where
             .iter()
             .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
         let derived = if links_wanted {
-            LinksService.linked(request.files, &self.notes_of(request), modules)
+            self.links
+                .linked(request.files, &self.notes_of(request), modules)
         } else {
             Linked {
                 modules,

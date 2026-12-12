@@ -1,5 +1,6 @@
 //! Shared test fixtures for `project` use case tests: zero-erasure reader factories and row collectors.
 
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
@@ -91,6 +92,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: PepReaders,
         module_context: filesystem(QuietKit),
@@ -107,6 +109,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: FakeReaders,
         module_context: filesystem(QuietKit),
@@ -123,6 +126,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: EmptyReaders,
         module_context: filesystem(QuietKit),

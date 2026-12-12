@@ -3,9 +3,8 @@
 
 use crate::domain::catalogs::interface::Catalogs as _;
 use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
-use crate::domain::links::types::Linked;
+use crate::domain::links::interface::ResolveLinks as _;
+use crate::domain::links::types::{LinkResolver, Linked};
 use crate::domain::manifests::collections::manifests::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     manifest_diagnostic::item::ManifestDiagnosticItem,
@@ -52,6 +51,8 @@ pub(crate) struct ProjectPorts<R, N> {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 pub(crate) struct ProjectContract<R, N, I> {
+    /// Project link resolution over decoded notes.
+    links: LinkResolver<I>,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
@@ -65,8 +66,16 @@ where
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(instruments: I, ports: ProjectPorts<R, N>) -> Self {
-        Self { instruments, ports }
+    pub(crate) const fn new(
+        instruments: I,
+        links: LinkResolver<I>,
+        ports: ProjectPorts<R, N>,
+    ) -> Self {
+        Self {
+            links,
+            instruments,
+            ports,
+        }
     }
 }
 
@@ -132,7 +141,7 @@ where
                     notes.push(None);
                 }
             }
-            LinksService.linked(request.files, &notes, packages)
+            self.links.linked(request.files, &notes, packages)
         } else {
             Linked {
                 packages,

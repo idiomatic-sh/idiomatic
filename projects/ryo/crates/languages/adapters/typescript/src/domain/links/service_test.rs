@@ -1,11 +1,11 @@
 //! The `links` service's cases: where a specifier leads as TypeScript's resolution finds it, its file before its endings, its endings
 //! before its `index`, an alias of `paths` before `baseUrl`, and a package of the repository or outside it is no file and no doubt.
 
-use super::interface::Links as _;
+use super::interface::{Links as _, ResolveLinks as _};
 use super::service::LinksService;
 use super::types::ImportOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::types::Specifier;
+use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::types::{
     AliasPattern, Declared, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
 };
@@ -164,4 +164,19 @@ fn subject((path, specifier): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+
+    // Only the file with a decoded note counts as analyzed, even when it has no imports.
+    let files = [
+        FilePath::from("missing.ts".to_owned()),
+        FilePath::from("empty.ts".to_owned()),
+    ];
+    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let found = resolver.linked(
+        &files,
+        &[None, Some(Note::default())],
+        PackageSet::default(),
+    );
+    assert_eq!(found.analyzed, [FileId::from(1_u32)]);
+    assert_eq!(found.dependencies, []);
+    assert_eq!(found.unresolved, []);
 }

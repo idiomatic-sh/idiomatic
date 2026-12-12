@@ -2,6 +2,7 @@
 
 use super::contract::QuietKit;
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
@@ -102,6 +103,7 @@ pub(crate) fn walk() -> PythonWalk<
 #[must_use = "caller resolves Python project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
     ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: AllReaders,
         module_context: filesystem(QuietKit),

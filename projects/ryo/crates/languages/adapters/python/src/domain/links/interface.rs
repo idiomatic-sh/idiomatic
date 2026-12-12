@@ -11,6 +11,14 @@ use std::collections::BTreeSet;
 
 /// The `links` concept interface.
 pub(crate) trait Links {
+    /// Resolver constructed at provider link time.
+    type Resolver<I: ryo_language::Instruments>: ResolveLinks;
+
+    /// Bind the kit once for all project requests.
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The number of the file at `place` among the files of the run.
     #[must_use = "returns a value that should be used by the caller"]
     fn file_id(&self, place: PythonFileIndex) -> FileId;
@@ -64,7 +72,10 @@ pub(crate) trait Links {
     /// The directories of the packages the manifests declared, each once, in order; the root alone when they declare none.
     #[must_use = "returns a value that should be used by the caller"]
     fn package_directories(&self, packages: &PackageSet) -> Vec<PackageLocation>;
+}
 
+/// One whole-project operation over notes and manifest data.
+pub(crate) trait ResolveLinks {
     /// How the Python files of the run link to one another, from the notes the parse left of each, in the order of `files`, none for a file
     /// it left none of, and the packages the manifests declared.
     #[must_use = "returns a value that should be used by the caller"]
