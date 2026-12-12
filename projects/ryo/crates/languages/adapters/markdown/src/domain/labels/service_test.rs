@@ -2,7 +2,7 @@
 
 use super::interface::Labels as _;
 use super::service::LabelsService;
-use super::types::HtmlText;
+use super::types::{HtmlSpan, HtmlText};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use std::borrow::Cow;
 
@@ -37,10 +37,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs anchor extraction over raw HTML.
 fn subject(html: Input) -> Value {
-    let found: Vec<&str> = LabelsService
-        .anchors_in(HtmlText(html))
-        .map(|anchor| anchor.0)
-        .collect();
+    let mut found = Vec::new();
+    LabelsService::new(&crate::fixtures::contract::QuietKit).visit_anchors(
+        std::iter::once(HtmlSpan {
+            id: ryo_language::Position::from(0_u32),
+            html: HtmlText(html),
+        }),
+        |_, anchor| found.push(anchor.0),
+    );
     Cow::Owned(found.join(","))
 }
 

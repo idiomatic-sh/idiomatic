@@ -47,8 +47,15 @@ pub(crate) enum Defined<'a> {
     Section,
     /// A label the element names: the definition of a link reference or of a footnote.
     Label(LabelText<'a>),
-    /// The anchors the raw HTML of the element gives, if it gives any.
-    Html(HtmlText<'a>),
     /// Nothing.
     Nothing,
+}
+
+/// The raw text of a single HTML occurrence in the syntax tree.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HtmlSpan<'a> {
+    /// Originating syntax position.
+    pub id: ryo_language::Position,
+    /// Tag text as written.
+    pub html: HtmlText<'a>,
 }

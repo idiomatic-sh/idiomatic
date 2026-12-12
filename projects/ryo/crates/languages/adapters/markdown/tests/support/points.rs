@@ -162,6 +162,7 @@ fn check_writer_rounds() -> Result<(), String> {
     use super::{contract::all_columns, tables_fake::ColumnSink};
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
     const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
+    const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
     let writers = [
         (
             Relation::StringLiteral,
@@ -178,6 +179,7 @@ fn check_writer_rounds() -> Result<(), String> {
     ];
     let cases = [
         ("# Title\n\nA `code` word.\n\n## Sub\n", [1, 2, 3]),
+        ("<a id=left></a> and <span id=right></span>", [0, 2, 1]),
         ("", [0, 0, 0]),
     ];
     for (source, expected) in cases {
@@ -230,6 +232,14 @@ fn check_writer_rounds() -> Result<(), String> {
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_lifo_and_paired(&events, 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, Event::Enter(ANCHORS)))
+                .count(),
+            if source.contains("<a") { 2 } else { 0 },
+            "one anchor batch per definitions request with HTML"
+        );
         let actual: Vec<_> = events
             .iter()
             .filter_map(|event| match event {

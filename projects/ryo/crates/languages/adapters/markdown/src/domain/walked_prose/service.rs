@@ -13,7 +13,7 @@ use crate::domain::inline_prose::service::InlineProseService;
 use crate::domain::inline_prose::types::{Code, Inline, Spoken, WordGap, Wording};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
-use crate::domain::labels::types::Defined;
+use crate::domain::labels::types::{Defined, HtmlSpan, HtmlText};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_bits, kind_name};
 use crate::domain::syntax::types::Kind;
@@ -112,12 +112,7 @@ impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
             text,
             ..
         } = document;
-        for held in [
-            Node::Heading,
-            Node::FootnoteDefinition,
-            Node::Definition,
-            Node::Html,
-        ] {
+        for held in [Node::Heading, Node::FootnoteDefinition, Node::Definition] {
             for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
                 let refinement = FileViewService.word(words, kind_name(Kind::Node(held)));
                 match WalkedModelService.defined(&syntax, id) {
@@ -142,22 +137,29 @@ impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
                         file: syntax.file,
                         span: FileViewService.span_at(&syntax, id),
                     }),
-                    Defined::Html(html) => {
-                        for anchor in LabelsService.anchors_in(html) {
-                            rows.write(DefinesRow {
-                                id: FileViewService.node_cell(&syntax, id),
-                                kind: DeclarationKind::Label,
-                                refinement,
-                                name: FileViewService.word(words, NameText::from(anchor.0)),
-                                owner: WalkedModelService.owner(&syntax, sections, id),
-                                file: syntax.file,
-                                span: FileViewService.span_at(&syntax, id),
-                            });
-                        }
-                    }
                     Defined::Nothing => {}
                 }
             }
+        }
+        let html = Kind::Node(Node::Html);
+        let ids = syntax.table.ids_of_kind(kind_bits(html));
+        if !ids.is_empty() {
+            let refinement = FileViewService.word(words, kind_name(html));
+            let spans = ids.iter().map(|&id| HtmlSpan {
+                id,
+                html: HtmlText(<&str>::from(FileViewService.written(&syntax, id))),
+            });
+            LabelsService::new(self.instruments).visit_anchors(spans, |id, anchor| {
+                rows.write(DefinesRow {
+                    id: FileViewService.node_cell(&syntax, id),
+                    kind: DeclarationKind::Label,
+                    refinement,
+                    name: FileViewService.word(words, NameText::from(anchor.0)),
+                    owner: WalkedModelService.owner(&syntax, sections, id),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                });
+            });
         }
         self.instruments.leave(start, &[]);
     }

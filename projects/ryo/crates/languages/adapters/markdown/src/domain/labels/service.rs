@@ -7,11 +7,23 @@ use super::constants::{
     TAG_OPEN,
 };
 use super::interface::Labels;
-use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlText, Tag};
+use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlSpan, HtmlText, Tag};
 
-/// Stateless service implementing `Labels`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LabelsService;
+use ryo_language::{Instruments, PointName, Position};
+
+/// HTML label reader bound to the requesting worker.
+#[derive(Debug)]
+pub(crate) struct LabelsService<'i, I> {
+    /// The provider's instrumentation kit.
+    instruments: &'i I,
+}
+
+impl<'i, I> LabelsService<'i, I> {
+    /// Borrow the kit for one document.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The first tag of `html`, or none when it holds no more.
 fn next_tag(html: HtmlText<'_>) -> Option<Tag<'_>> {
@@ -85,24 +97,43 @@ fn attributes_of(rest: HtmlText<'_>) -> impl Iterator<Item = Attribute<'_>> {
     })
 }
 
-impl Labels for LabelsService {
-    fn anchors_in<'a>(&self, html: HtmlText<'a>) -> impl Iterator<Item = AnchorText<'a>> {
-        tags_of(html)
-            .filter(|tag| !tag.inner.0.starts_with(NOT_AN_OPENING_TAG))
-            .flat_map(|tag| {
-                let name_end = tag
-                    .inner
-                    .0
-                    .find(|each| !char::is_alphanumeric(each))
-                    .unwrap_or(tag.inner.0.len());
-                let (tag_name, rest) = tag.inner.0.split_at(name_end);
-                let is_anchor_tag = tag_name.eq_ignore_ascii_case(ANCHOR_TAG);
-                attributes_of(HtmlText(rest)).filter_map(move |attribute| {
-                    let names_a_place = attribute.name.0.eq_ignore_ascii_case(ID)
-                        || (is_anchor_tag && attribute.name.0.eq_ignore_ascii_case(NAME));
-                    (names_a_place && !attribute.value.0.is_empty())
-                        .then_some(AnchorText(attribute.value.0))
-                })
+/// Iterate one span without collecting names.
+fn anchors_in(html: HtmlText<'_>) -> impl Iterator<Item = AnchorText<'_>> {
+    tags_of(html)
+        .filter(|tag| !tag.inner.0.starts_with(NOT_AN_OPENING_TAG))
+        .flat_map(|tag| {
+            let name_end = tag
+                .inner
+                .0
+                .find(|each| !char::is_alphanumeric(each))
+                .unwrap_or(tag.inner.0.len());
+            let (tag_name, rest) = tag.inner.0.split_at(name_end);
+            let is_anchor_tag = tag_name.eq_ignore_ascii_case(ANCHOR_TAG);
+            attributes_of(HtmlText(rest)).filter_map(move |attribute| {
+                let names_a_place = attribute.name.0.eq_ignore_ascii_case(ID)
+                    || (is_anchor_tag && attribute.name.0.eq_ignore_ascii_case(NAME));
+                (names_a_place && !attribute.value.0.is_empty())
+                    .then_some(AnchorText(attribute.value.0))
             })
+        })
+}
+
+impl<I: Instruments> Labels for LabelsService<'_, I> {
+    fn visit_anchors<'a>(
+        &self,
+        spans: impl Iterator<Item = HtmlSpan<'a>>,
+        mut visit: impl FnMut(Position, AnchorText<'a>),
+    ) {
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(LabelsService.visit_anchors)
+        )));
+        for HtmlSpan { id, html } in spans {
+            for anchor in anchors_in(html) {
+                visit(id, anchor);
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }

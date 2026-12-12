@@ -73,6 +73,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Prose at "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows" => ("rows.prose", "prose", "input.md"),
         StringLiteral at "ryo_markdown::domain::walked_prose::service::WalkedProseService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.md"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Defines at "ryo_markdown::domain::labels::service::LabelsService.visit_anchors" => ("labels.anchors", "defines", "input.md"),
+    );
     suite.finish()
 }
 

@@ -24,7 +24,7 @@ pub(crate) trait WalkedModel {
     /// Returns the scope opened at `at` (document, section, or nothing).
     fn scoped(&self, syntax: &MarkdownSyntax<'_>, sections: &Sections, at: Position) -> Scoped;
 
-    /// Returns what the construct at `at` defines (section, label, HTML anchors, or nothing).
+    /// Returns what the construct at `at` defines (section, label, or nothing).
     fn defined<'a>(&self, syntax: &MarkdownSyntax<'a>, at: Position) -> Defined<'a>;
 }
 

@@ -6,7 +6,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::FileViews;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, Modelled, SectionedFile};
-use crate::domain::labels::types::{Defined, HtmlText, LabelText};
+use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{Holding, Scoped, Section, SectionPlace, Sections, Up};
@@ -99,8 +99,6 @@ impl WalkedModel for WalkedModelService {
                 .map_or(Defined::Nothing, |label| {
                     Defined::Label(LabelText(<&str>::from(label)))
                 })
-        } else if of == Kind::Node(Node::Html) {
-            Defined::Html(HtmlText(<&str>::from(FileViewService.written(syntax, at))))
         } else if FileViewService.level_of(syntax, at).is_some() {
             Defined::Section
         } else {
