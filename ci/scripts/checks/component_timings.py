@@ -248,14 +248,17 @@ def run(reference, candidate, target, package_name, selected):
     old, new = [inventory(root, package_name, selected) for root in roots]
     if not new:
         raise ValueError("no candidate component captures registered for the selection")
-    checks = reference_verifier(reference)
-    if not old or checks is None:
-        print(
-            "UNPRICED: baseline has no compatible verified component timing protocol or captures."
-        )
+    if not old:
+        print("NEW: no baseline captures for this selection.")
         return 0
+    checks = reference_verifier(reference)
+    if checks is None:
+        print("UNPRICED: existing captures require a compatible baseline verifier.")
+        return 1
+    lost = False
     for removed in sorted(old.keys() - new.keys()):
         print(f"RETIRED package {removed}")
+        lost = True
     regressed = False
     compared = 0
     for pkg, (new_pkg, new_dir, new_cases) in new.items():
@@ -265,6 +268,7 @@ def run(reference, candidate, target, package_name, selected):
         old_pkg, old_dir, old_cases = old[pkg]
         for removed in sorted(old_cases.keys() - new_cases.keys()):
             print(f"RETIRED {pkg}/{removed}")
+            lost = True
         for added in sorted(new_cases.keys() - old_cases.keys()):
             print(f"NEW {pkg}/{added}: timing baseline starts with this revision")
         binaries = []
@@ -287,6 +291,10 @@ def run(reference, candidate, target, package_name, selected):
             pairs = common_captures(*fixtures)
             scopes = matched_scopes(fixtures, pairs)
             names = {name for name, _ in scopes}
+            for source in sorted(old_fixtures):
+                if pairs.get(source) not in names:
+                    print(f"UNPRICED {label}/{source}: lost baseline comparison")
+                    lost = True
             if not names:
                 continue
             sample = partial(
@@ -304,7 +312,7 @@ def run(reference, candidate, target, package_name, selected):
     if not compared:
         print("UNPRICED: all selected named workloads changed.")
     print(f"Compared {compared} named component captures on the same runner.")
-    return int(regressed)
+    return int(regressed or lost)
 
 
 def base_revision():

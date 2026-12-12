@@ -221,3 +221,44 @@ def test_old_dispatch_api_is_unpriced(tmp_path):
         "def verify_report(op, expected, text, single_points=None): pass\ndef dispatched_key(text): pass"
     )
     assert timings.reference_verifier(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "loss", ["changed", "retired", "package", "protocol", "boundary"]
+)
+def test_a_priceable_sibling_cannot_mask_loss_of_an_existing_workload(
+    tmp_path, monkeypatch, loss
+):
+    def inventory(root, *_):
+        cases = {"stable": {FIXTURE: CAPTURE}, "probe": {FIXTURE: CAPTURE}}
+        packages = {"pkg": ({}, tmp_path, cases)}
+        if root.parents[1].name == "base":
+            if loss == "package":
+                packages["removed"] = ({}, tmp_path, cases)
+        elif loss == "retired":
+            del cases["probe"]
+        elif loss == "changed":
+            cases["probe"][FIXTURE] = replace(CAPTURE, workload="different")
+        elif loss == "boundary":
+            cases["probe"][FIXTURE] = replace(CAPTURE, single_point="outer")
+        return packages
+
+    monkeypatch.setattr(timings, "inventory", inventory)
+    monkeypatch.setattr(timings, "build_binary", lambda *_: "binary")
+    monkeypatch.setattr(
+        timings,
+        "reference_verifier",
+        lambda *_: None if loss == "protocol" else (verify_report, dispatched_key),
+    )
+    monkeypatch.setattr(timings, "compare", lambda *_: False)
+    assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) != 0
+
+
+def test_first_capture_can_establish_a_baseline(tmp_path, monkeypatch):
+    def inventory(root, *_):
+        if root.parents[1].name == "base":
+            return {}
+        return {"pkg": ({}, tmp_path, {"probe": {FIXTURE: CAPTURE}})}
+
+    monkeypatch.setattr(timings, "inventory", inventory)
+    assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) == 0
