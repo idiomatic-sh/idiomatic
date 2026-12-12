@@ -8,13 +8,13 @@ use crate::domain::relations::collections::relations::{
     source_location::item::SourceLocationItem, static_import::item::StaticImportItem,
     string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::syntax::service::{field_name, fields, kind_name, kind_of, kinds};
+use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
     FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
     NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkKinds, WalkVocabulary,
+    TreeText as _, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating to `ConnectionService.filled`.
@@ -280,9 +280,9 @@ where
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: WalkKinds(kinds().map(kind_name).collect()),
+            kinds: kind_names(instruments),
             fields: FieldNames(fields().map(field_name).collect()),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }

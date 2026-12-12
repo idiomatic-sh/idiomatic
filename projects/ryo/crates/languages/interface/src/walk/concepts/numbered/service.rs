@@ -56,11 +56,11 @@ where
     /// # Errors
     ///
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
-    /// if a fixed name appears more than once in `W::vocabulary().fixed`.
+    /// if a fixed name appears more than once in the fixed vocabulary.
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
     pub fn new(walk: W, instruments: I) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
-        let WalkVocabulary { fields, fixed, .. } = W::vocabulary();
+        let WalkVocabulary { fields, fixed, .. } = W::vocabulary(&instruments);
         instruments.leave(vocab_start, &[]);
 
         let checked = CheckedNames::try_from(fixed.0.as_slice())?;
@@ -180,7 +180,7 @@ where
         self.walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        W::vocabulary()
+        W::vocabulary(&self.instruments)
     }
 }
 

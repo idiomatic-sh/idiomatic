@@ -320,7 +320,7 @@ impl Fillers for ScanWalk {
             TextCarriage::Carries
         }
     }
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
         let kinds = WalkKinds(vec![
             NameText::from("root"),
             NameText::from("expr"),

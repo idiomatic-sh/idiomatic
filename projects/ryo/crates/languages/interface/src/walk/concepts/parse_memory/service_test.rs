@@ -98,7 +98,7 @@ impl Fillers for FakeWalk {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![NameText::from("root")]),
             fields: FieldNames(vec![NameText::from("")]),

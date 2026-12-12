@@ -86,7 +86,7 @@ impl Fillers for KeyedWalk {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

@@ -692,3 +692,66 @@ macro_rules! decoded_manifest_rows {
         }
     };
 }
+
+/// Check every numbered kind, including the boundaries between grammar groups.
+/// Link before sampling so vocabulary construction at registration cannot satisfy the clock.
+#[macro_export]
+macro_rules! vocabulary_case {
+    ($suite:expr, $path:expr, $provider:ty, $language:literal, $point:literal $(,)?) => {{
+        struct Vocabulary;
+        impl $crate::ReplayCase<$crate::RecordingKit> for Vocabulary {
+            const OPERATION: $crate::OperationId = $crate::OperationId::new("syntax.kind_names");
+            type Prepared = ryo_language::LanguageConnection;
+            type Expected = String;
+            type Output<'a> = ryo_language::WalkKinds;
+
+            fn prepare(
+                capture: &$crate::Capture,
+                kit: $crate::RecordingKit,
+            ) -> Result<$crate::Preparation<Self::Prepared, Self::Expected>, $crate::ReplayError>
+            {
+                if capture.file("language.txt")? != concat!($language, "\n").as_bytes() {
+                    return Err($crate::ReplayError::new("wrong vocabulary provider"));
+                }
+                let expected = std::str::from_utf8(capture.file("expected.txt")?)
+                    .map_err(|err| $crate::ReplayError::new(err.to_string()))?;
+                if expected.is_empty() || expected.lines().any(str::is_empty) {
+                    return Err($crate::ReplayError::new("empty grammar or kind name"));
+                }
+                Ok($crate::Preparation {
+                    prepared: <$provider as $crate::rows::RowProvider>::open(kit.at_point($point))?,
+                    expected: expected.to_owned(),
+                })
+            }
+
+            fn run(port: &mut Self::Prepared) -> Self::Output<'_> {
+                port.walk().vocabulary().kinds
+            }
+
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut $crate::OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                let mut names = actual.0.into_iter().map(<&str>::from);
+                let mut grammar = expected.lines();
+                let mut index = 0;
+                let verdict = loop {
+                    match (grammar.next(), names.next()) {
+                        (None, None) => break Ok(()),
+                        (left, right) if left == right => index += 1,
+                        (left, right) => {
+                            break Err($crate::ReplayError::new(format!(
+                                "kind {index}: expected {left:?}, got {right:?}"
+                            )));
+                        }
+                    }
+                };
+                checks.check("ordered-kinds", verdict);
+            }
+        }
+        $suite.run::<Vocabulary>(&$path)?;
+    }};
+}

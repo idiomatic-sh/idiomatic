@@ -119,7 +119,7 @@ impl Fillers for ConnWalk {
         TextCarriage::Carries
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

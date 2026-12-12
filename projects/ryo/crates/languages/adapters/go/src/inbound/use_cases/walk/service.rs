@@ -19,14 +19,14 @@ use crate::domain::relations::collections::relations::{
 };
 use crate::domain::roles::interface::Roles as _;
 use crate::domain::roles::service::RolesService;
-use crate::domain::syntax::service::{kind_name, kind_of, kinds};
+use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
     FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
     NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkKinds, WalkVocabulary,
+    TreeText as _, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
@@ -274,9 +274,9 @@ fn go_spells(kind: KindBits) -> TextCarriage {
 }
 
 /// Returns Go's static vocabulary: kinds, fields, and empty fixed names.
-fn go_vocabulary() -> WalkVocabulary {
+fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
     WalkVocabulary {
-        kinds: WalkKinds(kinds().map(kind_name).collect()),
+        kinds,
         fields: FieldNames(
             RolesService
                 .fields()
@@ -347,8 +347,8 @@ impl Fillers for GoWalk<()> {
         go_spells(kind)
     }
 
-    fn vocabulary() -> WalkVocabulary {
-        go_vocabulary()
+    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
+        go_vocabulary(kind_names(instruments))
     }
 }
 
@@ -426,7 +426,7 @@ where
     }
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
-    fn vocabulary() -> WalkVocabulary {
-        go_vocabulary()
+    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
+        go_vocabulary(kind_names(instruments))
     }
 }

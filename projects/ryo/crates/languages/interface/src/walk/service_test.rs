@@ -114,7 +114,7 @@ impl Fillers for CountingWalk {
         fn spells(kind: KindBits) -> TextCarriage {
             if u16::from(kind) == 2_u16 { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary() -> WalkVocabulary {
+        fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("item")]),

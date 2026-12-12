@@ -22,7 +22,7 @@ use crate::domain::rendering::constants::UNRENDERED;
 use crate::domain::rendering::types::{RenderRead, RenderRole};
 
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
-use crate::domain::syntax::service::{kind_name, kind_of, kinds};
+use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFormatReader;
 use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
@@ -39,7 +39,7 @@ use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
     FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Flag, Instruments, Intern as _,
     KindBits, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest, Rows,
-    SyntaxCompleteness, TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
+    SyntaxCompleteness, TextBytes, TextCarriage, WalkError, WalkVocabulary,
 };
 
 impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
@@ -417,9 +417,9 @@ pub(super) fn spells_of(kind: KindBits) -> TextCarriage {
 }
 
 /// Shared vocabulary declaration.
-pub(super) fn vocabulary_of() -> WalkVocabulary {
+pub(super) fn vocabulary_of(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
     WalkVocabulary {
-        kinds: WalkKinds(kinds().map(kind_name).collect()),
+        kinds,
         fields: FieldNames(
             LabelsService
                 .fields()
@@ -565,8 +565,8 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         spells_of(kind)
     }
 
-    fn vocabulary() -> WalkVocabulary {
-        vocabulary_of()
+    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+        vocabulary_of(kind_names(instruments))
     }
 }
 
@@ -789,7 +789,7 @@ where
         spells_of(kind)
     }
 
-    fn vocabulary() -> WalkVocabulary {
-        vocabulary_of()
+    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+        vocabulary_of(kind_names(instruments))
     }
 }

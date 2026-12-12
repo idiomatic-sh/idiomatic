@@ -354,8 +354,8 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let first = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("first");
     let second = NumberedWalk::new(SecondWalk, Off).expect("second");
 
-    let vocab_a = <FixtureWalk as crate::subject::Fillers>::vocabulary();
-    let vocab_b = <SecondWalk as crate::subject::Fillers>::vocabulary();
+    let vocab_a = <FixtureWalk as crate::subject::Fillers>::vocabulary(&Off);
+    let vocab_b = <SecondWalk as crate::subject::Fillers>::vocabulary(&Off);
     let pub_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(0_u32));
     let fn_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(1_u32));
     let let_b = ConnectionService.fixed(&vocab_b.fixed, FixedWord::from(0_u32));

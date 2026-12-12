@@ -6,9 +6,22 @@
 //! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
 //! crate that defines it, and this crate's own expansions, in its tests, allow them.
 
-/// Generates `kind_bits`, `kind_of`, `kind_name`, and `kinds` for a language's kind vocabulary.
+/// Generates `kind_bits`, `kind_of`, `kind_name`, `kinds`, and `kind_names` for a language's kind vocabulary.
 #[macro_export]
 macro_rules! kinds {
+    (@names $vis:vis) => {
+        /// Collect names in numeric order under the registering walk's instruments.
+        $vis fn kind_names(instruments: &impl $crate::Instruments) -> $crate::WalkKinds {
+            // Vocabulary can be read during setup for a relation. Record a span
+            // without opening another lending dispatch alongside that relation.
+            let start = instruments.enter($crate::PointName::from(concat!(
+                module_path!(), stringify!(::), stringify!(kind_names)
+            )));
+            let names = $crate::WalkKinds(kinds().map(kind_name).collect());
+            instruments.leave(start, &[]);
+            names
+        }
+    };
     (@count $enum:ident) => {{
         let mut count = 0_u16;
         while let ::core::option::Option::Some(variant) = $enum::from_repr(count) {
@@ -83,6 +96,8 @@ macro_rules! kinds {
             $crate::NameText::from(text)
         }
 
+        $crate::kinds!(@names $vis);
+
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
             const NODES: u16 = $crate::kinds!(@count $node);
@@ -147,6 +162,8 @@ macro_rules! kinds {
             $crate::NameText::from(text)
         }
 
+        $crate::kinds!(@names $vis);
+
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {
             const NODES: u16 = $crate::kinds!(@count $node);
@@ -198,6 +215,8 @@ macro_rules! kinds {
             };
             $crate::NameText::from(text)
         }
+
+        $crate::kinds!(@names $vis);
 
         /// Iterates every kind in ascending numeric order.
         $vis fn kinds() -> impl ::core::iter::Iterator<Item = $kind> {

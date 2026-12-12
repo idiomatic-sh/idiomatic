@@ -141,9 +141,10 @@ fn emit_token_links(
     rows: &mut impl Rows<TokenLinkRow>,
     keep: impl Fn(Position, Position) -> bool,
 ) {
-    let link_kind = Symbol::from(u32::from(
-        ConnectionService.fixed(&FixtureWalk::vocabulary().fixed, FixedWord::from(0_u32)),
-    ));
+    let link_kind = Symbol::from(u32::from(ConnectionService.fixed(
+        &FixtureWalk::vocabulary(&instrumentation::Off).fixed,
+        FixedWord::from(0_u32),
+    )));
     for pair in token_positions(file.tree).windows(2_usize) {
         if let &[source_pos, target_pos] = pair
             && keep(source_pos, target_pos)
@@ -250,7 +251,7 @@ impl Fillers for FixtureWalk {
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_WORD) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary() -> WalkVocabulary {
+        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("name")]),

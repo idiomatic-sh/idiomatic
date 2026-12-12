@@ -290,3 +290,53 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         "kind_order groups positions in ascending order within each kind"
     );
 }
+
+#[test]
+fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
+    let kit = instrumentation::Off;
+    for (names, expected) in [
+        (
+            without_extras::kind_names(&kit),
+            "document key-value equals word space",
+        ),
+        (
+            with_extras::kind_names(&kit),
+            "document key-value equals word space error",
+        ),
+        (
+            with_further::kind_names(&kit),
+            "document key-value equals word space error equals word space",
+        ),
+    ] {
+        let actual = names.0.into_iter().map(<&str>::from).collect::<Vec<_>>();
+        assert_eq!(actual, expected.split_whitespace().collect::<Vec<_>>());
+    }
+}
+
+#[derive(Clone, Default)]
+struct GrammarProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl instrumentation::Instruments for GrammarProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+    fn leave(&self, _point: Self::Start, _counts: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+    fn measure_with_counts<T>(
+        &self,
+        _point: Self::Start,
+        _counts: &[instrumentation::MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        operation()
+    }
+}
+
+#[test]
+fn preparing_vocabulary_does_not_dispatch_a_second_lending_component() {
+    let probe = GrammarProbe::default();
+    let _names = with_extras::kind_names(&probe);
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+}

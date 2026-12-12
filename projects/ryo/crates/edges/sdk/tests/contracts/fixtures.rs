@@ -206,7 +206,7 @@ impl Fillers for DemoWalk {
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -430,7 +430,7 @@ impl Fillers for BetaWalk {
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

@@ -38,6 +38,13 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
+    ryo_replay::vocabulary_case!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/vocabulary/case.toml"),
+        Provider,
+        "html",
+        "ryo_html::domain::syntax::service::kind_names",
+    );
     ryo_replay::recognition_cases!(
         suite,
         Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),

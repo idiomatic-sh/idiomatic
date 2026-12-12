@@ -23,7 +23,7 @@ use crate::domain::relations::collections::relations::{
     static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
 };
-use crate::domain::syntax::service::{kind_name, kind_of, kinds};
+use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -31,7 +31,7 @@ use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
     Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError,
-    WalkKinds, WalkVocabulary,
+    WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
@@ -331,9 +331,9 @@ where
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: WalkKinds(kinds().map(kind_name).collect()),
+            kinds: kind_names(instruments),
             fields: FieldNames(
                 FieldsService
                     .fields()

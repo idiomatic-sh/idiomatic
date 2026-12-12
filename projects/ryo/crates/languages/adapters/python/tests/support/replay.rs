@@ -467,6 +467,13 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     register_manifests(&mut suite)?;
     suite.run::<render::Receiver>(fixtures.join("render/case.toml"))?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
+    ryo_replay::vocabulary_case!(
+        suite,
+        fixtures.join("vocabulary/case.toml"),
+        Provider,
+        "python",
+        "ryo_python::domain::syntax::service::kind_names",
+    );
     ryo_replay::recognition_cases!(
         suite,
         fixtures.join("recognition/case.toml"),

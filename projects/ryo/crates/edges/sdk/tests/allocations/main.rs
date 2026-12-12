@@ -146,7 +146,7 @@ impl Fillers for AllocDemoWalk {
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

@@ -48,7 +48,7 @@ impl Fillers for WrongWalk {
         TextCarriage::Omitted
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

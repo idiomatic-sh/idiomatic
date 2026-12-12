@@ -85,7 +85,7 @@ pub(crate) fn walk_words<W>(_walk: &W) -> Result<Dictionary, ryo_language::Fixed
 where
     W: WalkUseCase,
 {
-    let names = W::vocabulary().fixed;
+    let names = W::vocabulary(&crate::fixtures::contract::QuietKit).fixed;
     let _checked = CheckedNames::try_from(names.0.as_slice())?;
     let mut base_words = layer(&FrozenDictionary::default());
     let _empty = base_words.intern(TextBytes::from(&b""[..]));

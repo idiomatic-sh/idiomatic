@@ -174,7 +174,7 @@ pub trait Fillers: Send + Sync + 'static {
     fn spells(kind: KindBits) -> TextCarriage;
 
     /// Returns the language's static kinds, fields, and fixed names.
-    fn vocabulary() -> WalkVocabulary;
+    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary;
 }
 
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.

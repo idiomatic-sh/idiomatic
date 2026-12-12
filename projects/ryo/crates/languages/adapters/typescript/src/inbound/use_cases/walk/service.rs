@@ -12,7 +12,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
-use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
+use crate::domain::syntax::service::{kind_bits, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -23,7 +23,7 @@ use ryo_language::{
     FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers, FixedNames,
     Instruments, KindBits, NameText, NoSyntaxRenderer, Position, Relation, RelationsItem, Rows,
     SyntaxCompleteness, TextCarriage, TreeRead as _, TreeText as _, Trees as _, TreesService,
-    WalkKinds, WalkVocabulary,
+    WalkVocabulary,
 };
 
 /// Whether a file contains a regex carrier requiring lazy pattern parsing.
@@ -627,9 +627,9 @@ fn spells_of(kind: KindBits) -> TextCarriage {
 }
 
 /// Shared vocabulary declaration for TypeScript.
-fn vocabulary_of() -> WalkVocabulary {
+fn vocabulary_of(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
     WalkVocabulary {
-        kinds: WalkKinds(kinds().map(kind_name).collect()),
+        kinds,
         fields: FieldNames(
             FieldsService
                 .fields()
@@ -684,8 +684,8 @@ impl Fillers for TypeScriptWalk<()> {
         spells_of(kind)
     }
 
-    fn vocabulary() -> WalkVocabulary {
-        vocabulary_of()
+    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+        vocabulary_of(kind_names(instruments))
     }
 }
 
@@ -745,7 +745,7 @@ where
         spells_of(kind)
     }
 
-    fn vocabulary() -> WalkVocabulary {
-        vocabulary_of()
+    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+        vocabulary_of(kind_names(instruments))
     }
 }

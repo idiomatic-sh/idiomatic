@@ -1044,7 +1044,7 @@ impl Fillers for MiniWalk {
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -1221,7 +1221,7 @@ macro_rules! impl_named_stub_walk {
             fn spells(_kind: KindBits) -> TextCarriage {
                 TextCarriage::Omitted
             }
-            fn vocabulary() -> WalkVocabulary {
+            fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
                 WalkVocabulary {
                     kinds: WalkKinds(vec![NameText::from("blank")]),
                     fields: FieldNames(vec![NameText::from("")]),

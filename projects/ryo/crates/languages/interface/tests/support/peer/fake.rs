@@ -65,7 +65,7 @@ impl Fillers for SecondWalk {
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("doc")]),
             fields: FieldNames(vec![NameText::from("")]),

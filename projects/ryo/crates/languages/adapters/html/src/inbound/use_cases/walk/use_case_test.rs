@@ -150,7 +150,7 @@ fn vocabulary_for<W>(_: &W) -> ryo_language::WalkVocabulary
 where
     W: WalkUseCase + Fillers,
 {
-    W::vocabulary()
+    W::vocabulary(&QuietKit)
 }
 
 /// Runs `coverage` for a concrete `Fillers` implementation.

@@ -137,7 +137,7 @@ fn vocabulary_for<W>(_: &W) -> ryo_language::WalkVocabulary
 where
     W: WalkUseCase + Fillers,
 {
-    W::vocabulary()
+    W::vocabulary(&QuietKit)
 }
 
 /// Reads `KIND_COUNT` for a concrete `WalkUseCase`.

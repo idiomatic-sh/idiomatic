@@ -18,7 +18,7 @@ pub(in super::super) fn checked<W>(_walk: &W) -> String
 where
     W: WalkUseCase,
 {
-    let names = W::vocabulary().fixed.0;
+    let names = W::vocabulary(&crate::fixtures::contract::QuietKit).fixed.0;
     if names.is_empty() {
         return "no fixed names declared".to_owned();
     }
@@ -94,7 +94,7 @@ where
             "cells differ across files: {first:?} vs {second:?}"
         ));
     }
-    let place = W::vocabulary()
+    let place = W::vocabulary(&crate::fixtures::contract::QuietKit)
         .fixed
         .0
         .iter()
@@ -103,9 +103,10 @@ where
         return Ok("NEXT_TOKEN not in vocabulary".to_owned());
     };
     let handle = FixedWord::from(u32::try_from(at).unwrap_or(u32::MAX));
-    let expected = CellWord::from(u64::from(u32::from(
-        ConnectionService.fixed(&W::vocabulary().fixed, handle),
-    )));
+    let expected = CellWord::from(u64::from(u32::from(ConnectionService.fixed(
+        &W::vocabulary(&crate::fixtures::contract::QuietKit).fixed,
+        handle,
+    ))));
     if first != expected {
         return Ok(format!(
             "cell {first:?} did not match fixed handle {expected:?}"

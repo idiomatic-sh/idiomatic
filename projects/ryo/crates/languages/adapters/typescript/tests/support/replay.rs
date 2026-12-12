@@ -74,12 +74,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
-    ryo_replay::recognition_cases!(
-        suite,
-        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
-        Provider,
-        "ryo_typescript::domain::language::service::LanguageService.recognizes",
-    );
+    register_grammar(&mut suite, manifest_dir)?;
     ryo_replay::note_read_case!(
         suite,
         root,
@@ -251,6 +246,24 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         Parameter at "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows" => ("rows.parameter", "parameter", "input.ts"),
         Annotates at "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows" => ("rows.annotates", "annotates", "input.ts"),
         Inherits at "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows" => ("rows.inherits", "inherits", "input.ts"),
+    );
+    Ok(())
+}
+
+/// Select path recognition and ordered kind names through the linked walk.
+fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayError> {
+    ryo_replay::vocabulary_case!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/vocabulary/case.toml"),
+        Provider,
+        "typescript",
+        "ryo_typescript::domain::syntax::service::kind_names",
+    );
+    ryo_replay::recognition_cases!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
+        Provider,
+        "ryo_typescript::domain::language::service::LanguageService.recognizes",
     );
     Ok(())
 }

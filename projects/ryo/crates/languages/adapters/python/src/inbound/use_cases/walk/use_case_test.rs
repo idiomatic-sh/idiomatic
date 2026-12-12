@@ -396,7 +396,7 @@ fn name_differences<W>(_walk: &W) -> String
 where
     W: WalkUseCase,
 {
-    let names = W::vocabulary();
+    let names = W::vocabulary(&QuietKit);
     let mut found = String::new();
     if names.kinds.0.len() != usize::from(W::KIND_COUNT) || names.kinds.0.is_empty() {
         let _written: std::fmt::Result = writeln!(

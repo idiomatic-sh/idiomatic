@@ -402,7 +402,7 @@ impl Fillers for MockWalk {
             })
         }
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
+        fn vocabulary(_: &impl Instruments) -> WalkVocabulary { WalkVocabulary::default() }
     }
 }
 
@@ -479,7 +479,7 @@ impl Fillers for UnrenderedWalk {
             crate::FileNotes::Absent
         }
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
+        fn vocabulary(_: &impl Instruments) -> WalkVocabulary { WalkVocabulary::default() }
     }
 }
 

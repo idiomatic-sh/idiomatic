@@ -53,7 +53,7 @@ impl Fillers for StubWalk {
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

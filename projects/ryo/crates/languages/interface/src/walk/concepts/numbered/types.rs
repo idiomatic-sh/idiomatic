@@ -20,7 +20,7 @@ where
 {
     /// Underlying language walk implementation.
     pub(super) walk: W,
-    /// Static grammar field names captured once from `W::vocabulary()`.
+    /// Static grammar field names captured once from the supplied vocabulary.
     pub(super) fields: FieldNames,
     /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
     pub(super) base: FrozenDictionary,

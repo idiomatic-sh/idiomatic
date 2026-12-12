@@ -138,7 +138,7 @@ fn vocabulary_of<W>(_: &W) -> ryo_language::WalkVocabulary
 where
     W: WalkUseCase + Fillers,
 {
-    W::vocabulary()
+    W::vocabulary(&QuietKit)
 }
 
 /// Reads `spells()` for a concrete `Fillers`.

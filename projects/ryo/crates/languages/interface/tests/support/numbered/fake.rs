@@ -139,7 +139,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         }
     }
 
-    fn vocabulary() -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("root"),

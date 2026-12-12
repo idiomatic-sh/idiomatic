@@ -40,12 +40,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
-    ryo_replay::recognition_cases!(
-        suite,
-        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
-        Provider,
-        "ryo_go::domain::language::service::LanguageService.recognizes",
-    );
+    register_grammar(&mut suite, manifest_dir)?;
     ryo_replay::note_read_case!(
         @select suite,
         root,
@@ -201,6 +196,24 @@ fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
         ScopeRows as Scope at "ryo_go::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.go"),
         ReferenceRows as Reference at "ryo_go::domain::slots::service::SlotsService.reference_rows" => ("rows.reference", "reference", "input.go"),
         ResolvesRows as Resolves at "ryo_go::domain::specs::service::ResolutionWriter.resolves_rows" => ("rows.resolves", "resolves", "input.go"),
+    );
+    Ok(())
+}
+
+/// Select path recognition and ordered kind names through the linked walk.
+fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayError> {
+    ryo_replay::vocabulary_case!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/vocabulary/case.toml"),
+        Provider,
+        "go",
+        "ryo_go::domain::syntax::service::kind_names",
+    );
+    ryo_replay::recognition_cases!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
+        Provider,
+        "ryo_go::domain::language::service::LanguageService.recognizes",
     );
     Ok(())
 }

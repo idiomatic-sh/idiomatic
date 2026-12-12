@@ -162,7 +162,7 @@ impl Fillers for PooledFillWalk {
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_FUNC) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary() -> WalkVocabulary {
+        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("function")]),
                 fields: FieldNames(vec![NameText::from("")]),

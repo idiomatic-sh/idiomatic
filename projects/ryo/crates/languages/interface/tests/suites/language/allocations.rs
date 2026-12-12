@@ -121,7 +121,7 @@ impl Fillers for AllocatingLanguage {
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary() -> WalkVocabulary {
+        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![
                     NameText::from("blank"), NameText::from("root"), NameText::from("implied"),
