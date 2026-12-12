@@ -153,6 +153,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
             memory: ports.memory,
             projection: RowsProjection {
                 headings: ports.headings,
+                projector: crate::domain::decode::service::RowProjector::new(instruments.clone()),
                 instruments,
             },
         }

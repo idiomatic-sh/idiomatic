@@ -5,6 +5,7 @@ use super::constants::{
     POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
 };
 use crate::application::pipeline::types::{CorpusQueryRequest, Unread};
+use crate::domain::decode::service::RowProjector;
 use crate::domain::decode::types::{RowLimit, TabularRow};
 use crate::outbound::query_headings::types::Heading;
 use instrumentation::{
@@ -46,6 +47,8 @@ pub struct RunReport {
 pub(super) struct RowsProjection<H, I> {
     /// Resolves each query's headings before execution.
     pub(super) headings: H,
+    /// Union-heading projection for the completed report.
+    pub(super) projector: RowProjector<I>,
     /// Recorder chosen when constructing the use case.
     pub(super) instruments: I,
 }

@@ -359,3 +359,33 @@ pub fn project_rows(
         shown: RowCount::from(keep_count),
     }
 }
+
+/// Project the emitted rows onto their union of headings.
+pub(crate) struct RowProjector<I> {
+    /// Measurement adapter bound by the use case.
+    instruments: I,
+}
+
+impl<I> RowProjector<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind this owner to the caller's measurement adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Project the emitted rows onto their union of headings.
+    pub(crate) fn project_rows(
+        &self,
+        query_headings: &[Vec<ColumnName>],
+        emitted: &[EmittedRow],
+        limit: RowLimit,
+        plurality: QueryPlurality,
+    ) -> ProjectedRows {
+        self.instruments.measure(
+            crate::domain::decode::types::DecodePoint::Project.into(),
+            || project_rows(query_headings, emitted, limit, plurality),
+        )
+    }
+}

@@ -1,6 +1,6 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
 
-use super::service::{decode_answers, project_rows};
+use super::service::{RowProjector, decode_answers};
 use super::types::{
     Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, QueryPlurality,
     RowKey, RowLimit, Slot,
@@ -259,7 +259,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         },
     ];
 
-    let table = project_rows(
+    let table = RowProjector::new(instrumentation::Off).project_rows(
         &headings,
         &emitted,
         RowLimit::from(1_usize),
@@ -296,7 +296,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         "missing name cell fills with Slot::Nothing"
     );
 
-    let empty_one = project_rows(
+    let empty_one = RowProjector::new(instrumentation::Off).project_rows(
         &[vec![ColumnName::from("path".to_owned())]],
         &[],
         RowLimit::default(),

@@ -94,3 +94,48 @@ where
 
     Ok(combined)
 }
+
+/// Decode file and closed answers for one slot.
+pub(crate) struct SlotDecoder<I> {
+    /// Measurement adapter bound by the use case.
+    instruments: I,
+}
+
+impl<I> SlotDecoder<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind this owner to the caller's measurement adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Decode file and closed answers for one slot.
+    ///
+    /// # Errors
+    /// Returns the refusal raised by a malformed slot answer.
+    pub(crate) fn decode_slot_answers<S>(
+        &self,
+        canonical_paths: &[FilePath],
+        specs: &[AdmittedRuleSpec],
+        programs: &Programs,
+        all_file_outcomes: &[FileOutcomes<S>],
+        closed_answers_list: &[CrossFileAnswer<S>],
+    ) -> Result<DecodedAnswer, DecodeRefusal>
+    where
+        S: Tables,
+    {
+        self.instruments.measure(
+            crate::domain::decode::types::DecodePoint::Decode.into(),
+            || {
+                decode_slot_answers(
+                    canonical_paths,
+                    specs,
+                    programs,
+                    all_file_outcomes,
+                    closed_answers_list,
+                )
+            },
+        )
+    }
+}

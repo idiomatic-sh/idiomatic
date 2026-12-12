@@ -14,3 +14,9 @@ pub(crate) const LINE_HEADING: &str = "line";
 
 /// Trailing heading reporting the one-based column number of an emitted row.
 pub(crate) const COLUMN_HEADING: &str = "column";
+
+/// Project the emitted rows onto their union of headings.
+pub(super) const POINT_PROJECT_ROWS: &[u8] = b"query.project_rows";
+
+/// Decode file and closed answers for one slot.
+pub(super) const POINT_DECODE_SLOT_ANSWERS: &[u8] = b"query.decode_slot_answers";

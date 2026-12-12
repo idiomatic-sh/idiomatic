@@ -130,10 +130,63 @@ use outbound::scheduler::sequential::SequentialReplay;
 use outbound::session_report::check_session_line::CheckSessionLineReplay;
 use outbound::session_report::node_counters_event::NodeCountersEventReplay;
 use outbound::session_report::off::OffReplay;
-use ryo_replay::RecordingKit;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+/// Lend the recorder to one nested owner, then verify the full captured report.
+macro_rules! domain_replay {
+    ($case:ident, $batch:ident, $op:literal) => {
+        #[doc = concat!("One production call of ", $op, ".")]
+        struct $case;
+        impl ReplayCase<RecordingKit> for $case {
+            const OPERATION: OperationId = OperationId::new($op);
+            type Prepared = <$batch<ComponentKit> as ReplayCase<ComponentKit>>::Prepared;
+            type Expected = Vec<String>;
+            type Output<'a> = Result<Vec<String>, ReplayError>;
+
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                $batch::prepare(capture, kit.at_point($op))
+            }
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                $batch::run(state)
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                $batch::<ComponentKit>::verify(expected, actual, checks);
+            }
+        }
+    };
+}
+domain_replay!(
+    AdmissionGroupsReplay,
+    PipelineReplay,
+    "query.partition_compatible_groups"
+);
+domain_replay!(OverlayMergerReplay, PipelineReplay, "query.merge_overlays");
+domain_replay!(
+    ShardPlannerReplay,
+    PipelineReplay,
+    "query.build_routed_shards_with_keeping"
+);
+domain_replay!(
+    SlotDecoderReplay,
+    PipelineReplay,
+    "query.decode_slot_answers"
+);
+domain_replay!(RowProjectorReplay, RowsReplay, "query.project_rows");
 
 /// Public operations measured in Divan growth benchmarks.
 const SUBJECTS: &[&str] = &["query", "rows"];
@@ -153,7 +206,7 @@ fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
 }
 
 /// Run the component replay cases across the standard four-corpus matrix.
-fn replay() -> Result<(), ryo_replay::ReplayError> {
+fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<QueryReplay<RecordingKit>>(&dir)?;
@@ -163,9 +216,14 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<true>>(&dir)?;
-    suite.run::<BudgetReadErrorReplay>(ryo_replay::Capture::manifest(
+    suite.run::<BudgetReadErrorReplay>(Capture::manifest(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/budget/read_error"),
     ))?;
+    suite.run_corpus_matrix::<AdmissionGroupsReplay>(&dir)?;
+    suite.run_corpus_matrix::<OverlayMergerReplay>(&dir)?;
+    suite.run_corpus_matrix::<ShardPlannerReplay>(&dir)?;
+    suite.run_corpus_matrix::<SlotDecoderReplay>(&dir)?;
+    suite.run_corpus_matrix::<RowProjectorReplay>(&dir)?;
     suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;

@@ -609,3 +609,42 @@ pub fn accumulate_scan_counters(total: &mut ScanCounters, delta: ScanCounters) {
         usize::from(total.visit_projects).saturating_add(usize::from(delta.visit_projects)),
     );
 }
+
+/// Assign selected files to executable scan shards.
+pub(crate) struct ShardPlanner<I> {
+    /// Measurement adapter bound by the use case.
+    instruments: I,
+}
+
+impl<I> ShardPlanner<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind this owner to the caller's measurement adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Assign selected files to executable scan shards.
+    pub(crate) fn build_routed_shards_with_keeping(
+        &self,
+        file_lengths: &[RouteFileLength],
+        specs: &[AdmittedRuleSpec],
+        selected_per_rule: &[SelectedRuleFiles],
+        programs: &Programs,
+        scan_bindings: &[ScanBinding],
+        policy: &RoutingPolicy<'_>,
+    ) -> RoutedShards {
+        self.instruments
+            .measure(crate::domain::route::types::RoutePoint::Plan.into(), || {
+                build_routed_shards_with_keeping(
+                    file_lengths,
+                    specs,
+                    selected_per_rule,
+                    programs,
+                    scan_bindings,
+                    policy,
+                )
+            })
+    }
+}

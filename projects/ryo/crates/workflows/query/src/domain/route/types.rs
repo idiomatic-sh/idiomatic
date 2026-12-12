@@ -186,3 +186,29 @@ pub struct RequestHosts {
     /// Map from repository-relative path to call-local [`FileId`].
     pub path_index: BTreeMap<FilePath, FileId>,
 }
+
+/// Closed vocabulary for route measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RoutePoint {
+    /// Merge disk and supplied sources before assigning file identifiers.
+    Merge,
+    /// Assign selected files to executable scan shards.
+    Plan,
+}
+
+impl From<RoutePoint> for instrumentation::PointName {
+    fn from(value: RoutePoint) -> Self {
+        match value {
+            RoutePoint::Merge => {
+                const { instrumentation::point_literal(super::constants::POINT_MERGE_OVERLAYS) }
+            }
+            RoutePoint::Plan => {
+                const {
+                    instrumentation::point_literal(
+                        super::constants::POINT_BUILD_ROUTED_SHARDS_WITH_KEEPING,
+                    )
+                }
+            }
+        }
+    }
+}
