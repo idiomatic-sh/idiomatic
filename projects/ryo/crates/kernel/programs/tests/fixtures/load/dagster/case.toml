@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.publish-bindings" = "src/bind/concepts/merge/service.rs"
 "programs.admit-candidates" = "src/load/concepts/admission/service.rs"
 "programs.assemble" = "src/load/concepts/assembly/service.rs"
 "programs.parse-packs" = "src/load/concepts/catalog_parse/service.rs"
@@ -22,6 +23,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
+"programs.publish-bindings" = 1
 "programs.admit-candidates" = 1
 "programs.assemble" = 1
 "programs.parse-packs" = 1
@@ -204,7 +206,20 @@ point = "ryo_programs::load::concepts::admission::service::classify_load_candida
 calls = 1
 counts = {}
 
+[[points]]
+operation = "programs.bind"
+point = "ryo_programs::bind::concepts::merge::service::publish_entries"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "programs.publish-bindings"
+point = "ryo_programs::bind::concepts::merge::service::publish_entries"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"programs.publish-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.admit-candidates" = ["load-summary", "load-admitted-rules"]
 "programs.assemble" = ["load-summary", "load-admitted-rules"]
 "programs.parse-packs" = ["load-summary", "load-admitted-rules"]

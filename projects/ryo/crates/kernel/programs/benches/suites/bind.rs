@@ -103,7 +103,26 @@ fn format_input_source(source: &InputSource) -> String {
     }
 }
 
-/// Replay case measuring `programs.bind` across the four-corpus matrix.
+/// Select one measurement scope while checking all captured binding results.
+pub(crate) trait BindTarget {
+    /// Manifest operation.
+    const OPERATION: OperationId;
+    /// Recorder for the selected binding operation.
+    type Kit: Instruments;
+    /// Install the recorder before invoking production code.
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit;
+}
+/// Collect the complete binding operation and its children.
+pub(crate) struct FullBind;
+impl BindTarget for FullBind {
+    const OPERATION: OperationId = OperationId::new("programs.bind");
+    type Kit = ryo_replay::RecordingKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit
+    }
+}
+
+/// Replay a binding operation across the four-corpus matrix.
 pub(crate) struct BindReplay<I>(PhantomData<I>);
 
 /// Prepared state for one [`BindReplay`] invocation.
@@ -134,9 +153,9 @@ pub(crate) struct BindExpected {
     rule_names: Vec<String>,
 }
 
-impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
-    const OPERATION: OperationId = OperationId::new("programs.bind");
-    type Prepared = BindState<I>;
+impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = BindState<T::Kit>;
     type Expected = BindExpected;
     type Output<'a>
         = BoundPrograms
@@ -145,7 +164,7 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
         if capture.operation_count(Self::OPERATION)? != 1_u64 {
@@ -168,7 +187,7 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
         };
         Ok(Preparation {
             prepared: BindState {
-                binder: build_binder(kit),
+                binder: build_binder(T::kit(kit)),
                 dictionary: ryo_symbols::intern::service::seeded(symbols(&loaded.programs)),
                 programs: loaded.programs,
                 language: inputs.language,
@@ -254,5 +273,15 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
         matches_rows(checks, "bind-summary", &expected.summary, &summary_found);
         matches_rows(checks, "bind-rules", &expected.rules, &rules_found);
         matches_rows(checks, "bind-inputs", &expected.inputs, &inputs_found);
+    }
+}
+
+/// Measure merge for a complete binding request.
+pub(crate) struct PublishBindings;
+impl BindTarget for PublishBindings {
+    const OPERATION: OperationId = OperationId::new("programs.publish-bindings");
+    type Kit = ryo_replay::ComponentKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_programs::bind::concepts::merge::service::publish_entries")
     }
 }
