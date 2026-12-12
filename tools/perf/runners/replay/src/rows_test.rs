@@ -78,6 +78,7 @@ fn selecting_a_nested_point_preserves_its_source_and_counts() {
         kit.leave(start, &[]);
     });
     let snapshot = recorder.observations().expect("balanced recording");
+    assert!(snapshot.component_elapsed.is_some());
     assert_eq!(snapshot.first_entry, Some(file!()));
     assert_eq!(snapshot.points.len(), 1);
     assert_eq!(
@@ -89,5 +90,13 @@ fn selecting_a_nested_point_preserves_its_source_and_counts() {
     );
     recorder.begin_sample();
     kit.measure(PointName::from("sibling"), || ());
-    assert!(recorder.observations().expect("balanced").points.is_empty());
+    assert!(recorder.observations().is_err(), "missing selected span");
+
+    recorder.begin_sample();
+    kit.measure(PointName::from("nested"), || ());
+    kit.measure(PointName::from("nested"), || ());
+    let Err(error) = recorder.observations() else {
+        panic!("two selected spans cannot price a single dispatch");
+    };
+    assert!(error.to_string().contains("observed 2"), "{error}");
 }

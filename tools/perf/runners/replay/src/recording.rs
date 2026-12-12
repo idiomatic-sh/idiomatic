@@ -86,6 +86,18 @@ impl Instruments for ComponentKit {
         if !self.active(point) {
             return None;
         }
+        if self.1.is_some() {
+            // A named span is a single dispatch too. The recorder checks completion
+            // and the suite uses its component clock to verify the declared count.
+            let mut state = self
+                .0
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let scope = state.boundary.get_or_insert_with(Lent::default);
+            scope.calls += 1;
+            scope.point = Some(point);
+        }
         Some(self.0.enter(point))
     }
 
@@ -421,7 +433,9 @@ impl RecordingKit {
     /// The enclosing visit and its other operations still execute to verify the final result.
     #[must_use]
     pub fn at_point(&self, name: &'static str) -> ComponentKit {
-        ComponentKit(self.clone(), Some(PointName::from(name)))
+        let mut component = self.component();
+        component.1 = Some(PointName::from(name));
+        component
     }
 
     /// Capture preparation checks for this suite invocation only.
