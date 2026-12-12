@@ -1,0 +1,48 @@
+//! Independent component selections for the provider's existing typed conformance fixtures.
+use super::{conformance::read_catalog_fixture, contract::Cell, relations::catalog_fixtures};
+use ryo_language::{LanguageConnection, Relation};
+use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
+use std::{collections::BTreeSet, path::Path};
+
+/// Compose the real provider and use its conformance row decoder for one requested relation.
+struct Provider;
+impl RowProvider for Provider {
+    type Selection = Relation;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        ryo_toml::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn expected(selection: Relation) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        catalog_fixtures()
+            .into_iter()
+            .find(|fixture| fixture.relation == selection)
+            .map(|fixture| fixture.expected.rows)
+            .ok_or_else(|| ReplayError::new("missing relation oracle"))
+    }
+    fn read(
+        port: &LanguageConnection,
+        selection: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
+            .map_err(ReplayError::new)
+    }
+}
+
+/// Register each independently selectable fixture with the verified replay suite.
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment => ("fill.comment", "comment", "input.toml"),
+        Entry => ("fill.entry", "entry", "input.toml"),
+        Mapping => ("fill.mapping", "mapping", "input.toml"),
+        SequenceElement => ("fill.sequence_element", "sequence_element", "input.toml"),
+        SourceLocation => ("fill.source_location", "source_location", "input.toml"),
+        StringLiteral => ("fill.string_literal", "string_literal", "input.toml"),
+        SyntaxError => ("fill.syntax_error", "syntax_error", "input.toml"),
+    );
+    suite.finish()
+}

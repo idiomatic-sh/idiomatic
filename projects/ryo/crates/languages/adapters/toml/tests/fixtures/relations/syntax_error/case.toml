@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.toml"
+roles = ["input"]
+sha256 = "cc467fd15277e2cbbe5fca8d86c80195d8a7165c67ae65234c25fcddd267c29d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "41c0da0c3060dfabb2321abacb74a9bbb8f98027c3bd5e54b2459a7fbd9a00d5"
+
+[components]
+"fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
+
+[operations]
+"fill.syntax_error" = 1
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_toml::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
+calls = 1
+counts = {}

@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.html"
+roles = ["input"]
+sha256 = "effe51faec3f755e64155950fe9eaf7ec32dcc729b357d941e80b858bd42e202"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "3398039021f51be79fd854fc33c6175e28528a18c533e97ee780bea0a55e3fac"
+
+[components]
+"fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
+
+[operations]
+"fill.comment" = 1
+
+[[points]]
+operation = "fill.comment"
+point = "ryo_html::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}

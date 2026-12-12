@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "0a550bde2fdf6bd3e88721a789ccebef7c91ed474fe47504c14b2c32136fdbbf"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "a24d76d30beab33c329673d569809e0dd233cb04fc53d4406fc83d5dad018f2a"
+
+[components]
+"fill.static_call" = "src/domain/relations/collections/relations/static_call/item.rs"
+
+[operations]
+"fill.static_call" = 1
+
+[[points]]
+operation = "fill.static_call"
+point = "ryo_rust::domain::relations::collections::relations::static_call::item::StaticCallItem.fill"
+calls = 1
+counts = {}

@@ -3,7 +3,10 @@
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> Result<(), String> {
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        return support::run("replay", support::ManifestDir(env!("CARGO_MANIFEST_DIR")));
+    }
     assert_eq!(
         support::run(
             "conformance",
@@ -12,4 +15,5 @@ fn main() {
         Ok(()),
         "conformance checks must pass"
     );
+    Ok(())
 }

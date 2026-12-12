@@ -37,6 +37,7 @@ unicode-properties = "=0.1.4"
 rustc-literal-escaper = "=0.0.7"
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
 sha2.workspace = true
@@ -83,3 +84,7 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[package.metadata.ryo.performance.component-replay]
+kind = "test"
+name = "conformance"

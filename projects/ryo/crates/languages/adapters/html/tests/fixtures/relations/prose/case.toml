@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.html"
+roles = ["input"]
+sha256 = "4b1d30743798da7d8fb45d25f66cb21a6a5367a03ffe0d64f28c96c22e5f0e4f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "8fd155486b886b342b8f0a8cf3ac4204630a6bfbc606e88251e8fe1f7367afd2"
+
+[components]
+"fill.prose" = "src/domain/relations/collections/relations/prose/item.rs"
+
+[operations]
+"fill.prose" = 1
+
+[[points]]
+operation = "fill.prose"
+point = "ryo_html::domain::relations::collections::relations::prose::item::ProseItem.fill"
+calls = 1
+counts = {}
