@@ -45,3 +45,33 @@ name = "unmatched-code-delimiter"
 comparison = "full"
 files = { "case.py" = "# )\n" }
 expected = [{ "file" = "case.py", "start" = 0, "end" = 3, "rule" = "ERA001" }]
+
+[[cases]]
+name = "configuration-pragma"
+comparison = "full"
+files = { "case.py" = "# pyright: reportMissingImports=false\n" }
+expected = []
+
+[[cases]]
+name = "code-with-issue-reference"
+comparison = "full"
+files = { "case.py" = "# print(x)  #123\n" }
+expected = []
+
+[[cases]]
+name = "commented-code-after-repeated-markers"
+comparison = "full"
+files = { "case.py" = "# # import os\n" }
+expected = [{ "file" = "case.py", "start" = 0, "end" = 13, "rule" = "ERA001" }]
+
+[[cases]]
+name = "ordinary-assignment-that-starts-with-task-tag"
+comparison = "full"
+files = { "case.py" = "# TODO=1\n" }
+expected = [{ "file" = "case.py", "start" = 0, "end" = 8, "rule" = "ERA001" }]
+
+[[cases]]
+name = "statement-without-code-indicator"
+comparison = "full"
+files = { "case.py" = "# assert condition\n" }
+expected = []
