@@ -1,0 +1,51 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.js"
+roles = ["input"]
+sha256 = "ac685815739a9370ed1e8ccfa90ba399ccf01ae9eba35d077db623e4be69a087"
+
+[[files]]
+path = "input.mts"
+roles = ["input"]
+sha256 = "548a8653dfd2f791efd57a16221a2e728b893959f5808c960ecef289230e6999"
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "35408a594ee452470f2587c9b09c030f1e984e0480b59583250b2ad4fd6c1cc1"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "d56c8263295c3858225c80dc8a7fd302f0e214ecfd9b16cd3fdcff08afcd8341"
+
+[components]
+"fill.comment.js" = "src/domain/relations/collections/relations/comment/item.rs"
+"fill.comment.mts" = "src/domain/relations/collections/relations/comment/item.rs"
+"fill.comment.ts" = "src/domain/relations/collections/relations/comment/item.rs"
+
+[operations]
+"fill.comment.js" = 1
+"fill.comment.mts" = 1
+"fill.comment.ts" = 1
+
+[[points]]
+operation = "fill.comment.js"
+point = "ryo_typescript::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.comment.mts"
+point = "ryo_typescript::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.comment.ts"
+point = "ryo_typescript::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}

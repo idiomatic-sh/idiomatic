@@ -1,0 +1,38 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.builtin.py"
+roles = ["input"]
+sha256 = "4e0b4526513c74fb9bfe9f62e084caf386bb94041b452a8bca114207fe27de2c"
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "21a885eefe91ce5015c3d58427743371db021e683426b2ab5251d0556fc4a104"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "00259454e2244a74bc04dad7ccec5133ba06826a9025214aced1bd91502bf927"
+
+[components]
+"fill.binding_use.builtin.py" = "src/domain/relations/collections/relations/binding_use/item.rs"
+"fill.binding_use.py" = "src/domain/relations/collections/relations/binding_use/item.rs"
+
+[operations]
+"fill.binding_use.builtin.py" = 1
+"fill.binding_use.py" = 1
+
+[[points]]
+operation = "fill.binding_use.builtin.py"
+point = "ryo_python::domain::relations::collections::relations::binding_use::item::BindingUseItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_use.py"
+point = "ryo_python::domain::relations::collections::relations::binding_use::item::BindingUseItem.fill"
+calls = 1
+counts = {}

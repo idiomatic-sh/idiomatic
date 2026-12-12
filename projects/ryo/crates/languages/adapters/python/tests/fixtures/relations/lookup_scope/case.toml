@@ -1,0 +1,90 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.class.py"
+roles = ["input"]
+sha256 = "2c3bdecdab90f348d04f1045299b02740d39dcb4b51005eb5404a8c9ba50c9ae"
+
+[[files]]
+path = "input.comprehension.py"
+roles = ["input"]
+sha256 = "85368a2bd2a37d5456f8f2069769a55f67a0fa12149cec439406798884e38ad7"
+
+[[files]]
+path = "input.global.py"
+roles = ["input"]
+sha256 = "d8dcc7799d708aadda1e13ce1572557110701422557fe84d5228e906177f984d"
+
+[[files]]
+path = "input.nested-global.py"
+roles = ["input"]
+sha256 = "263f7579c6903254ea77738a645f49a8dba80c4a9b53a73d278bf1624c6d037e"
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "ec72dce2bcbcb7f576e8df61f25fea46c06456549f61210da2a3b18a95d89f4e"
+
+[[files]]
+path = "input.type-parameter.py"
+roles = ["input"]
+sha256 = "daf65773b9b02e8a1fba5ccc56b902c1a8b77d2d6ce34cef2061de06ced8f000"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "7fdf954b52c939b47051b29797f2daf4bfbbf7c4a85da308037bd03a856f9217"
+
+[components]
+"fill.lookup_scope.class.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+"fill.lookup_scope.comprehension.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+"fill.lookup_scope.global.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+"fill.lookup_scope.nested-global.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+"fill.lookup_scope.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+"fill.lookup_scope.type-parameter.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
+
+[operations]
+"fill.lookup_scope.class.py" = 1
+"fill.lookup_scope.comprehension.py" = 1
+"fill.lookup_scope.global.py" = 1
+"fill.lookup_scope.nested-global.py" = 1
+"fill.lookup_scope.py" = 1
+"fill.lookup_scope.type-parameter.py" = 1
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
+calls = 1
+counts = {}

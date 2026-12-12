@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "10e2be59a310b11f3fea9a55364b591a23b1cd05b97174ef56400725befe204b"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "6d4215d4a176196be4a5f66d7805972fe2c07838b0a1102deb8a2b6f0f2e4f4c"
+
+[components]
+"fill.annotation_evaluation" = "src/domain/relations/collections/relations/annotation_evaluation/item.rs"
+
+[operations]
+"fill.annotation_evaluation" = 1
+
+[[points]]
+operation = "fill.annotation_evaluation"
+point = "ryo_python::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem.fill"
+calls = 1
+counts = {}

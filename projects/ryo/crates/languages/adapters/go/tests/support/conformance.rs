@@ -225,19 +225,113 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     rows
 }
 
+/// Mutable reader and column buffers retained across conformance inputs.
+pub(super) struct FixtureReader<'a> {
+    /// Provider-owned numbered reader.
+    reader: Box<dyn ryo_language::NumberedReader + 'a>,
+    /// Reusable syntax tree.
+    tree: FileTree,
+    /// Per-reader syntax symbols.
+    symbols: Symbols,
+    /// Recycled column buffers.
+    sink: ColumnSink,
+}
+
+impl<'a> FixtureReader<'a> {
+    /// Open the production walk port for this group of fixture inputs.
+    pub(super) fn new(linked: &'a LanguageConnection) -> Self {
+        Self {
+            reader: linked.walk().open(),
+            tree: FileTree::default(),
+            symbols: Symbols::default(),
+            sink: ColumnSink::default(),
+        }
+    }
+
+    /// Decode one selected relation through the same walk and fact ports used in conformance.
+    pub(super) fn read(
+        &mut self,
+        linked: &LanguageConnection,
+        relation: Relation,
+        shown: &str,
+        bytes: &[u8],
+        seen_spelled: &mut BTreeSet<String>,
+    ) -> Result<Vec<Vec<Cell>>, String> {
+        let walk = linked.walk();
+        let vocabulary = walk.vocabulary();
+        let unknowns = walk.unknown_reasons();
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(shown),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(bytes),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
+        };
+        let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
+        self.reader
+            .visit(visit, &mut self.tree, &mut self.symbols, &mut |file, syms| {
+                record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+                let dfs_map = dfs_order_map(file.tree);
+                let tree_rel = if relation == Relation::SyntaxTree {
+                    Some(TreeRelation::SyntaxTree)
+                } else if relation == Relation::SyntaxChild {
+                    Some(TreeRelation::SyntaxChild)
+                } else if relation == Relation::SemanticSyntax {
+                    Some(TreeRelation::SemanticSyntax)
+                } else if relation == Relation::SemanticChild {
+                    Some(TreeRelation::SemanticChild)
+                } else {
+                    None
+                };
+                if let Some(kind) = tree_rel {
+                    let view = TreeView {
+                        tree: file.tree,
+                        words: file.words,
+                        symbols: syms,
+                        kinds: &vocabulary.kinds.0,
+                        fields: &file.fields.0,
+                        source: bytes,
+                        shown,
+                        dfs_map: &dfs_map,
+                    };
+                    actual_rows = Some(project_tree_relation(kind, &view));
+                } else {
+                    self.sink.recycle();
+                    let kinds = CatalogService.kinds(relation);
+                    let demand = all_columns(kinds.len());
+                    let answer = file.facts.fill(relation, &demand, file.fact_words, &mut self.sink);
+                    assert!(
+                        !matches!(answer, ryo_language::FactAnswer::Refused(_)),
+                        "conformance fixture {shown} unexpectedly refused {relation:?}: {answer:?}"
+                    );
+                    let lookup = ryo_language::share(file.fact_words);
+                    let decoded = decode_columns(
+                        &self.sink,
+                        kinds,
+                        &lookup,
+                        bytes,
+                        shown,
+                        unknowns,
+                    );
+                    actual_rows = Some(remap_nodes(decoded, &dfs_map));
+                }
+            })
+            .map_err(|err| format!("walk fixture {shown} failed: {err:?}"))?;
+        actual_rows.ok_or_else(|| format!("visit did not run for {shown}"))
+    }
+}
+
 /// Checks all 23 catalog relation fixtures in `tests/fixtures/relations/<name>/`.
 fn check_relation_fixtures(
     linked: &LanguageConnection,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
-    let walk = linked.walk();
-    let vocabulary = walk.vocabulary();
-    let unknowns = walk.unknown_reasons();
-    let mut reader = walk.open();
-    let mut tree = FileTree::default();
-    let mut symbols = Symbols::default();
-    let mut sink = ColumnSink::default();
+    let mut reader = FixtureReader::new(linked);
 
     for fixture in catalog_fixtures() {
         let folder = fixture.expected.relation;
@@ -255,68 +349,7 @@ fn check_relation_fixtures(
         };
         let bytes = std::fs::read(&input_path)
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
-        let visit = VisitRequest {
-            request: WalkRequest {
-                path: SourcePath::from(shown.as_str()),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(bytes.as_slice()),
-                fields: FieldRequest::Wanted,
-            },
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            words: WordRequest::Wanted,
-        };
-        let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
-        reader
-            .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
-                record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
-                let dfs_map = dfs_order_map(file.tree);
-                let tree_rel = if rel == Relation::SyntaxTree {
-                    Some(TreeRelation::SyntaxTree)
-                } else if rel == Relation::SyntaxChild {
-                    Some(TreeRelation::SyntaxChild)
-                } else if rel == Relation::SemanticSyntax {
-                    Some(TreeRelation::SemanticSyntax)
-                } else if rel == Relation::SemanticChild {
-                    Some(TreeRelation::SemanticChild)
-                } else {
-                    None
-                };
-                if let Some(kind) = tree_rel {
-                    let view = TreeView {
-                        tree: file.tree,
-                        words: file.words,
-                        symbols: syms,
-                        kinds: &vocabulary.kinds.0,
-                        fields: &file.fields.0,
-                        source: bytes.as_slice(),
-                        shown: shown.as_str(),
-                        dfs_map: &dfs_map,
-                    };
-                    actual_rows = Some(project_tree_relation(kind, &view));
-                } else {
-                    sink.recycle();
-                    let kinds = CatalogService.kinds(rel);
-                    let demand = all_columns(kinds.len());
-                    let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
-                    assert!(
-                        !matches!(answer, ryo_language::FactAnswer::Refused(_)),
-                        "conformance fixture {folder} unexpectedly refused {rel:?}: {answer:?}"
-                    );
-                    let lookup = ryo_language::share(file.fact_words);
-                    let decoded = decode_columns(
-                        &sink,
-                        kinds,
-                        &lookup,
-                        bytes.as_slice(),
-                        shown.as_str(),
-                        unknowns,
-                    );
-                    actual_rows = Some(remap_nodes(decoded, &dfs_map));
-                }
-            })
-            .map_err(|err| format!("walk fixture {folder} failed: {err:?}"))?;
-        let got = actual_rows.unwrap_or_default();
+        let got = reader.read(linked, fixture.relation, &shown, &bytes, seen_spelled)?;
         assert_eq!(
             got, fixture.expected.rows,
             "conformance row mismatch for relation `{folder}` ({rel:?})"

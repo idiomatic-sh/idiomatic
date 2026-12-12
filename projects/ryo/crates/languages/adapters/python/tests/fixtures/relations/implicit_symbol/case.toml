@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a58a2e47d20d66aaf4ab2f8428ab89670741fe6b92d3263faba712559194aa10"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "149684f28ef47069ca04aa222dace9ab950d8388545bbf0159d94b6fc71a8ce2"
+
+[components]
+"fill.implicit_symbol" = "src/domain/relations/collections/relations/implicit_symbol/item.rs"
+
+[operations]
+"fill.implicit_symbol" = 1
+
+[[points]]
+operation = "fill.implicit_symbol"
+point = "ryo_python::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem.fill"
+calls = 1
+counts = {}

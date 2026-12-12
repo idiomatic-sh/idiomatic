@@ -13,7 +13,7 @@ impl RowProvider for Provider {
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         ryo_json::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
-    fn expected(selection: Relation) -> Result<Vec<Vec<Cell>>, ReplayError> {
+    fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)

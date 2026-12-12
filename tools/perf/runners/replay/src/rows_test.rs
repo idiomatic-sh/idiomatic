@@ -13,7 +13,7 @@ impl RowProvider for Columns {
     fn open(_kit: ComponentKit) -> Result<(), ReplayError> {
         Ok(())
     }
-    fn expected((): ()) -> Result<Vec<Vec<u8>>, ReplayError> {
+    fn expected((): (), _file: Option<&str>) -> Result<Vec<Vec<u8>>, ReplayError> {
         Ok(vec![vec![1, 2]])
     }
     fn read((): &(), (): (), _shown: &str, bytes: &[u8]) -> Result<Vec<Vec<u8>>, ReplayError> {
@@ -33,7 +33,7 @@ impl RowSelection for ReadColumns {
 
 #[test]
 fn changing_one_cell_fails_even_when_all_rows_and_widths_match() {
-    let expected = Columns::expected(()).expect("authored rows");
+    let expected = Columns::expected((), None).expect("authored rows");
     let mut state = ((), vec![1, 3]);
     let actual = CapturedRows::<ReadColumns>::run(&mut state);
     let mut checks = OracleChecks::default();
