@@ -33,6 +33,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 super::super::difference::item::members(
+                    self,
                     left,
                     right,
                     order,

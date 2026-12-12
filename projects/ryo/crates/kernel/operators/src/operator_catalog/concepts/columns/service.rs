@@ -457,3 +457,28 @@ pub(crate) fn emit_partitioned<C>(
         },
     );
 }
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::FilteredRows for Owner
+{
+    fn copy_matching(
+        &self,
+        source: &impl StoredRead,
+        columns: &[impl ColumnRead],
+        writer: &mut impl RowWrite,
+        mut keep: impl FnMut(RowNumber) -> ryo_table::RowHit,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::copy_matching)).into(),
+            || {
+                for row in row_numbers(source.rows())? {
+                    if keep(row) == ryo_table::RowHit::Hit {
+                        selected(writer, source, columns, row);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+}
