@@ -71,6 +71,10 @@ fn language_points_map_to_stable_names() {
             point_literal(b"language.source.prefix"),
         ),
         (
+            LanguagePoint::KeyClasses,
+            point_literal(b"language.keys.classify"),
+        ),
+        (
             LanguagePoint::ShapeIndex,
             point_literal(b"language.shapes.index"),
         ),

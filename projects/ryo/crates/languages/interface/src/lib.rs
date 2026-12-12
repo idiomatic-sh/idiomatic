@@ -30,9 +30,11 @@ pub use author::concepts::flow::types::{
     BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
     FlowStepFact, FlowStepKind, StepOrdinal,
 };
-pub use author::concepts::keys::interface::Keys;
-pub use author::concepts::keys::service::KeysService;
-pub use author::concepts::keys::types::{InternedKey, KeyWordPush, RetainedKeyIndex, ShapeWord};
+pub use author::concepts::keys::interface::{KeyBatches, Keys};
+pub use author::concepts::keys::service::{KeyBatchService, KeysService};
+pub use author::concepts::keys::types::{
+    InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
+};
 pub use author::concepts::names::interface::Names;
 pub use author::concepts::names::service::NamesService;
 pub use author::concepts::names::types::NameStart;

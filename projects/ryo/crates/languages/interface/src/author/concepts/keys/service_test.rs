@@ -179,7 +179,7 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
         &mut index,
         at,
         super::types::KeyDigest(5),
-        ryo_table::Count::from(usize::MAX),
+        Count::from(usize::MAX),
     );
     assert_eq!(index.state, KeyState::Partial);
     assert_eq!(index.records.len(), 0);
@@ -205,4 +205,127 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
         KeysService.intern_key(&mut index, at),
         InternedKey::Representative(at)
     );
+}
+
+use super::{
+    interface::KeyBatches as _,
+    service::KeyBatchService,
+    types::{KeyBatch, KeyStep, StructuralKeySlot},
+};
+use ryo_table::Count;
+
+#[derive(Clone, Default)]
+struct BatchProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl instrumentation::Instruments for BatchProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            instrumentation::point_literal(b"language.keys.classify")
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(
+            start,
+            instrumentation::point_literal(b"language.keys.classify")
+        );
+        let [count] = counts else {
+            panic!("missing key batch size")
+        };
+        assert_eq!(count.name, instrumentation::count_literal(b"elements"));
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
+    let probe = BatchProbe::default();
+    let service = KeyBatchService::new(&probe);
+    let mut index = RetainedKeyIndex::default();
+    let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
+    let mut visits = Vec::new();
+    let answer = service.classify(
+        &mut index,
+        &mut classes,
+        Count::from(4_usize),
+        |at, index, assigned| {
+            let raw = u32::from(at);
+            visits.push(raw);
+            if raw == 0 {
+                assert_eq!(
+                    assigned.get(1),
+                    Some(&StructuralKeySlot::Class(Position::from(3)))
+                );
+            }
+            let word = if raw == 0 { 2 } else { 1 };
+            assert_eq!(
+                KeysService.push_key_word(index, Colliding(word)),
+                KeyWordPush::Pushed
+            );
+            if raw == 2 {
+                KeyStep::Skipped
+            } else {
+                KeyStep::Built
+            }
+        },
+    );
+    assert_eq!(answer, KeyBatch::Complete);
+    assert_eq!(visits, [3, 2, 1, 0]);
+    assert_eq!(
+        classes,
+        [
+            StructuralKeySlot::Class(Position::from(0)),
+            StructuralKeySlot::Class(Position::from(3)),
+            StructuralKeySlot::Skipped,
+            StructuralKeySlot::Class(Position::from(3))
+        ]
+    );
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
+    let probe = BatchProbe::default();
+    let service = KeyBatchService::new(&probe);
+    let mut index = RetainedKeyIndex::<Position, u32>::default();
+    let mut classes = Vec::new();
+    let result = service.classify(
+        &mut index,
+        &mut classes,
+        Count::from(2_usize),
+        |at, _, _| {
+            if u32::from(at) == 0 {
+                KeyStep::Refused
+            } else {
+                KeyStep::Built
+            }
+        },
+    );
+    assert_eq!(result, KeyBatch::Partial);
+    assert_eq!(classes.len(), 0);
+    assert_eq!(index.state, KeyState::Partial);
+    assert_eq!(
+        service.classify(
+            &mut index,
+            &mut classes,
+            Count::from(usize::MAX),
+            |_, _, _| panic!("invalid size")
+        ),
+        KeyBatch::Partial
+    );
+    assert_eq!(classes.len(), 0);
+    assert_eq!(
+        service.classify(
+            &mut index,
+            &mut classes,
+            Count::from(0_usize),
+            |_, _, _| panic!("empty file")
+        ),
+        KeyBatch::Complete
+    );
+    assert_eq!(classes.len(), 0);
+    assert_eq!(index.records.len(), 0);
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
 }

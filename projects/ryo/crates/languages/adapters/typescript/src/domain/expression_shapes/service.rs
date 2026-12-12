@@ -20,7 +20,7 @@ pub(crate) struct ExpressionShapesService;
 
 /// Appends one shape word into `key`, marking partial completeness if index capacity is reached.
 fn push_word(key: &mut ShapeKeyBuffer<'_>, word: ShapeWord) {
-    if KeysService.push_key_word(&mut key.table.index, word) == KeyWordPush::IndexPartial {
+    if KeysService.push_key_word(key.index, word) == KeyWordPush::IndexPartial {
         key.completeness = KeyCompleteness::Partial;
     }
 }
@@ -30,7 +30,10 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
     let Ok(slot) = usize::try_from(u32::from(child)) else {
         return None;
     };
-    key.table.classes.get(slot).copied().flatten()
+    match key.classes.get(slot)? {
+        ryo_language::StructuralKeySlot::Class(pos) => Some(*pos),
+        ryo_language::StructuralKeySlot::Skipped => None,
+    }
 }
 
 /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.

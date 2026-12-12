@@ -139,3 +139,32 @@ pub(crate) enum KeyState {
     /// Some key could not be built or storage could not grow.
     Partial,
 }
+
+/// How to classify the key a provider just described.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyStep {
+    /// Intern the accumulated words.
+    Built,
+    /// Leave this position without a class.
+    Skipped,
+    /// The provider could not produce a complete key.
+    Refused,
+}
+
+/// Whether the caller can publish the complete set of classes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyBatch {
+    /// Each requested position was either assigned or explicitly skipped.
+    Complete,
+    /// No classes may be published from this pass.
+    Partial,
+}
+
+/// Position-indexed result of a complete reverse pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralKeySlot {
+    /// The provider explicitly skipped this position.
+    Skipped,
+    /// Representative of an interned key.
+    Class(Position),
+}

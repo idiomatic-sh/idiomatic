@@ -3,7 +3,6 @@
 use crate::language_capture::{
     FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
 };
-use divan::Bencher;
 use instrumentation::Instruments;
 use ryo_language::author::service::AuthorService;
 use ryo_language::{
@@ -18,7 +17,6 @@ use ryo_language::{
 };
 use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::hint::black_box;
 
 use crate::language_capture::AuthorObserved;
 
@@ -96,7 +94,7 @@ fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureF
 }
 
 /// Exercises `ShapesService` and `KeysService` over the built `elements` of one file.
-fn index_shapes_and_keys(
+pub(crate) fn index_shapes_and_keys(
     elements: &Elements,
     shapes: &mut ShapeIndex,
     keys: &mut RetainedKeyIndex<Position, u32>,
@@ -565,55 +563,6 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
     }
 }
 
-/// Divan growth workload timing `AuthorService` tree build, symbol interning, shapes, keys,
-/// targets, and decoded float checks over `count` expression subtrees.
-pub(crate) fn build_and_index(bencher: Bencher<'_, '_>, count: u32) {
-    let (source_buf, spans) = crate::language_capture::growth_source(count);
-    let total_end = Offset::from(u32::try_from(source_buf.len()).unwrap_or(u32::MAX));
-    let mut elements = Elements::default();
-    let mut symbols = Symbols::default();
-    let mut shapes = ShapeIndex::default();
-    let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
-
-    bencher.bench_local(|| {
-        let builders = AuthorService::builders();
-        let source = ByteSlice::from(source_buf.as_slice());
-        {
-            let mut table = builders.table_builder(&mut elements, &mut symbols, source);
-            builders.enter_node(&mut table, KindBits::from(0_u16), Offset::from(0_u32));
-            for &(start, end) in &spans {
-                builders.enter_node(&mut table, KindBits::from(1_u16), Offset::from(start));
-                builders.token(
-                    &mut table,
-                    KindBits::from(2_u16),
-                    Offset::from(start),
-                    Offset::from(end),
-                );
-                builders.leave_node(&mut table, Offset::from(end));
-            }
-            builders.leave_node(&mut table, total_end);
-        }
-        let (classed, distinct) = index_shapes_and_keys(&elements, &mut shapes, &mut keys);
-        let target_svc = AuthorService::targets();
-        let decoded_svc = AuthorService::decoded();
-        let mut float_buf = FloatBuffer::default();
-        let mut resolved_len = 0_usize;
-        for idx in 0_usize..spans.len() {
-            let resolved = target_svc.resolve_target(
-                SourcePath::from("src/module/file.py"),
-                WrittenTarget(NameText::from("../common/util.py")),
-            );
-            resolved_len = resolved_len.saturating_add(resolved.as_ref().len());
-            let bits = FloatBits::from(0.5_f64.to_bits());
-            let formatted = decoded_svc.binary64_text(bits, &mut float_buf);
-            resolved_len = resolved_len
-                .saturating_add(<&str>::from(formatted).len())
-                .saturating_add(idx & 1_usize);
-        }
-        let _observed = black_box((classed, distinct, resolved_len));
-    });
-}
-
 use crate::connection_fake::DiagnosticBatch;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId, FileTree};
 use ryo_replay::{ComponentKit, RecordingKit};
@@ -725,25 +674,7 @@ impl ReplayCase<RecordingKit> for ShapeReplay {
     {
         checks.check(
             "representatives",
-            match classes {
-                PreparedShapes::Ready(classes) => {
-                    let reads = AuthorService::element_reads();
-                    let actual =
-                        reads.positions(elements).map(|pos| {
-                            match AuthorService::shapes().shape_class_at(&classes, pos) {
-                                ShapeClass::Class(rep) => Some(u32::from(rep)),
-                                ShapeClass::Unclassed => None,
-                            }
-                        });
-                    actual
-                        .eq(expected.iter().copied())
-                        .then_some(())
-                        .ok_or_else(|| ReplayError::new("shape representatives differ"))
-                }
-                PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
-                    Err(ReplayError::new("missing complete shape index"))
-                }
-            },
+            crate::language_capture::verify_shapes(elements, classes, expected),
         );
     }
 }
@@ -789,6 +720,68 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
             (actual.as_bytes() == expected)
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("UTF-8 prefix differs")),
+        );
+    }
+}
+
+use ryo_language::{Count, KeyBatch, KeyBatchService, KeyBatches as _, StructuralKeySlot};
+
+/// Reverse structural keys of one captured file, checked against the pinned class vector.
+pub(crate) struct KeyReplay;
+impl ReplayCase<RecordingKit> for KeyReplay {
+    const OPERATION: OperationId = OperationId::new("language.keys.classify");
+    type Prepared = (
+        Elements,
+        RetainedKeyIndex<Position, ShapeWord>,
+        Vec<StructuralKeySlot>,
+        Count,
+        ComponentKit,
+    );
+    type Output<'a> = (KeyBatch, &'a [StructuralKeySlot]);
+    type Expected = Vec<Option<u32>>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let (file, expected) = crate::language_capture::shape_input(capture)?;
+        let mut elements = Elements::default();
+        populate_file(&mut elements, &mut Symbols::default(), &file);
+        let count = Count::from(AuthorService::element_reads().positions(&elements).count());
+        Ok(Preparation {
+            prepared: (
+                elements,
+                RetainedKeyIndex::default(),
+                Vec::new(),
+                count,
+                kit.at_point("language.keys.classify"),
+            ),
+            expected,
+        })
+    }
+    fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let keys = KeyBatchService::new(kit);
+        let state = keys.classify(index, classes, *count, |at, index, assigned| {
+            crate::language_capture::describe_key(&keys, elements, at, index, assigned)
+        });
+        (state, classes)
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (state, classes): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "complete",
+            (state == KeyBatch::Complete)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("incomplete key pass")),
+        );
+        checks.check(
+            "representatives",
+            crate::language_capture::verify_keys(classes, expected),
         );
     }
 }

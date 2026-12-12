@@ -541,3 +541,87 @@ pub(crate) fn growth_source(count: u32) -> (Vec<u8>, Vec<(u32, u32)>) {
 
     (source_buf, spans)
 }
+
+use ryo_language::author::service::AuthorService;
+use ryo_language::{
+    ElementReads as _, Elements, KeyStep, KeyWordPush, Keys, NO_FIELD, Position, PreparedShapes,
+    RetainedKeyIndex, ShapeClass, ShapeWord, Shapes as _, StructuralKeySlot, TOKEN,
+};
+
+/// Describe each non-token occurrence by its kind and ordered child representatives.
+pub(crate) fn describe_key(
+    keys: &impl Keys,
+    elements: &Elements,
+    at: Position,
+    index: &mut RetainedKeyIndex<Position, ShapeWord>,
+    assigned: &[StructuralKeySlot],
+) -> KeyStep {
+    let reads = AuthorService::element_reads();
+    if u16::from(reads.flags_at(elements, at)) & u16::from(TOKEN) != 0 {
+        return KeyStep::Skipped;
+    }
+    if keys.push_key_word(index, ShapeWord::Kind(reads.kind_at(elements, at)))
+        == KeyWordPush::IndexPartial
+    {
+        return KeyStep::Refused;
+    }
+    for child in reads.children(elements, at) {
+        let Ok(slot) = usize::try_from(u32::from(child)) else {
+            return KeyStep::Refused;
+        };
+        if let Some(StructuralKeySlot::Class(rep)) = assigned.get(slot)
+            && keys.push_key_word(
+                index,
+                ShapeWord::Child {
+                    field: NO_FIELD,
+                    child: *rep,
+                },
+            ) == KeyWordPush::IndexPartial
+        {
+            return KeyStep::Refused;
+        }
+    }
+    KeyStep::Built
+}
+
+/// Compare every class, including positions with no structural class, in source order.
+pub(crate) fn verify_keys(
+    classes: &[StructuralKeySlot],
+    expected: &[Option<u32>],
+) -> Result<(), ReplayError> {
+    classes
+        .iter()
+        .map(|rep| match rep {
+            StructuralKeySlot::Skipped => None,
+            StructuralKeySlot::Class(pos) => Some(u32::from(*pos)),
+        })
+        .eq(expected.iter().copied())
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("structural key representatives differ"))
+}
+
+/// Compare the cold shape index against the captured independent class vector.
+pub(crate) fn verify_shapes(
+    elements: &Elements,
+    classes: PreparedShapes<'_>,
+    expected: &[Option<u32>],
+) -> Result<(), ReplayError> {
+    match classes {
+        PreparedShapes::Ready(classes) => {
+            let reads = AuthorService::element_reads();
+            let actual = reads.positions(elements).map(|pos| {
+                match AuthorService::shapes().shape_class_at(&classes, pos) {
+                    ShapeClass::Class(rep) => Some(u32::from(rep)),
+                    ShapeClass::Unclassed => None,
+                }
+            });
+            actual
+                .eq(expected.iter().copied())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("shape representatives differ"))
+        }
+        PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
+            Err(ReplayError::new("missing complete shape index"))
+        }
+    }
+}

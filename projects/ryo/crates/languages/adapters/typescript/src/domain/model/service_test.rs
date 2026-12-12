@@ -51,7 +51,11 @@ fn subject(scenario: Scenario) -> bool {
                 .lines
                 .get_mut()
                 .resize(32_768_usize, Offset::from(0_u32));
-            indexes.shapes.get_mut().classes.resize(40_000_usize, None);
+            indexes
+                .shapes
+                .get_mut()
+                .classes
+                .resize(40_000_usize, ryo_language::StructuralKeySlot::Skipped);
             indexes
                 .word_buf
                 .get_mut()

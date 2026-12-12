@@ -175,3 +175,6 @@ macro_rules! relation_bytes_fns {
 }
 
 ryo_relations::each_relation!(relation_bytes_fns);
+
+/// Wire name for `LanguagePoint::KeyClasses`.
+pub(super) const POINT_KEY_CLASSES: &[u8] = b"language.keys.classify";

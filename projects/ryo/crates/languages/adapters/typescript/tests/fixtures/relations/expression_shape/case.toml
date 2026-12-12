@@ -26,3 +26,10 @@ counts = {}
 
 [expected_outputs]
 "fill.expression_shape" = ["decoded-rows"]
+
+# The twelve expected non-root nodes plus the file root.
+[[points]]
+operation = "fill.expression_shape"
+point = "language.keys.classify"
+calls = 1
+counts = { elements = 13 }

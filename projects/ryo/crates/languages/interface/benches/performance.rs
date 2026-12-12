@@ -53,6 +53,7 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
     suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
@@ -84,7 +85,57 @@ fn replay() -> Result<(), ReplayError> {
 /// Time `AuthorService` element building, symbol interning, shapes, keys, targets, and decoded floats.
 #[divan::bench(name = "author/build_and_index", args = [SIZE, 4 * SIZE])]
 fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
-    author::build_and_index(bencher, count);
+    use ryo_language::author::service::AuthorService;
+    use ryo_language::{
+        Builders as _, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer, KindBits,
+        NameText, Offset, Position, RetainedKeyIndex, ShapeIndex, SourcePath, Symbols,
+        Targets as _, WrittenTarget,
+    };
+    use std::hint::black_box;
+    let (source_buf, spans) = language_capture::growth_source(count);
+    let total_end = Offset::from(u32::try_from(source_buf.len()).unwrap_or(u32::MAX));
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut shapes = ShapeIndex::default();
+    let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
+
+    bencher.bench_local(|| {
+        let builders = AuthorService::builders();
+        let source = ByteSlice::from(source_buf.as_slice());
+        {
+            let mut table = builders.table_builder(&mut elements, &mut symbols, source);
+            builders.enter_node(&mut table, KindBits::from(0_u16), Offset::from(0_u32));
+            for &(start, end) in &spans {
+                builders.enter_node(&mut table, KindBits::from(1_u16), Offset::from(start));
+                builders.token(
+                    &mut table,
+                    KindBits::from(2_u16),
+                    Offset::from(start),
+                    Offset::from(end),
+                );
+                builders.leave_node(&mut table, Offset::from(end));
+            }
+            builders.leave_node(&mut table, total_end);
+        }
+        let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
+        let target_svc = AuthorService::targets();
+        let decoded_svc = AuthorService::decoded();
+        let mut float_buf = FloatBuffer::default();
+        let mut resolved_len = 0_usize;
+        for idx in 0_usize..spans.len() {
+            let resolved = target_svc.resolve_target(
+                SourcePath::from("src/module/file.py"),
+                WrittenTarget(NameText::from("../common/util.py")),
+            );
+            resolved_len = resolved_len.saturating_add(resolved.as_ref().len());
+            let bits = FloatBits::from(0.5_f64.to_bits());
+            let formatted = decoded_svc.binary64_text(bits, &mut float_buf);
+            resolved_len = resolved_len
+                .saturating_add(<&str>::from(formatted).len())
+                .saturating_add(idx & 1_usize);
+        }
+        let _observed = black_box((classed, distinct, resolved_len));
+    });
 }
 
 /// Time `ConnectionService` `fill` and `named` writes backed by local pooled mock tables.

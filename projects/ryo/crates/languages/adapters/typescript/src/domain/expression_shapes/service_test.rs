@@ -58,7 +58,8 @@ fn subject((): ()) -> bool {
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     let mut shapes = ShapeTable::default();
     let mut key_buf = ShapeKeyBuffer {
-        table: &mut shapes,
+        index: &mut shapes.index,
+        classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
     ExpressionShapesService

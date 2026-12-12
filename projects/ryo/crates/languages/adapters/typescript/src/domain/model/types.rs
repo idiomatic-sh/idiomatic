@@ -45,7 +45,7 @@ pub(crate) struct ShapeTable {
     /// Engine-owned structural key arena and hash buckets.
     pub index: RetainedKeyIndex<Position, ShapeWord>,
     /// Assigned equivalence class for each position in the current file.
-    pub classes: Vec<Option<Position>>,
+    pub classes: Vec<ryo_language::StructuralKeySlot>,
 }
 
 /// The indexes the readers of a file build on demand; each is emptied for the next file and keeps its capacity.

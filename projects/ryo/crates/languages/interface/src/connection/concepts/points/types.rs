@@ -61,6 +61,8 @@ pub(crate) enum LanguagePoint {
     DiagnosticRows,
     /// Building a cold expression-shape index.
     ShapeIndex,
+    /// Classifying a file of structural keys in reverse order.
+    KeyClasses,
     /// Reading one parser input buffer up to the first invalid byte.
     ReadPrefix,
     /// Writing per-file project notes.
@@ -147,6 +149,7 @@ impl From<LanguagePoint> for PointName {
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
             LanguagePoint::ReadPrefix => const { point_literal(constants::POINT_READ_PREFIX) },
+            LanguagePoint::KeyClasses => const { point_literal(constants::POINT_KEY_CLASSES) },
             LanguagePoint::ShapeIndex => const { point_literal(constants::POINT_SHAPE_INDEX) },
             LanguagePoint::DiagnosticRows => {
                 const { point_literal(constants::POINT_DIAGNOSTIC_ROWS) }

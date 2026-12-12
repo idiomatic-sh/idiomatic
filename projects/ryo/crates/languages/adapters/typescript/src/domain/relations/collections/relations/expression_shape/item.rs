@@ -14,7 +14,8 @@ use crate::domain::syntax::types::Leaf;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::{
-    Keys as _, KeysService, Missing, Position, ReportText, TreeRead as _, TreeText as _,
+    Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, Position, ReportText,
+    TreeRead as _, TreeText as _,
 };
 
 /// Reads the `expression-shape` rows of one TypeScript file; a tree the parser could not read completely gives none.
@@ -22,7 +23,7 @@ pub(crate) struct ExpressionShapeItem;
 
 // The engine fills `expression-shape` from the walked file: every row of the file, or none and the part it could not read.
 ryo_language::fills! {
-    ExpressionShapeItem => ryo_language::ExpressionShape, walk(TypeScriptWalk) |file, words, rows| {
+    ExpressionShapeItem => ryo_language::ExpressionShape, walk(TypeScriptWalk) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::ExpressionShape as ryo_language::RelationsItem>::Row;
         let file = &*file;
@@ -33,8 +34,7 @@ ryo_language::fills! {
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         let mut shapes = file.model.shapes.borrow_mut();
-        KeysService.clear_keys(&mut shapes.index);
-        shapes.classes.clear();
+        let shapes = &mut *shapes;
         // `FileTree` lays out all main-segment AST nodes densely in `0..node_count()` followed by
         // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
         // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
@@ -47,32 +47,26 @@ ryo_language::fills! {
         } else {
             usize::from(file.table.node_count())
         };
-        shapes.classes.resize(count, None);
-        let mut whole = true;
-        for raw in (0..count).rev() {
-            let at = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-            if SyntaxReadingService.is_token(file, at) == Leaf::Token {
-                continue;
-            }
-            let mut sink = ShapeKeyBuffer {
-                table: &mut shapes,
-                completeness: KeyCompleteness::Whole,
-            };
-            let found = ExpressionShapesService.words(file, at, &mut words, &mut sink);
-            if found.is_none() || sink.completeness != KeyCompleteness::Whole {
-                whole = false;
-                continue;
-            }
-            let ryo_language::InternedKey::Representative(class) = KeysService.intern_key(&mut shapes.index, at) else {
-                whole = false;
-                break;
-            };
-            if let Some(slot) = shapes.classes.get_mut(raw) {
-                *slot = Some(class);
-            }
-        }
-        if !whole {
-            ModelService.release_shapes(&mut shapes);
+        let result = KeyBatchService::new(kit).classify(
+            &mut shapes.index, &mut shapes.classes, Count::from(count),
+            |at,index,classes| {
+                if SyntaxReadingService.is_token(file, at) == Leaf::Token {
+                    return KeyStep::Skipped;
+                }
+                let mut sink = ShapeKeyBuffer {
+                    index, classes,
+                    completeness: KeyCompleteness::Whole,
+                };
+                let found = ExpressionShapesService.words(file, at, &mut words, &mut sink);
+                if found.is_none() || sink.completeness != KeyCompleteness::Whole {
+                    KeyStep::Refused
+                } else {
+                    KeyStep::Built
+                }
+            },
+        );
+        if result == KeyBatch::Partial {
+            ModelService.release_shapes(shapes);
             rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
             return;
         }
@@ -82,7 +76,7 @@ ryo_language::fills! {
             if SyntaxReadingService.is_token(file, expression) == Leaf::Token || expression == root {
                 continue;
             }
-            let Some(shape) = shapes.classes.get(raw).copied().flatten() else {
+            let Some(ryo_language::StructuralKeySlot::Class(shape)) = shapes.classes.get(raw).copied() else {
                 continue;
             };
             rows.write(Row {
@@ -92,6 +86,6 @@ ryo_language::fills! {
                 span: FileViewService.span_at(file, expression),
             });
         }
-        ModelService.release_shapes(&mut shapes);
+        ModelService.release_shapes(shapes);
     }
 }
