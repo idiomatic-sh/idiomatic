@@ -186,7 +186,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
         }
 
         let plurality = plurality_of(&request.queries);
-        let (heading_names, planned) = prepare_request(&self.projection, &request, plurality)?;
+        let planned = prepare_request(&self.projection, &request, plurality)?;
 
         let mem_point = PointName::from(RowsPoint::Memory);
         let mem_start = self.projection.instruments.enter(mem_point);
@@ -215,7 +215,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
 
         Ok(finish_report(
             &self.projection,
-            &heading_names,
+            &planned.heading_names,
             report,
             request.limit,
             plurality,

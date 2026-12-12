@@ -12,7 +12,7 @@ use instrumentation::{
 };
 use ryo_plan::RuleId;
 use ryo_ryoql::RyoQlQuery;
-use ryo_table::RowCount;
+use ryo_table::{ColumnName, RowCount};
 use std::path::PathBuf;
 
 /// Input request for one tabular `query run` execution.
@@ -52,6 +52,8 @@ pub(super) struct RowsProjection<H, I> {
 
 /// Planned single-batch [`CorpusQueryRequest`] and assigned 1-based [`RuleId`]s for `rows`.
 pub(super) struct PlannedRowsRequest {
+    /// Projection headings in the same request order as the rule identifiers.
+    pub(super) heading_names: Vec<Vec<ColumnName>>,
     /// Ordered rule identifiers matching the supplied queries.
     pub(super) rule_ids: Vec<RuleId>,
     /// Pipeline query request constructed for the batch.
