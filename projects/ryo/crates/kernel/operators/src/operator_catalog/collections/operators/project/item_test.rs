@@ -91,6 +91,7 @@ fn binary() -> [OperatorCall; 3] {
         OperatorCall::Union(crate::UnionArguments {
             left: 0.into(),
             right: 1.into(),
+            extra: Vec::new(),
         }),
         OperatorCall::Intersection(args.clone()),
         OperatorCall::Difference(args),

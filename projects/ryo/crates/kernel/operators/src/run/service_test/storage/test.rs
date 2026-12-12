@@ -340,6 +340,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
     let combination = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
         &[

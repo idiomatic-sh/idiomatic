@@ -76,6 +76,7 @@ fn union_succeeds() -> Result<(), crate::OperatorFault> {
     let call = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let hosted = |id: u32| PlanInput::Hosted(id.into());
     let node = |id: u32| PlanInput::Node(id.into());
@@ -131,6 +132,7 @@ fn domain_set_rows_service_test_succeeds() -> Result<(), crate::OperatorFault> {
             OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![vec![1, 8], vec![2, 9], vec![2, 10], vec![2, 99]],
         ),

@@ -27,11 +27,13 @@ where
         operation,
         Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_)
     ) {
-        let prepared = state
+        let Some(prepared) = state
             .prepared
             .get(crate::prepare::concepts::demands::service::plan_index(node).0)
             .and_then(Option::as_ref)
-            .ok_or(OperatorFault::NotRun)?;
+        else {
+            return Err(OperatorFault::NotRun);
+        };
         let mut out = state.store.write_prefix(prepared, source);
         out.append(source);
         return Ok(out);
@@ -55,10 +57,9 @@ where
     S: Tables,
     R: Resources,
 {
-    let shape = node
-        .source_shapes
-        .first()
-        .ok_or(OperatorFault::MissingInput)?;
+    let Some(shape) = node.source_shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
     let result = {
         let mut out = open(run.buffers, run.node, &node.call, source)?;
         operators::render_syntax::item::run(args, source, shape, run.resources, &mut out)?;
@@ -66,6 +67,25 @@ where
     };
     crate::run::service::publish(run, result);
     Ok(())
+}
+
+/// Report the effective file-domain guarantee for `run` in its active phase.
+fn effective_file_domain<D, S, P, R>(
+    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+) -> crate::operator_catalog::concepts::arguments::types::FileDomain
+where
+    S: Tables,
+    P: PlanInputs<S>,
+{
+    if matches!(run.inputs.phase(), RunPhase::File(_))
+        && crate::run::concepts::evaluate::service::bound_node(run.program, run.node).is_ok_and(
+            |bound| bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
+        )
+    {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    } else {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+    }
 }
 
 /// Evaluate any single-input operation other than `RenderSyntax` into `out`.
@@ -119,9 +139,13 @@ where
             out,
         )
         .map_err(graph::graph_fault),
-        Call::GroupCount(arguments) => {
-            operators::group_count::item::run(source, shape, arguments, out)
-        }
+        Call::GroupCount(arguments) => operators::group_count::item::run(
+            source,
+            shape,
+            arguments,
+            effective_file_domain(run),
+            out,
+        ),
         Call::GroupMin(arguments) | Call::GroupMax(arguments) => operators::group_min::item::run(
             source,
             shape,
@@ -131,6 +155,7 @@ where
             } else {
                 SortDirection::Ascending
             },
+            effective_file_domain(run),
             out,
         ),
         Call::GroupOrdinal(arguments) => {

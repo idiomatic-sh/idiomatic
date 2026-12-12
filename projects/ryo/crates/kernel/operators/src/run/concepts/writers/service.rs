@@ -14,11 +14,13 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    let shape = state
+    let Some(shape) = state
         .prepared
         .get(crate::prepare::concepts::demands::service::plan_index(node).0)
         .and_then(Option::as_ref)
-        .ok_or(OperatorFault::NotRun)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
     Ok(state.store.write(shape, room))
 }
 
@@ -74,10 +76,10 @@ where
     if prepared.len() <= index {
         prepared.resize_with(index + 1, || None);
     }
-    Ok(prepared
-        .get_mut(index)
-        .ok_or(OperatorFault::NotRun)?
-        .get_or_insert_with(|| store.prepare(shape)))
+    let Some(slot) = prepared.get_mut(index) else {
+        return Err(OperatorFault::NotRun);
+    };
+    Ok(slot.get_or_insert_with(|| store.prepare(shape)))
 }
 /// Gather a filtered input using its original source order and worker-owned shape.
 pub(crate) fn gather_keys<S>(

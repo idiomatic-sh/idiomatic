@@ -36,7 +36,7 @@ fn input_roles(
             if args.left == input {
                 roles.push(InputRole::Left);
             }
-            if args.right == input {
+            if args.right == input || args.extra.contains(&input) {
                 roles.push(InputRole::Right);
             }
         }

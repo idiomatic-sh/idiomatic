@@ -227,6 +227,7 @@ pub(crate) fn sets(size: usize, answering: bool) -> u64 {
     let union = ops::OperatorCall::Union(ops::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let intersect = ops::OperatorCall::Intersection(ops::SetArguments {
         left: 0.into(),

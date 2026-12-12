@@ -22,19 +22,21 @@ pub(crate) fn as_of<'a, D, S, P, R>(
 where
     S: Tables,
 {
-    let shapes = &node.source_shapes;
+    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     let result = {
         let mut out = writer(run.buffers, run.node, left.rows())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
-                shape: shapes.first().ok_or(OperatorFault::ShapeMismatch)?,
+                shape: left_shape,
                 keys: &arguments.left_on,
                 order: &arguments.left_order,
             },
             &operators::ordered_match::types::Input {
                 rows: right,
-                shape: shapes.get(1).ok_or(OperatorFault::ShapeMismatch)?,
+                shape: right_shape,
                 keys: &arguments.right_on,
                 order: &arguments.right_order,
             },
@@ -61,19 +63,21 @@ where
     S: Tables,
     R: Resources,
 {
-    let shapes = &node.source_shapes;
+    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     let result = {
         let mut out = writer(run.buffers, run.node, left.rows())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
-                shape: shapes.first().ok_or(OperatorFault::ShapeMismatch)?,
+                shape: left_shape,
                 keys: &arguments.left_on,
                 order: &arguments.left_order,
             },
             &operators::ordered_match::types::Input {
                 rows: right,
-                shape: shapes.get(1).ok_or(OperatorFault::ShapeMismatch)?,
+                shape: right_shape,
                 keys: &arguments.right_on,
                 order: &arguments.right_order,
             },
@@ -123,12 +127,12 @@ where
     Ok(())
 }
 
-/// Combine the two inputs with aligned column names.
-pub(crate) fn union<D, S, P, R>(
+/// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
+pub(crate) fn union_many<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    node: &BoundNode,
     step: &StepRecipe,
-    left: &S::Reader<'_>,
-    right: &S::Reader<'_>,
+    sources: &[operators::union::item::UnionSource<S::Reader<'_>>],
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -136,16 +140,27 @@ where
     let BoundOperation::Columns(columns) = &step.data else {
         return Err(OperatorFault::Unbound);
     };
+    let width = ryo_table::Count::from(ryo_table::table::service::columns(&node.shape).len());
+    let borrowed: Vec<operators::union::item::UnionSource<&S::Reader<'_>>> = sources
+        .iter()
+        .map(|source| operators::union::item::UnionSource {
+            input: source.input,
+            reader: &source.reader,
+        })
+        .collect();
     let state = run.buffers.as_mut();
-    let result = operators::union::item::union(
+    let Some(prepared) = state
+        .prepared
+        .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
+        .and_then(Option::as_ref)
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let result = operators::union::item::union_many(
         &mut state.store,
-        state
-            .prepared
-            .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
-            .and_then(Option::as_ref)
-            .ok_or(OperatorFault::NotRun)?,
-        left,
-        right,
+        prepared,
+        width,
+        &borrowed,
         columns,
         &mut state.numbers,
     )?;
@@ -186,15 +201,27 @@ pub(crate) fn finish_antijoin<D, S, P, R>(
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
+    P: crate::run::interface::PlanInputs<S>,
 {
-    let shapes = &node.source_shapes;
+    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let file_domain = if matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
+        && node.profile.file_domain
+            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    } else {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+    };
     let mut out = writer(run.buffers, run.node, left.rows())?;
-    let answer = operators::antijoin::item::run(
+    let answer = operators::antijoin::item::run_with_elision(
         arguments,
         left,
         right,
-        shapes.first().ok_or(OperatorFault::MissingInput)?,
-        shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+        left_shape,
+        right_shape,
+        file_domain,
         &mut out,
     );
     let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
@@ -212,7 +239,9 @@ pub(crate) fn finish_base<D, S, P, R>(
 where
     S: Tables,
 {
-    let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+    let Some(result) = slot.into_inner() else {
+        return Err(OperatorFault::NotRun);
+    };
     if run.buffers.as_ref().temporaries.len() > usize::from(mark) {
         drop(run.buffers.as_mut().temporaries.pop());
         publish(run, result);

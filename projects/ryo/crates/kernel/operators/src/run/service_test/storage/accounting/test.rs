@@ -206,6 +206,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
         &[

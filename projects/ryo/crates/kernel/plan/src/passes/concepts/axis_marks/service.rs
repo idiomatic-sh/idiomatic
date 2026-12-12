@@ -1,11 +1,11 @@
 //! Downstream column-use reachability and axis exists-marking pass.
 
-use crate::expansion::constants::ARG_ID;
-use crate::expansion::service::{calls, emitted, readers, replace};
+use crate::expansion::constants::{ARG_CHILD, ARG_ID};
+use crate::expansion::service::{calls, emitted, readers, replace, shape};
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
 use crate::passes::concepts::expressions::service::{
-    any_column, mentions_column, read_alias, step_inputs,
+    any_column, conjuncts, mentions_column, read_alias, step_inputs,
 };
 use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
 use crate::passes::concepts::reachability::service::{multiplicity_view, row_behavior};
@@ -14,10 +14,182 @@ use crate::passes::constants::RELATED_COLUMN;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
-    Direction, ExistsMark, OperatorCall, PlanConstant, RowCondition, SelectArguments,
-    SelectedColumns, StepNumber,
+    Comparator, Direction, ExistsMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
+    RowComparison, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs,
+    StepNumber,
 };
+use ryo_table::CellKind;
 use ryo_tree::Presence;
+
+/// Whether an axis domain step covers every child node of its edge relation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildDomainCoverage {
+    /// Unfiltered projection of `child` as `id` from the edge relation.
+    Universal,
+    /// Filtered or unrelated domain step.
+    Narrow,
+}
+
+/// Check whether `domain` is an unfiltered projection of `child` as `id` from `relation`.
+fn is_universal_child_domain(
+    steps: &Steps,
+    relation: StepNumber,
+    domain: StepNumber,
+) -> ChildDomainCoverage {
+    let Some(OperatorCall::Select(sel)) = calls(steps).get(usize::from(domain)) else {
+        return ChildDomainCoverage::Narrow;
+    };
+    let [source] = sel.sources.as_slice() else {
+        return ChildDomainCoverage::Narrow;
+    };
+    if source.step != relation
+        || !matches!(sel.condition, RowCondition::Every)
+        || !matches!(sel.probe, ProbeMark::Unmarked)
+    {
+        return ChildDomainCoverage::Narrow;
+    }
+    let SelectedColumns::Items(items) = &sel.columns else {
+        return ChildDomainCoverage::Narrow;
+    };
+    if select_items(items).iter().any(|item| {
+        item.name.as_ref() == ARG_ID
+            && matches!(
+                &item.value,
+                PlanExpression::Column(col) if col.column.as_ref() == ARG_CHILD
+            )
+    }) {
+        ChildDomainCoverage::Universal
+    } else {
+        ChildDomainCoverage::Narrow
+    }
+}
+
+/// Inspect an axis step's sole consumer chain to find an earlier selective `id: Node` domain.
+fn find_narrow_axis_domain(
+    steps: &Steps,
+    all_calls: &[OperatorCall],
+    axis_step: StepNumber,
+    axis: &ryo_operators::AxisArguments,
+) -> Option<StepNumber> {
+    if !matches!(
+        axis.direction,
+        Direction::Child | Direction::Descendant | Direction::Deep
+    ) {
+        return None;
+    }
+    if emitted(steps, axis_step) == Presence::Present
+        || is_universal_child_domain(steps, axis.relation, axis.domain)
+            != ChildDomainCoverage::Universal
+    {
+        return None;
+    }
+    let mut cur = axis_step;
+    let mut rel_col = String::from(RELATED_COLUMN);
+    if let [next] = readers(steps, cur)
+        && emitted(steps, *next) == Presence::Absent
+        && let Some(OperatorCall::Select(rename)) = all_calls.get(usize::from(*next))
+        && rename.sources.len() == 1
+        && matches!(rename.condition, RowCondition::Every)
+        && let SelectedColumns::Items(items) = &rename.columns
+        && let Some(mapped) = select_items(items).iter().find(|item| {
+            matches!(
+                &item.value,
+                PlanExpression::Column(col) if col.column.as_ref() == rel_col.as_str()
+            )
+        })
+    {
+        rel_col = mapped.name.as_ref().to_owned();
+        cur = *next;
+    }
+    let [join_step] = readers(steps, cur) else {
+        return None;
+    };
+    let OperatorCall::Select(join) = all_calls.get(usize::from(*join_step))? else {
+        return None;
+    };
+    let [src0, src1] = join.sources.as_slice() else {
+        return None;
+    };
+    let (cur_alias, other) = if src0.step == cur && src1.step != cur {
+        (&src0.alias, src1)
+    } else if src1.step == cur && src0.step != cur {
+        (&src1.alias, src0)
+    } else {
+        return None;
+    };
+    if usize::from(other.step) >= usize::from(axis_step)
+        || other.step == axis.domain
+        || matches!(
+            all_calls.get(usize::from(other.step)),
+            Some(OperatorCall::Base(_))
+        )
+    {
+        return None;
+    }
+    let other_has_node_id = ryo_table::table::service::columns(shape(steps, other.step))
+        .iter()
+        .any(|col| col.name.as_ref() == ARG_ID && col.kind == CellKind::Node);
+    if !other_has_node_id {
+        return None;
+    }
+    let RowCondition::Tested(cond) = &join.condition else {
+        return None;
+    };
+    let alias_matches = |written: &SourceAlias, expected: &SourceAlias| {
+        *written != SourceAlias::Unwritten && written == expected
+    };
+    let joined_on_id = conjuncts(expression(cond)).into_iter().any(|conj| {
+        let PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left,
+            right,
+        }) = conj
+        else {
+            return false;
+        };
+        let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
+            (left.as_ref(), right.as_ref())
+        else {
+            return false;
+        };
+        (alias_matches(&lhs.alias, cur_alias)
+            && lhs.column.as_ref() == rel_col.as_str()
+            && alias_matches(&rhs.alias, &other.alias)
+            && rhs.column.as_ref() == ARG_ID)
+            || (alias_matches(&rhs.alias, cur_alias)
+                && rhs.column.as_ref() == rel_col.as_str()
+                && alias_matches(&lhs.alias, &other.alias)
+                && lhs.column.as_ref() == ARG_ID)
+    });
+    joined_on_id.then_some(other.step)
+}
+
+/// Narrow universal `axis(..., direction=child|descendant|deep, domain=tree_children)` steps
+/// when their sole consumer joins `related` against an earlier selective `id: Node` table.
+pub(crate) fn pushdown_axis_domains(steps: &mut Steps) -> MarkCount {
+    let all_calls = calls(steps);
+    let patches: Vec<(StepNumber, StepNumber)> = all_calls
+        .iter()
+        .enumerate()
+        .filter_map(|(place, step)| {
+            let OperatorCall::Axis(axis) = step else {
+                return None;
+            };
+            let axis_step = StepNumber::from(place);
+            find_narrow_axis_domain(steps, all_calls, axis_step, axis)
+                .map(|new_domain| (axis_step, new_domain))
+        })
+        .collect();
+    for &(axis_step, new_domain) in &patches {
+        if let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(axis_step)) {
+            let mut next = *axis;
+            next.domain = new_domain;
+            let inputs = StepInputs(vec![next.from, next.relation, next.domain]);
+            replace(steps, axis_step, OperatorCall::Axis(next), inputs);
+        }
+    }
+    MarkCount(patches.len())
+}
 
 /// Mark every eligible axis step whose `related` column is never read with `ExistsMark::Marked`.
 pub(crate) fn mark_axes(steps: &mut Steps) -> MarkCount {

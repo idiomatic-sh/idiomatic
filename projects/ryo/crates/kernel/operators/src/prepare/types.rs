@@ -345,6 +345,49 @@ pub(crate) struct BoundGraph {
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
 }
 
+/// Whether a subgraph includes an expensive graph or tree traversal operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TraversalCost {
+    /// No heavy traversal in this node or its upstream producers.
+    #[default]
+    Light,
+    /// Contains a traversal (`Closure`, `Axis`, `Worklist`, etc.) whose evaluation is expensive.
+    Heavy,
+}
+
+/// Whether a node outputs an unfiltered base/tree scan with high expected row count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScanSelectivity {
+    /// Filtered or selective output suitable as a short-circuit driver.
+    #[default]
+    Selective,
+    /// Unfiltered base or tree scan; poor short-circuit driver.
+    Unfiltered,
+}
+
+/// Whether evaluating this node or an upstream producer may raise a row or withheld fault.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FaultRisk {
+    /// Subgraph is statically fault-free, so input evaluation order cannot alter fault behavior.
+    #[default]
+    Clean,
+    /// Node or an upstream producer may fault; preserve written evaluation order.
+    MayFault,
+}
+
+/// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeProfile {
+    /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
+    pub heavy_traversal: TraversalCost,
+    /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
+    pub unfiltered_scan: ScanSelectivity,
+    /// This node or any upstream producer may raise a row/withheld fault whose order matters.
+    pub subgraph_may_fault: FaultRisk,
+    /// Single-file cleanliness guarantee for `CellKind::File` key elision.
+    pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+}
+
 /// Metadata for one numbered operator with resolved producer references.
 #[derive(Debug)]
 pub(crate) struct BoundNode {
@@ -372,6 +415,8 @@ pub(crate) struct BoundNode {
     pub fault: Option<crate::operator_catalog::errors::OperatorFault>,
     /// Worker phase in which this node may be evaluated.
     pub lifetime: StepScope,
+    /// Static cost/selectivity/fault profile for short-circuit input ordering.
+    pub profile: NodeProfile,
 }
 
 /// Graph requests and emitted findings may each retain a prepared node.

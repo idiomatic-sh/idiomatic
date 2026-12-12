@@ -47,6 +47,9 @@ pub(crate) fn classify_step(
         OperatorCall::Union(args) => {
             shape_has_anchor(shape(steps, args.left), mode) == AnchorStatus::Anchored
                 && shape_has_anchor(shape(steps, args.right), mode) == AnchorStatus::Anchored
+                && args.extra.iter().all(|&extra| {
+                    shape_has_anchor(shape(steps, extra), mode) == AnchorStatus::Anchored
+                })
         }
         OperatorCall::Difference(set) | OperatorCall::Intersection(set) => {
             shape_has_anchor(shape(steps, set.left), mode) == AnchorStatus::Anchored

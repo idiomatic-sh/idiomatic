@@ -5,6 +5,16 @@ use crate::compare::types::{
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::concepts::steps::types::StepNumber;
 
+/// Whether every `CellKind::File` cell in a per-file node is guaranteed to hold the open file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FileDomain {
+    /// Synthetic, hosted, or project-scoped inputs may carry foreign or absent file words.
+    #[default]
+    General,
+    /// Strictly per-file tree/catalog inputs where every `File` cell equals the open file.
+    SingleFileClean,
+}
+
 /// Producer steps traversed by an operation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StepInputs(pub Vec<StepNumber>);

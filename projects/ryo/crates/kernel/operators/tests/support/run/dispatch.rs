@@ -85,6 +85,7 @@ pub(crate) fn union_entered(point: &str) -> Result<bool, crate::OperatorFault> {
     let union = crate::OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     entered_kernel(
         &union,

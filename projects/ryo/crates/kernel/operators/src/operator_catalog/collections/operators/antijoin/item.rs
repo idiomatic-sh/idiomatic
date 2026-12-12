@@ -37,15 +37,73 @@ pub(crate) fn run(
     right_shape: &Shape,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
+    run_with_elision(
+        arguments,
+        left,
+        right,
+        left_shape,
+        right_shape,
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General,
+        writer,
+    )
+}
+
+/// Exclude a left row when the right-hand store finds its complete key, ordering the primary
+/// lookup column by selectivity and optionally eliding constant `CellKind::File` keys.
+pub(crate) fn run_with_elision(
+    arguments: &AntijoinArguments,
+    left: &impl ryo_table::TableColumns,
+    right: &impl ryo_table::TableRead,
+    left_shape: &Shape,
+    right_shape: &Shape,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    writer: &mut impl ryo_table::TableWrite,
+) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
         all_columns, cursors, ordinals, row_numbers,
     };
-    use ryo_table::{ColumnRead as _, RowHit};
+    use crate::operator_catalog::concepts::select_execution::service::key_priority;
+    use ryo_table::{CellKind, ColumnRead as _, RowHit, table::service::columns};
     if arguments.left_on.len() != arguments.right_on.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let lhs = cursors(left, &ordinals(left_shape, &arguments.left_on)?);
-    let rhs = ordinals(right_shape, &arguments.right_on)?;
+    let left_ords = ordinals(left_shape, &arguments.left_on)?;
+    let right_ords = ordinals(right_shape, &arguments.right_on)?;
+    let left_cols = columns(left_shape);
+    let right_cols = columns(right_shape);
+    let mut pairs: Vec<(ryo_table::ColumnNumber, ryo_table::ColumnNumber, CellKind)> = left_ords
+        .into_iter()
+        .zip(right_ords)
+        .map(|(lo, ro)| {
+            let lk = left_cols
+                .get(usize::try_from(u32::from(lo)).unwrap_or(usize::MAX))
+                .map_or(CellKind::File, |col| col.kind);
+            let rk = right_cols
+                .get(usize::try_from(u32::from(ro)).unwrap_or(usize::MAX))
+                .map_or(CellKind::File, |col| col.kind);
+            let kind = if lk == rk { lk } else { CellKind::File };
+            (lo, ro, kind)
+        })
+        .collect();
+    if file_domain
+        == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        && pairs.len() >= 2
+        && pairs.iter().any(|(_, _, kind)| *kind != CellKind::File)
+    {
+        pairs.retain(|(_, _, kind)| *kind != CellKind::File);
+    }
+    if let Some((best_idx, _)) = pairs
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, (_, _, kind))| key_priority(*kind))
+        && best_idx != 0
+    {
+        pairs.swap(0, best_idx);
+    }
+    let (ordered_left, ordered_right): (Vec<_>, Vec<_>) =
+        pairs.into_iter().map(|(lo, ro, _)| (lo, ro)).unzip();
+    let lhs = cursors(left, &ordered_left);
+    let rhs = ordered_right;
     let right_tail = cursors(right, rhs.get(1..).unwrap_or_default());
     let output_columns = all_columns(left)?;
     for number in row_numbers(left.rows())? {

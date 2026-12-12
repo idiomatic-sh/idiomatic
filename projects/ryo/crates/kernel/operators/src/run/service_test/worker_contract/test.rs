@@ -151,6 +151,7 @@ fn the_three_switchable_operations_preserve_their_rows() -> Result<(), OperatorF
     let union = crate::OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let combined = crate::test_dispatch::hosted_rowset(
         &union,

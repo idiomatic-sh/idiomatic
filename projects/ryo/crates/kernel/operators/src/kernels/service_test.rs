@@ -21,6 +21,7 @@ fn unary() -> (Shape, OperatorCall, OperatorCall) {
     let antijoin = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 0.into(),
+        extra: Vec::new(),
     });
     (shape, project, antijoin)
 }

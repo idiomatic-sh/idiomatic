@@ -89,6 +89,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let select = crate::test_streams::all_selected();
     let first = [PlanInput::Relation(1.into())];
@@ -215,6 +216,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let tables = vec![
         TestTable::from_rows(&normal, &[&[4, 20], &[4, 21], &[4, 22]]),

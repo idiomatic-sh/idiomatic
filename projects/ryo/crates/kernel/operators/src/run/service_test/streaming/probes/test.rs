@@ -124,6 +124,7 @@ fn keyed_read_matches_whole() {
             OperatorCall::Union(crate::UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![PlanInput::Relation(1.into()), PlanInput::Relation(2.into())],
         ),

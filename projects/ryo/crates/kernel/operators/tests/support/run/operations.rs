@@ -303,6 +303,7 @@ fn selection_through_worklist() -> [ops::OperatorCall; 8] {
         Call::Union(ops::UnionArguments {
             left: 0.into(),
             right: 1.into(),
+            extra: Vec::new(),
         }),
         Call::Words(ops::WordsArguments {
             from: 0.into(),

@@ -159,8 +159,8 @@ fn start_columns(binder: &mut super::schema::SelectBinder<'_>, condition: Scalar
 pub(crate) fn begin_select(
     arguments: &crate::operator_catalog::collections::operators::select::types::SelectArguments,
 ) -> super::schema::SelectBinder<'_> {
-    use super::schema::{SelectBinder, SelectStage};
-    use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    use super::schema::{BindFrame, SelectBinder, SelectStage};
+    use crate::operator_catalog::concepts::arguments::types::{ProbeMark, RowCondition};
     let mut binder = SelectBinder {
         arguments,
         pending: None,
@@ -168,11 +168,24 @@ pub(crate) fn begin_select(
         admission: None,
         stage: SelectStage::Condition,
     };
-    match &arguments.condition {
-        RowCondition::Tested(expr) => {
+    let pushed = match &arguments.probe {
+        ProbeMark::Filtered(extra) => Some(extra.as_ref()),
+        ProbeMark::Unmarked | ProbeMark::Probed(_) => None,
+    };
+    match (&arguments.condition, pushed) {
+        (RowCondition::Tested(expr), Some(extra)) => {
+            binder.frames.push(BindFrame::AndLeft(extra));
             binder.pending = Some(crate::compare::service::expression(expr));
         }
-        RowCondition::Every => start_columns(&mut binder, Scalar::Value(CellKind::Flag, 1.into())),
+        (RowCondition::Tested(expr), None) => {
+            binder.pending = Some(crate::compare::service::expression(expr));
+        }
+        (RowCondition::Every, Some(extra)) => {
+            binder.pending = Some(extra);
+        }
+        (RowCondition::Every, None) => {
+            start_columns(&mut binder, Scalar::Value(CellKind::Flag, 1.into()));
+        }
     }
     binder
 }

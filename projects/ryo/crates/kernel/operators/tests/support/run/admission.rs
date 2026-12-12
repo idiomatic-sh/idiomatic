@@ -60,6 +60,7 @@ pub(crate) fn call(kind: Kind, invalid: bool) -> OperatorCall {
         Kind::Union => OperatorCall::Union(ops::UnionArguments {
             left: 0.into(),
             right: 1.into(),
+            extra: Vec::new(),
         }),
         Kind::Intersection | Kind::Difference => {
             let args = ops::SetArguments {

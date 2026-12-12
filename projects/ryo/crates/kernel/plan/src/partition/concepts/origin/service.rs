@@ -123,13 +123,19 @@ pub(crate) fn node_origin(
         select_node_origin(steps, local, select, col, next_depth)
     } else if let OperatorCall::Union(args) = call {
         let left_shape = shape(steps, args.left);
-        let right_shape = shape(steps, args.right);
-        if same_column_names(left_shape, right_shape) != ShapeMatch::Same {
-            return None;
+        let mut demands = Vec::with_capacity(2 + args.extra.len());
+        for src in std::iter::once(args.left)
+            .chain(std::iter::once(args.right))
+            .chain(args.extra.iter().copied())
+        {
+            if src != args.left
+                && same_column_names(left_shape, shape(steps, src)) != ShapeMatch::Same
+            {
+                return None;
+            }
+            demands.push(node_origin(steps, local, src, col, next_depth)?);
         }
-        let left = node_origin(steps, local, args.left, col, next_depth)?;
-        let right = node_origin(steps, local, args.right, col, next_depth)?;
-        Some(union_demands(vec![left, right]))
+        Some(union_demands(demands))
     } else if let OperatorCall::Antijoin(anti) = call {
         node_origin(steps, local, anti.left, col, next_depth)
     } else if let OperatorCall::Project(project) = call {

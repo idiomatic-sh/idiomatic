@@ -116,6 +116,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let union = describe(
         &union,

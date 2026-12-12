@@ -31,7 +31,9 @@ fn form<'a>(
             select::item::mapped(bound, column)
                 .map(|term| Form::Select(SelectedKey { arguments, term }))
         }
-        (OperatorCall::Union(_), BoundOperation::Columns(mapping)) => Some(Form::Union(mapping)),
+        (OperatorCall::Union(args), BoundOperation::Columns(mapping)) if args.extra.is_empty() => {
+            Some(Form::Union(mapping))
+        }
         (OperatorCall::Antijoin(arguments), _) => Some(Form::Anti(arguments)),
         _ => None,
     }
@@ -49,11 +51,13 @@ pub(crate) fn probe_target<'a, S>(
 where
     S: Tables,
 {
-    let parent = program
+    let Some(parent) = program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
     let (Some(left_name), Some(right_name), Some(Producer::Node(id)), RunPhase::File(_)) = (
         arguments.left_on.first(),
         arguments.right_on.first(),
@@ -62,11 +66,13 @@ where
     ) else {
         return Ok(None);
     };
-    let producer = program
+    let Some(producer) = program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
     if producer.consumers != crate::prepare::types::Consumers::Single
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
@@ -84,13 +90,10 @@ where
     let Some(form) = form(program, producer, column) else {
         return Ok(None);
     };
-    let key = crate::operator_catalog::concepts::columns::service::ordinal(
-        parent
-            .source_shapes
-            .first()
-            .ok_or(OperatorFault::MissingInput)?,
-        left_name,
-    )?;
+    let Some(left_shape) = parent.source_shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let key = crate::operator_catalog::concepts::columns::service::ordinal(left_shape, left_name)?;
     let keys = buffers.as_ref().store.each_key(left, key);
     Ok(Some(ProbeTarget {
         id: *id,
@@ -125,9 +128,11 @@ where
     let [left_shape, right_shape] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let right_column = *mapping
+    let Some(&right_column) = mapping
         .get(usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::ShapeMismatch)?)
-        .ok_or(OperatorFault::ShapeMismatch)?;
+    else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     let left = gather_keys(
         buffers,
         SourceSlot {
@@ -273,19 +278,22 @@ where
     S: Tables,
 {
     let source = usize::from(term.source);
-    let source_rows = readers
+    let Some(source_rows) = readers
         .iter()
         .map(|reader| usize::from(reader.rows()))
         .min()
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
     if source_rows != 0 && keys.len() >= source_rows {
         return Ok(None);
     }
-    let selected = readers.get(source).ok_or(OperatorFault::MissingInput)?;
-    let shape = node
-        .source_shapes
-        .get(source)
-        .ok_or(OperatorFault::MissingInput)?;
+    let Some(selected) = readers.get(source) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(shape) = node.source_shapes.get(source) else {
+        return Err(OperatorFault::MissingInput);
+    };
     gather_keys(
         buffers,
         SourceSlot {
@@ -435,6 +443,7 @@ pub(crate) fn finish_anti_owned<D, S, P, R>(
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
+    P: crate::run::interface::PlanInputs<S>,
 {
     let outcome = {
         let right = run.buffers.as_ref().store.read(&owned);

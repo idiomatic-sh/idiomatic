@@ -54,6 +54,7 @@ fn succeeds() {
             Call::Union(crate::UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![node(0), node(0)],
         ),

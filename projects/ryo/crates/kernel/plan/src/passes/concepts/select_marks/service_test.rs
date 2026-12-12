@@ -3,7 +3,9 @@
 use crate::cases::single_pack;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
+use crate::passes::concepts::select_marks::service::{
+    flatten_unions, mark_counts, mark_pushdowns, mark_semijoins,
+};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, ProbeMark};
 use ryo_relations::CatalogService;
@@ -30,4 +32,60 @@ fn select_marks_marks_semijoin_and_pushdown() {
         call,
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(_))
     )));
+}
+
+#[test]
+fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
+    let query = "let a = select id, file, span from \"syntax-tree\";\n\
+                 let b = select id, file, kind from \"syntax-tree\";\n\
+                 let j = select a.id as aid, b.id as bid, a.file as file, a.span as span, b.kind as kind \
+                         from a as a join b as b on a.file = b.file;\n\
+                 let f = select aid as id, file, span from j where aid = bid and kind = \"call\";\n\
+                 emit f subject \"file\" key(\"span\");";
+    let pack = single_pack("r0", query);
+    let ops = OperatorCatalogService::new(Off);
+    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert_eq!(mark_pushdowns(&mut expanded.steps).0, 1);
+    assert!(calls(&expanded.steps).iter().any(|call| matches!(
+        call,
+        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Filtered(_))
+    )));
+}
+
+#[test]
+fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
+    let query = "let a = select id, file, span from \"syntax-tree\" where kind = \"a\";\n\
+                 let b = select id, file, span from \"syntax-tree\" where kind = \"b\";\n\
+                 let c = select id, file, span from \"syntax-tree\" where kind = \"c\";\n\
+                 let u0 = union(left=a, right=b);\n\
+                 let u1 = union(left=u0, right=c);\n\
+                 let u2 = union(left=u1, right=a);\n\
+                 emit u2 subject \"file\" key(\"span\");";
+    let pack = single_pack("r0", query);
+    let ops = OperatorCatalogService::new(Off);
+    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert!(flatten_unions(&mut expanded.steps).0 >= 2);
+    let top_union = calls(&expanded.steps)
+        .iter()
+        .rev()
+        .find_map(|call| {
+            if let OperatorCall::Union(args) = call {
+                Some(args)
+            } else {
+                None
+            }
+        })
+        .expect("flattened top union");
+    // 3 unique inputs (a, b, c): left + right + 1 extra (duplicate `a` dropped).
+    assert_eq!(top_union.extra.len(), 1);
 }

@@ -174,6 +174,7 @@ fn fill_once_per_relation_per_file() {
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let mut work = builder::restore_graph(
         &[(&union, &relation)],

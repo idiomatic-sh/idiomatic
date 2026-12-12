@@ -35,6 +35,7 @@ fn union() -> Call {
     Call::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     })
 }
 fn anti(keys: &[&str]) -> Call {

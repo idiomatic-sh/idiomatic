@@ -122,9 +122,9 @@ pub(crate) fn run(
         let end = usize::try_from(word & u64::from(u32::MAX))
             .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
         let bytes = <&[u8]>::from(resources.source());
-        let interval = bytes
-            .get(start..end)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
+        let Some(interval) = bytes.get(start..end) else {
+            return Err(OperatorFault::InvalidSourceMatchSpan);
+        };
         // Resources lends source bytes and the mutable dictionary through the same owner.
         text.clear();
         text.extend_from_slice(interval);
@@ -192,9 +192,9 @@ pub(super) fn absolute_span(
     range: &MatchRange,
 ) -> Result<ryo_table::CellWord, OperatorFault> {
     let offset = |relative| {
-        let physical = usize::from(start)
-            .checked_add(relative)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
+        let Some(physical) = usize::from(start).checked_add(relative) else {
+            return Err(OperatorFault::InvalidSourceMatchSpan);
+        };
         u32::try_from(physical)
             .map(u64::from)
             .map_err(|_overflow| OperatorFault::InvalidSourceMatchSpan)
@@ -235,12 +235,10 @@ pub(super) fn occurrences(
     let mut line = u64::from(search.line);
     let mut line_at = |distance: ryo_table::Count| {
         let to = usize::from(distance);
-        for (index, &byte) in text
-            .get(previous..to)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?
-            .iter()
-            .enumerate()
-        {
+        let Some(slice) = text.get(previous..to) else {
+            return Err(OperatorFault::InvalidSourceMatchSpan);
+        };
+        for (index, &byte) in slice.iter().enumerate() {
             if byte == b'\n'
                 || byte == b'\r'
                     && !text
@@ -249,18 +247,19 @@ pub(super) fn occurrences(
                             *next == b'\n'
                         })
             {
-                line = line
-                    .checked_add(1)
-                    .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
+                let Some(next_line) = line.checked_add(1) else {
+                    return Err(OperatorFault::InvalidSourceMatchSpan);
+                };
+                line = next_line;
             }
         }
         previous = to;
         Ok::<_, OperatorFault>(ryo_table::CellWord::from(line))
     };
     for matched in regex.captures_iter(text) {
-        let whole = matched
-            .get(0)
-            .ok_or(OperatorFault::InvalidSourceMatchSpan)?;
+        let Some(whole) = matched.get(0) else {
+            return Err(OperatorFault::InvalidSourceMatchSpan);
+        };
         let group = match capture {
             Some(index) => {
                 let Some(group) = matched.get(index) else {
@@ -270,12 +269,15 @@ pub(super) fn occurrences(
             }
             None => None,
         };
-        let rest = output
-            .get_mut(usize::from(prefix)..)
-            .ok_or(OperatorFault::ShapeMismatch)?;
+        let Some(rest) = output.get_mut(usize::from(prefix)..) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
         let mut fields = rest.iter_mut();
         let mut append = |word| {
-            *fields.next().ok_or(OperatorFault::ShapeMismatch)? = word;
+            let Some(slot) = fields.next() else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
+            *slot = word;
             Ok::<_, OperatorFault>(())
         };
         append(absolute_span(search.start, &MatchRange(whole.range()))?)?;

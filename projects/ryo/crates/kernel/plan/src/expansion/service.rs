@@ -439,23 +439,25 @@ where
             }
             UnboundStepKind::RuleObservation(seen) => seen,
         };
-        let mut united: Option<StepNumber> = None;
+        let mut parts = Vec::new();
         for output in observation_producer_steps(expander, seen) {
             let projected = producer_select(output, &seen.columns);
-            let part = self.push_step(expander, projected, None, None, origin, span)?;
-            united = Some(match united {
-                None => part,
-                Some(left) => {
-                    let call = OperatorCall::Union(UnionArguments { left, right: part });
-                    self.push_step(expander, call, None, None, origin, span)?
-                }
-            });
+            parts.push(self.push_step(expander, projected, None, None, origin, span)?);
         }
-        united.ok_or_else(|| {
-            ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(WrittenText::from(
-                name.0.to_owned(),
-            )))
-        })
+        match parts.as_slice() {
+            [] => Err(ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(
+                WrittenText::from(name.0.to_owned()),
+            ))),
+            [only] => Ok(*only),
+            [first, second, rest @ ..] => {
+                let call = OperatorCall::Union(UnionArguments {
+                    left: *first,
+                    right: *second,
+                    extra: rest.to_vec(),
+                });
+                self.push_step(expander, call, None, None, origin, span)
+            }
+        }
     }
 
     /// Lower a relation-valued call argument (`"relation"`, bare word, or step name).

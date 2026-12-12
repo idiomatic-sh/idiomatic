@@ -459,7 +459,15 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
-        let unique = select_kernel::distinct_columns(select, inputs)?;
+        let unique = select_kernel::distinct_columns(
+            select,
+            inputs,
+            if spec.phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            } else {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::General
+            },
+        )?;
         crate::run::concepts::resources::service::clear(scratch.seen);
         let projections = compile_projections(&select.values, &columns);
         let mut fields = select
@@ -607,7 +615,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
-                crate::kernels::concepts::band::schema::PairPhase::SingleFile
+                if bound_node(run.program, run.node).is_ok_and(|bound| {
+                    bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+                }) {
+                    crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
+                } else {
+                    crate::kernels::concepts::band::schema::PairPhase::SingleFile
+                }
             }
             crate::run::types::RunPhase::AfterLastFile(_) => {
                 crate::kernels::concepts::band::schema::PairPhase::CrossFile
@@ -651,6 +665,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn step_select_pair<D, Store, P, R>(
         &self,
         run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
         select: &Selection,
         args: &SelectArguments,
         state: &mut KernelState<'_, Store, I::Start>,
@@ -662,7 +677,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
-        let partner = select_kernel::partner_ordinal(&args.probe);
+        let partner = select_kernel::choose_pair_partner(run.program, node, condition, &args.probe);
         let kept_ord = select_kernel::kept_ordinal(partner);
         if run.primary_reader.is_none()
             && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
@@ -703,6 +718,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         } else {
             (self.pull_ready(run, owner, partner, partner_slot)?, None)
         };
+        if usize::from(matched.rows()) == 0 {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
         let sources = select_kernel::order_pair_readers(partner, kept, matched);
         let bucketed =
             select_kernel::order_pair_readers(partner, state.primary_bucket, partner_bucket);
@@ -752,7 +771,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
-            return self.step_select_pair(run, select, args, state);
+            return self.step_select_pair(run, node, select, args, state);
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
@@ -902,7 +921,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             );
             state.anti_phase = Some(AntiPhase::Probe { owner, args });
         }
-        let left_table = run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?;
+        let Some(left_table) = run.frame_slots[0].get() else {
+            return Err(OperatorFault::NotRun);
+        };
         loop {
             match state.anti_phase.take() {
                 Some(AntiPhase::Probe {
@@ -933,7 +954,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         } else {
                             None
                         };
-                        let frame = state.anti_stack.pop().ok_or(OperatorFault::NotRun)?;
+                        let Some(frame) = state.anti_stack.pop() else {
+                            return Err(OperatorFault::NotRun);
+                        };
                         current = Some(keyed::unwind_anti_frame(
                             run.buffers,
                             frame,
@@ -965,6 +988,94 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
     }
 
+    /// Advance an N-ary `Call::Union` over two or more inputs in a single deduplicating pass.
+    fn step_union<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        let count = node.producers.len();
+        if count == 2 {
+            if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            if let Some(id) = execute::missing_node(run, owner, 1.into())? {
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            let left = execute::take_primary(run)?;
+            let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
+            let mut non_empty = Vec::with_capacity(2);
+            if usize::from(left.rows()) > 0 {
+                non_empty.push(operators::union::item::UnionSource {
+                    input: 0.into(),
+                    reader: left,
+                });
+            }
+            if usize::from(right.rows()) > 0 {
+                non_empty.push(operators::union::item::UnionSource {
+                    input: 1.into(),
+                    reader: right,
+                });
+            }
+            if non_empty.is_empty() {
+                run.output = NodeTable::Empty;
+                return Ok(KernelProgress::Done);
+            }
+            sets::union_many(run, node, step, &non_empty)?;
+            return Ok(KernelProgress::Done);
+        }
+        for ord in state.union_next..count {
+            if let Some(id) = execute::missing_node(run, owner, ord.into())? {
+                state.union_next = ord;
+                return Ok(KernelProgress::NeedNode(id));
+            }
+        }
+        state.union_next = count;
+        let mut active_ords = Vec::new();
+        for ord in 0..count {
+            if let Some(crate::prepare::types::Producer::Node(id)) = node.producers.get(ord)
+                && matches!(
+                    crate::run::concepts::inputs::service::stored(run.buffers, *id),
+                    NodeTable::Empty
+                )
+            {
+                continue;
+            }
+            active_ords.push(ord);
+        }
+        if active_ords.is_empty() {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        let handles = std::iter::repeat_with(OnceCell::new)
+            .take(active_ords.len())
+            .collect::<Vec<_>>();
+        let mut non_empty = Vec::with_capacity(active_ords.len());
+        for (&ord, slot) in active_ords.iter().zip(&handles) {
+            let reader = self.pull_ready(run, owner, ord.into(), slot)?;
+            if usize::from(reader.rows()) > 0 {
+                non_empty.push(operators::union::item::UnionSource {
+                    input: ord.into(),
+                    reader,
+                });
+            }
+        }
+        if non_empty.is_empty() {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        sets::union_many(run, node, step, &non_empty)?;
+        Ok(KernelProgress::Done)
+    }
+
     /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
     fn step_kernel<'r, D, Store, P, R>(
         &self,
@@ -991,14 +1102,22 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                let first = select_kernel::choose_paired_first(run.program, node);
+                let second = select_kernel::kept_ordinal(first);
+                if let Some(done) = self.ensure_nonempty_primary(run, owner, first, state)? {
+                    return Ok(done);
+                }
+                if let Some(id) = execute::missing_node(run, owner, second)? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                if let Some(id) = execute::missing_node(run, owner, 1.into())? {
-                    return Ok(KernelProgress::NeedNode(id));
+                let first_reader = execute::take_primary(run)?;
+                let second_reader = self.pull_ready(run, owner, second, &run.frame_slots[1])?;
+                if usize::from(second_reader.rows()) == 0 {
+                    run.output = NodeTable::Empty;
+                    return Ok(KernelProgress::Done);
                 }
-                let left = execute::take_primary(run)?;
-                let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
+                let [left, right] =
+                    select_kernel::order_pair_readers(second, first_reader, second_reader);
                 execute::run_paired(run, node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
@@ -1017,6 +1136,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 answer?;
                 Ok(KernelProgress::Done)
             }
+            KernelDispatch::Union => self.step_union(run, node, step, state),
             KernelDispatch::Standard => {
                 if let Some(prim) = execute::primary_ordinal(&node.call)?
                     && let Some(id) = self.ensure_primary(run, owner, prim, state)?
@@ -1103,6 +1223,7 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
             primary_bucket: None,
             probe_span: None,
             anti_phase: None,
+            union_next: 0,
             anti_stack: Vec::new(),
         };
         loop {

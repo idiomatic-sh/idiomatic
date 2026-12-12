@@ -62,6 +62,7 @@ fn succeeds() -> Result<(), OperatorFault> {
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let mut outcomes = vec![full.clone()];
     for op in [union, OperatorCall::Intersection(sets())] {

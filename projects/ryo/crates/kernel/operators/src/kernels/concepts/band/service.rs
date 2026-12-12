@@ -341,10 +341,22 @@ fn place_band_compare<'a>(
 }
 
 /// Decompose a two-source select condition for sorted-band execution with `probed_side` sorted.
+#[cfg(test)]
 pub(crate) fn classify_band(condition: &Scalar, probed_side: BandSide) -> Option<BandShape<'_>> {
+    classify_band_for_phase(condition, probed_side, PairPhase::CrossFile)
+}
+
+/// Decompose a two-source select condition for sorted-band execution, eliding redundant
+/// `CellKind::File` equalities when running in `PairPhase::SingleFileClean`.
+fn classify_band_for_phase(
+    condition: &Scalar,
+    probed_side: BandSide,
+    phase: PairPhase,
+) -> Option<BandShape<'_>> {
     if has_fallible(condition) == Fallibility::Fallible {
         return None;
     }
+    let elide_file_eq = phase == PairPhase::SingleFileClean;
     let kept_side = side_opposite(probed_side);
     let kept_mask = side_mask(kept_side);
     let probed_mask = side_mask(probed_side);
@@ -365,6 +377,10 @@ pub(crate) fn classify_band(condition: &Scalar, probed_side: BandSide) -> Option
             kept_filters.push(conjunct);
         } else if mask == probed_mask {
             probed_filters.push(conjunct);
+        } else if elide_file_eq
+            && cross_equality(conjunct).is_some_and(|eq| eq.kind == CellKind::File)
+        {
+            // Constant open-file equality holds unconditionally in SingleFileClean.
         } else if place_band_compare(conjunct, probed_side, kept_mask, &mut eqs, &mut band)
             == BandPlacement::Residual
         {
@@ -586,6 +602,7 @@ fn select_band_plan<'a, S>(
     select: &'a Selection,
     args_probe: &ProbeMark,
     sources: &PairSources<'_, S>,
+    phase: PairPhase,
 ) -> Option<BandPlan<'a>>
 where
     S: TableRead,
@@ -597,15 +614,19 @@ where
     }
     match args_probe {
         ProbeMark::Probed(index) if usize::from(*index) == 0 => {
-            classify_band(&select.condition, BandSide::Left).map(|shape| BandPlan {
-                shape,
-                stop: ProbeStop::StopOnFirst,
+            classify_band_for_phase(&select.condition, BandSide::Left, phase).map(|shape| {
+                BandPlan {
+                    shape,
+                    stop: ProbeStop::StopOnFirst,
+                }
             })
         }
         ProbeMark::Probed(index) if usize::from(*index) == 1 => {
-            classify_band(&select.condition, BandSide::Right).map(|shape| BandPlan {
-                shape,
-                stop: ProbeStop::StopOnFirst,
+            classify_band_for_phase(&select.condition, BandSide::Right, phase).map(|shape| {
+                BandPlan {
+                    shape,
+                    stop: ProbeStop::StopOnFirst,
+                }
             })
         }
         ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => {
@@ -636,8 +657,8 @@ where
                 return None;
             }
             let shape = match (
-                classify_band(&select.condition, BandSide::Right),
-                classify_band(&select.condition, BandSide::Left),
+                classify_band_for_phase(&select.condition, BandSide::Right, phase),
+                classify_band_for_phase(&select.condition, BandSide::Left, phase),
             ) {
                 (Some(shape_rhs), Some(shape_lhs)) => {
                     if usize::from(sources.lhs.rows()) < usize::from(sources.rhs.rows()) {
@@ -1017,7 +1038,7 @@ where
         return Ok(BandHandled::Fallback);
     };
     let sources = PairSources { lhs, rhs };
-    let Some(plan) = select_band_plan(select, args_probe, &sources) else {
+    let Some(plan) = select_band_plan(select, args_probe, &sources, ctx.phase) else {
         return Ok(BandHandled::Fallback);
     };
     if usize::from(lhs.rows()) == 0 || usize::from(rhs.rows()) == 0 {
@@ -1546,24 +1567,27 @@ fn non_file_equalities(cross: &[&Scalar]) -> Vec<CrossEquality> {
     pairs
 }
 
-/// Strip the exact primary join equality from `cross` when the partner lookup is collision-free.
+/// Strip the exact primary join equality (and redundant `File` equalities in `SingleFileClean`)
+/// from `cross`.
 fn residual_cross_preds<'a>(
     cross: &[&'a Scalar],
     keys: EquijoinKeys,
     key_match: KeyMatchKind,
+    phase: PairPhase,
 ) -> Vec<&'a Scalar> {
-    if key_match == KeyMatchKind::ExactSingle {
-        cross
-            .iter()
-            .copied()
-            .filter(|conj| {
-                !cross_equality(conj)
-                    .is_some_and(|eq| eq.left == keys.left && eq.right == keys.right)
+    let elide_file = phase == PairPhase::SingleFileClean;
+    cross
+        .iter()
+        .copied()
+        .filter(|conj| {
+            !cross_equality(conj).is_some_and(|eq| {
+                (key_match == KeyMatchKind::ExactSingle
+                    && eq.left == keys.left
+                    && eq.right == keys.right)
+                    || (elide_file && eq.kind == CellKind::File)
             })
-            .collect()
-    } else {
-        cross.to_vec()
-    }
+        })
+        .collect()
 }
 
 /// Run a two-source equijoin with filter pushdown, smaller-side driving, partner reuse,
@@ -1657,7 +1681,7 @@ where
     else {
         return Ok(());
     };
-    let residual_cross = residual_cross_preds(&split.cross, keys, chosen.key_match);
+    let residual_cross = residual_cross_preds(&split.cross, keys, chosen.key_match, ctx.phase);
     let plan = EquijoinPlan {
         driver_side,
         partner_side,
@@ -1801,7 +1825,19 @@ where
     if right_rows.is_empty() {
         return Ok(());
     }
-    let cross_checks = compile_checks(&split.cross, ctx.columns);
+    let filtered_cross: Vec<&Scalar>;
+    let cross_slice = if ctx.phase == PairPhase::SingleFileClean {
+        filtered_cross = split
+            .cross
+            .iter()
+            .copied()
+            .filter(|conj| cross_equality(conj).is_none_or(|eq| eq.kind != CellKind::File))
+            .collect();
+        filtered_cross.as_slice()
+    } else {
+        split.cross.as_slice()
+    };
+    let cross_checks = compile_checks(cross_slice, ctx.columns);
     if stop_on_first == Some(PairDirection::Reversed) {
         for &r_row in &right_rows {
             for &l_row in &left_rows {
@@ -1861,12 +1897,14 @@ where
     let sources = PairSources { lhs, rhs };
     match &select.candidates {
         Candidates::Pair { left, right } => {
-            let file_only_in_single_file = ctx.phase == PairPhase::SingleFile
-                && split
-                    .cross
-                    .iter()
-                    .filter_map(|conj| cross_equality(conj))
-                    .all(|eq| eq.kind == CellKind::File);
+            let file_only_in_single_file = matches!(
+                ctx.phase,
+                PairPhase::SingleFile | PairPhase::SingleFileClean
+            ) && split
+                .cross
+                .iter()
+                .filter_map(|conj| cross_equality(conj))
+                .all(|eq| eq.kind == CellKind::File);
             if file_only_in_single_file {
                 run_cartesian_pushed(&split, stop_on_first, &sources, ctx, eval, emit)
             } else {

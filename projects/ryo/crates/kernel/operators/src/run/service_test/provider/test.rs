@@ -94,6 +94,7 @@ fn succeeds() {
     let union = OperatorCall::Union(UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     crate::cases::check(
         SOURCE,
@@ -121,6 +122,7 @@ fn refuses() {
             OperatorCall::Union(UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             1,
             vec![0, 1],

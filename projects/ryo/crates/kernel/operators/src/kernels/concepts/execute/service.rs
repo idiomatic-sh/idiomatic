@@ -31,11 +31,9 @@ where
     S: Tables,
 {
     let index = crate::prepare::concepts::demands::service::plan_index(node_id).0;
-    let node = program
-        .as_ref()
-        .nodes
-        .get(index)
-        .ok_or(OperatorFault::NotRun)?;
+    let Some(node) = program.as_ref().nodes.get(index) else {
+        return Err(OperatorFault::NotRun);
+    };
     if step.as_ref().name != identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
@@ -61,16 +59,17 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let bound = run
+    let Some(bound) = run
         .program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let source = *bound
-        .producers
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
+        return Err(OperatorFault::MissingInput);
+    };
     if let Producer::Node(id) = source
         && lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_none()
         && matches!(stored(run.buffers, id), NodeTable::Absent)
@@ -84,15 +83,17 @@ where
 /// Primary input ordinal for a standard operator that uses `run.primary_reader`, if any.
 pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, OperatorFault> {
     match call {
-        Call::Base(_) | Call::Rows(_) | Call::Worklist(_) | Call::Select(_) | Call::Antijoin(_) => {
-            Ok(None)
-        }
+        Call::Base(_)
+        | Call::Rows(_)
+        | Call::Worklist(_)
+        | Call::Select(_)
+        | Call::Antijoin(_)
+        | Call::Union(_) => Ok(None),
         Call::Intersection(args) | Call::Difference(args) => {
             Ok(Some(position(&args.written_inputs, args.left)?))
         }
         Call::AsOf(_)
         | Call::OrderedMatch(_)
-        | Call::Union(_)
         | Call::OrderedDfs(_)
         | Call::SubtreeClass(_)
         | Call::Axis(_)
@@ -154,7 +155,7 @@ where
         Call::Intersection(args) | Call::Difference(args) => {
             missing_node(run, owner, position(&args.written_inputs, args.right)?)
         }
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::Union(_) | Call::OrderedDfs(_) => {
+        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
             missing_node(run, owner, 1.into())
         }
         Call::SubtreeClass(_) if primary_nonempty => {
@@ -169,11 +170,21 @@ where
                 position(&args.written_inputs, args.from)?,
             ],
         ),
-        Call::Axis(_) if primary_nonempty => missing_node(run, owner, 2.into()),
+        Call::Axis(args) if primary_nonempty => {
+            let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+            if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
+                == axis_kernel::TreeDomainCoverage::Universal
+            {
+                Ok(None)
+            } else {
+                missing_node(run, owner, 2.into())
+            }
+        }
         Call::Base(_)
         | Call::Rows(_)
         | Call::Select(_)
         | Call::Antijoin(_)
+        | Call::Union(_)
         | Call::SubtreeClass(_)
         | Call::Axis(_)
         | Call::Capture(_)
@@ -208,8 +219,8 @@ pub(crate) fn classify(call: &Call) -> KernelDispatch<'_> {
         Call::Select(args) => KernelDispatch::Select(args),
         Call::Antijoin(args) => KernelDispatch::Antijoin(args),
         Call::RenderSyntax(args) => KernelDispatch::RenderSyntax(args),
+        Call::Union(_) => KernelDispatch::Union,
         Call::Rows(_)
-        | Call::Union(_)
         | Call::Intersection(_)
         | Call::Difference(_)
         | Call::SubtreeClass(_)
@@ -254,15 +265,18 @@ pub(crate) fn next_extra_slot<'a, T, R>(
     slots: &'a [T; 3],
     extras: &[Option<R>; 3],
 ) -> Result<&'a T, OperatorFault> {
-    slots
-        .get(usize::from(extra_count(extras)))
-        .ok_or(OperatorFault::MissingInput)
+    let Some(slot) = slots.get(usize::from(extra_count(extras))) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(slot)
 }
 
 /// Append one opened extra reader into the next empty stack slot of `extras`.
 pub(crate) fn push_extra<R>(extras: &mut [Option<R>; 3], reader: R) -> Result<(), OperatorFault> {
     let idx = usize::from(extra_count(extras));
-    let slot = extras.get_mut(idx).ok_or(OperatorFault::MissingInput)?;
+    let Some(slot) = extras.get_mut(idx) else {
+        return Err(OperatorFault::MissingInput);
+    };
     *slot = Some(reader);
     Ok(())
 }
@@ -274,7 +288,10 @@ pub(crate) fn take_primary<'r, D, S, P, R>(
 where
     S: Tables,
 {
-    std::mem::take(&mut run.primary_reader).ok_or(OperatorFault::MissingInput)
+    let Some(reader) = std::mem::take(&mut run.primary_reader) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(reader)
 }
 
 /// Build the single `ROWS_OUT` instrumentation count payload for a relation fill result.
@@ -302,6 +319,7 @@ fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
 fn next_axis_pull<D, S, P, R>(
     run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
+    args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
     primary: Option<&S::Reader<'_>>,
     extras: &[Option<S::Reader<'_>>; 3],
 ) -> Result<Option<PullRequest>, OperatorFault>
@@ -315,6 +333,12 @@ where
         .is_some_and(|reader| usize::from(reader.rows()) > 0);
     let count = usize::from(extra_count(extras));
     if primary_nonempty && count == 0 {
+        let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+        if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
+            == axis_kernel::TreeDomainCoverage::Universal
+        {
+            return Ok(None);
+        }
         Ok(Some(pull_request(2.into(), PullKind::Standard)))
     } else if primary_nonempty
         && extra_nonempty
@@ -369,16 +393,16 @@ where
     let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
     let count = usize::from(extra_count(extras));
     match &node.call {
-        Call::Base(_) | Call::Rows(_) | Call::Select(_) | Call::Antijoin(_) => Ok(None),
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::Union(_) | Call::OrderedDfs(_) => {
-            Ok(if primary.is_none() {
-                Some(pull_request(0.into(), PullKind::Primary))
-            } else if count == 0 {
-                Some(pull_request(1.into(), PullKind::Standard))
-            } else {
-                None
-            })
+        Call::Base(_) | Call::Rows(_) | Call::Select(_) | Call::Antijoin(_) | Call::Union(_) => {
+            Ok(None)
         }
+        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => Ok(if primary.is_none() {
+            Some(pull_request(0.into(), PullKind::Primary))
+        } else if count == 0 {
+            Some(pull_request(1.into(), PullKind::Standard))
+        } else {
+            None
+        }),
         Call::Intersection(args) | Call::Difference(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(
@@ -402,11 +426,11 @@ where
             None
         }),
         Call::Worklist(args) => next_worklist_pull::<S>(args, extras),
-        Call::Axis(_) => {
+        Call::Axis(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(0.into(), PullKind::Primary)))
             } else {
-                next_axis_pull(run, node, primary, extras)
+                next_axis_pull(run, node, args, primary, extras)
             }
         }
         Call::Capture(_)
@@ -496,11 +520,12 @@ where
     P: PlanInputs<S>,
     R: Resources,
 {
-    let source = primary.ok_or(OperatorFault::MissingInput)?;
-    let shape = node
-        .source_shapes
-        .first()
-        .ok_or(OperatorFault::MissingInput)?;
+    let Some(source) = primary else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(shape) = node.source_shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
     let result = {
         let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
         unary::execute_unary(run, &node.call, step, source, shape, &mut out)?;
@@ -525,12 +550,6 @@ where
 {
     match &node.call {
         Call::Rows(_) => sets::rows(run, step),
-        Call::Union(_) => {
-            let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
-                return Err(OperatorFault::MissingInput);
-            };
-            sets::union(run, step, left, right)
-        }
         Call::Intersection(_) | Call::Difference(_) => {
             let hit = if matches!(node.call, Call::Intersection(_)) {
                 RowHit::Hit
@@ -543,7 +562,9 @@ where
             sets::membership(run, step, left, right, hit)
         }
         Call::SubtreeClass(args) => {
-            let input = primary.ok_or(OperatorFault::MissingInput)?;
+            let Some(input) = primary else {
+                return Err(OperatorFault::MissingInput);
+            };
             match &extras {
                 [None, None, None] => traversal::subtree_class(run, node, args, input, None),
                 [Some(edges), Some(nodes), Some(leaves)] => traversal::subtree_class(
@@ -582,7 +603,9 @@ where
             )
         }
         Call::Axis(args) => {
-            let source = primary.ok_or(OperatorFault::MissingInput)?;
+            let Some(source) = primary else {
+                return Err(OperatorFault::MissingInput);
+            };
             let [domain, edge_rows, _] = extras;
             run_axis(run, node, args, source, domain, edge_rows)
         }
@@ -591,7 +614,8 @@ where
         | Call::OrderedMatch(_)
         | Call::Select(_)
         | Call::Antijoin(_)
-        | Call::RenderSyntax(_) => Err(OperatorFault::WrongOperation),
+        | Call::RenderSyntax(_)
+        | Call::Union(_) => Err(OperatorFault::WrongOperation),
         Call::Capture(_)
         | Call::Closure(_)
         | Call::Cycles(_)
@@ -630,31 +654,53 @@ where
 {
     let result = {
         let mut out = writer(run.buffers, run.node, source.rows())?;
-        if let Some(domain) = domain
-            && usize::from(source.rows()) > 0
-            && usize::from(domain.rows()) > 0
-        {
-            let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-            if let NativeExtent::Filled = extent {
-                let edge_rows = edge_rows.ok_or(OperatorFault::MissingInput)?;
-                axis_kernel::run_filled::<S, P>(
-                    args,
-                    &node.source_shapes,
-                    source,
-                    &domain,
-                    edge_rows,
-                    &mut out,
-                )?;
+        if usize::from(source.rows()) > 0 {
+            if let Some(domain) = domain {
+                if usize::from(domain.rows()) > 0 {
+                    let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                    if let NativeExtent::Filled = extent {
+                        let Some(edge_rows) = edge_rows else {
+                            return Err(OperatorFault::MissingInput);
+                        };
+                        axis_kernel::run_filled::<S, P>(
+                            args,
+                            &node.source_shapes,
+                            source,
+                            &domain,
+                            edge_rows,
+                            &mut out,
+                        )?;
+                    } else {
+                        axis_kernel::run_tree::<S, P>(
+                            args,
+                            &node.source_shapes,
+                            source,
+                            &domain,
+                            run.inputs,
+                            extent,
+                            &mut out,
+                        )?;
+                    }
+                }
             } else {
-                axis_kernel::run_tree::<S, P>(
+                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                if axis_kernel::is_universal_tree_domain(
+                    run.program,
+                    node,
                     args,
-                    &node.source_shapes,
-                    source,
-                    &domain,
                     run.inputs,
                     extent,
-                    &mut out,
-                )?;
+                ) == axis_kernel::TreeDomainCoverage::Universal
+                {
+                    axis_kernel::run_tree_universal::<S, P>(
+                        args,
+                        &node.source_shapes,
+                        source,
+                        run.inputs,
+                        extent,
+                        &mut out,
+                    )?;
+                }
             }
         }
         out.finish()
