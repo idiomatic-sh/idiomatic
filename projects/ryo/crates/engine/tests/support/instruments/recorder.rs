@@ -49,6 +49,16 @@ impl PointLog {
             .map_or((0_usize, 0_usize), |entry| (entry.enters, entry.leaves))
     }
 
+    /// Outcomes in order for a single production point.
+    pub(crate) fn outcomes(&self, point_name: &str) -> Vec<&'static str> {
+        let book = self.book.lock().expect("lock point log");
+        book.outcomes
+            .iter()
+            .find(|entry| <&str>::from(entry.point) == point_name)
+            .map(|entry| entry.values.iter().copied().map(<&str>::from).collect())
+            .unwrap_or_default()
+    }
+
     /// Returns the accumulated count sum for `(point_name, count_name)`.
     pub(crate) fn count_sum(&self, point_name: &str, count_name: &str) -> u64 {
         let book = self.book.lock().expect("lock point log");

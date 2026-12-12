@@ -395,6 +395,12 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             (1_usize, 1_usize)
         );
 
+        assert_eq!(log.outcomes("execute.rule.carry"), ["complete"]);
+        assert_eq!(log.pair("execute.rule.reachable_partials"), (0, 0));
+        assert_eq!(log.pair("execute.rule.covered_empty"), (0, 0));
+        // A materialized empty read-failure relation is distinct from a missing emit table.
+        assert!(log.pair("execute.rule.locate").0 > 0);
+        assert_eq!(log.outcomes("execute.rule.locate"), Vec::<&str>::new());
         let missing_err = InputReadFailure::from("not found".to_owned());
         let (miss_res, missing) = session.scan_with_read(
             1_u32,

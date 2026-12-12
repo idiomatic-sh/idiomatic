@@ -810,10 +810,10 @@ where
                 }
             }
         }
-        let reach_start = self
-            .instruments
-            .enter(ScanPoint::RuleReachablePartials.into());
-        self.instruments.leave(reach_start, &[]);
+        self.instruments.outcome(
+            ScanPoint::RuleCarry.into(),
+            carry_outcome(carry_error.as_ref(), &partials).into(),
+        );
         self.instruments.leave(carry_start, &[]);
 
         finish_cut_rule_frontier(target, carry_error, inputs_carried, partials, muts)
@@ -1162,5 +1162,14 @@ where
         };
         self.instruments.leave(rule_eval_start, &[]);
         ans
+    }
+}
+
+/// Refusal takes precedence because no carried rows or partial reads are published on error.
+pub(super) fn carry_outcome(error: Option<&FileRefusal>, partials: &[PartialRead]) -> ScanOutcome {
+    match (error, partials) {
+        (Some(_), _) => ScanOutcome::Refused,
+        (None, []) => ScanOutcome::Complete,
+        (None, _) => ScanOutcome::Partial,
     }
 }

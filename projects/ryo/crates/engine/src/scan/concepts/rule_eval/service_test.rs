@@ -421,3 +421,24 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         .expect_err("expected typed provider refusal");
     assert_eq!(err, expected);
 }
+
+#[test]
+fn no_emit_table_records_its_outcome_without_starting_another_clock() {
+    use ryo_operators::NodeTable;
+    let kit = instrumentation::recording::Recorder::default();
+    let eval = RuleEvalService::new((), OperatorCatalogService::new(Off), kit.clone());
+    assert_eq!(eval.emit_table::<u32>(NodeTable::Absent), None);
+    assert_eq!(eval.emit_table::<u32>(NodeTable::Empty), None);
+    assert_eq!(eval.emit_table(NodeTable::Materialized(17_u32)), Some(17));
+    let snapshot = kit.snapshot().expect("balanced");
+    let points = &snapshot
+        .threads
+        .values()
+        .next()
+        .expect("this thread")
+        .points;
+    assert_eq!(points.len(), 1);
+    let location = points.get("execute.rule.locate").expect("location outcome");
+    assert_eq!(location.calls, 0);
+    assert_eq!(location.outcomes.get("no_table"), Some(&2));
+}

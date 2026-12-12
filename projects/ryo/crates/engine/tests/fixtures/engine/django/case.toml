@@ -215,6 +215,7 @@ operation = "engine.scan.visit_and_publish"
 point = "execute.rule.carry"
 calls = 8
 counts = {}
+outcomes = { complete = 8 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -226,12 +227,6 @@ counts = {}
 operation = "engine.scan.visit_and_publish"
 point = "execute.rule.frame"
 calls = 24
-counts = {}
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
-point = "execute.rule.reachable_partials"
-calls = 8
 counts = {}
 
 [[points]]
