@@ -16,11 +16,11 @@ use crate::domain::node::service::NodeService;
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
-use crate::domain::model::types::KeyTable;
+use crate::domain::model::types::{KeyTable, KeyTableState};
 
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
-use ryo_language::{KeyWordPush, Keys as _, KeysService, NameText, Position};
+use ryo_language::{Count, KeyWordPush, Keys as _, KeysService, NameText, Position};
 use std::fmt::Write as _;
 
 /// The class of an operand, when it has a key.
@@ -52,9 +52,8 @@ const fn real(value: RealKey) -> NumberKey {
 
 /// Stages one word into the pending key buffer.
 fn push_pending(build: &mut KeyBuild<'_>, word: KeyWord) -> Option<()> {
-    match build.index.pending.try_reserve(1_usize) {
-        Ok(()) => {}
-        Err(_) => return None,
+    if ModelService.reserve_pending(build.index, Count::from(1_usize)) == KeyTableState::Partial {
+        return None;
     }
     build.index.pending.push(word);
     Some(())
@@ -266,6 +265,7 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             build.index.pending.clear();
             let number = match key_words(build, *node) {
+                KeyOutcome::NotConstant if build.index.state == KeyTableState::Partial => break,
                 KeyOutcome::NotConstant => continue,
                 KeyOutcome::Constant => None,
                 KeyOutcome::Numeric(state) => Some(state),

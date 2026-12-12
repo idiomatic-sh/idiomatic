@@ -110,6 +110,9 @@ pub(crate) enum KeyTableState {
 /// Per-file key index pairing `RetainedKeyIndex` with element classes and a scratch word buffer.
 #[derive(Clone, Debug)]
 pub(crate) struct KeyTable<Class, Word> {
+    /// Instance-local reservation script for deterministic failure tests.
+    #[cfg(test)]
+    pub(crate) reservations: crate::fixtures::key_storage::KeyReservations,
     /// Remains partial until this table is cleared for a new file.
     pub(crate) state: KeyTableState,
     /// Interned structural keys retained across files.
@@ -123,6 +126,8 @@ pub(crate) struct KeyTable<Class, Word> {
 impl<Class, Word> Default for KeyTable<Class, Word> {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            reservations: crate::fixtures::key_storage::KeyReservations::default(),
             state: KeyTableState::Whole,
             index: RetainedKeyIndex::default(),
             classes: Vec::new(),

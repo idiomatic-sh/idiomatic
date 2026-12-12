@@ -12,35 +12,88 @@ use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
 
 /// A source.
-type Input = &'static str;
+#[derive(Clone, Copy)]
+enum Scenario {
+    Source(&'static str),
+    RefusedPending,
+}
+type Input = Scenario;
 /// For each expression statement of the source, the text of the constant its class is named by, or `-` for one with no key;
 /// joined by `|`.
 type Value = &'static str;
-type Failure = ();
+type Failure = crate::domain::model::types::KeyTableState;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("staging_refusal_invalidates_earlier_constant_classes"),
+        word: Word::Refuses,
+        input: || Input::RefusedPending,
+        expect: Expect::Error(Failure::Partial),
+    },
+    Case {
         name: CaseName("numbers_of_one_value_have_one_key_across_their_types"),
         word: Word::Succeeds,
-        input: || "1\n1.0\nTrue\n2\n1 + 0j\n",
+        input: || Input::Source("1\n1.0\nTrue\n2\n1 + 0j\n"),
         expect: Expect::Value("1|1|1|2|1"),
     },
     Case {
         name: CaseName("a_sign_is_folded_and_a_string_is_keyed_by_its_decoded_value"),
         word: Word::Succeeds,
-        input: || "-1\n- 1\n'a'\n\"a\"\n'\\x61'\nb'a'\n",
+        input: || Input::Source("-1\n- 1\n'a'\n\"a\"\n'\\x61'\nb'a'\n"),
         expect: Expect::Value("- 1|- 1|'\\x61'|'\\x61'|'\\x61'|b'a'"),
     },
     Case {
         name: CaseName("a_tuple_is_keyed_by_its_elements_and_a_name_has_no_key"),
         word: Word::Succeeds,
-        input: || "(1, 'a')\n(1.0, 'a')\n(1, a)\na\nNone\n...\n",
+        input: || Input::Source("(1, 'a')\n(1.0, 'a')\n(1, a)\na\nNone\n...\n"),
         expect: Expect::Value("(1.0, 'a')|(1.0, 'a')|-|-|None|..."),
     },
 ];
 
-fn subject(source: Input) -> &'static str {
+fn subject(input: Input) -> Result<Value, Failure> {
+    let Input::Source(source) = input else {
+        let mut index = crate::domain::model::types::KeyTable::default();
+        index.reservations.refuse_after = Some(1);
+        let probe =
+            crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+                "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+            ));
+        with_file("1\n2\n3\n", &mut |file| {
+            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut text = TextBuffer::default();
+            KeyFactsService::new(probe.clone()).keyed(
+                file,
+                &mut KeyBuild {
+                    index: &mut index,
+                    words: &mut words,
+                    text: &mut text,
+                },
+            );
+        });
+        probe.check();
+        // Only the last literal may reach interning. Two names keep all node positions unchanged.
+        let mut one = crate::domain::model::types::KeyTable::default();
+        with_file("x\ny\n3\n", &mut |file| {
+            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut text = TextBuffer::default();
+            KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
+                file,
+                &mut KeyBuild {
+                    index: &mut one,
+                    words: &mut words,
+                    text: &mut text,
+                },
+            );
+        });
+        assert_eq!(one.classes.iter().flatten().count(), 1);
+        assert_eq!(index.index, one.index);
+
+        assert_eq!(index.reservations.committed, [0, 1]);
+        assert_eq!(index.pending.len(), 0);
+        assert_eq!(index.classes.len(), 0);
+        return Err(index.state);
+    };
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut index = crate::domain::model::types::KeyTable::default();
@@ -72,10 +125,15 @@ fn subject(source: Input) -> &'static str {
             }
         }
     });
-    Box::leak(shown.join("|").into_boxed_str())
+    Ok(Box::leak(shown.join("|").into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
 }

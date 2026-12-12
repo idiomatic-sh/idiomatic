@@ -8,6 +8,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 #[derive(Clone, Copy)]
 enum Scenario {
     Reuse,
+    Staging,
     Refusal,
 }
 type Input = Scenario;
@@ -16,6 +17,12 @@ type Failure = ();
 
 /// Case rows checking `ModelService::clear_key_table`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("oversized_pending_reservation_discards_classes_and_staged_prefix"),
+        word: Word::Succeeds,
+        input: || Scenario::Staging,
+        expect: Expect::Value(0_usize),
+    },
     Case {
         name: CaseName("refused_key_table_discards_classes_and_pending_until_reset"),
         word: Word::Succeeds,
@@ -37,6 +44,15 @@ fn subject(input: Input) -> usize {
     table
         .pending
         .push(KeyWord::Literal(LiteralKind::Null, None));
+    if matches!(input, Scenario::Staging) {
+        assert_eq!(
+            ModelService.reserve_pending(&mut table, ryo_language::Count::from(usize::MAX)),
+            KeyTableState::Partial
+        );
+        assert_eq!(table.state, KeyTableState::Partial);
+        assert_eq!(table.classes.len(), 0);
+        assert_eq!(table.pending.len(), 0);
+    }
     if matches!(input, Scenario::Refusal) {
         ModelService.refuse_key_table(&mut table);
         assert_eq!(table.state, KeyTableState::Partial);
