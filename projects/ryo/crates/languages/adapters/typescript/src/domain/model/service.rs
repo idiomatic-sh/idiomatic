@@ -18,6 +18,14 @@ const SOFT_CAP_WORD_BUF_BYTES: usize = 4_096;
 pub(crate) struct ModelService;
 
 impl Model for ModelService {
+    type Lines<'i, I: ryo_language::Instruments + 'i> = super::types::LineIndexer<'i, I>;
+    fn line_index<'i, I>(&self, instruments: &'i I) -> Self::Lines<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::LineIndexer { instruments }
+    }
+
     fn clear(&self, indexes: &mut ReadIndexes) {
         let bindings = indexes.bindings.get_mut();
         bindings.names.clear();
@@ -50,5 +58,34 @@ impl Model for ModelService {
         if lines.capacity() > SOFT_CAP_NAMES_AND_LINES {
             lines.shrink_to(SOFT_CAP_NAMES_AND_LINES);
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::IndexLines
+    for super::types::LineIndexer<'_, I>
+{
+    fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LineIndexer.line_starts)
+            )));
+        let bytes = <&[u8]>::from(source);
+        starts.clear();
+        starts.push(Offset::from(0_u32));
+        let mut at = 0;
+        while let Some(byte) = bytes.get(at) {
+            let newline = matches!(*byte, b'\r' | b'\n');
+            if *byte == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
+                at += 1;
+            }
+            at += 1;
+            if newline {
+                starts.push(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
+            }
+        }
+        self.instruments.leave(mark, &[]);
     }
 }

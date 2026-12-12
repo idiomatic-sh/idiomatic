@@ -460,6 +460,11 @@ fn check_syntax_readers() -> Result<(), String> {
         ),
     )];
     check_writer_batches(errors, [("const = ;", [1]), ("const a = 1;", [0])])?;
+    let lines = [(
+        Relation::SourceLocation,
+        PointName::from("ryo_typescript::domain::model::service::LineIndexer.line_starts"),
+    )];
+    check_writer_batches(lines, [("foo.bar();\n", [13]), ("", [1])])?;
     let shapes = [(
         Relation::ExpressionShape,
         PointName::from(

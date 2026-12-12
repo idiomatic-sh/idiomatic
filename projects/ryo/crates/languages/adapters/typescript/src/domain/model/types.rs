@@ -60,3 +60,10 @@ pub(crate) struct ReadIndexes {
     /// Reusable text assembly buffer for `WordSink`.
     pub word_buf: RefCell<WordBuffer>,
 }
+
+/// Builds a line index on the current worker.
+#[derive(Debug)]
+pub(crate) struct LineIndexer<'i, I> {
+    /// Kit chosen at provider composition.
+    pub(crate) instruments: &'i I,
+}

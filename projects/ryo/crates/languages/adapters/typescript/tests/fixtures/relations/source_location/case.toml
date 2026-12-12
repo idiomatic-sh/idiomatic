@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "9ab2e62ef5ccabf9b339330a4dd98b57bcd981e3a68fc49d4caad515af6058ef"
 
 [components]
+"model.line_starts" = "src/domain/model/service.rs"
 "fill.source_location" = "src/inbound/use_cases/walk/readers/source_location/composition.rs"
 
 [operations]
+"model.line_starts" = 1
 "fill.source_location" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"model.line_starts" = ["decoded-rows"]
 "fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"model.line_starts" = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+
+[[points]]
+operation = "model.line_starts"
+point = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
+calls = 1
+counts = {}
