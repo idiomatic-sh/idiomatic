@@ -2,16 +2,19 @@ format = 1
 corpus_matrix = true
 corpus = "astral-sh/ruff"
 corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+# Emit steps follow this archived compiler. The subject, key, and target columns also match the original capture revision.
 image = "vec_rust"
 image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
 source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragments plus deprecated_cfg_attr loaded and bound through ryo_programs."
 
 [entry_clocks]
+"programs.load" = "programs.load"
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
@@ -31,7 +34,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "12cfdc52b3d9a7ddbd48a5a3af542bb70f6336d2e68d540e1b9b1afe2168c1f8"
+sha256 = "1a34009a48cd8631f73ddd8150a41705d0348137f33472c582692251c811cdf8"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"

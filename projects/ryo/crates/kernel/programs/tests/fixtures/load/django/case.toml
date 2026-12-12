@@ -2,16 +2,19 @@ format = 1
 corpus_matrix = true
 corpus = "django/django"
 corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+# Emit steps follow this archived compiler. The subject, key, and target columns also match the original capture revision.
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
 source = "django/db/models/query.py"
 workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments plus E902 loaded and bound through ryo_programs."
 
 [entry_clocks]
+"programs.load" = "programs.load"
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
@@ -26,7 +29,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "21552c35ca5653dd497428c6c2cb2a0735cc5779366e73661a0d1245a42ba89b"
+sha256 = "f2e236b768f598843abb3a308d0fc53e3089795a8c9e6b752c14d43ca42139e0"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"

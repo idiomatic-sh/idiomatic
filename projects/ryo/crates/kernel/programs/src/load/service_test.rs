@@ -533,7 +533,7 @@ return projected;";
     let rule_queries = [
         "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"alpha\";\nemit hits subject \"file\" key(\"span\");",
         "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"beta\";\nemit hits subject \"file\" key(\"span\");",
-        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"gamma\";\nemit hits subject \"file\" key(\"span\");",
+        "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select span, file from base where name = \"gamma\";\nemit hits subject \"file\" key(\"span\");",
         "import shared from \"shared-fns\";\nlet base = shared();\nlet hits = select file, span from base where name = \"delta\";\nemit hits subject \"file\" key(\"span\");",
     ];
     let ids: Vec<_> = (0..rule_queries.len())
@@ -609,14 +609,31 @@ return projected;";
         "shared prepared graph ({shared_nodes} nodes) must share fragment subplans vs sum of individual plans ({sum_individual_nodes} nodes)"
     );
 
-    let first_plan = plan(&loaded.programs, ordinals[0]);
+    assert_shared_emit_shapes(&loaded.programs, &ordinals);
+}
+
+/// Verify each rule's projection and subject independently of the compiler's step numbering.
+fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
+    let first_plan = plan(programs, ordinals[0]);
     let mut emit_nodes = Vec::new();
-    for &ord in &ordinals {
-        assert!(std::ptr::eq(first_plan, plan(&loaded.programs, ord)));
-        let em = emit(&loaded.programs, ord);
+    for (index, &ord) in ordinals.iter().enumerate() {
+        assert!(std::ptr::eq(first_plan, plan(programs, ord)));
+        let em = emit(programs, ord);
         let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
         let shape = ryo_operators::prepare::service::shape(first_plan, emit_node);
-        assert_eq!(ryo_table::table::service::columns(shape).len(), 2);
+        let columns = ryo_table::table::service::columns(shape)
+            .iter()
+            .map(|column| (column.name.as_ref(), column.kind))
+            .collect::<Vec<_>>();
+        let file = ("file", CellKind::File);
+        let span = ("span", CellKind::Span);
+        let (expected_columns, subject) = if index == 2 {
+            ([span, file], 1)
+        } else {
+            ([file, span], 0)
+        };
+        assert_eq!(columns, expected_columns);
+        assert_eq!(u32::from(em.subject_column), subject);
         emit_nodes.push(emit_node);
     }
     emit_nodes.sort();

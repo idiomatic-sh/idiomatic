@@ -2,16 +2,19 @@ format = 1
 corpus_matrix = true
 corpus = "dagster-io/dagster"
 corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+# Emit steps follow this archived compiler. The subject, key, and target columns also match the original capture revision.
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments plus RUF200 loaded and bound through ryo_programs."
 
 [entry_clocks]
+"programs.load" = "programs.load"
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
@@ -26,7 +29,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "f7ba7ccf5d9031051dd82752c73e6be3e34d10c6b40654eb8dfa0ec388460b1b"
+sha256 = "98ef6094362d867da3bf76abd03bb0ceb667193c1fd9bd4e6efd3f9d0dfd8086"
 
 [[files]]
 path = "fragments/calls.ryoql"
