@@ -83,7 +83,7 @@ pub(crate) fn walk() -> PythonWalk<
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, QuietKit),
-            notes: postcard(),
+            notes: postcard(QuietKit),
             instruments: QuietKit,
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),
@@ -98,7 +98,7 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
     ProjectContract::new(ProjectPorts {
         readers: AllReaders,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }

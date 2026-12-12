@@ -23,7 +23,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
             views: FileViewService.opener(QuietKit),
             syntax: oxc_parser(QuietKit),
             embedded: crate::TypeScriptEmbeddedReaders,
-            notes: postcard(),
+            notes: postcard(QuietKit),
             instruments: QuietKit,
         },
     }
@@ -36,7 +36,7 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
         QuietKit,
         ProjectPorts {
             readers: crate::TypeScriptManifestReaders,
-            notes: postcard(),
+            notes: postcard(QuietKit),
         },
     )
 }

@@ -93,7 +93,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     ProjectContract::new(ProjectPorts {
         readers: PepReaders,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }
@@ -108,7 +108,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     ProjectContract::new(ProjectPorts {
         readers: FakeReaders,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }
@@ -123,7 +123,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
     ProjectContract::new(ProjectPorts {
         readers: EmptyReaders,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }

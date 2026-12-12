@@ -1,10 +1,10 @@
 //! The `postcard` adapter of the notes port: the port's contract rows run through it, then the cases specific to it: the bytes postcard
 //! writes, and what is nothing.
 
-use super::adapter::NotesPostcardAdapter;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::outbound::notes::factory::postcard;
 
 use crate::domain::fact_notes::types::Naming;
 use crate::domain::module_tree::types::{
@@ -76,20 +76,20 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 
 fn written_bytes(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
-    NotesPostcardAdapter.write(&FactNotesService.note_of(facts), &mut out);
+    postcard(crate::fixtures::contract::QuietKit).write(&FactNotesService.note_of(facts), &mut out);
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
-    let note = NotesPostcardAdapter.note_in(bytes.as_slice());
+    let note = postcard(crate::fixtures::contract::QuietKit).note_in(bytes.as_slice());
     note.map(|each| (FactNotesService.facts_of(&each, &|_| Naming::Known) == facts()).to_string())
 }
 
 fn cut_short() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(written_bytes(&facts()));
     raw.truncate(raw.len().saturating_sub(1));
-    NotesPostcardAdapter
+    postcard(crate::fixtures::contract::QuietKit)
         .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
@@ -99,7 +99,7 @@ fn trailing() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(bytes);
     raw.push(0);
     let extended = Bytes::from(raw);
-    NotesPostcardAdapter
+    postcard(crate::fixtures::contract::QuietKit)
         .note_in(extended.as_slice())
         .map(|_| String::new())
 }
@@ -155,7 +155,7 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&NotesPostcardAdapter);
+    check(&postcard(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| input().map(subject));
     run(CASES, Word::Refuses, |input| input().map(subject));
 }

@@ -53,6 +53,13 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
+    ryo_replay::note_case!(
+        suite,
+        root,
+        Provider,
+        "input.ts",
+        "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
+    );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.ts"),
     );

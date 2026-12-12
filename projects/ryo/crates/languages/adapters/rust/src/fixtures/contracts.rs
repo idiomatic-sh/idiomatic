@@ -99,7 +99,7 @@ where
     RustWalk {
         ports: WalkPorts {
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments,
         },
     }
@@ -113,7 +113,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
         matching: globset(),
         scheduler: job_scheduler(),
         conditions: cargo_platform(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }

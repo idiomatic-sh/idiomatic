@@ -67,7 +67,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
             reads: Arc::clone(&reads),
         },
         module_context: probe,
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     });
     let search_scope = ProjectSearchScope::default();

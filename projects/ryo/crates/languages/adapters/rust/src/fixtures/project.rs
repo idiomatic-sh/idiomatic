@@ -123,7 +123,7 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 /// The notes of `facts`, written as the parse writes them.
 pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
     let mut out = ryo_language::Bytes::default();
-    postcard().write(&FactNotesService.note_of(facts), &mut out);
+    postcard(QuietKit).write(&FactNotesService.note_of(facts), &mut out);
     out
 }
 
@@ -350,7 +350,7 @@ pub(crate) fn use_case(
         matching: globset(),
         scheduler: JobSchedulingFake,
         conditions: cargo_platform(),
-        notes: postcard(),
+        notes: postcard(QuietKit),
         instruments: QuietKit,
     })
 }
