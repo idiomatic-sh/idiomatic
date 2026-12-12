@@ -11,6 +11,21 @@ class DispatchedKey:
     ordinal: int
 
 
+def fill_clock(operation, count, points, entry):
+    """A fill selector prices the one lent provider dispatch, including its children."""
+    if not operation.startswith("fill."):
+        return None
+    fills = [p for p in points if p["point"].endswith((".fill", ".fill_key"))]
+    if (
+        count != 1
+        or len(fills) != 1
+        or fills[0]["calls"] != 1
+        or entry not in (None, fills[0]["point"])
+    ):
+        raise ValueError(f"{operation}: expected one production fill clock")
+    return fills[0]["point"]
+
+
 def sample_key(metrics, points):
     """Verify the key and the inclusive interval for one completed production call."""
     keyed = [(name, values) for name, values in points if name.endswith(".fill_key")]

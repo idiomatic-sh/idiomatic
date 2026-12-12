@@ -567,6 +567,11 @@ impl RecordingKit {
                     "lending replay requires exactly one completed component, observed {calls}"
                 )));
             }
+            if recording.extent.first != *point || recording.extent.last != *point {
+                return Err(ReplayError::new(
+                    "the selected component must enclose every recorded point",
+                ));
+            }
             result.component_elapsed = Some(collector::Elapsed {
                 wall: duration.wall,
                 cpu: duration.cpu,

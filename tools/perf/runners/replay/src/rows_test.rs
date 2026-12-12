@@ -192,3 +192,24 @@ sha256 = "a6fb08fda1acb957b6116bd37811a1fe41a01611c0631edbf786d6889a27a55c"
         stored
     );
 }
+
+#[test]
+fn a_lent_component_must_enclose_every_recorded_point() {
+    use instrumentation::Instruments as _;
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.component();
+    kit.measure("item.fill".into(), || {
+        let child = kit.enter("child".into());
+        kit.leave(child, &[]);
+    });
+    let snapshot = recorder.observations().expect("one enclosing fill");
+    assert_eq!(snapshot.points.len(), 2);
+    assert!(snapshot.component_elapsed.is_some());
+
+    recorder.begin_sample();
+    recorder.measure("outside".into(), || kit.measure("item.fill".into(), || ()));
+    let Err(error) = recorder.observations() else {
+        panic!("an inner component cannot price the enclosing operation");
+    };
+    assert!(error.to_string().contains("enclose"), "{error}");
+}

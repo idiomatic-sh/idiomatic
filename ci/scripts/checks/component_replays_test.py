@@ -124,3 +124,67 @@ def test_workflow_replay_must_check_each_answer_and_cannot_replace_component():
         )
     with pytest.raises(ValueError, match="expected"):
         verify_workflow("probe", expected, workflow(sample(a, "first")))
+
+
+@pytest.mark.parametrize("suffix", [".fill", ".fill_key"])
+def test_nested_provider_fills_keep_the_outer_production_clock(tmp_path, suffix):
+    from ci.scripts.checks.component_replays import inventory
+
+    operation = "fill.read" if suffix == ".fill" else "fill.read.key"
+    point = "Item" + suffix
+    fixture = tmp_path / "tests/fixtures/case.toml"
+    fixture.parent.mkdir(parents=True)
+    fixture.write_text(
+        f"""
+files = []
+[components]
+"{operation}" = "src/domain/relations/collections/relations/read/item.rs"
+[operations]
+"{operation}" = 1
+[[points]]
+operation = "{operation}"
+point = "reader.batch"
+calls = 1
+[[points]]
+operation = "{operation}"
+point = "{point}"
+calls = 1
+"""
+    )
+    capture = inventory(tmp_path)[0][operation]["case.toml"]
+    rows = [s.replace("probe", operation) for s in sample(capture.digest, "worker")]
+    rows += [
+        "POINT\treader.batch\tcalls=1\twall_ns=3\tthread_cpu_ns=2",
+        f"POINT\t{point}\tcalls=1\twall_ns=5\tthread_cpu_ns=4",
+    ]
+
+    def verify():
+        verify_report(
+            operation,
+            Counter([capture.digest]),
+            finished(rows),
+            {capture.digest: capture.single_point} if capture.single_point else {},
+        )
+
+    verify()
+    rows[-3] = rows[-3].replace("wall_ns=5", "wall_ns=3")
+    with pytest.raises(ValueError, match="did not time"):
+        verify()
+
+    for bad in (
+        fixture.read_text().replace(point, "reader.helper"),
+        fixture.read_text().replace("reader.batch", "Other.fill"),
+        fixture.read_text().replace("calls = 1", "calls = 2"),
+        fixture.read_text().replace(f'"{operation}" = 1', f'"{operation}" = 2'),
+        fixture.read_text() + f'\n[entry_clocks]\n"{operation}" = "reader.batch"\n',
+    ):
+        fixture.write_text(bad)
+        with pytest.raises(ValueError, match="production fill"):
+            inventory(tmp_path)
+
+
+def test_batch_outside_the_provider_fill_selectors_keeps_its_own_clock():
+    from ci.scripts.checks.provider_key_replays import fill_clock
+
+    points = [{"point": "Item.fill", "calls": 2}]
+    assert fill_clock("query.batch", 2, points, "outer") is None

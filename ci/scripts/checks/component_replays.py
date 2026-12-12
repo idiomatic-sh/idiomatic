@@ -14,9 +14,9 @@ from pathlib import Path
 import tomllib
 
 if __package__:
-    from .provider_key_replays import dispatched_key, verify_complete
+    from .provider_key_replays import dispatched_key, fill_clock, verify_complete
 else:
-    from provider_key_replays import dispatched_key, verify_complete
+    from provider_key_replays import dispatched_key, fill_clock, verify_complete
 
 
 # Increment when the measured clock boundaries or the timing receipt format change.
@@ -169,10 +169,18 @@ def inventory(directory, selected=None):
             points = [
                 p for p in capture.get("points", []) if p["operation"] == operation
             ]
-            single = capture.get("entry_clocks", {}).get(operation) or (
-                points[0]["point"]
-                if len(points) == 1 and points[0]["calls"] == 1
-                else None
+            entry = capture.get("entry_clocks", {}).get(operation)
+            fill = fill_clock(
+                operation, capture["operations"][operation], points, entry
+            )
+            single = (
+                fill
+                or entry
+                or (
+                    points[0]["point"]
+                    if len(points) == 1 and points[0]["calls"] == 1
+                    else None
+                )
             )
             # Compare captured input and answer bytes for this logical work. Descriptive
             # provenance and unrelated selectors do not affect what the replay executes.
@@ -195,7 +203,7 @@ def inventory(directory, selected=None):
                     single,
                     any(p["point"].endswith(".fill_key") for p in points),
                     tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
-                    capture.get("entry_clocks", {}).get(operation),
+                    entry,
                 )
             )
     mixed = sources.keys() & workflows.keys()
