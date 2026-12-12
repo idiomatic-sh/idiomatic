@@ -2,7 +2,7 @@
 //! no IO and no ports. A path is written out segment by segment; its name joins the segments with
 //! `::` and leaves the generic arguments out.
 
-use super::constants::{CFG, CFG_ATTR, CLOSERS, OPENERS, SEPARATOR};
+use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR};
 use super::types::{Called, Singleness, Usage};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{
@@ -154,27 +154,34 @@ fn attribute_arguments(
     symbols: &mut ryo_language::Symbols,
     attribute: ryo_language::Position,
 ) -> ryo_language::Symbol {
-    let (from, to) = first_node(tree, attribute)
-        .and_then(|meta| {
-            if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
-                let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
-                return Some((start(tree, value), end(tree, value)));
-            }
-            let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
-            let mut tokens = ryo_language::ElementReads::children(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-                delimited,
-            )
-            .filter(|each| is_token(tree, *each) == Leaf::Token);
-            let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
-            let close = tokens
-                .filter(|each| CLOSERS.contains(&kind(tree, *each)))
-                .last()?;
-            Some((end(tree, open), start(tree, close)))
-        })
-        .unwrap_or_default();
-    written(tree, symbols, from, to)
+    let arguments = first_node(tree, attribute).and_then(|meta| {
+        if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
+            let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
+            return Some((start(tree, value), end(tree, value)));
+        }
+        let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
+        let mut tokens = ryo_language::ElementReads::children(
+            &ryo_language::ElementReadsService,
+            tree.elements,
+            delimited,
+        )
+        .filter(|each| is_token(tree, *each) == Leaf::Token);
+        let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
+        let close = tokens
+            .filter(|each| CLOSERS.contains(&kind(tree, *each)))
+            .last()?;
+        Some((end(tree, open), start(tree, close)))
+    });
+    match arguments {
+        Some((from, to)) => written(tree, symbols, from, to),
+        // A path-only attribute has an empty argument spelling, with no source range.
+        None => ryo_language::SymbolTable::intern_derived(
+            &ryo_language::SymbolTableService,
+            symbols,
+            tree.source,
+            ryo_language::NameText::from(NO_ARGUMENTS),
+        ),
+    }
 }
 
 /// The place of the attribute at `attribute` among the attributes of `declaration`.

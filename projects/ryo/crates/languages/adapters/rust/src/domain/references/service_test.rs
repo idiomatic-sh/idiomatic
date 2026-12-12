@@ -84,4 +84,45 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    attribute_spellings();
+}
+
+fn attribute_spellings() {
+    use ryo_language::{
+        ElementReads as _, ElementReadsService, SymbolTable as _, SymbolTableService, SymbolText,
+    };
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Attr { Pound("#"), LBrack("["), PathMeta { Path { Ident("inline") } }, RBrack("]") },
+        Attr { Pound("#"), LBrack("["), TokenTreeMeta { Path { Ident("derive") }, TokenTree { LParen("("), Ident("Clone"), Comma(","), Whitespace(" "), Ident("Debug"), RParen(")") } }, RBrack("]") }
+    }));
+    let tree = Tree {
+        elements: &elements,
+        source: ryo_language::ByteSlice::from(source.as_bytes()),
+        file: ryo_language::FileId::from(0),
+    };
+    let attributes = ElementReadsService
+        .positions(&elements)
+        .filter(|at| kind(&tree, *at) == Kind::Node(Node::Attr));
+    let arguments = attributes
+        .map(|at| ReferencesService.attribute_arguments(&tree, &mut symbols, at))
+        .collect::<Vec<_>>();
+    // A path-only attribute uses the canonical empty symbol.
+    let empty = SymbolTableService.intern_derived(
+        &mut symbols,
+        tree.source,
+        ryo_language::NameText::from(""),
+    );
+    assert_eq!(arguments.first(), Some(&empty));
+    let names = arguments
+        .into_iter()
+        .map(|arguments| {
+            let SymbolText::Text(text) =
+                SymbolTableService.text_of(&symbols, tree.source, arguments)
+            else {
+                panic!("expected an argument spelling")
+            };
+            <&str>::from(text).to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["", "Clone, Debug"]);
 }

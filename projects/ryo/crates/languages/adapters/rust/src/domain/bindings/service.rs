@@ -83,20 +83,9 @@ fn in_let_pattern(tree: &Tree<'_>, at: ryo_language::Position) -> LetPattern {
 /// of those and not a binding, which the syntax alone does not say.
 #[must_use = "discarding the returned value drops computed data"]
 fn looks_like_constant(tree: &Tree<'_>, name: ryo_language::Position) -> Constness {
-    let (from, to) = (
-        usize::try_from(u32::from(start(tree, name))).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(end(tree, name))).unwrap_or(usize::MAX),
-    );
-    let source: &[u8] = tree.source.into();
-    source
-        .get(from..to)
-        // the bytes of a node that are not text have no text, which the reader takes as an empty name: the row keeps its place either way
-        .and_then(|bytes| {
-            std::str::from_utf8(bytes)
-                .unwrap_or_default()
-                .chars()
-                .next()
-        })
+    <&str>::from(tree.source.row_text(start(tree, name), end(tree, name)))
+        .chars()
+        .next()
         .map_or(Constness::NotConstant, |first| {
             if first.is_uppercase() {
                 Constness::Constant

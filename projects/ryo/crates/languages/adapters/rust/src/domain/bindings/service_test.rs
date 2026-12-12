@@ -151,4 +151,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    let (elements, _, text) = table_of(&crate::scripted_tree!(Name { Ident("Δείγμα") }));
+    let tree = Tree {
+        elements: &elements,
+        source: ryo_language::ByteSlice::from(text.as_bytes()),
+        file: ryo_language::FileId::from(0),
+    };
+    let name = ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, &elements)
+        .find(|at| kind(&tree, *at) == Kind::Node(Node::Name))
+        .expect("binding name");
+    assert_eq!(
+        BindingsService.looks_like_constant(&tree, name),
+        Constness::Constant
+    );
+    // An in-bounds malformed spelling and a valid prefix shorter than the
+    // node's recorded range both lack a complete binding name.
+    let malformed = vec![0xff_u8; text.len()];
+    for source in [&text.as_bytes()[..1], "Δ".as_bytes(), malformed.as_slice()] {
+        let incomplete = Tree {
+            source: ryo_language::ByteSlice::from(source),
+            ..tree
+        };
+        assert_eq!(
+            BindingsService.looks_like_constant(&incomplete, name),
+            Constness::NotConstant,
+            "incomplete or invalid binding bytes {source:?}",
+        );
+    }
 }
