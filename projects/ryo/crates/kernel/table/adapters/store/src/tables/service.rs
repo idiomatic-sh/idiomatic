@@ -1,12 +1,11 @@
 //! `Tables` implementation for `Store`.
 
-use super::concepts::answer_rows::service as answer_service;
 use super::concepts::answer_rows::types::{AnswerRows, AnswerRowsWriter};
 use super::concepts::distinct::service::empty_distinct_keys;
 use super::concepts::distinct::types::DistinctKeys;
 use super::concepts::packed_table::types::PackedTable;
 use super::concepts::population::service::{reach as population_reach, same_population};
-use super::concepts::prepared_shape::service as prepared_service;
+
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::types::Store;
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
@@ -48,10 +47,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn prepare(&mut self, shape: &Shape) -> PreparedShape {
-        let start = self.instruments().enter(StorePoint::TablesPrepare.into());
-        let prepared = prepared_service::prepare(shape);
-        self.instruments().leave(start, &[]);
-        prepared
+        self.shapes().open(shape)
     }
 
     fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I> {
@@ -248,10 +244,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn write_answers(&mut self, shape: &PreparedShape, room: RowCount) -> AnswerRowsWriter {
-        let start = self.instruments().enter(StorePoint::TablesAnswers.into());
-        let writer = answer_service::writer(shape.shape().clone(), room);
-        self.room_service().leave_rows(start, room, room);
-        writer
+        self.answers().open(shape.shape(), room)
     }
 
     fn pieces<'t>(
