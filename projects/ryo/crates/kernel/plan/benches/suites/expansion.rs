@@ -312,3 +312,52 @@ pub(crate) fn partition_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
     }
     found
 }
+
+/// The unique id allows the helper to disappear. Columns must name the base and share one alias.
+pub(crate) fn verify_scan(
+    prefix: &str,
+    expected: &[String],
+    steps: &[ryo_operators::OperatorCall],
+    checks: &mut OracleChecks,
+) {
+    use ryo_operators::compare::service::expression;
+    use ryo_operators::operator_catalog::service::items;
+    use ryo_operators::{
+        Comparator, OperatorCall, PlanConstant, PlanExpression, RowCondition, SelectedColumns,
+        SourceAlias,
+    };
+    let mut found = Vec::new();
+    if let [OperatorCall::Base(_), OperatorCall::Select(scan)] = steps
+        && let [source] = scan.sources.as_slice()
+        && let SourceAlias::Written(alias) = &source.alias
+        && let SelectedColumns::Items(selected) = &scan.columns
+        && let RowCondition::Tested(cond) = &scan.condition
+        && let PlanExpression::Compare(test) = expression(cond)
+        && test.comparator == Comparator::Equal
+        && let PlanExpression::Column(col) = test.left.as_ref()
+        && col.alias == source.alias
+        && let PlanExpression::Literal(PlanConstant::Text(kind)) = test.right.as_ref()
+    {
+        let names = items(selected)
+            .iter()
+            .filter_map(|item| {
+                let PlanExpression::Column(column) = &item.value else {
+                    return None;
+                };
+                (column.alias == source.alias && column.column == item.name)
+                    .then_some(column.column.as_ref())
+            })
+            .collect::<Vec<_>>();
+        if names.len() == items(selected).len() {
+            found.push(format!(
+                "{prefix}\tsource={}\talias={}\tcolumns={}\t{}={}",
+                usize::from(source.step),
+                alias.as_ref(),
+                names.join(","),
+                col.column.as_ref(),
+                kind.as_ref()
+            ));
+        }
+    }
+    matches_rows(checks, "normalized-scan", expected, &found);
+}

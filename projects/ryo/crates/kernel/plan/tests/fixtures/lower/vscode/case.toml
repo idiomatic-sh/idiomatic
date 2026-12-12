@@ -9,9 +9,12 @@ source = "src/vs/editor/common/model/textModel.ts"
 workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transitive fragments plus eslint.no-debugger lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
 [entry_clocks]
+"plan.logical" = "plan.logical"
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.logical" = "src/lower/service.rs"
+"plan.worker-merge" = "src/lower/concepts/merge/service.rs"
 "plan.base-keys" = "src/lower/concepts/bases/service.rs"
 "plan.intern" = "src/lower/concepts/intern/service.rs"
 "plan.unfold" = "src/lower/concepts/unfold/service.rs"
@@ -40,6 +43,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.worker-merge" = 1
 "plan.base-keys" = 1
 "plan.intern" = 1
 "plan.unfold" = 1
@@ -816,7 +820,21 @@ point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.worker-merge"
+point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
+calls = 1
+counts = {}
+
 [expected_outputs]
+# The measured worker graph uses each captured binding once.
+"plan.worker-merge" = ["logical-merged-nodes"]
 "plan.base-keys" = ["normalized-scan"]
 "plan.intern" = ["shared-payloads"]
 "plan.unfold" = ["normalized-scan"]

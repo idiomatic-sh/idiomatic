@@ -1,6 +1,9 @@
 //! Unit tests for worker logical graph merging and node deduplication.
 
-use crate::cases::{ALPHA_ROOT_QUERY, lower_service, sample_kinds, single_pack, worker_rule};
+use crate::cases::{
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, recording_lower_service,
+    sample_kinds, single_pack, worker_rule,
+};
 use crate::lower::concepts::merge::service::{
     finish_logical_builder, intern_merged_node, new_logical_builder,
 };
@@ -21,7 +24,9 @@ fn build_logical_plan_merges_equal_steps_across_bindings() {
     assert_eq!(prepared.nodes.len(), 1);
     assert_eq!(prepared.nodes[0].scope, StepScope::PerFile);
 
-    let service = lower_service();
+    let log = TestEventLog::default();
+    let service = recording_lower_service(log.clone());
+    let point = "ryo_plan::lower::concepts::merge::service::build_logical_plan";
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -34,6 +39,7 @@ fn build_logical_plan_merges_equal_steps_across_bindings() {
         worker_rule(1, 0, None, BindingSlice::Ordinary),
     ];
     let step_count = plan.rules[0].steps.len();
+    assert_eq!(count_enters(&log.events(), point), 0);
     service.logical(&plan, &rules, |_program, step_map| {
         for step in 0..step_count {
             assert_eq!(
@@ -51,4 +57,6 @@ fn build_logical_plan_merges_equal_steps_across_bindings() {
             );
         }
     });
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 }

@@ -1,14 +1,14 @@
 //! Replay lowering, logical program merging, and typed query judgment across the four corpora.
 
-use crate::suites::expansion::{build_worker_rules, lower_rows};
+use crate::suites::expansion::{build_worker_rules, lower_rows, verify_scan};
 use crate::suites::kind_check::{
     CorpusInputs, Environment, default_inputs, expected_lines, load_inputs, matches_rows, service,
     text,
 };
 use crate::suites::typing::check_queries;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{PlanNodeId, StepNumber};
-use ryo_plan::lower::service::node;
+use ryo_operators::PlanNodeId;
+use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
     BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
     WorkerRule,
@@ -154,27 +154,7 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
-        if capture.operation_count(Self::OPERATION)? != 1_u64 {
-            return Err(ReplayError::new("expected one logical merge operation"));
-        }
-        let prep = service(Off);
-        let plan = prep.lower(LowerRequest {
-            packs: std::slice::from_ref(&inputs.pack),
-            hosted: &[],
-            declared: &inputs.declared,
-            kinds: &inputs.kinds,
-        });
-        let (worker_rules, step_counts) = build_worker_rules(&plan);
-        let rows = expected_lines(capture, "LOGICAL\t")?;
-        Ok(Preparation {
-            prepared: LogicalInput {
-                service: service(kit),
-                plan,
-                worker_rules,
-            },
-            expected: LogicalExpected { rows, step_counts },
-        })
+        prepare_logical(capture, kit, Self::OPERATION)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -189,13 +169,25 @@ where
     {
         let mut unique_nodes: BTreeSet<PlanNodeId> = BTreeSet::new();
         let mut mapped_steps = 0_usize;
+        let bindings = step_nodes_map(&actual);
+        if bindings.len() != expected.step_counts.len() {
+            checks.check(
+                "logical-merged-nodes",
+                Err(ReplayError::new("unexpected worker binding count")),
+            );
+            return;
+        }
         for (binding_index, &steps) in expected.step_counts.iter().enumerate() {
             let binding = BindingNumber(Count::from(binding_index));
-            for step_index in 0..steps {
-                let mapped = node(&actual, binding, StepNumber::from(step_index));
-                let _inserted: bool = unique_nodes.insert(mapped);
-                mapped_steps += 1_usize;
-            }
+            let Some(mapped) = bindings.get(&binding).filter(|nodes| nodes.len() == steps) else {
+                checks.check(
+                    "logical-merged-nodes",
+                    Err(ReplayError::new("missing or incomplete binding")),
+                );
+                return;
+            };
+            unique_nodes.extend(mapped.iter().copied());
+            mapped_steps += mapped.len();
         }
         let found = vec![format!(
             "LOGICAL\trules={}\tnodes={}\tmapped_steps={mapped_steps}",
@@ -583,55 +575,6 @@ fn prepare_scan(
     })
 }
 
-/// The unique id allows the helper to disappear. Columns must name the base and share one alias.
-fn verify_scan(
-    prefix: &str,
-    expected: &[String],
-    steps: &[ryo_operators::OperatorCall],
-    checks: &mut OracleChecks,
-) {
-    use ryo_operators::compare::service::expression;
-    use ryo_operators::operator_catalog::service::items;
-    use ryo_operators::{
-        Comparator, OperatorCall, PlanConstant, PlanExpression, RowCondition, SelectedColumns,
-        SourceAlias,
-    };
-    let mut found = Vec::new();
-    if let [OperatorCall::Base(_), OperatorCall::Select(scan)] = steps
-        && let [source] = scan.sources.as_slice()
-        && let SourceAlias::Written(alias) = &source.alias
-        && let SelectedColumns::Items(selected) = &scan.columns
-        && let RowCondition::Tested(cond) = &scan.condition
-        && let PlanExpression::Compare(test) = expression(cond)
-        && test.comparator == Comparator::Equal
-        && let PlanExpression::Column(col) = test.left.as_ref()
-        && col.alias == source.alias
-        && let PlanExpression::Literal(PlanConstant::Text(kind)) = test.right.as_ref()
-    {
-        let names = items(selected)
-            .iter()
-            .filter_map(|item| {
-                let PlanExpression::Column(column) = &item.value else {
-                    return None;
-                };
-                (column.alias == source.alias && column.column == item.name)
-                    .then_some(column.column.as_ref())
-            })
-            .collect::<Vec<_>>();
-        if names.len() == items(selected).len() {
-            found.push(format!(
-                "{prefix}\tsource={}\talias={}\tcolumns={}\t{}={}",
-                usize::from(source.step),
-                alias.as_ref(),
-                names.join(","),
-                col.column.as_ref(),
-                kind.as_ref()
-            ));
-        }
-    }
-    matches_rows(checks, "normalized-scan", expected, &found);
-}
-
 /// Unfold one-to-one projections before interning each batch of steps.
 pub(crate) struct BaseProjectionsReplay;
 
@@ -760,5 +703,66 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseKeysReplay {
             _ => &[],
         };
         verify_scan("KEY-SCAN", expected, steps, checks);
+    }
+}
+
+/// Capture a lowered pack outside the selected logical operation.
+fn prepare_logical<I>(
+    capture: &Capture,
+    kit: I,
+    operation: OperationId,
+) -> Result<Preparation<LogicalInput<I>, LogicalExpected>, ReplayError>
+where
+    I: Instruments,
+{
+    let inputs = load_inputs(capture)?;
+    if capture.operation_count(operation)? != 1_u64 {
+        return Err(ReplayError::new("expected one logical merge operation"));
+    }
+    let prep = service(Off);
+    let plan = prep.lower(LowerRequest {
+        packs: std::slice::from_ref(&inputs.pack),
+        hosted: &[],
+        declared: &inputs.declared,
+        kinds: &inputs.kinds,
+    });
+    let (worker_rules, step_counts) = build_worker_rules(&plan);
+    let rows = expected_lines(capture, "LOGICAL\t")?;
+    Ok(Preparation {
+        prepared: LogicalInput {
+            service: service(kit),
+            plan,
+            worker_rules,
+        },
+        expected: LogicalExpected { rows, step_counts },
+    })
+}
+
+/// Price the worker graph merge before assembling the borrowed logical program.
+pub(crate) struct WorkerMergeReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for WorkerMergeReplay {
+    const OPERATION: OperationId = OperationId::new("plan.worker-merge");
+    type Prepared = LogicalInput<ryo_replay::ComponentKit>;
+    type Expected = LogicalExpected;
+    type Output<'a> = StepNodes;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_logical(
+            capture,
+            kit.at_point("ryo_plan::lower::concepts::merge::service::build_logical_plan"),
+            Self::OPERATION,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LogicalReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        LogicalReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
     }
 }
