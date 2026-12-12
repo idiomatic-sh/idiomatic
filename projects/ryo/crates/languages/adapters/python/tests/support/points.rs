@@ -646,25 +646,7 @@ pub(crate) fn run() {
     exercise_expression_passes(&language, &log);
     exercise_keyed_writers(&language, &log);
     exercise_file_writers(&language, &log);
-    exercise_percent_writers(&language, &log);
-    exercise_batches(
-        &language,
-        &log,
-        [(
-            Relation::LiteralExpressionParse,
-            "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
-        )],
-        [("'T'\n'unclosed('\n", [2]), ("pass\n", [0])],
-    );
-    exercise_batches(
-        &language,
-        &log,
-        [(
-            Relation::EmbeddedExpression,
-            "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
-        )],
-        [("x: 'T'\ny: 'U'\n", [2]), ("x = 'plain'\n", [0])],
-    );
+    exercise_string_readers(&language, &log);
     exercise_batches(
         &language,
         &log,
@@ -1341,5 +1323,42 @@ fn assert_package_reads(log: &PointLog, additional: usize) {
         log.scope_count("ryo_python::domain::packages::service::PackageReader.placed_in"),
         additional,
         "read only requested package relations"
+    );
+}
+
+/// Reuse the buffers over several literals and a malformed middle segment.
+fn exercise_raw_fields(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::RawFormatField,
+            "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows",
+        )],
+        [("'%s' '%n' '%d'\n'%s'\n", [3]), ("pass\n", [0])],
+    );
+}
+
+/// Exercise the independent grammar and embedded expression passes.
+fn exercise_string_readers(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    exercise_percent_writers(language, log);
+    exercise_raw_fields(language, log);
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::LiteralExpressionParse,
+            "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
+        )],
+        [("'T'\n'unclosed('\n", [2]), ("pass\n", [0])],
+    );
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::EmbeddedExpression,
+            "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
+        )],
+        [("x: 'T'\ny: 'U'\n", [2]), ("x = 'plain'\n", [0])],
     );
 }

@@ -150,3 +150,22 @@ pub(crate) struct BraceSpecText(pub String);
 /// Number of fields in one brace-selector category.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BraceFieldCount(pub usize);
+
+/// A raw string's segments borrowed until the next string is requested.
+#[derive(Debug)]
+pub(crate) struct RawSegments<'a> {
+    /// Constant that owns these tokens.
+    pub(crate) id: ryo_language::Position,
+    /// String tokens in source order.
+    pub(crate) tokens: &'a [ryo_language::Position],
+    /// One answer per token, absent when its spelling was unavailable.
+    pub(crate) parses: &'a [Option<crate::domain::format_syntax::types::FormatParseResult>],
+}
+
+/// The raw-field pass bound to the caller's stream and instruments.
+pub(crate) struct RawFieldWriter<'i, I, S> {
+    /// Kit selected by the worker.
+    pub(crate) instruments: &'i I,
+    /// Reads the next literal only once the previous one has been written.
+    pub(crate) strings: S,
+}

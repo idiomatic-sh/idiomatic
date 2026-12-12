@@ -30,7 +30,9 @@ use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFo
 use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
 use crate::inbound::use_cases::walk::readers::format_specification::composition::FormatSpecificationReader;
 use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
-use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
+use crate::inbound::use_cases::walk::readers::raw_format::composition::{
+    RawFieldReader, RawFormatReader,
+};
 use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts, fixed_names};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
@@ -715,7 +717,7 @@ where
     }
 
     fn raw_format_field(
-        _instruments: &impl Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -723,7 +725,7 @@ where
     ) -> Fill {
         let port = file.format_syntax;
         with_python_file(file, |target| {
-            RawFormatReader { port }.fill_field(target, words, rows);
+            RawFieldReader { port, instruments }.fill_field(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }

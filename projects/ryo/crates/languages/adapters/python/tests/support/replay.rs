@@ -738,6 +738,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         LiteralExpressionParse at "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows" => ("rows.literal_expression_parse", "literal_expression_parse", "input.py"),
         FormatParse at "ryo_python::domain::format_syntax::service::PercentWriter.parse_rows" => ("rows.format_parse", "format_parse", "input.py"),
         FormatField at "ryo_python::domain::format_syntax::service::PercentWriter.field_rows" => ("rows.format_field", "format_field", "input.py"),
+        RawFormatField at "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows" => ("rows.raw_format_field", "raw_format_field", "input.py"),
         BytesLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows" => ("rows.bytes_literal", "bytes_literal", "input.py"),
         BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),

@@ -1301,6 +1301,7 @@ pub(super) fn all_columns_extent(relation: Relation) -> ryo_language::FillExtent
             | Relation::LiteralExpressionParse
             | Relation::FormatParse
             | Relation::FormatField
+            | Relation::RawFormatField
     ) {
         ryo_language::FillExtent::Whole
     } else {

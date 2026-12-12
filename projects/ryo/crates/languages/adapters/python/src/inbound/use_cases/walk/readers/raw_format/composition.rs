@@ -8,8 +8,9 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::raw_format::interface::RawFormat as _;
+use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream, WriteRawFields as _};
 use crate::domain::raw_format::service::RawFormatService;
+use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::format_syntax::types::{
@@ -36,27 +37,6 @@ use ryo_language::{
 pub(crate) struct RawFormatReader<'p, F> {
     /// Injected percent-format parser port.
     pub(crate) port: &'p F,
-}
-
-/// Whether every token of a string was parsed.
-fn segments_whole(parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
-    let unavailable = |parsed: &Option<FormatParseResult>| {
-        matches!(parsed, None | Some(FormatParseResult::Unavailable))
-    };
-    if parses.is_empty() || parses.iter().any(unavailable) {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
-    }
-}
-
-/// Whether the file was read whole by its parser and lexer.
-fn source_whole(file: &SyntaxFile<'_>) -> SyntaxCompleteness {
-    if file.completeness.syntax == SyntaxCompleteness::Incomplete {
-        SyntaxCompleteness::Incomplete
-    } else {
-        file.completeness.lexical
-    }
 }
 
 /// Mutable state reused while filling segments of one string node.
@@ -146,7 +126,7 @@ where
                 span: NodeService.span_at(syntax, *token),
             });
         }
-        segments_whole(read.parses)
+        RawFormatService.segments_whole(read.parses)
     }
 
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
@@ -158,7 +138,7 @@ where
         rows: &mut impl Rows<RawFormatSegmentRow>,
     ) -> Fill {
         let syntax = file.syntax;
-        let mut whole = source_whole(&syntax);
+        let mut whole = RawFormatService.source_whole(&syntax);
         if let Demand::Key { column, key } = demand {
             let key_pos =
                 <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::columns()
@@ -213,94 +193,73 @@ where
         }
         Fill::Written(FillExtent::Whole)
     }
+}
 
-    /// Fills `raw-format-field` for `file` into `rows`.
+/// Each step borrows the buffers until the consumer requests the next literal.
+struct RawStrings<'a, 'f, F, N> {
+    /// Parser chosen when the provider was assembled.
+    reader: RawFormatReader<'a, F>,
+    /// Walked source whose token spellings the parser receives.
+    syntax: &'a SyntaxFile<'f>,
+    /// Unconsumed constants in semantic order.
+    nodes: N,
+    /// Scratch storage for the current literal.
+    tokens: &'a mut Vec<ryo_language::Position>,
+    /// Grammar answers in the same order as the tokens.
+    parses: &'a mut Vec<Option<FormatParseResult>>,
+}
+
+impl<'f, F, N> SegmentStream for RawStrings<'_, 'f, F, N>
+where
+    F: FormatSyntaxPort,
+    N: Iterator<Item = Numbered<'f>>,
+{
+    fn next_segments(&mut self) -> Option<RawSegments<'_>> {
+        let Numbered { id, node } = self
+            .nodes
+            .find(|item| matches!(item.node, AnyNodeRef::ExprStringLiteral(_)))?;
+        self.reader
+            .raw_segments(self.syntax, node, self.tokens, self.parses);
+        Some(RawSegments {
+            id,
+            tokens: self.tokens,
+            parses: self.parses,
+        })
+    }
+}
+
+/// Link the grammar and field projection to the worker that requested raw fields.
+pub(crate) struct RawFieldReader<'p, F, I> {
+    /// Injected percent-format grammar.
+    pub(crate) port: &'p F,
+    /// Project the entire source with one worker kit.
+    pub(crate) instruments: &'p I,
+}
+
+impl<F, I> RawFieldReader<'_, F, I>
+where
+    F: FormatSyntaxPort,
+    I: ryo_language::Instruments,
+{
+    /// Reuse the file's scratch buffers without staging the parsed file.
     pub(crate) fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
-        let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
-        let source = source_whole(&syntax);
-        let mut whole = source;
-        let tokens = &mut file.buffers.positions;
-        let parses = &mut file.buffers.format_parses;
-        tokens.clear();
-        parses.clear();
-        for Numbered { id, node } in
-            NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
-        {
-            if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
-                continue;
-            }
-            self.raw_segments(&syntax, node, tokens, parses);
-            if segments_whole(parses) == SyntaxCompleteness::Incomplete {
-                whole = SyntaxCompleteness::Incomplete;
-                continue;
-            }
-            if source == SyntaxCompleteness::Incomplete {
-                continue;
-            }
-            let mut first_field = 0_usize;
-            for (segment_index, (token, parse_result)) in
-                tokens.iter().zip(parses.iter()).enumerate()
-            {
-                let Some(FormatParseResult::Parsed(segment_format)) = parse_result else {
-                    continue;
-                };
-                for field in &segment_format.fields {
-                    let mut buffer = [0_u8; 4];
-                    let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
-                    let among = first_field.saturating_add(field.ordinal.0);
-                    rows.write(RawFormatFieldRow {
-                        id: NodeService.node_cell(&syntax, id),
-                        segment: NodeService.node_cell(&syntax, *token),
-                        segment_ordinal: ryo_language::Integer::from(
-                            i64::try_from(segment_index).unwrap_or(i64::MAX),
-                        ),
-                        ordinal: ryo_language::Integer::from(
-                            i64::try_from(among).unwrap_or(i64::MAX),
-                        ),
-                        segment_field_ordinal: ryo_language::Integer::from(
-                            i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
-                        ),
-                        argument_kind: ModelNamesService.fixed_word(
-                            words,
-                            memo,
-                            FormatSyntaxService.argument_kind(&field.argument),
-                        ),
-                        mapping_key: NodeService
-                            .word(words, FormatSyntaxService.mapping_key(&field.argument)),
-                        conversion: NodeService
-                            .word(words, ryo_language::NameText::from(conversion)),
-                        width_mode: ModelNamesService.fixed_word(
-                            words,
-                            memo,
-                            FormatSyntaxService.quantity_mode(field.width),
-                        ),
-                        precision_mode: ModelNamesService.fixed_word(
-                            words,
-                            memo,
-                            FormatSyntaxService.quantity_mode(field.precision),
-                        ),
-                        file: syntax.file,
-                        span: NodeService.span_at(&syntax, *token),
-                        flags: ModelNamesService.fixed_word(
-                            words,
-                            memo,
-                            ryo_language::NameText::from(
-                                FormatSyntaxService.flag_text(field.flags).0,
-                            ),
-                        ),
-                    });
-                }
-                first_field = first_field.saturating_add(segment_format.fields.len());
-            }
-        }
-        if whole == SyntaxCompleteness::Incomplete {
-            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
-        }
+        file.buffers.positions.clear();
+        file.buffers.format_parses.clear();
+        let strings = RawStrings {
+            reader: RawFormatReader { port: self.port },
+            syntax: &syntax,
+            nodes: NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)),
+            tokens: &mut file.buffers.positions,
+            parses: &mut file.buffers.format_parses,
+        };
+        RawFormatService
+            .writer(self.instruments, strings)
+            .field_rows(&syntax, words, &mut file.model.words.get_mut().fixed, rows);
     }
 }
