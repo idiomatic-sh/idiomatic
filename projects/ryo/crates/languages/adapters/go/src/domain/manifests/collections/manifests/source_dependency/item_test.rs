@@ -19,12 +19,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || IMPORTS,
         expect: Expect::Value(Reading {
             rows: &[
-                "cmd/tool/main.go > internal/store/sql.go at 21..53",
-                "cmd/tool/main.go > internal/store/store.go at 21..53",
-                "internal/store/store_test.go > internal/store/sql.go at 27..59",
-                "internal/store/store_test.go > internal/store/store.go at 27..59",
-                "main.go > internal/store/sql.go at 31..63",
-                "main.go > internal/store/store.go at 31..63",
+                r#"cmd/tool/main.go > internal/store/sql.go at 21..53 as "\"example.com/app/internal/store\"""#,
+                r#"cmd/tool/main.go > internal/store/store.go at 21..53 as "\"example.com/app/internal/store\"""#,
+                r#"internal/store/store_test.go > internal/store/sql.go at 27..59 as "\"example.com/app/internal/store\"""#,
+                r#"internal/store/store_test.go > internal/store/store.go at 27..59 as "\"example.com/app/internal/store\"""#,
+                r#"main.go > internal/store/sql.go at 31..63 as "\"example.com/app/internal/store\"""#,
+                r#"main.go > internal/store/store.go at 31..63 as "\"example.com/app/internal/store\"""#,
             ],
             causes: &[
                 "`example.com/app/missing` names a package of the module that no directory of Go files is",

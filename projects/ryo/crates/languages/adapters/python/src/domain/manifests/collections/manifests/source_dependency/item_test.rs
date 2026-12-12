@@ -12,15 +12,26 @@ type Value = Reading;
 type Failure = ();
 
 /// The rows of this part's cases.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("a_repository_whose_files_import_nothing_has_no_row"),
-    word: Word::Succeeds,
-    input: || WORKSPACE,
-    expect: Expect::Value(Reading {
-        rows: &[],
-        causes: &[],
-    }),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("an_import_links_the_local_module_with_its_written_spelling"),
+        word: Word::Succeeds,
+        input: || &[("app.py", "import local\n"), ("local.py", "answer = 42\n")],
+        expect: Expect::Value(Reading {
+            rows: &["app.py > local.py at 7..12 as \"local\""],
+            causes: &[],
+        }),
+    },
+    Case {
+        name: CaseName("a_repository_whose_files_import_nothing_has_no_row"),
+        word: Word::Succeeds,
+        input: || WORKSPACE,
+        expect: Expect::Value(Reading {
+            rows: &[],
+            causes: &[],
+        }),
+    },
+];
 
 fn subject(files: Input) -> Value {
     reading::<SourceDependencyItem>(files)
