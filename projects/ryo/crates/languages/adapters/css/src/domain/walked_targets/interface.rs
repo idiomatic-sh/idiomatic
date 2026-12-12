@@ -5,6 +5,13 @@ use ryo_language::{Flag, NameText, Position, SourcePath};
 
 /// Operations identifying CSS target tokens and their owning rules or declarations.
 pub(crate) trait WalkedTargets {
+    /// A batch writer sharing the enclosing relation's worker kit.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteTargets;
+    /// Borrow instruments for a file request, leaving individual token reads stateless.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Returns the token carrying what the `url()` or url-token at `at` points at, if decoded.
     fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
 
@@ -28,5 +35,30 @@ pub(crate) trait WalkedTargets {
         out: &mut TextBuffer,
         joined: &mut TextBuffer,
         parts: &mut Vec<TextRange>,
+    );
+}
+
+/// Stream the targets of one requested CSS relation.
+pub(crate) trait WriteTargets {
+    /// Write reference rows from the walked stylesheet.
+    fn reference_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
+    );
+    /// Write static import rows from the walked stylesheet.
+    fn static_import_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+    );
+    /// Write string literal rows from the walked stylesheet.
+    fn string_literal_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     );
 }

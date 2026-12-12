@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "ff485e67eace19fbe2eeaed20821e6a8b6530fa7ba4807f749597b48d2a7115b"
 
 [components]
+"rows.reference" = "src/domain/walked_targets/service.rs"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
+"rows.reference" = 1
 "fill.reference" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.reference" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.reference" = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+
+[[points]]
+operation = "rows.reference"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows"
+calls = 1
+counts = {}

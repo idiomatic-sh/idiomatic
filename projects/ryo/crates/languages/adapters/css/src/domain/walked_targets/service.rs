@@ -1,7 +1,8 @@
 //! Implementation of `WalkedTargets` over a walked CSS file's syntax view.
 
-use super::constants::{DOT, EMPTY_DIR, NAMESPACE, PARENT};
+use super::constants::{DOT, EMPTY_DIR, EVERY_RULE, NAMESPACE, PARENT};
 use super::interface::WalkedTargets;
+use super::types::TargetWriter;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
@@ -14,6 +15,7 @@ use ryo_language::{
     Flag, NameText, Position, SourcePath, TargetReach, Targets as _, TargetsService, TreeRead as _,
     WrittenTarget,
 };
+use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Terms as _, TermsService};
 
 /// Stateless service implementing `WalkedTargets`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,6 +56,14 @@ fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<Text
 }
 
 impl WalkedTargets for WalkedTargetsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = TargetWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        TargetWriter { instruments }
+    }
+
     fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
         let found = FileViewService.kind(syntax, at);
         let token = if found == Kind::Token(Token::Url) {
@@ -168,5 +178,109 @@ impl WalkedTargets for WalkedTargetsService {
             normalize_into(NameText::from(joined.0.as_str()), out, parts);
         }
         out.0.push_str(rest);
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWriter<'_, I> {
+    fn reference_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ReferenceRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TargetWriter.reference_rows)
+            )));
+        for element in [Kind::Token(Token::Url), Kind::Node(Node::Function)] {
+            for &at in syntax.table.ids_of_kind(kind_bits(element)) {
+                let Some(token) = WalkedTargetsService.url_token(&syntax, at) else {
+                    continue;
+                };
+                let Some(url) = WalkedTargetsService.reference(&syntax, at) else {
+                    continue;
+                };
+                let Some(target) = FileViewService.decoded(&syntax, token) else {
+                    continue;
+                };
+                rows.write(ReferenceRow {
+                    occurrence: FileViewService.node_cell(&syntax, url),
+                    owner: FileViewService
+                        .node_cell(&syntax, WalkedTargetsService.owner(&syntax, url)),
+                    target: FileViewService.word(words, target),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, url),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn static_import_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<StaticImportRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TargetWriter.static_import_rows)
+            )));
+        for &at in syntax
+            .table
+            .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
+        {
+            let Some(token) = WalkedTargetsService.import_token(&syntax, at) else {
+                continue;
+            };
+            let Some(target) = FileViewService.decoded(&syntax, token) else {
+                continue;
+            };
+            rows.write(StaticImportRow {
+                occurrence: FileViewService.node_cell(&syntax, at),
+                owner: FileViewService.node_cell(&syntax, WalkedTargetsService.owner(&syntax, at)),
+                binding: TermsService.unknown_symbol(EVERY_RULE),
+                target: FileViewService.word(words, target),
+                file: syntax.file,
+                span: FileViewService.span_at(&syntax, at),
+            });
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn string_literal_rows(
+        &self,
+        syntax: Syntax<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<StringLiteralRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TargetWriter.string_literal_rows)
+            )));
+        for &id in syntax
+            .table
+            .ids_of_kind(kind_bits(Kind::Token(Token::String)))
+        {
+            let Some(value) = FileViewService.decoded(&syntax, id) else {
+                continue;
+            };
+            rows.write(StringLiteralRow {
+                occurrence: FileViewService.node_cell(&syntax, id),
+                owner: FileViewService.node_cell(&syntax, WalkedTargetsService.owner(&syntax, id)),
+                value: FileViewService.word(words, value),
+                file: syntax.file,
+                span: FileViewService.span_at(&syntax, id),
+                import: WalkedTargetsService.specifier(&syntax, id),
+            });
+        }
+        self.instruments.leave(start, &[]);
     }
 }
