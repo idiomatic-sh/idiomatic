@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
-use super::service::reads;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 
 /// A path.
 type Input = &'static str;
@@ -38,7 +38,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    reads(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+    LanguageService::new(crate::fixtures::contract::QuietKit)
+        .recognizes(ryo_language::SourcePath::from(path))
+        == ryo_language::Recognition::Reads
 }
 
 #[test]
@@ -51,10 +53,10 @@ fn succeeds() {
 }
 
 fn explicit_primary_roles_distinguish_configuration_from_language_source() {
-    use super::service::primary_role;
+    let language = LanguageService::new(crate::fixtures::contract::QuietKit);
     for path in ["pyproject.toml", "pkg/pyproject.toml", "Pipfile"] {
         assert_eq!(
-            primary_role(
+            language.primary_role(
                 ryo_language::SourcePath::from(path),
                 &[
                     ryo_language::ManifestName::literal(b"Pipfile"),
@@ -73,7 +75,7 @@ fn explicit_primary_roles_distinguish_configuration_from_language_source() {
         "poetry.lock",
     ] {
         assert_eq!(
-            primary_role(
+            language.primary_role(
                 ryo_language::SourcePath::from(path),
                 &[ryo_language::ManifestName::literal(b"pyproject.toml")]
             ),

@@ -14,6 +14,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     MarkdownWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: pulldown_cmark(QuietKit),
             instruments: QuietKit,

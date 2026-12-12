@@ -91,6 +91,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: PepReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -106,6 +107,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: FakeReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -121,6 +123,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: EmptyReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),

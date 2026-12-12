@@ -10,7 +10,7 @@ use crate::domain::fields::interface::{FieldTree, Fields as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{RustFile, RustWalk};
 use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
-use crate::domain::language::service::reads;
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
@@ -417,6 +417,8 @@ pub(crate) struct WalkPorts<S, N, I>
 where
     I: Instruments,
 {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Per-file project note collaborators, composed once at link time.
@@ -538,7 +540,7 @@ where
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        reads(path)
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {

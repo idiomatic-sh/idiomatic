@@ -290,6 +290,8 @@ pub trait PathQuery {
     const OPERATION: OperationId;
     /// Production entry measured independently of provider construction.
     const POINT: &'static str;
+    /// File containing the path sent to the provider.
+    const INPUT: &'static str = "input.txt";
     /// File containing the expected classification.
     const REFERENCE: &'static str;
     /// Read the actual verdict through the provider's production port.
@@ -326,10 +328,7 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
             Ok(value.to_owned())
         };
         Ok(Preparation {
-            prepared: (
-                Q::Provider::open(kit.at_point(Q::POINT))?,
-                line("input.txt")?,
-            ),
+            prepared: (Q::Provider::open(kit.at_point(Q::POINT))?, line(Q::INPUT)?),
             expected: line(Q::REFERENCE)?,
         })
     }
@@ -353,6 +352,33 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
             },
         );
     }
+}
+
+/// Exercise both recognition outcomes through the provider's public walk. Each has a
+/// separate dispatch and an independently verified path and answer.
+#[macro_export]
+macro_rules! recognition_cases {
+    ($suite:expr, $paths:expr, $provider:ty, $point:literal $(,)?) => {{
+        $crate::recognition_cases!(@case $suite, $paths, $provider, $point, "language.recognizes", "accepted.txt", "reads.txt");
+        $crate::recognition_cases!(@case $suite, $paths, $provider, $point, "language.declines", "declined.txt", "declines.txt");
+    }};
+    (@case $suite:expr, $paths:expr, $provider:ty, $point:literal, $op:literal, $input:literal, $expected:literal) => {{
+        struct NativePath;
+        impl $crate::rows::PathQuery for NativePath {
+            type Provider = $provider;
+            const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
+            const POINT: &'static str = $point;
+            const INPUT: &'static str = $input;
+            const REFERENCE: &'static str = $expected;
+            fn classify(port: &ryo_language::LanguageConnection, path: &str) -> &'static str {
+                match port.walk().recognizes(ryo_language::SourcePath::from(path)) {
+                    ryo_language::Recognition::Reads => "reads",
+                    ryo_language::Recognition::Declines => "declines",
+                }
+            }
+        }
+        $suite.run::<$crate::rows::CapturedPath<NativePath>>(&$paths)?;
+    }};
 }
 
 /// Request the file note through the linked walk and check its recorded bytes.

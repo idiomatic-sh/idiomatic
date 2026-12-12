@@ -169,6 +169,7 @@ where
 {
     TypeScriptWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(instruments.clone()),
             embedded: TypeScriptEmbeddedReaders {

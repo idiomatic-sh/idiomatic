@@ -101,6 +101,7 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
                 facts: FactExtractionService.extractor(instruments.clone()),

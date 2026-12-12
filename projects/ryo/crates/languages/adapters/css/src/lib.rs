@@ -23,6 +23,7 @@ where
 {
     CssWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: cssparser(instruments.clone()),
             instruments,

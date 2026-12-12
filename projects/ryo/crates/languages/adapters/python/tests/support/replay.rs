@@ -286,6 +286,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
+    ryo_replay::recognition_cases!(
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
+        Provider,
+        "ryo_python::domain::language::service::LanguageService.recognizes",
+    );
     note_cases(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),

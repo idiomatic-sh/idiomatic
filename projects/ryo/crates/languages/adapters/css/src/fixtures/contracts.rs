@@ -13,6 +13,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> CssWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     CssWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: cssparser(QuietKit),
             instruments: QuietKit,

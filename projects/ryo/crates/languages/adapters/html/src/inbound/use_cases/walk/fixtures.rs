@@ -70,6 +70,7 @@ where
 {
     HtmlWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: FailingSyntax,
             instruments,

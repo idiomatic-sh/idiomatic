@@ -62,6 +62,7 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: FailingSyntax,
             notes: WalkNotes {
                 facts: FactExtractionService.extractor(instruments.clone()),
@@ -90,6 +91,7 @@ impl SyntaxPort for FailingSyntax {
 pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
     RustWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             syntax: FailingSyntax,
             notes: WalkNotes {
                 facts: FactExtractionService.extractor(QuietKit),

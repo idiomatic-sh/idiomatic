@@ -25,6 +25,7 @@ where
 {
     JsonWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: jsonc_parser(instruments.clone()),
             instruments,

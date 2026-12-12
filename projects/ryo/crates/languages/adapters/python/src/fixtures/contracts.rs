@@ -83,6 +83,7 @@ pub(crate) fn walk() -> PythonWalk<
     let settings = PythonParserSettings::default();
     PythonWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             settings,
             syntax: ruff_python_parser(settings, QuietKit),
             notes: WalkNotes {
@@ -101,6 +102,7 @@ pub(crate) fn walk() -> PythonWalk<
 #[must_use = "caller resolves Python project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
     ProjectContract::new(ProjectPorts {
+        language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: AllReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),

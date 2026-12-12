@@ -7,8 +7,8 @@ use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile, WalkedTree};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::service::{file_of, reads};
 use crate::domain::language::types::GoFileKind;
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
@@ -46,6 +46,8 @@ pub(crate) struct WalkPorts<S, N, I>
 where
     I: Instruments,
 {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// Finish the tree and borrow the per-file buffers.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
@@ -125,7 +127,7 @@ where
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        reads(path)
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -151,7 +153,7 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        let file_kind = file_of(request.path);
+        let file_kind = self.ports.language.file_of(request.path);
         {
             let start = self
                 .ports

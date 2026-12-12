@@ -23,6 +23,7 @@ where
 {
     MarkdownWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: pulldown_cmark(instruments.clone()),
             instruments,

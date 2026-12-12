@@ -19,7 +19,7 @@ use super::types::{
     UnlinkedImport, WrittenImport,
 };
 use crate::domain::fact_notes::types::{ImportForm, ImportNote, Note};
-use crate::domain::language::service::reads;
+use crate::domain::language::types::PythonFileKind;
 
 use crate::domain::packages::types::{Cause, PackageLocation, PackageSet};
 use crate::domain::patterns::types::Directory;
@@ -121,7 +121,8 @@ impl Links for LinksService {
     fn python_directories<'a>(&self, files: &'a [FilePath]) -> BTreeSet<Directory<'a>> {
         let mut directories = BTreeSet::new();
         for file in files.iter().filter(|file| {
-            reads(ryo_language::SourcePath::from(file.as_ref())) == ryo_language::Recognition::Reads
+            PythonFileKind::from(ryo_language::SourcePath::from(file.as_ref()))
+                == PythonFileKind::Source
         }) {
             let mut directory = Some(directory_of_file(FilePlace(file.as_ref())));
             while let Some(each) = directory {
