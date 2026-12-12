@@ -1,5 +1,6 @@
 //! Replay the `corpus/memory` outbound adapter across all four corpora and provide shared corpus fixture helpers.
 
+use crate::corpus_walk::{ExpectedWalk, Source, Walk, verify_walk, walk};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_plan::{RuleId, WrittenText};
@@ -8,11 +9,9 @@ use ryo_query::application::pipeline::types::{
 };
 use ryo_query::domain::admit::types::{QueryApplicability, SourceLanguage};
 use ryo_query::outbound::corpus::factory::memory as memory_corpus;
-use ryo_query::outbound::corpus::interface::CorpusPort as _;
 use ryo_query::outbound::corpus::types::{
-    ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    FileExecutable, FileStat, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
-    ProjectAuthorityInputs, RepositorySource, RootState,
+    ClosedInventory, CorpusFile, CorpusListing, FileExecutable, OwnedFileBytes,
+    ProjectAuthorityInputs, RepositorySource,
 };
 use ryo_query::{Glob, GlobSchema};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -301,8 +300,8 @@ pub(crate) fn format_report(
 
 /// Prepared state for [`MemoryCorpusReplay`].
 pub(crate) struct MemoryCorpusState<I> {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
+    /// Independent in-memory input restored before timing.
+    files: Vec<CorpusFile>,
     /// Recording measurement kit.
     kit: I,
 }
@@ -316,9 +315,9 @@ where
 {
     const OPERATION: OperationId = OperationId::new("query.corpus.memory");
     type Prepared = MemoryCorpusState<I>;
-    type Expected = Vec<String>;
+    type Expected = ExpectedWalk;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = Result<Walk, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -329,77 +328,35 @@ where
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.corpus.memory\t")?;
         Ok(Preparation {
-            prepared: MemoryCorpusState { fixture, kit },
-            expected,
+            prepared: MemoryCorpusState {
+                files: memory_corpus_files(&fixture),
+                kit,
+            },
+            expected: ExpectedWalk {
+                files: fixture
+                    .files
+                    .iter()
+                    .map(|file| (file.path.clone(), file.bytes()))
+                    .collect(),
+                missing: "file not found in memory corpus".to_owned(),
+                summary: expected,
+            },
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let files = memory_corpus_files(&state.fixture);
-        let adapter = memory_corpus(files, GivenProjectInventory::default(), state.kit.clone());
-        let root_usable = matches!(adapter.root(), RootState::Usable);
-        let inv = adapter
-            .inventory(CorpusListing::Walked)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let paths: Vec<FilePath> = match inv {
-            CorpusInventory::Walked(entries) => entries
-                .into_iter()
-                .filter_map(|item| match item {
-                    CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path),
-                    CorpusInput::Available(OwnedCorpusEntry::Listed(path)) => Some(path),
-                    CorpusInput::ReadFailed { .. } | CorpusInput::Unreadable { .. } => None,
-                })
-                .collect(),
-            CorpusInventory::Listed { paths, .. } => paths.as_ref().to_vec(),
-        };
-        let mut total_bytes = 0_usize;
-        let mut found_stats = 0_usize;
-        let mut exec_true = 0_usize;
-        let mut present_obs = 0_usize;
-        for path in &paths {
-            let version = adapter
-                .read(CorpusEntry::Listed(path))
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            total_bytes += version.bytes.as_ref().len();
-            let st = adapter
-                .stat(path)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            if matches!(st, FileStat::Found(_)) {
-                found_stats += 1;
-            }
-            let exec = adapter
-                .executable(path)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            if matches!(exec, FileExecutable::PosixExecutable) {
-                exec_true += 1;
-            }
-            if !matches!(
-                adapter.observe_entry(Path::new(path.as_ref())),
-                ryo_language::ObservedEntryState::Missing
-            ) {
-                present_obs += 1;
-            }
-        }
-        let missing = adapter.missing_contribution(
-            &OriginatingRoot::from(RootPath::from("memory".to_owned())),
-            &FilePath::from("missing.absent".to_owned()),
+        let adapter = memory_corpus(
+            std::mem::take(&mut state.files),
+            GivenProjectInventory::default(),
+            state.kit.clone(),
         );
-        let mut observed_count = 0_usize;
-        adapter.observed(|_p, _s| observed_count += 1);
-        Ok(vec![format!(
-            "query.corpus.memory\troot_usable={root_usable}\tfiles={}\tbytes={total_bytes}\tstats={found_stats}\texec={exec_true}\tpresent={present_obs}\tobserved={observed_count}\tmissing_nonempty={}",
-            paths.len(),
-            !missing.0.is_empty()
-        )])
+        walk(&adapter, RootPath::from("memory".to_owned()))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => matches_rows(checks, "query.corpus.memory summary", expected, &rows),
-            Err(err) => checks.check("query.corpus.memory summary", Err(err)),
-        }
+        verify_walk(expected, actual, Source::Memory, checks);
     }
 }
