@@ -22,7 +22,6 @@ impl FileView for FileViewService {
                 file: file.file,
             },
             symbols: &mut *file.symbols,
-            model: &mut *file.model,
         }
     }
 

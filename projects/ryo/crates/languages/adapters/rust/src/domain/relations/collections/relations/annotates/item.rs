@@ -21,7 +21,7 @@ impl RustFill for AnnotatesItem {
     type Relation = Annotates;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AnnotatesRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let wanted = [
             kind_bits(Kind::Node(Node::Fn)),
             kind_bits(Kind::Node(Node::ClosureExpr)),

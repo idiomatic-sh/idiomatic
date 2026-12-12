@@ -190,12 +190,8 @@ impl WalkScratch for PythonWalkScratch {
         clear_and_shrink_vec(&mut buffers.regions, aux_cap);
         clear_and_shrink_vec(&mut buffers.lines.0, elem_cap);
         clear_and_shrink_vec(&mut buffers.types, elem_cap);
-        ModelService.clear_key_table(&mut buffers.keys);
-        clear_and_shrink_vec(&mut buffers.keys.classes, elem_cap);
-        clear_and_shrink_vec(&mut buffers.keys.pending, aux_cap);
-        ModelService.clear_key_table(&mut buffers.shapes);
-        clear_and_shrink_vec(&mut buffers.shapes.classes, elem_cap);
-        clear_and_shrink_vec(&mut buffers.shapes.pending, aux_cap);
+        ModelService.release_key_table(&mut buffers.keys, elem_cap, aux_cap);
+        ModelService.release_key_table(&mut buffers.shapes, elem_cap, aux_cap);
         clear_and_shrink_vec(&mut buffers.owned, aux_cap);
         clear_and_shrink_vec(&mut buffers.annotations.class, elem_cap);
         clear_and_shrink_vec(&mut buffers.annotations.bodies, aux_cap);
@@ -209,12 +205,29 @@ impl WalkScratch for PythonWalkScratch {
         clear_and_shrink_vec(&mut buffers.format_parses, aux_cap);
 
         let model = &mut self.file.model;
+        let order_ref = model.schedule_order.get_mut();
         let model_oversized = model.names.entries.capacity() > SOFT_CAP_ELEMENTS
             || model.names.texts.0.capacity() > SOFT_CAP_MODEL_TEXT_BYTES
             || model.names.slots.capacity() > SOFT_CAP_ELEMENTS
+            || model.lexical.class.capacity() > SOFT_CAP_ELEMENTS
             || model.lexical.scope_of.capacity() > SOFT_CAP_ELEMENTS
+            || model.lexical.targets.capacity() > SOFT_CAP_AUX
+            || model.definitions.all.capacity() > SOFT_CAP_ELEMENTS
+            || model.definitions.of_node.capacity() > SOFT_CAP_ELEMENTS
+            || model.definitions.sorted.capacity() > SOFT_CAP_ELEMENTS
+            || model.definitions.index.capacity() > SOFT_CAP_AUX
+            || model.resolution.resolved.capacity() > SOFT_CAP_ELEMENTS
             || model.schedule.steps.capacity() > SOFT_CAP_ELEMENTS
+            || model.schedule.region.capacity() > SOFT_CAP_ELEMENTS
             || model.flow.events.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.reads.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.uses.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.shadows.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.reads_by_name.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.shadows_by_binding.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.reads_by_node.capacity() > SOFT_CAP_ELEMENTS
+            || order_ref.rows.capacity() > SOFT_CAP_ELEMENTS
+            || order_ref.latest.capacity() > SOFT_CAP_AUX
             || model.words.get_mut().names.0.capacity() > SOFT_CAP_ELEMENTS
             || model.qualified_path.get_mut().0.capacity() > SOFT_CAP_TEXT_BYTES;
         if model_oversized {

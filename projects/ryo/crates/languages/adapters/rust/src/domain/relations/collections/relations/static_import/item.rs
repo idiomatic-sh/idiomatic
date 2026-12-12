@@ -27,7 +27,7 @@ impl RustFill for StaticImportItem {
         words: &mut Dictionary,
         rows: &mut impl Rows<StaticImportRow>,
     ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let use_kind = kind_bits(Kind::Node(Node::Use));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != use_kind {

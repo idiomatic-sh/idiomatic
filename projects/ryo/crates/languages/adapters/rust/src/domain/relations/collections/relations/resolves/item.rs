@@ -22,7 +22,7 @@ impl RustFill for ResolvesItem {
     type Relation = Resolves;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let path_type_kind = kind_bits(Kind::Node(Node::PathType));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != path_type_kind {

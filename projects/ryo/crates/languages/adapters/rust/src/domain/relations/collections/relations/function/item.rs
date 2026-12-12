@@ -19,7 +19,7 @@ impl RustFill for FunctionItem {
     type Relation = Function;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<FunctionRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let fn_kind = kind_bits(Kind::Node(Node::Fn));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != fn_kind {

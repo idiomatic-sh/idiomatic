@@ -18,7 +18,7 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_reaching::interface::ModelReaching as _;
 use crate::domain::model_reaching::service::ModelReachingService;
 
-use crate::domain::model_frames::types::{FrameCode, NameAbsence};
+use crate::domain::model_frames::types::{FrameCode, FrameModel, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
 
 use crate::domain::model::types::{
@@ -26,8 +26,9 @@ use crate::domain::model::types::{
 };
 use crate::domain::model_lexical::types::{AnnotationMark, NamespaceKey, NodeClass};
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
-use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
+use crate::domain::model_reaching::types::{FlowReadState, FlowSource, ReachModel};
 use ryo_language::{Count, Integer, Position};
+use std::collections::HashMap;
 
 /// What the read at `at` is for: a type when it is inside an annotation of its phase.
 fn read_context(
@@ -300,101 +301,164 @@ fn clear(model: &mut FlowModel) {
     model.arms.clear();
 }
 
+/// Soft capacity for retained `FrameModel` slots and reaching arena between files.
+const SOFT_CAP_FLOW_SLOTS: usize = 16_384;
+
+/// Soft capacity for retained `FrameModel` frame entries and `ReachModel` mutation lists.
+const SOFT_CAP_FLOW_FRAMES: usize = 2_048;
+
+/// Soft capacity for retained `ReachModel::mutations` hash map between files.
+const SOFT_CAP_FLOW_MUTATIONS: usize = 8_192;
+
+/// Releases interpreter-only scratch (`frames`, `reach`, `phase_frames`, `branches`, `arms`)
+/// immediately once flow interpretation finishes so oversized buffers never overlap with fillers
+/// or persist across files.
+fn release_flow_scratch(model: &mut FlowModel) {
+    let frames_oversized = model.frames.frames.capacity() > SOFT_CAP_FLOW_FRAMES
+        || model.frames.slots.capacity() > SOFT_CAP_FLOW_SLOTS
+        || model.frames.arena.capacity() > SOFT_CAP_FLOW_SLOTS
+        || model.frames.union.capacity() > SOFT_CAP_FLOW_FRAMES
+        || model.frames.keys.capacity() > SOFT_CAP_FLOW_FRAMES;
+    if frames_oversized {
+        model.frames = FrameModel::default();
+    } else {
+        ModelFramesService.clear(&mut model.frames);
+        for frame in &mut model.frames.frames {
+            if frame.touched.capacity() > SOFT_CAP_FLOW_FRAMES {
+                frame.touched.shrink_to(SOFT_CAP_FLOW_FRAMES);
+            }
+            if frame.hazards.capacity() > SOFT_CAP_FLOW_FRAMES {
+                frame.hazards.shrink_to(SOFT_CAP_FLOW_FRAMES);
+            }
+        }
+    }
+    let reach_oversized = model.reach.mutations.capacity() > SOFT_CAP_FLOW_MUTATIONS
+        || model.reach.mutation_lists.capacity() > SOFT_CAP_FLOW_FRAMES
+        || model.reach.candidates.capacity() > SOFT_CAP_FLOW_FRAMES;
+    if reach_oversized {
+        model.reach = ReachModel::default();
+    } else {
+        ModelReachingService.clear(&mut model.reach);
+        for list in &mut model.reach.mutation_lists {
+            if list.capacity() > SOFT_CAP_FLOW_FRAMES {
+                list.shrink_to(SOFT_CAP_FLOW_FRAMES);
+            }
+        }
+    }
+    if model.phase_frames.capacity() > SOFT_CAP_FLOW_FRAMES {
+        model.phase_frames = HashMap::default();
+    } else {
+        model.phase_frames.clear();
+    }
+    model.branches.clear();
+    if model.branches.capacity() > SOFT_CAP_FLOW_FRAMES {
+        model.branches.shrink_to(SOFT_CAP_FLOW_FRAMES);
+    }
+    model.arms.clear();
+    if model.arms.capacity() > SOFT_CAP_FLOW_FRAMES {
+        model.arms.shrink_to(SOFT_CAP_FLOW_FRAMES);
+    }
+}
+
+/// Runs the schedule interpreter populating `model.events`, `reads`, `uses`, and `shadows`.
+fn interpret_schedule(model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
+    clear(model);
+    ModelReachingService.list_mutations(&mut model.reach, source);
+    model.state = FlowState::Incomplete;
+    let mut frame: Option<FrameCode> = None;
+    let mut later = 0_usize;
+    // What a read of the phase in hand is for before its annotations are looked at: a type in a phase that is a type
+    // expression (a postponed annotation, the expression of a string read as a type).
+    let mut reading = FlowContext::Value;
+    for (cursor, step) in source.schedule.steps.iter().enumerate() {
+        match step.action {
+            BindingAction::BeginPhase => {
+                let parent = if cursor == 0 {
+                    None
+                } else {
+                    let task = source.schedule.phases.get(later);
+                    later = later.saturating_add(1);
+                    reading = if task.is_some_and(|phase| phase.kind == BindingPhaseKind::Type) {
+                        FlowContext::Type
+                    } else {
+                        FlowContext::Value
+                    };
+                    let Some(found) =
+                        task.and_then(|phase| model.phase_frames.get(&phase.parent).copied())
+                    else {
+                        return;
+                    };
+                    Some(found)
+                };
+                frame = Some(ModelFramesService.open(&mut model.frames, parent));
+            }
+            BindingAction::EndPhase => {
+                if !model.branches.is_empty() {
+                    return;
+                }
+                if let Some(finished) = frame.take() {
+                    let _: Option<FrameCode> = model.phase_frames.insert(step.occurrence, finished);
+                }
+            }
+            BindingAction::BeginAlternatives => {
+                let Some(current) = frame else {
+                    return;
+                };
+                model.branches.push(OpenBranch {
+                    target: current,
+                    arms: Count::from(model.arms.len()),
+                });
+                frame = Some(ModelFramesService.open(&mut model.frames, Some(current)));
+            }
+            BindingAction::NextAlternative => {
+                let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
+                    return;
+                };
+                model.arms.push(arm);
+                frame = Some(ModelFramesService.open(&mut model.frames, Some(branch.target)));
+            }
+            BindingAction::EndAlternatives => {
+                let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
+                    return;
+                };
+                model.arms.push(arm);
+                ModelFramesService.join(
+                    &mut model.frames,
+                    branch.target,
+                    model
+                        .arms
+                        .get(usize::from(branch.arms)..)
+                        .unwrap_or_default(),
+                );
+                model.arms.truncate(usize::from(branch.arms));
+                frame = Some(branch.target);
+            }
+            BindingAction::Read
+            | BindingAction::Bind
+            | BindingAction::Annotation
+            | BindingAction::Delete
+            | BindingAction::Cleanup
+            | BindingAction::Global
+            | BindingAction::Nonlocal => {
+                let Some(current) = frame else {
+                    return;
+                };
+                let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
+                observe(model, source, current, *step, ordinal, reading);
+            }
+        }
+    }
+    model.state = FlowState::Complete;
+}
+
 /// The `model_flow` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ModelFlowService;
 
 impl ModelFlow for ModelFlowService {
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-        clear(model);
-        ModelReachingService.list_mutations(&mut model.reach, source);
-        model.state = FlowState::Incomplete;
-        let mut frame: Option<FrameCode> = None;
-        let mut later = 0_usize;
-        // What a read of the phase in hand is for before its annotations are looked at: a type in a phase that is a type
-        // expression (a postponed annotation, the expression of a string read as a type).
-        let mut reading = FlowContext::Value;
-        for (cursor, step) in source.schedule.steps.iter().enumerate() {
-            match step.action {
-                BindingAction::BeginPhase => {
-                    let parent = if cursor == 0 {
-                        None
-                    } else {
-                        let task = source.schedule.phases.get(later);
-                        later = later.saturating_add(1);
-                        reading = if task.is_some_and(|phase| phase.kind == BindingPhaseKind::Type)
-                        {
-                            FlowContext::Type
-                        } else {
-                            FlowContext::Value
-                        };
-                        let Some(found) =
-                            task.and_then(|phase| model.phase_frames.get(&phase.parent).copied())
-                        else {
-                            return;
-                        };
-                        Some(found)
-                    };
-                    frame = Some(ModelFramesService.open(&mut model.frames, parent));
-                }
-                BindingAction::EndPhase => {
-                    if !model.branches.is_empty() {
-                        return;
-                    }
-                    if let Some(finished) = frame.take() {
-                        let _: Option<FrameCode> =
-                            model.phase_frames.insert(step.occurrence, finished);
-                    }
-                }
-                BindingAction::BeginAlternatives => {
-                    let Some(current) = frame else {
-                        return;
-                    };
-                    model.branches.push(OpenBranch {
-                        target: current,
-                        arms: Count::from(model.arms.len()),
-                    });
-                    frame = Some(ModelFramesService.open(&mut model.frames, Some(current)));
-                }
-                BindingAction::NextAlternative => {
-                    let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
-                        return;
-                    };
-                    model.arms.push(arm);
-                    frame = Some(ModelFramesService.open(&mut model.frames, Some(branch.target)));
-                }
-                BindingAction::EndAlternatives => {
-                    let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
-                        return;
-                    };
-                    model.arms.push(arm);
-                    ModelFramesService.join(
-                        &mut model.frames,
-                        branch.target,
-                        model
-                            .arms
-                            .get(usize::from(branch.arms)..)
-                            .unwrap_or_default(),
-                    );
-                    model.arms.truncate(usize::from(branch.arms));
-                    frame = Some(branch.target);
-                }
-                BindingAction::Read
-                | BindingAction::Bind
-                | BindingAction::Annotation
-                | BindingAction::Delete
-                | BindingAction::Cleanup
-                | BindingAction::Global
-                | BindingAction::Nonlocal => {
-                    let Some(current) = frame else {
-                        return;
-                    };
-                    let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
-                    observe(model, source, current, *step, ordinal, reading);
-                }
-            }
-        }
-        model.state = FlowState::Complete;
+        interpret_schedule(model, source);
+        release_flow_scratch(model);
     }
 
     fn list_reads(&self, model: &mut FlowModel) {

@@ -6,7 +6,7 @@ use super::constants::{
     BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INNER_BLOCK_DOC, INNER_LINE_DOC, LINE_OPEN,
     OUTER_BLOCK_DOC, OUTER_LINE_DOC, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX, SPACE,
 };
-use super::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
+use super::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, TokenBitWord, Typeness};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -44,6 +44,16 @@ pub(crate) fn is_token(tree: &Tree<'_>, at: Position) -> Leaf {
     } else {
         Leaf::Token
     }
+}
+
+/// Tests whether the written `FileTree` element at `at` was recorded as a token leaf in `token_bits`.
+#[must_use = "discarding the returned value drops computed data"]
+pub(crate) fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    let set = token_bits
+        .get(idx / 64_usize)
+        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
+    if set { Leaf::Token } else { Leaf::Node }
 }
 
 /// The text of the token at `at`, as the name it was interned as.

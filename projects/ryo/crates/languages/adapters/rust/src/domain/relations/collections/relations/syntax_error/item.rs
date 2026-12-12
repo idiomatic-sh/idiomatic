@@ -22,7 +22,7 @@ impl RustFill for SyntaxErrorItem {
     type Relation = SyntaxError;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let root_kind = kind_bits(Kind::Node(Node::SourceFile));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != root_kind {

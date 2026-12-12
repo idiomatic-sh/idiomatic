@@ -33,7 +33,7 @@ impl RustFill for StringLiteralItem {
         words: &mut Dictionary,
         rows: &mut impl Rows<StringLiteralRow>,
     ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let wanted = [
             kind_bits(Kind::Node(Node::Literal)),
             kind_bits(Kind::Token(Token::String)),

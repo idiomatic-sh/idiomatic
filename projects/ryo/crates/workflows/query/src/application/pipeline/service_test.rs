@@ -637,11 +637,21 @@ impl LoadPort for MatrixLoad {
     }
 }
 
-struct MatrixEnv<C, G, S, R = SessionReportFake, Ca = CacheFake, Sc = MatrixScan>(
-    core::marker::PhantomData<(C, G, S, R, Ca, Sc)>,
-);
+struct MatrixEnv<
+    C,
+    G,
+    S,
+    R = SessionReportFake,
+    Ca = CacheFake,
+    Sc = MatrixScan,
+    L = MatrixLanguage,
+    Ld = MatrixLoad,
+> {
+    core: core::marker::PhantomData<(C, G, S, R)>,
+    extras: core::marker::PhantomData<(Ca, Sc, L, Ld)>,
+}
 
-impl<C, G, S, R, Ca, Sc> PipelineEnv for MatrixEnv<C, G, S, R, Ca, Sc>
+impl<C, G, S, R, Ca, Sc, L, Ld> PipelineEnv for MatrixEnv<C, G, S, R, Ca, Sc, L, Ld>
 where
     C: CorpusPort + 'static,
     G: PathGlobsPort + 'static,
@@ -653,11 +663,13 @@ where
             Host = RequestHosts,
             Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>,
         > + 'static,
+    L: LanguagePort + 'static,
+    Ld: LoadPort + 'static,
 {
     type CrossFile = MatrixCrossFile;
     type Scan = Sc;
-    type Language = MatrixLanguage;
-    type Load = MatrixLoad;
+    type Language = L;
+    type Load = Ld;
     type Corpus = C;
     type PathGlobs = G;
     type Cache = Ca;
@@ -2537,4 +2549,388 @@ fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages
         compute_closed_project_needs(&[], &dep_progs, connections),
         ClosedProjectNeeds::default()
     );
+}
+
+fn recorded_read_calls(rec: &Recorder) -> u64 {
+    let snap = rec.snapshot().expect("balanced spans");
+    snap.threads
+        .values()
+        .filter_map(|thread| thread.points.get("query.query.read"))
+        .map(|pt| pt.calls)
+        .sum()
+}
+
+#[test]
+fn unselected_on_disk_files_skip_corpus_read_when_project_notes_unwanted() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("a.txt"), b"alpha").expect("write a.txt");
+    fs::write(dir.path().join("b.txt"), b"beta").expect("write b.txt");
+    fs::write(dir.path().join("c.txt"), b"gamma").expect("write c.txt");
+    fs::write(dir.path().join("d.txt"), b"delta").expect("write d.txt");
+
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let rec = Recorder::default();
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let svc = PipelineService::<MatrixEnv<_, _, SchedulerFake>>::new(PipelineParts {
+        scan: MatrixScan {
+            scans: Arc::clone(&scans),
+            observe_path: None,
+        },
+        cross_file: MatrixCrossFile,
+        language: MatrixLanguage,
+        load: MatrixLoad::default(),
+        corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
+        path_globs: globset_globs(rec.clone()),
+        cache: CacheFake::new(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(4_u32)),
+        instruments: rec.clone(),
+    });
+    let mut req = matrix_request(Vec::new());
+    req.corpus = Corpus::Disk(CorpusListing::Walked);
+    req.root = dir.path().to_path_buf();
+    req.files = vec![Glob::try_from(GlobSchema::from("a.txt".to_owned())).expect("glob")];
+    let report = svc.execute(vec![req]).remove(0_usize).expect("ok");
+    assert_eq!(report.rows.len(), 1_usize);
+    assert_eq!(scans.load(Ordering::SeqCst), 1_usize);
+    assert_eq!(
+        recorded_read_calls(&rec),
+        1_u64,
+        "only the selected file may be read from disk when project notes are unwanted"
+    );
+}
+
+struct DelegatingExtWalk(
+    crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort,
+);
+
+impl ryo_language::WalkEngine for DelegatingExtWalk {
+    fn capabilities(&self) -> Vec<ryo_language::OptionalCapability> {
+        self.0.connections()[0].walk().capabilities()
+    }
+
+    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
+        self.0.connections()[0].walk().configuration_identity()
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.0.connections()[0].walk().coverage(relation)
+    }
+
+    fn includes_expansions(&self, relation: Relation) -> ryo_language::Expansions {
+        self.0.connections()[0].walk().includes_expansions(relation)
+    }
+
+    fn kind_count(&self) -> Count {
+        self.0.connections()[0].walk().kind_count()
+    }
+
+    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+        self.0.connections()[0].walk().named_declarations()
+    }
+
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
+        self.0.connections()[0].walk().open()
+    }
+
+    fn projections(&self) -> &'static [Relation] {
+        self.0.connections()[0].walk().projections()
+    }
+
+    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+        self.0.connections()[0].walk().recognizes(path)
+    }
+
+    fn render_support(&self) -> ryo_language::RenderSupport {
+        self.0.connections()[0].walk().render_support()
+    }
+
+    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
+        self.0.connections()[0].walk().skips()
+    }
+
+    fn source_words(&self) -> ryo_language::SourceWords {
+        self.0.connections()[0].walk().source_words()
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        self.0.connections()[0].walk().spells(kind)
+    }
+
+    fn unknown_reasons(&self) -> &'static [ryo_language::UnknownName] {
+        self.0.connections()[0].walk().unknown_reasons()
+    }
+
+    fn uses_project(&self) -> ryo_language::ProjectUse {
+        self.0.connections()[0].walk().uses_project()
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        self.0.connections()[0].walk().vocabulary()
+    }
+}
+
+struct ManifestNotesProject;
+
+impl ryo_language::ProjectEngine for ManifestNotesProject {
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        if matches!(
+            relation,
+            Relation::PackageDependency | Relation::SourceDependency
+        ) {
+            ryo_language::Coverage::Answers
+        } else {
+            ryo_language::Coverage::Absent(ryo_language::AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ryo_language::ProjectRequest<'_>,
+        _file: ryo_language::FileId,
+        _bytes: &ryo_language::Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ryo_language::ProjectRequest<'_>,
+        _file: ryo_language::FileId,
+        _bytes: &ryo_language::Bytes,
+        _observed: &ryo_language::ObservedEntries,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut ryo_language::ProjectFileRows,
+    ) -> Result<ryo_language::Resolved, ryo_language::ProjectError> {
+        Err(ryo_language::ProjectError::Unsupported)
+    }
+
+    fn manifest_names(&self) -> &'static [ryo_language::ManifestName] {
+        const MANIFESTS: &[ryo_language::ManifestName] =
+            &[ryo_language::ManifestName::literal(b"manifest.cfg")];
+        MANIFESTS
+    }
+
+    fn primary_role(&self, _path: ryo_language::SourcePath<'_>) -> ryo_language::PrimaryFileRole {
+        ryo_language::PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ryo_language::ProjectRequest<'_>,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ryo_language::Resolved, ryo_language::ProjectError> {
+        Ok(ryo_language::Resolved::default())
+    }
+
+    fn project_entries(
+        &self,
+        _request: &ryo_language::ProjectRequest<'_>,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+}
+
+struct ManifestNotesLanguage {
+    connections: Vec<LanguageConnection>,
+}
+
+impl ManifestNotesLanguage {
+    fn new() -> Self {
+        use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+        let conn = LanguageConnection::new(
+            LanguageName::from("ext".to_owned()),
+            ryo_language::LanguageBuild::from("ext-manifest-1".to_owned()),
+            DelegatingExtWalk(full_stack::ExtLanguagePort::new()),
+            ManifestNotesProject,
+        );
+        Self {
+            connections: vec![conn],
+        }
+    }
+}
+
+impl LanguagePort for ManifestNotesLanguage {
+    fn connections(&self) -> &[LanguageConnection] {
+        &self.connections
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames::default()
+    }
+
+    fn project(
+        &self,
+        _proj: &ProjectToRead<'_>,
+        _syms: &mut ryo_language::Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+
+    fn project_entries(&self, _proj: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+
+    fn reads_manifest(&self, path: &FilePath) -> ManifestReading {
+        if path.as_ref().ends_with("manifest.cfg") {
+            ManifestReading::Read
+        } else {
+            ManifestReading::NotRead
+        }
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
+    }
+}
+
+struct ClosedRuleLoad {
+    base_relation: &'static str,
+}
+
+impl LoadPort for ClosedRuleLoad {
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+        use ryo_operators::{PlanNodeId, PreparedProgram};
+        use ryo_programs::ProgramBase;
+        groups
+            .groups
+            .iter()
+            .map(|_| {
+                let ord = RuleOrdinal::from(0_u32);
+                let plan = Plan {
+                    indices: std::collections::HashMap::from([(ord, Count::from(0_usize))]),
+                    relations: vec![PlanRelation {
+                        name: RelationName::from(self.base_relation.to_owned()),
+                        source: RelationSource::Catalog(Relation::FilesystemLineCount),
+                        shape: Shape::from(vec![ShapeColumn {
+                            name: ColumnName::from("lines".to_owned()),
+                            kind: CellKind::Number,
+                        }]),
+                    }],
+                    rules: vec![PlannedRule {
+                        rule: ord,
+                        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+                        emit: RuleEmit::Written(PlanEmit {
+                            step: StepNumber::from(0_usize),
+                            subject: EmitSubject::from("lines".to_owned()),
+                            key: vec![ColumnName::from("lines".to_owned())],
+                            subject_column: ColumnNumber::from(0_u32),
+                        }),
+                        cut: RuleCut::ProjectOnly,
+                        slice: RuleSlice::Unsliced,
+                        scopes: vec![StepScope::CrossFile],
+                    }],
+                    unplanned: Vec::new(),
+                };
+                let built = programs(
+                    FrozenDictionary::default(),
+                    TextId::from(0_u32),
+                    vec![plan],
+                    vec![LoadEntry {
+                        rule: ord,
+                        result: Ok(AdmittedRule {
+                            plan: PreparedProgram::default(),
+                            bases: Box::from([ProgramBase {
+                                name: RelationName::from(self.base_relation.to_owned()),
+                                input: RelationInput::from(0_u32),
+                                node: PlanNodeId::from(0_u32),
+                            }]),
+                            hosted: Box::new([]),
+                            admission: Admission {
+                                file_cells: HostFiles::Unkeyed,
+                                sliced_host: HostSlicing::Unsliced,
+                                file_inventory: InventoryNeed::Unneeded,
+                                layout: LayoutUse::Unproved,
+                            },
+                            coverage: vec![(
+                                BindingSlice::Ordinary,
+                                RuleCoverage {
+                                    emit: StepScope::CrossFile,
+                                    frontiers: Box::new([]),
+                                    reads: Box::new([]),
+                                    negative_file: Box::new([]),
+                                    negative_project: Box::new([]),
+                                },
+                            )],
+                        }),
+                    }],
+                );
+                LoadedRules {
+                    programs: built,
+                    refused: Vec::new(),
+                }
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn active_closed_rule_still_reads_manifests_and_note_files_when_unselected() {
+    let dir = TempDir::new().expect("tempdir");
+    fs::write(dir.path().join("manifest.cfg"), b"[pkg]").expect("write manifest.cfg");
+    fs::write(dir.path().join("other.ext"), b"fn other").expect("write other.ext");
+    fs::write(dir.path().join("notes.txt"), b"doc").expect("write notes.txt");
+    fs::write(dir.path().join("selected.ext"), b"fn selected").expect("write selected.ext");
+
+    let run_case = |base_relation: &'static str, file_glob: &str| -> u64 {
+        let rec = Recorder::default();
+        let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+        let svc = PipelineService::<
+            MatrixEnv<
+                _,
+                _,
+                SchedulerFake,
+                SessionReportFake,
+                CacheFake,
+                MatrixScan,
+                ManifestNotesLanguage,
+                ClosedRuleLoad,
+            >,
+        >::new(PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: ManifestNotesLanguage::new(),
+            load: ClosedRuleLoad { base_relation },
+            corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
+            path_globs: globset_globs(rec.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+            instruments: rec.clone(),
+        });
+        let mut req = matrix_request(Vec::new());
+        req.corpus = Corpus::Disk(CorpusListing::Walked);
+        req.root = dir.path().to_path_buf();
+        req.files = vec![Glob::try_from(GlobSchema::from(file_glob.to_owned())).expect("glob")];
+        let _report = svc.execute(vec![req]).remove(0_usize).expect("ok");
+        recorded_read_calls(&rec)
+    };
+
+    // Active closed rule needing notes + manifests reads manifest.cfg, other.ext, selected.ext (skips notes.txt).
+    assert_eq!(run_case("source-dependency", "selected.ext"), 3_u64);
+
+    // Active closed ProjectOnly rule needing manifests only reads ONLY manifest.cfg.
+    assert_eq!(run_case("package-dependency", "selected.ext"), 1_u64);
+
+    // Inactive closed rule matching zero files performs zero disk reads.
+    assert_eq!(run_case("source-dependency", "nonexistent.ext"), 0_u64);
 }

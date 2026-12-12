@@ -68,6 +68,10 @@ pub(crate) enum Typeness {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LexemeText<'a>(pub &'a str);
 
+/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenBitWord(pub u64);
+
 /// Whether white space or a comment came between the last token of a name made of a file's tokens and the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gap {

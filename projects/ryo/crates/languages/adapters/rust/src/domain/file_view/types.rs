@@ -27,16 +27,13 @@ pub(crate) struct RustFile<'f> {
     pub(crate) model: &'f mut ReadIndexes,
 }
 
-/// Independent borrows split from a `RustFile` so fillers can read the tree while mutating symbols
-/// and cached indexes.
+/// Independent borrows split from a `RustFile` so fillers can read the tree while mutating symbols.
 #[derive(Debug)]
 pub(crate) struct FileParts<'a> {
     /// Immutable syntax tree view over the file's elements and bytes.
     pub(crate) tree: Tree<'a>,
     /// Mutable symbol table for derived names.
     pub(crate) symbols: &'a mut Symbols,
-    /// Reusable per-file derived indexes.
-    pub(crate) model: &'a mut ReadIndexes,
 }
 
 /// Whether an element traversal covers only the file's own elements or also adopted macro

@@ -24,7 +24,7 @@ impl RustFill for ReferenceItem {
     type Relation = Reference;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ReferenceRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let path_kind = kind_bits(Kind::Node(Node::Path));
         for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
             if ElementReadsService.kind_at(tree.elements, at) != path_kind {

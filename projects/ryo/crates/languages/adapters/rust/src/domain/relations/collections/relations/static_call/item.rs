@@ -23,7 +23,7 @@ impl RustFill for StaticCallItem {
     type Relation = StaticCall;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<StaticCallRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let wanted = [
             kind_bits(Kind::Node(Node::CallExpr)),
             kind_bits(Kind::Node(Node::MethodCallExpr)),

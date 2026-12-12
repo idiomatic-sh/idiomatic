@@ -27,7 +27,7 @@ impl RustFill for DefinesItem {
     type Relation = Defines;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<DefinesRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let wanted = [
             kind_bits(Kind::Node(Node::Struct)),
             kind_bits(Kind::Node(Node::Enum)),
