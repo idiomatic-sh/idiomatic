@@ -50,3 +50,17 @@ fn own_tree_coverage_matches_every_declared_form_and_expansion() {
         }
     }
 }
+
+#[test]
+fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
+    let expected = [1_u64, 2].map(ryo_table::CellWord::from);
+    crate::cases::words(&expected, &expected);
+    for invalid in [vec![2_u64, 1], vec![1, 2, 3], vec![1]] {
+        let observed = invalid
+            .into_iter()
+            .map(ryo_table::CellWord::from)
+            .collect::<Vec<_>>();
+        let _failure = std::panic::catch_unwind(|| crate::cases::words(&observed, &expected))
+            .expect_err("must reject a different cell sequence");
+    }
+}
