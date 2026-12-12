@@ -16,12 +16,29 @@ fn located_of(files: &[FilePath], packages: &Packages) -> Located {
     }
 }
 
-/// Stateless service implementing `LinkState`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinkStateService;
+/// Resolves manifest numbers using the reader's worker.
+#[derive(Debug)]
+pub(crate) struct LinkStateService<'i, I> {
+    /// The provider's selected worker.
+    instruments: &'i I,
+}
 
-impl super::interface::LinkState for LinkStateService {
+impl<'i, I> LinkStateService<'i, I> {
+    /// Bind the worker that requested the relation.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateService<'_, I> {
     fn located_of(&self, files: &[FilePath], packages: &Packages) -> Located {
-        located_of(files, packages)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinkStateService.located_of)
+            )),
+            || located_of(files, packages),
+        )
     }
 }

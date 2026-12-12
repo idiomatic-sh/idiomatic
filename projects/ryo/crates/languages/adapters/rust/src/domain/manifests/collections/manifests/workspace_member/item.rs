@@ -15,8 +15,8 @@ pub(crate) struct WorkspaceMemberItem;
 // A manifest Cargo refused declares nothing, so what it would have said is missing, unless it was refused as in no workspace,
 // which is what this relation says of it: no row; a manifest the run does not list is numbered after the files it lists.
 ryo_language::reads! {
-    WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols|
-    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService.located_of(input.request.files, packages))) {
+    WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols, kit|
+    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService::new(kit).located_of(input.request.files, packages))) {
         each (&located.packages.refused) as refused {
             when identity(PackagesService.refused_membership(refused)) {
                 Analysis::Unanalyzed => {

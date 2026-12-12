@@ -58,7 +58,8 @@ fn files() -> Vec<FilePath> {
 }
 
 fn listed() -> String {
-    let located = LinkStateService.located_of(&files(), &declared());
+    let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
+        .located_of(&files(), &declared());
     format!(
         "{:?}",
         located
@@ -70,11 +71,16 @@ fn listed() -> String {
 }
 
 fn packages_declared() -> String {
-    (LinkStateService.located_of(&files(), &declared()).packages == declared()).to_string()
+    (LinkStateService::new(&crate::fixtures::contract::QuietKit)
+        .located_of(&files(), &declared())
+        .packages
+        == declared())
+    .to_string()
 }
 
 fn unlisted() -> String {
-    let located = LinkStateService.located_of(&files()[..2], &declared());
+    let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
+        .located_of(&files()[..2], &declared());
     format!(
         "{:?}",
         located

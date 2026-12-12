@@ -169,6 +169,7 @@ roles = ["expected"]
 sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 
 [components]
+"link_state.locate" = "src/domain/link_state/service.rs"
 "conditions.resolve" = "src/domain/conditions/service.rs"
 "workspaces.candidates" = "src/domain/workspaces/service.rs"
 "paths.linking" = "src/domain/paths/service.rs"
@@ -191,6 +192,7 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"link_state.locate" = 1
 "conditions.resolve" = 1
 "workspaces.candidates" = 1
 "paths.linking" = 1
@@ -213,6 +215,7 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"link_state.locate" = "ryo_rust::domain::link_state::service::LinkStateService.located_of"
 "conditions.resolve" = "ryo_rust::domain::conditions::service::PlatformBatch.resolve"
 "workspaces.candidates" = "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates"
 "paths.linking" = "ryo_rust::domain::paths::service::ProjectSelector.linking_of"
@@ -301,6 +304,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"link_state.locate" = ["project-answer"]
 "conditions.resolve" = ["project-answer"]
 "workspaces.candidates" = ["project-answer"]
 "paths.linking" = ["project-answer"]
@@ -373,5 +377,11 @@ counts = {}
 [[points]]
 operation = "conditions.resolve"
 point = "ryo_rust::domain::conditions::service::PlatformBatch.resolve"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "link_state.locate"
+point = "ryo_rust::domain::link_state::service::LinkStateService.located_of"
 calls = 1
 counts = {}
