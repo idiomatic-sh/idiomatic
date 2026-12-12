@@ -4,13 +4,16 @@ use super::super::constants::{
     ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, LEAF_TAG, NO_INDEX,
 };
 use super::super::types::{
-    ChildRange, ChildSpan, DecodedIndex, FlatArena, FlatLeaf, FlatNode, FlatProp, LeafIndex,
-    NodeIndex, OxcWalkScratch, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf,
-    SemanticNodeIndex, TextPool, TextRange, TrackNodes,
+    ArenaCapacity, ChildRange, ChildSpan, CollectDecoded, DecodedIndex, FlatArena, FlatLeaf,
+    FlatNode, FlatProp, LeafIndex, NodeIndex, OxcDecoded, OxcPasses, OxcWalkScratch, PieceHandle,
+    PieceRef, PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TextPool,
+    TextRange, TrackNodes, VisitorStack,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use oxc_allocator::Allocator;
+use oxc_ast_visit::Visit as _;
+use oxc_parser::ParserReturn;
 use oxc_span::Span;
 use ryo_language::{Count, NameText, PropertyId};
 
@@ -401,5 +404,109 @@ impl ryo_language::WalkScratch for OxcWalkScratch {
         }
         clear_and_shrink_leaf_scratch(self);
         clear_and_shrink_lazy_scratch(self);
+    }
+}
+/// Creates a projection stack backed by reused `arena`/`decoded` storage and scratch handles.
+pub(in super::super) fn visitor_stack<'buf>(
+    track_nodes: TrackNodes,
+    collect_decoded: CollectDecoded,
+    capacity: ArenaCapacity,
+    arena: &'buf mut FlatArena,
+    decoded: &'buf mut Vec<OxcDecoded>,
+    scratch: &'buf mut ScratchHandles<'_>,
+) -> VisitorStack<'buf> {
+    let node_cap = usize::from(capacity.nodes);
+    let token_count = usize::from(capacity.tokens);
+    let source_bytes = usize::from(capacity.source_bytes);
+    arena.nodes.clear();
+    if arena.nodes.capacity() < node_cap {
+        arena.nodes.reserve(node_cap);
+    }
+    arena.leaves.clear();
+    arena.properties.clear();
+    if collect_decoded == CollectDecoded::Yes && arena.properties.capacity() < 4_usize {
+        arena.properties.reserve(4_usize);
+    }
+    arena.text_pool.0.clear();
+    if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < source_bytes {
+        arena.text_pool.0.reserve(source_bytes);
+    }
+    arena.decoded_ranges.clear();
+    if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < token_count {
+        arena.decoded_ranges.reserve(token_count);
+    }
+    arena.node_ids.clear();
+    if track_nodes == TrackNodes::Yes && arena.node_ids.capacity() < node_cap {
+        arena.node_ids.reserve(node_cap);
+    }
+    decoded.clear();
+    if collect_decoded == CollectDecoded::Yes && decoded.capacity() < token_count {
+        decoded.reserve(token_count);
+    }
+    VisitorStack {
+        arena,
+        open: scratch.open,
+        root: None,
+        decoded,
+        deferred: None,
+        sort_scratch: scratch.sibling,
+        track_nodes,
+        collect_decoded,
+    }
+}
+
+/// Build the syntax node arena and its sorted decoded token index.
+pub(in super::super) trait SyntaxArena {
+    /// Build the syntax node arena and its sorted decoded token index.
+    fn build_arena(
+        &self,
+        parsed: &ParserReturn<'_>,
+        source: NameText<'_>,
+        scratch: &mut OxcWalkScratch,
+        handles: &mut ScratchHandles<'_>,
+    ) -> NodeIndex;
+}
+impl<I: ryo_language::Instruments> SyntaxArena for OxcPasses<I> {
+    fn build_arena(
+        &self,
+        parsed: &ParserReturn<'_>,
+        source: NameText<'_>,
+        scratch: &mut OxcWalkScratch,
+        handles: &mut ScratchHandles<'_>,
+    ) -> NodeIndex {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.build_arena)
+            )));
+        let source_str = <&str>::from(source);
+        let root = {
+            let token_count = parsed.tokens.len();
+            let node_cap = token_count
+                .saturating_add(token_count / 2_usize)
+                .saturating_add(16_usize);
+            let mut projection = visitor_stack(
+                TrackNodes::No,
+                CollectDecoded::Yes,
+                ArenaCapacity {
+                    nodes: Count::from(node_cap),
+                    tokens: Count::from(token_count),
+                    source_bytes: Count::from(source_str.len()),
+                },
+                &mut scratch.arena,
+                &mut scratch.decoded,
+                handles,
+            );
+            projection.visit_program(&parsed.program);
+            projection.root.unwrap_or(NodeIndex(0_u32))
+        };
+        scratch
+            .decoded
+            .sort_unstable_by_key(|entry| (entry.span.start, entry.span.end));
+
+        self.instruments.leave(mark, &[]);
+        root
     }
 }

@@ -1,0 +1,41 @@
+corpus_revision = "be70050554a7508e224ec019f62cdf2db51e9c20"
+engine_revision = "be70050554a7508e224ec019f62cdf2db51e9c20"
+producer = "Provider syntax-tree conformance source with independently authored ordered element, spelling and span rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "50d497fb0cb3bdba5dc9c8294fd4718e94405052a63233d1a9c69a99d8b3e0bb"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "df9bfd55b0d40a99f50fdfae646126c4c62e91096a79a2b871958cf9f78bcd21"
+
+[components]
+"oxc.build_arena" = "src/outbound/syntax/adapters/oxc_parser/arena/service.rs"
+"oxc.attach_leaves" = "src/outbound/syntax/adapters/oxc_parser/projection/service.rs"
+
+[operations]
+"oxc.build_arena" = 1
+"oxc.attach_leaves" = 1
+
+[expected_outputs]
+"oxc.build_arena" = ["decoded-rows"]
+"oxc.attach_leaves" = ["decoded-rows"]
+
+[entry_clocks]
+"oxc.build_arena" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
+"oxc.attach_leaves" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
+
+[[points]]
+operation = "oxc.build_arena"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "oxc.attach_leaves"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
+calls = 1
+counts = {}

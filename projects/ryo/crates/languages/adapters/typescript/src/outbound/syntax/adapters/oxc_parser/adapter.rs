@@ -2,28 +2,26 @@
 //! lazy `oxc_semantic` binding, CFG, and regex-pattern passes invoked only on demand.
 
 use super::arena::service::{
-    alloc_node, append_child, clear_and_shrink_arena_scratch, clear_and_shrink_leaf_scratch,
-    clear_and_shrink_sorted_idents, node_at, node_at_mut, node_handle, push_decoded, push_prop,
-    return_allocator, take_allocator,
+    SyntaxArena as _, alloc_node, append_child, clear_and_shrink_arena_scratch,
+    clear_and_shrink_leaf_scratch, clear_and_shrink_sorted_idents, node_at, node_at_mut,
+    node_handle, push_decoded, push_prop, return_allocator, take_allocator, visitor_stack,
 };
 use super::constants::{
-    IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
-    TYPESCRIPT_SOURCE_WORD_COLUMNS,
+    IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
 use super::flow::service::OxcGraphCollection as _;
 use super::flow::service::{draft_flow_nodes, finalize_flow_positions};
 use super::patterns::service::PatternCollection as _;
 use super::projection::service::{
-    annotate, attach, expression_body, gap, insert_leaf, jsx_names, meta_words, node_properties,
+    LeafProjection as _, annotate, attach, expression_body, jsx_names, meta_words, node_properties,
     normalized, parameter,
 };
-use super::schemas::{node_kind, parse_options, source_type_of, token_kind};
+use super::schemas::{node_kind, parse_options, source_type_of};
 use super::semantics::service::SemanticAnalysis as _;
 use super::semantics::service::{draft_semantics_from_nodes, populate_semantics_from_return};
 use super::types::{
-    ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcPasses,
-    OxcWalkScratch, PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TrackNodes,
-    VisitorStack,
+    ArenaCapacity, CollectDecoded, NodeIndex, OxcDecoded, OxcPasses, OxcWalkScratch, PropIndex,
+    PropValue, ScratchHandles, SemanticNodeIndex, TrackNodes, VisitorStack,
 };
 use super::writer::service::NumberedWriter;
 use super::writer::service::TreeProjection as _;
@@ -365,192 +363,6 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     }
 }
 
-/// Creates a projection stack backed by reused `arena`/`decoded` storage and scratch handles.
-fn visitor_stack<'buf>(
-    track_nodes: TrackNodes,
-    collect_decoded: CollectDecoded,
-    capacity: ArenaCapacity,
-    arena: &'buf mut FlatArena,
-    decoded: &'buf mut Vec<OxcDecoded>,
-    scratch: &'buf mut ScratchHandles<'_>,
-) -> VisitorStack<'buf> {
-    let node_cap = usize::from(capacity.nodes);
-    let token_count = usize::from(capacity.tokens);
-    let source_bytes = usize::from(capacity.source_bytes);
-    arena.nodes.clear();
-    if arena.nodes.capacity() < node_cap {
-        arena.nodes.reserve(node_cap);
-    }
-    arena.leaves.clear();
-    arena.properties.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.properties.capacity() < 4_usize {
-        arena.properties.reserve(4_usize);
-    }
-    arena.text_pool.0.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < source_bytes {
-        arena.text_pool.0.reserve(source_bytes);
-    }
-    arena.decoded_ranges.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < token_count {
-        arena.decoded_ranges.reserve(token_count);
-    }
-    arena.node_ids.clear();
-    if track_nodes == TrackNodes::Yes && arena.node_ids.capacity() < node_cap {
-        arena.node_ids.reserve(node_cap);
-    }
-    decoded.clear();
-    if collect_decoded == CollectDecoded::Yes && decoded.capacity() < token_count {
-        decoded.reserve(token_count);
-    }
-    VisitorStack {
-        arena,
-        open: scratch.open,
-        root: None,
-        decoded,
-        deferred: None,
-        sort_scratch: scratch.sibling,
-        track_nodes,
-        collect_decoded,
-    }
-}
-
-/// Collects lexed tokens, hashbang, and comments from `parsed` into sorted `RawLeaf` entries.
-fn collect_raw_leaves(
-    parsed: &ParserReturn<'_>,
-    decoded: &[OxcDecoded],
-    out: &mut NumberedWriter<'_, '_, '_>,
-    leaves: &mut Vec<RawLeaf>,
-) {
-    leaves.clear();
-    let needed = parsed.tokens.len()
-        + parsed.program.comments.len()
-        + usize::from(parsed.program.hashbang.is_some());
-    if leaves.capacity() < needed {
-        leaves.reserve(needed);
-    }
-    for token in &parsed.tokens {
-        if token.start() < token.end() {
-            let span = Span::new(token.start(), token.end());
-            let mapped = match token_kind(token.kind()) {
-                Ok(token) => Kind::Token(token),
-                Err(unrecognized) => {
-                    let message = format!("unrecognized parser token: {unrecognized:?}");
-                    out.diagnose(
-                        NameText::from(message.as_str()),
-                        Offset::from(span.start),
-                        Offset::from(span.end),
-                    );
-                    Kind::Extra(Extra::Error)
-                }
-            };
-            let mut raw = RawLeaf {
-                kind: mapped,
-                span,
-                decoded: DecodedIndex(NO_INDEX),
-            };
-            let found = match decoded.binary_search_by_key(&(span.start, span.end), |entry| {
-                (entry.span.start, entry.span.end)
-            }) {
-                Ok(index) => decoded.get(index),
-                Err(_) => None,
-            };
-            if let Some(entry) = found {
-                raw.kind = Kind::Token(entry.token_kind);
-                raw.decoded = entry.range;
-            }
-            leaves.push(raw);
-        }
-    }
-    if let Some(hashbang) = &parsed.program.hashbang {
-        leaves.push(RawLeaf {
-            kind: Kind::Extra(Extra::Hashbang),
-            span: hashbang.span,
-            decoded: DecodedIndex(NO_INDEX),
-        });
-    }
-    for comment in &parsed.program.comments {
-        leaves.push(RawLeaf {
-            kind: Kind::Token(if comment.is_line() {
-                Token::Line
-            } else {
-                Token::Block
-            }),
-            span: comment.span,
-            decoded: DecodedIndex(NO_INDEX),
-        });
-    }
-    leaves.sort_unstable_by_key(|leaf| leaf.span.start);
-}
-
-/// Collects tokens, hashbang, and comments from `parsed` and inserts them with inter-token gaps into `arena`.
-fn attach_leaves(
-    parsed: &ParserReturn<'_>,
-    source: NameText<'_>,
-    length: Offset,
-    root: NodeIndex,
-    scratch: &mut OxcWalkScratch,
-    out: &mut NumberedWriter<'_, '_, '_>,
-) {
-    collect_raw_leaves(parsed, &scratch.decoded, out, &mut scratch.raw_leaves);
-    let arena = &mut scratch.arena;
-    let cursors = out.sibling_scratch();
-    cursors.clear();
-    cursors.extend(
-        arena
-            .nodes
-            .iter()
-            .map(|node| SiblingHandle(node.first_child.0)),
-    );
-    let needed_leaves = scratch.raw_leaves.len().saturating_mul(2_usize);
-    if arena.leaves.capacity() < needed_leaves {
-        arena.leaves.reserve(needed_leaves);
-    }
-    let mut end = 0_u32;
-    for &token in &scratch.raw_leaves {
-        if token.span.start > end {
-            gap(
-                arena,
-                cursors,
-                root,
-                source,
-                Offset::from(end),
-                Offset::from(token.span.start),
-            );
-        }
-        end = token.span.end;
-        insert_leaf(arena, cursors, root, token);
-    }
-    let readable = u32::try_from(<&str>::from(source).len()).unwrap_or(u32::MAX);
-    if end < readable {
-        gap(
-            arena,
-            cursors,
-            root,
-            source,
-            Offset::from(end),
-            Offset::from(readable),
-        );
-    }
-    let length_bytes = u32::from(length);
-    if readable < length_bytes {
-        insert_leaf(
-            arena,
-            cursors,
-            root,
-            RawLeaf {
-                kind: Kind::Extra(Extra::Error),
-                span: Span::new(readable, length_bytes),
-                decoded: DecodedIndex(NO_INDEX),
-            },
-        );
-    }
-    if cursors.capacity() > SCRATCH_RETAIN_LIMIT {
-        *cursors = Vec::new();
-    } else {
-        cursors.clear();
-    }
-}
-
 /// Reports syntax acceptance and all parser and non-UTF-8 diagnostics onto `out`.
 fn report_parser_diagnostics(
     parsed: &ParserReturn<'_>,
@@ -582,60 +394,6 @@ fn report_parser_diagnostics(
     if readable < length {
         out.diagnose(NameText::from(NOT_UTF8), readable, length);
     }
-}
-
-/// Projects an already-parsed Oxc `ParserReturn` into reused `scratch.arena` and attaches leaves.
-fn project_program(
-    parsed: &ParserReturn<'_>,
-    source: NameText<'_>,
-    source_type: oxc_span::SourceType,
-    length: Offset,
-    out: &mut NumberedWriter<'_, '_, '_>,
-    scratch: &mut OxcWalkScratch,
-) -> NodeIndex {
-    let source_str = <&str>::from(source);
-    let root = {
-        let mut handles = out.scratch_handles();
-        let token_count = parsed.tokens.len();
-        let node_cap = token_count
-            .saturating_add(token_count / 2_usize)
-            .saturating_add(16_usize);
-        let mut projection = visitor_stack(
-            TrackNodes::No,
-            CollectDecoded::Yes,
-            ArenaCapacity {
-                nodes: Count::from(node_cap),
-                tokens: Count::from(token_count),
-                source_bytes: Count::from(source_str.len()),
-            },
-            &mut scratch.arena,
-            &mut scratch.decoded,
-            &mut handles,
-        );
-        projection.visit_program(&parsed.program);
-        projection.root.unwrap_or(NodeIndex(0_u32))
-    };
-    scratch
-        .decoded
-        .sort_unstable_by_key(|entry| (entry.span.start, entry.span.end));
-    let root_prop_head =
-        node_at(&scratch.arena, root).map_or(PropIndex(NO_INDEX), |node| node.first_prop);
-    let flag_prop = push_prop(
-        &mut scratch.arena,
-        root_prop_head,
-        TYPESCRIPT_SYNTAX_FLAG,
-        PropValue::Static(NameText::from(if source_type.is_typescript() {
-            RAISED_FLAG
-        } else {
-            LOWERED_FLAG
-        })),
-    );
-    if let Some(root_node) = node_at_mut(&mut scratch.arena, root) {
-        root_node.span = Span::new(0_u32, u32::from(length));
-        root_node.first_prop = flag_prop;
-    }
-    attach_leaves(parsed, source, length, root, scratch, out);
-    root
 }
 
 /// Projects `program` into `scratch.arena` with `TrackNodes::Yes` to record semantic `NodeId`s.
@@ -695,7 +453,7 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
                 .with_config(TokensParserConfig)
                 .parse();
             report_parser_diagnostics(&parsed, readable, length, out);
-            let root = project_program(&parsed, source, source_type, length, out, scratch);
+            let root = self.project_program(&parsed, source, source_type, length, out, scratch);
             drop(parsed);
             return_allocator(scratch, allocator);
             root
@@ -703,6 +461,40 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
         clear_and_shrink_leaf_scratch(scratch);
         self.passes.write_tree(out, &scratch.arena, root, source);
         clear_and_shrink_arena_scratch(scratch);
+    }
+
+    /// Projects an already-parsed Oxc `ParserReturn` into reused `scratch.arena` and attaches leaves.
+    fn project_program(
+        &self,
+        parsed: &ParserReturn<'_>,
+        source: NameText<'_>,
+        source_type: oxc_span::SourceType,
+        length: Offset,
+        out: &mut NumberedWriter<'_, '_, '_>,
+        scratch: &mut OxcWalkScratch,
+    ) -> NodeIndex {
+        let root = self
+            .passes
+            .build_arena(parsed, source, scratch, &mut out.scratch_handles());
+        let root_prop_head =
+            node_at(&scratch.arena, root).map_or(PropIndex(NO_INDEX), |node| node.first_prop);
+        let flag_prop = push_prop(
+            &mut scratch.arena,
+            root_prop_head,
+            TYPESCRIPT_SYNTAX_FLAG,
+            PropValue::Static(NameText::from(if source_type.is_typescript() {
+                RAISED_FLAG
+            } else {
+                LOWERED_FLAG
+            })),
+        );
+        if let Some(root_node) = node_at_mut(&mut scratch.arena, root) {
+            root_node.span = Span::new(0_u32, u32::from(length));
+            root_node.first_prop = flag_prop;
+        }
+        self.passes
+            .attach_leaves(parsed, source, length, root, scratch, out);
+        root
     }
 
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
