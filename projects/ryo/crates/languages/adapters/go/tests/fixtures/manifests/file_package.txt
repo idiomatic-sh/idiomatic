@@ -1,0 +1,2 @@
+[[File("app/go.mod"), File("app/go.mod")], [File("app/internal/greet/greet.go"), File("app/go.mod")], [File("app/main.go"), File("app/go.mod")], [File("libs/core/core.go"), File("libs/core/go.mod")], [File("libs/core/go.mod"), File("libs/core/go.mod")], [File("libs/util/go.mod"), File("libs/util/go.mod")], [File("libs/util/util.go"), File("libs/util/go.mod")]]
+partials Some(["skip/go.mod: the go.mod has no module directive"])

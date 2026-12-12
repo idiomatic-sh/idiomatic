@@ -1,0 +1,2 @@
+[[File("app/src/lib.rs")], [File("app/src/util.rs")], [File("app/tests/smoke.rs")], [File("support/src/lib.rs")], [File("tool/src/lib.rs")]]
+partials None

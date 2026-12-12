@@ -1,0 +1,132 @@
+corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+
+[[files]]
+path = "file_package.txt"
+roles = ["expected"]
+sha256 = "7adcd4f553829f3b613e7db0a5c00e9a2614818a579a293dc99a588f3b8129c7"
+
+[[files]]
+path = "invalid-module/go.mod"
+roles = ["input"]
+sha256 = "5f8c2274a4c330c3d48ab92089c89581d3d96e14694c87c4fa45792a5147f7a3"
+
+[[files]]
+path = "manifest_diagnostic.txt"
+roles = ["expected"]
+sha256 = "607fbd5c3216b4330309ccb78bba5e54c2e40fd98da0a57ababe2851831b6e88"
+
+[[files]]
+path = "package_dependency.txt"
+roles = ["expected"]
+sha256 = "5f9352a1531528ef537fab5eaa9eddf1c0b2850200196b1106e110ee21de5308"
+
+[[files]]
+path = "source_dependency.txt"
+roles = ["expected"]
+sha256 = "4d01f383d77e95cc619c6c4514753bb2221007350e252a9602712d2b83c17253"
+
+[[files]]
+path = "workspace/README.md"
+roles = ["input"]
+sha256 = "edb8bbb5d511ae5e3da4f628a5c019f2dc019729ce02ce8ce067d4397eb98b9a"
+
+[[files]]
+path = "workspace/app/go.mod"
+roles = ["input"]
+sha256 = "7f3d841be34bab0a8614f2625166be50407a193ba4fc4d9a5a5fe8f113bb2a02"
+
+[[files]]
+path = "workspace/app/internal/greet/greet.go"
+roles = ["input"]
+sha256 = "49433cb6cdf035412b98f1160ff1ea4988599cf89d1255d6fdee6ed9d9bf8453"
+
+[[files]]
+path = "workspace/app/main.go"
+roles = ["input"]
+sha256 = "2424368810b2283b6073e8fbb82d9c6cd61231363c182c7f6815fb033d008127"
+
+[[files]]
+path = "workspace/go.work"
+roles = ["input"]
+sha256 = "35afa90e034669ab83d8fddcf41aaa85ddf2226d087aa69219df7193d40d1eb5"
+
+[[files]]
+path = "workspace/libs/core/core.go"
+roles = ["input"]
+sha256 = "668b5c25d17e472b835aad0212b955e4f92b3dd626fa976acc56c851966c1b5d"
+
+[[files]]
+path = "workspace/libs/core/go.mod"
+roles = ["input"]
+sha256 = "d030474317c310c01fa7a95605427bf8c4776574c7758ce00a9b33b513238185"
+
+[[files]]
+path = "workspace/libs/util/go.mod"
+roles = ["input"]
+sha256 = "52792047c306cd2a79765462e5c5c782dc809f42977811511410396819ed64ea"
+
+[[files]]
+path = "workspace/libs/util/util.go"
+roles = ["input"]
+sha256 = "d098f4ba6f0a23b2ed2a30db7808873971b9d254c8e13c0812cd3b421c1e63f2"
+
+[[files]]
+path = "workspace/skip/go.mod"
+roles = ["input"]
+sha256 = "352dc93268cb057a5adaa6125b7d9096d7bfb567ea172c479cfdfb94ab70f692"
+
+[[files]]
+path = "workspace/skip/skip.go"
+roles = ["input"]
+sha256 = "027d3351f5e6b5a77b057d823e4eb31a3e85b012f6a6f966bd6b1d310fe0e3b1"
+
+[[files]]
+path = "workspace_member.txt"
+roles = ["expected"]
+sha256 = "d42f76617153cb8face3616f83997d113bb6a78d9538ca1488a6065af56b5b43"
+
+[components]
+"manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
+"manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
+"manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
+"manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
+"manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
+
+[operations]
+"manifest.file_package" = 1
+"manifest.manifest_diagnostic" = 1
+"manifest.package_dependency" = 1
+"manifest.source_dependency" = 1
+"manifest.workspace_member" = 1
+
+[[points]]
+operation = "manifest.file_package"
+point = "ryo_go::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.manifest_diagnostic"
+point = "ryo_go::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.package_dependency"
+point = "ryo_go::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.source_dependency"
+point = "ryo_go::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.workspace_member"
+point = "ryo_go::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}

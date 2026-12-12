@@ -453,7 +453,7 @@ fn check_catalog_coverage(linked: &LanguageConnection) {
 }
 
 /// Files, manifests, raw bytes, and per-file notes collected for one manifest fixture.
-struct CollectedProject {
+pub(super) struct CollectedProject {
     /// Sorted repository-relative paths of every file in the fixture.
     files: Vec<String>,
     /// Raw bytes of every file in `files` order.
@@ -1055,3 +1055,24 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("typescript render capability contract failed: {err}"))?;
     Ok(())
 }
+
+/// Prepare the same input inventory and walk notes used by the project's conformance cases.
+pub(super) fn load_replay_manifest(
+    linked: &LanguageConnection,
+    capture: &ryo_replay::Capture,
+    folder: &str,
+) -> Result<CollectedProject, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/manifests")
+        .join(folder);
+    let loaded = collect_project_fixture(linked, &root)?;
+    for (path, bytes) in loaded.files.iter().zip(&loaded.file_bytes) {
+        let name = format!("{folder}/{}", AsRef::<str>::as_ref(path));
+        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
+            return Err(format!("manifest input changed during preparation: {name}"));
+        }
+    }
+    Ok(loaded)
+}
+
+ryo_replay::decoded_manifest_rows!(CollectedProject);

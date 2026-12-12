@@ -209,6 +209,7 @@ where
         NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
         instruments: instruments,
     )
 }
@@ -229,6 +230,7 @@ where
         NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
         instruments: instruments,
         register: registrar,
     )

@@ -1,0 +1,2 @@
+[[File("index.ts"), File("lib/helper.ts"), Span(Point { line: 2, column: 1 }, Point { line: 2, column: 42 }), Name("import{helper}from'./lib/helper.js';")], [File("index.ts"), File("packages/core/index.ts"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 47 }), Name("import{value}from'./packages/core/index';")]]
+partials None

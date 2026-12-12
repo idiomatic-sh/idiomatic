@@ -818,7 +818,7 @@ fn manifest_expectations() -> Vec<ManifestCaseExpectation> {
 }
 
 /// Files, manifests, raw bytes, and `.rs` notes collected for one manifest fixture.
-struct LoadedManifestCase {
+pub(super) struct LoadedManifestCase {
     /// Relative paths for every file in the fixture.
     files: Vec<FilePath>,
     /// Raw file bytes aligned with `files`.
@@ -1110,3 +1110,30 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("rust render capability contract failed: {err}"))?;
     Ok(())
 }
+
+/// Prepare the same input inventory and walk notes used by the project's conformance cases.
+pub(super) fn load_replay_manifest(
+    linked: &LanguageConnection,
+    capture: &ryo_replay::Capture,
+    folder: &str,
+) -> Result<LoadedManifestCase, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/manifests")
+        .join(folder);
+    let loaded = load_manifest_case(
+        &mut *linked.walk().open(),
+        &mut FileTree::default(),
+        &mut Symbols::default(),
+        folder,
+        &root,
+    )?;
+    for (path, bytes) in loaded.files.iter().zip(&loaded.file_bytes) {
+        let name = format!("{folder}/{}", AsRef::<str>::as_ref(path));
+        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
+            return Err(format!("manifest input changed during preparation: {name}"));
+        }
+    }
+    Ok(loaded)
+}
+
+ryo_replay::decoded_manifest_rows!(LoadedManifestCase);

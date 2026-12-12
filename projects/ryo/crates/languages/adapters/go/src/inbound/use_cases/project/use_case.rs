@@ -170,19 +170,19 @@ where
     }
 
     fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Linked>> {
-        reads_manifests::<PackageDependencyItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>()
     }
 
     fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Linked>> {
-        reads_manifests::<WorkspaceMemberItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>()
     }
 
     fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, Linked>> {
-        reads_manifests::<SourceDependencyItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>()
     }
 
     fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, Linked>> {
-        reads_manifests::<ManifestDiagnosticItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic>()
     }
 
     fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, Linked>> {
@@ -196,7 +196,7 @@ where
     }
 
     fn file_package(&self) -> Support<ManifestReader<FilePackage, Linked>> {
-        reads_manifests::<FilePackageItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Linked>> {
@@ -213,11 +213,11 @@ where
     I: ryo_language::Instruments,
 {
     type AnalyzedSource = AnalyzedSourceItem;
-    type FilePackage = ryo_language::RegisteredManifest;
-    type ManifestDiagnostic = ryo_language::RegisteredManifest;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
     type ModuleIdentity = ryo_language::RegisteredManifest;
-    type PackageDependency = ryo_language::RegisteredManifest;
+    type PackageDependency = PackageDependencyItem;
     type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
-    type SourceDependency = ryo_language::RegisteredManifest;
-    type WorkspaceMember = ryo_language::RegisteredManifest;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
 }

@@ -530,3 +530,91 @@ macro_rules! note_read_case {
         $suite.run::<NoteRead>($root.join("static_import/case.toml"))?;
     }};
 }
+
+/// Register independent manifest items using the provider's ordinary project fixture loader.
+/// Preparation checks every walked file against the capture before any project reader runs.
+#[macro_export]
+macro_rules! manifest_cases {
+    ($suite:expr, $provider:ty, $fixture:ty, $load:path, $read:path;
+        $($relation:ident, $name:literal, $folder:literal, $point:literal;)+
+    ) => {{
+        use ryo_language as language;
+        let root = ::std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests");
+        $({
+            struct ManifestCase;
+            impl $crate::ReplayCase<$crate::RecordingKit> for ManifestCase {
+                const OPERATION: $crate::OperationId = $crate::OperationId::new(concat!("manifest.", $name));
+                type Prepared = (language::LanguageConnection, $fixture);
+                type Expected = String;
+                type Output<'a> = Result<String, $crate::ReplayError>;
+
+                fn prepare(
+                    capture: &$crate::Capture,
+                    kit: $crate::RecordingKit,
+                ) -> Result<$crate::Preparation<Self::Prepared, Self::Expected>, $crate::ReplayError> {
+                    let port = <$provider as $crate::rows::RowProvider>::open(kit.at_point($point))?;
+                    let fixture = $load(&port, capture, $folder).map_err($crate::ReplayError::new)?;
+                    let expected = String::from_utf8(capture.file(concat!($name, ".txt"))?.to_vec())
+                        .map_err(|error| $crate::ReplayError::new(error.to_string()))?;
+                    Ok($crate::Preparation { prepared: (port, fixture), expected })
+                }
+
+                fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                    $read(&state.0, &state.1, $folder, language::Relation::$relation)
+                        .map_err($crate::ReplayError::new)
+                }
+
+                fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut $crate::OracleChecks)
+                where Self::Prepared: 'a {
+                    checks.check("project-answer", actual.and_then(|answer| {
+                        if answer == *expected {
+                            Ok(())
+                        } else {
+                            Err($crate::ReplayError::new(format!("expected {expected:?}, got {answer:?}")))
+                        }
+                    }));
+                }
+            }
+            $suite.run::<ManifestCase>(root.join("case.toml"))?;
+        })+
+    }};
+}
+
+/// Register a project fixture already used by conformance with the same catalog row decoder.
+#[macro_export]
+macro_rules! decoded_manifest_rows {
+    ($loaded:ty) => {
+        /// Read just the selected relation, retaining all decoded columns and partial reports.
+        pub(super) fn replay_manifest(
+            linked: &LanguageConnection,
+            loaded: &$loaded,
+            folder: &str,
+            relation: Relation,
+        ) -> Result<String, String> {
+            let paths: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
+            let files: Vec<FilePath> = paths.iter().map(|path| FilePath::from((*path).to_owned())).collect();
+            let notes: Vec<ByteSlice<'_>> = loaded.notes.iter().map(Bytes::as_slice).collect();
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests").join(folder);
+            let request = ProjectRequest {
+                root: &RootPath::from(root.to_string_lossy().into_owned()),
+                repository: Repository::Disk,
+                search_scope: &ProjectSearchScope::default(),
+                given_inventory: &GivenProjectInventory::default(),
+                observed_entries: &ObservedEntries::default(),
+                manifests: &loaded.manifests,
+                files: &files,
+                notes: &notes,
+                wanted: &[relation],
+            };
+            let mut symbols = Symbols::default();
+            let mut out = Collect::default();
+            let _resolved = linked.project().project(&request, &mut symbols, &mut out)
+                .map_err(|error| error.to_string())?;
+            let answer = decoded_collected_with_bytes(&out, &symbols, &paths, &loaded.file_bytes, "", relation);
+            if answer.is_empty() || out.rows.len() != 1 || out.partials.keys().any(|key| *key != relation) {
+                return Err(format!("expected one nonempty manifest relation, got {out:?}"));
+            }
+            Ok(format!("{answer:?}\npartials {:?}\n", out.partials.get(&relation)))
+        }
+    };
+}
