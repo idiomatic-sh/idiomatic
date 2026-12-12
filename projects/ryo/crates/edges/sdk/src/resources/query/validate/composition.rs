@@ -1,7 +1,7 @@
 //! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
 //! `query::operator_word`.
 
-use super::types::Validator;
+use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
 use instrumentation::{Instruments, Off as InstrumentsOff};
@@ -164,7 +164,7 @@ where
         check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         language: OwnedLanguagePort(languages.into_shared()),
-        kit,
+        kit: kit.clone(),
     };
     let inner = compose(
         parts,
@@ -173,7 +173,10 @@ where
         >::new,
     );
     Validator {
-        inner: Box::new(inner),
+        inner: Box::new(MeasuredValidation {
+            inner,
+            instruments: kit,
+        }),
     }
 }
 

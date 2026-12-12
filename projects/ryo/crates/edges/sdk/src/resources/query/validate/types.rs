@@ -35,3 +35,28 @@ impl fmt::Debug for Validator {
             .finish_non_exhaustive()
     }
 }
+
+/// Attach SDK timing before type erasure without another box or virtual call.
+pub(super) struct MeasuredValidation<V, I> {
+    /// Composed validation pipeline.
+    pub(super) inner: V,
+    /// Instrumentation selected by the SDK caller.
+    pub(super) instruments: I,
+}
+
+/// Measurement vocabulary for the SDK validator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ValidationPoint {
+    /// One checked request forwarded to the workflow.
+    Dispatch,
+}
+
+impl From<ValidationPoint> for instrumentation::PointName {
+    fn from(point: ValidationPoint) -> Self {
+        match point {
+            ValidationPoint::Dispatch => {
+                const { instrumentation::point_literal(super::constants::DISPATCH) }
+            }
+        }
+    }
+}

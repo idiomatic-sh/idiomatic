@@ -191,6 +191,7 @@ impl ReplayCase<RecordingKit> for ReportReplay {
 fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ValidationReplay>(&Capture::manifest(&dir.join("validate")))?;
     suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
     suite.finish()
 }
@@ -201,5 +202,79 @@ fn main() -> std::io::Result<()> {
     } else {
         divan::main();
         Ok(())
+    }
+}
+
+/// Query validation through the public SDK using the production workflow.
+struct ValidationReplay;
+impl ReplayCase<RecordingKit> for ValidationReplay {
+    const OPERATION: OperationId = OperationId::new("sdk.validate.dispatch");
+    type Prepared = (Validator, Option<ValidateRequest>);
+    type Expected = Vec<u8>;
+    type Output<'a> = Result<ryo::query::ValidateReport, ReplayError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = String::from_utf8(capture.file("query.ryoql")?.to_vec())
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let text = RyoQlQuery::try_from(QueryText::from(source))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let validator = Validator::instrumented(
+            LanguageRegistrations::<InstrumentsOff>::default(),
+            kit.at_point("sdk.validate.dispatch"),
+        );
+        Ok(Preparation {
+            prepared: (
+                validator,
+                Some(ValidateRequest {
+                    text,
+                    hosted: Vec::new(),
+                    observations: Vec::new(),
+                    named: Vec::new(),
+                }),
+            ),
+            expected: capture.file("verdict.expected")?.to_vec(),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let request = state
+            .1
+            .take()
+            .ok_or_else(|| ReplayError::new("validation request already consumed"))?;
+        state
+            .0
+            .validate(request)
+            .map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "validation-verdict",
+            actual.and_then(|report| {
+                let relations = report
+                    .relations
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let operators = report
+                    .operators
+                    .iter()
+                    .map(|&name| <&str>::from(ryo::query::operator_word(name)))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let found = format!("{}\t{relations}\t{operators}\n", u64::from(report.steps));
+                if found.as_bytes() == expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!(
+                        "unexpected validation verdict {found}"
+                    )))
+                }
+            }),
+        );
     }
 }
