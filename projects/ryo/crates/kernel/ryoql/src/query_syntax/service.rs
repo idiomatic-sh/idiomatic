@@ -40,7 +40,7 @@ pub(crate) fn select(input: &mut LocatingSlice<&'_ str>) -> ModalResult<Select> 
     let join = opt(join)
         .parse_next(input)?
         .map_or(Joining::Alone, Joining::Joined);
-    let filters = opt(filters).parse_next(input)?.unwrap_or_default();
+    let filters = filters.parse_next(input)?;
     Ok(Select {
         columns,
         from,
@@ -125,12 +125,17 @@ pub(crate) fn join_key(input: &mut LocatingSlice<&'_ str>) -> ModalResult<JoinKe
     Ok(JoinKey { left, right })
 }
 
-/// ` where condition`: the conditions, all of which must hold.
+/// An omitted `where` imposes no constraints. A written `where` requires a condition.
 pub(crate) fn filters(input: &mut LocatingSlice<&'_ str>) -> ModalResult<Vec<Condition>> {
-    (multispace1, keyword(Keyword::Where), multispace1)
-        .void()
-        .parse_next(input)?;
-    condition.map(conditions_of).parse_next(input)
+    if opt((multispace1, keyword(Keyword::Where)))
+        .parse_next(input)?
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
+    cut_err(preceded(multispace1, condition))
+        .map(conditions_of)
+        .parse_next(input)
 }
 
 /// `a or b and c`: the alternatives `or` separates, each a conjunction, so `and` binds tighter than `or`.

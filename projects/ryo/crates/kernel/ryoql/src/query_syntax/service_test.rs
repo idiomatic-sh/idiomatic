@@ -305,3 +305,35 @@ fn natural_lt_reads_text_and_parameter_operands() {
         ))
     );
 }
+
+#[test]
+fn where_is_optional_but_a_written_where_requires_a_condition() {
+    let program = parser()
+        .read(crate::cases::ROOT.into())
+        .expect("plain select");
+    let Expression::Select(select) = &program.steps[0].expression else {
+        panic!("expected select")
+    };
+    assert_eq!(select.filters, Vec::<Condition>::new());
+    for suffix in [" where", " where ", " where kind ="] {
+        let expression = format!("select * from \"function\"{suffix};");
+        let mut input = winnow::stream::LocatingSlice::new(expression.as_str());
+        assert!(
+            matches!(
+                super::service::select(&mut input),
+                Err(winnow::error::ErrMode::Cut(_))
+            ),
+            "a written where cannot backtrack into a call for {suffix:?}"
+        );
+        let query = format!(
+            "let hits = select * from \"function\"{suffix}; emit hits subject file key(file);"
+        );
+        assert!(
+            matches!(
+                parser().read(query.as_str().into()),
+                Err(crate::SyntaxError::Unreadable { .. })
+            ),
+            "{suffix}"
+        );
+    }
+}
