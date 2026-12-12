@@ -144,3 +144,196 @@ impl<T: PhysicalItem> ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T>
         T::verify(expected, actual, checks);
     }
 }
+
+/// Typed selection of one kernel call preserved by the historical worker capture.
+pub(crate) trait WorkerCase {
+    /// Operation selected by the replay CLI.
+    const OPERATION: OperationId;
+    /// Real registered operator whose arguments must match the historical invocation.
+    const KIND: op::OperatorName;
+}
+
+/// Inputs read from the pre-instrumentation worker.
+#[derive(serde::Deserialize)]
+struct WorkerInput {
+    /// Full debug representation written by the original typed call.
+    call: String,
+    /// Contents of the original open source file.
+    source: String,
+    /// Symbol spellings in original intern order.
+    symbols: Vec<String>,
+    /// Original source tables in argument order.
+    tables: Vec<crate::suites::CapturedTable>,
+}
+/// Full returned relation and dictionary from the original worker.
+#[derive(serde::Deserialize)]
+pub(crate) struct WorkerAnswer {
+    /// All column names in order.
+    names: Vec<String>,
+    /// All physical column kinds in order.
+    kinds: Vec<String>,
+    /// Every row in the original order.
+    rows: Vec<Vec<u64>>,
+    /// Complete output dictionary binding word identities to file-independent spellings.
+    symbols: std::collections::BTreeMap<u32, String>,
+}
+
+/// Restore, run and observe one actual bound worker call using the component recorder.
+pub(crate) struct HistoricalWorkerReplay<T>(std::marker::PhantomData<T>);
+impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = builder::Work<ryo_replay::ComponentKit>;
+    type Expected = WorkerAnswer;
+    type Output<'a>
+        = Result<(NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use crate::suites::err;
+        use op::OperatorCatalog as _;
+        use ryo_symbols::Intern as _;
+        if capture.operation_count(T::OPERATION)? != 1 {
+            return Err(err("expected one historical worker invocation"));
+        }
+        let input: WorkerInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected: WorkerAnswer =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?;
+        if expected.rows.is_empty()
+            || expected.names.len() != expected.kinds.len()
+            || expected
+                .rows
+                .iter()
+                .any(|row| row.len() != expected.names.len())
+        {
+            return Err(err(
+                "historical worker answer must contain complete, nonempty rows",
+            ));
+        }
+        let catalog = op::OperatorCatalogService::new(Off);
+        let call = crate::test_operations::calls()
+            .into_iter()
+            .find(|call| catalog.name(call) == T::KIND)
+            .ok_or_else(|| err("missing original worker call"))?;
+        if format!("{call:?}") != input.call || input.tables.len() != catalog.inputs(&call).0.len()
+        {
+            return Err(err(
+                "typed call or its input count differs from the original capture",
+            ));
+        }
+        let mut dictionary =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        for (id, word) in input.symbols.iter().enumerate() {
+            if u32::from(dictionary.intern(word.as_bytes().into()))
+                != u32::try_from(id).map_err(err)?
+            {
+                return Err(err("captured dictionaries must preserve word identity"));
+            }
+        }
+        let mut shapes = Vec::new();
+        let mut tables = Vec::new();
+        for table in input.tables {
+            let (shape, data) =
+                crate::suites::source(&table.columns, &table.names, &table.kinds, table.rows)?;
+            shapes.push(shape);
+            tables.push(data);
+        }
+        let count = u32::try_from(tables.len()).map_err(err)?;
+        let sources = (0..count)
+            .map(|id| op::PlanInput::Relation(id.into()))
+            .collect::<Vec<_>>();
+        let mut prepared = builder::using_dictionary(
+            &[(&call, &sources)],
+            &shapes,
+            tables,
+            kit.component(),
+            dictionary,
+        )
+        .map_err(err)?;
+        prepared.context.bytes = input.source.into_bytes();
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state).map(|table| (table, &state.context.dictionary))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use crate::suites::err;
+        use ryo_symbols::Lookup as _;
+        use ryo_table::StoredRead as _;
+        checks.check(
+            "ordered-table-and-dictionary",
+            actual.map_err(err).and_then(|(table, dictionary)| {
+                let NodeTable::Materialized(table) = table else {
+                    return Err(err("expected a materialized worker output"));
+                };
+                if !table.names().eq(expected.names.iter().map(String::as_str))
+                    || table.rows_as_words() != expected.rows
+                {
+                    return Err(err(
+                        "column names or returned row words differ from the historical answer",
+                    ));
+                }
+                let reader = table.reader();
+                for (ordinal, kind) in expected.kinds.iter().enumerate() {
+                    let index = u32::try_from(ordinal).map_err(err)?;
+                    if format!("{:?}", reader.kind(index.into())) != *kind {
+                        return Err(err("returned column kinds differ"));
+                    }
+                }
+                let count = u64::from(dictionary.count());
+                if count != u64::try_from(expected.symbols.len()).map_err(err)?
+                    || expected.symbols.iter().any(|(&index, spelling)| {
+                        u64::from(index) >= count
+                            || <&[u8]>::from(dictionary.text(index.into())) != spelling.as_bytes()
+                    })
+                {
+                    return Err(err(
+                        "decoded output dictionary differs from the historical answer",
+                    ));
+                }
+                Ok(())
+            }),
+        );
+    }
+}
+
+/// Register each selectable native operation with its own checked historical capture.
+pub(crate) fn historical_worker_replays(
+    suite: &mut ryo_replay::Suite,
+    directory: &std::path::Path,
+) -> Result<(), ReplayError> {
+    macro_rules! worker_case {
+        ($case:ident, $kind:ident, $operation:literal, $capture:literal) => {
+            struct $case;
+            impl WorkerCase for $case {
+                const OPERATION: OperationId = OperationId::new($operation);
+                const KIND: op::OperatorName = op::OperatorName::$kind;
+            }
+            suite.run::<HistoricalWorkerReplay<$case>>(&Capture::manifest(
+                &directory.join($capture),
+            ))?;
+        };
+    }
+    worker_case!(ExtendReplay, Extend, "item.extend", "extend");
+    worker_case!(OrderReplay, Order, "item.order", "order");
+    worker_case!(
+        SpanBetweenReplay,
+        SpanBetween,
+        "item.span-between",
+        "span-between"
+    );
+    worker_case!(
+        SpanBoundsReplay,
+        SpanBounds,
+        "item.span-bounds",
+        "span-bounds"
+    );
+    worker_case!(ReplaceReplay, Replace, "item.replace", "replace");
+    Ok(())
+}

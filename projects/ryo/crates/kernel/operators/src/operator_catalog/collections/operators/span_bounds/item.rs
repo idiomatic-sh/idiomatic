@@ -37,18 +37,31 @@ pub(crate) fn shape(
     ))
 }
 
-/// Append both endpoints; splitting a stored span does not need the original file.
-pub(crate) fn run(
-    arguments: &SpanBoundsArguments,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    write(
-        input,
-        crate::operator_catalog::concepts::columns::service::ordinal(shape, &arguments.span)?,
-        writer,
-    )
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::SpanBoundsKernel for Owner
+{
+    type Arguments = SpanBoundsArguments;
+    /// Append both endpoints; splitting a stored span does not need the original file.
+    fn span_bounds(
+        &self,
+        arguments: &SpanBoundsArguments,
+        input: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                write(
+                    input,
+                    crate::operator_catalog::concepts::columns::service::ordinal(
+                        shape,
+                        &arguments.span,
+                    )?,
+                    writer,
+                )
+            })
+    }
 }
 
 /// Append the checked start and end offsets of each input span.

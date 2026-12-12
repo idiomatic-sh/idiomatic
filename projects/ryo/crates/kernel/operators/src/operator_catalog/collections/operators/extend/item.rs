@@ -46,30 +46,44 @@ pub(crate) fn shape(
     ))
 }
 
-/// Append authored constants to the existing row columns.
-pub(crate) fn run(
-    arguments: &ExtendArguments,
-    count: ryo_table::RowCount,
-    symbols: &mut impl ryo_symbols::Intern,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    for entry in &arguments.values {
-        let value = match &entry.value {
-            PlanConstant::Number(PlanNumber::Whole(n)) => i64::from(*n).cast_unsigned(),
-            PlanConstant::Text(text) => text.as_ref().parse::<bool>().map_or_else(
-                |_not_flag| u64::from(u32::from(symbols.intern(text.as_ref().as_bytes().into()))),
-                u64::from,
-            ),
-            PlanConstant::Number(_)
-            | PlanConstant::List(_)
-            | PlanConstant::Map(_)
-            | PlanConstant::Absent => {
-                return Err(OperatorFault::WrongBinding);
-            }
-        };
-        writer.column(vec![value.into(); usize::from(count)]);
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::ExtendKernel for Owner
+{
+    type Arguments = ExtendArguments;
+    /// Append authored constants to the existing row columns.
+    fn extend(
+        &self,
+        arguments: &ExtendArguments,
+        count: ryo_table::RowCount,
+        symbols: &mut impl ryo_symbols::Intern,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                for entry in &arguments.values {
+                    let value = match &entry.value {
+                        PlanConstant::Number(PlanNumber::Whole(n)) => i64::from(*n).cast_unsigned(),
+                        PlanConstant::Text(text) => text.as_ref().parse::<bool>().map_or_else(
+                            |_not_flag| {
+                                u64::from(u32::from(
+                                    symbols.intern(text.as_ref().as_bytes().into()),
+                                ))
+                            },
+                            u64::from,
+                        ),
+                        PlanConstant::Number(_)
+                        | PlanConstant::List(_)
+                        | PlanConstant::Map(_)
+                        | PlanConstant::Absent => {
+                            return Err(OperatorFault::WrongBinding);
+                        }
+                    };
+                    writer.column(vec![value.into(); usize::from(count)]);
+                }
+                Ok(())
+            })
     }
-    Ok(())
 }
 
 item!(Extend, ExtendArguments);

@@ -29,7 +29,9 @@ pub(crate) fn inputs(arguments: &OrderArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
+use crate::operator_catalog::concepts::columns::service::{
+    append, cursors, field, first, ordinal, ordinals, row_numbers,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
@@ -147,110 +149,119 @@ struct Entry<'a> {
     ranking: &'a Ranking,
 }
 
-/// Compute per-partition rank and change in positional order, then emit rows in source order.
-pub(crate) fn run(
-    arguments: &OrderArguments,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{
-        cursors, ordinal, ordinals, row_numbers,
-    };
-    use crate::run::concepts::row_groups::schema::Groups;
-    use ryo_table::ColumnRead as _;
-    let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
-    let position = input.column(ordinal(shape, &arguments.position)?);
-    let mut comparisons = Vec::with_capacity(arguments.by.len());
-    for comparison in &arguments.by {
-        let id = ordinal(shape, &comparison.column)?;
-        comparisons.push((
-            input.column(id),
-            input.kind(id),
-            comparison.kind,
-            comparison.direction,
-        ));
-    }
-    let length = usize::from(input.rows());
-    let cache_size = length
-        .checked_mul(comparisons.len())
-        .ok_or(OperatorFault::ShapeMismatch)?;
-    let cached_keys = std::iter::repeat_with(std::cell::OnceCell::new)
-        .take(cache_size)
-        .collect::<Vec<_>>();
-    let mut caches = cached_keys.chunks(comparisons.len().max(1));
-    let rankings = std::iter::repeat_with(|| Ranking {
-        rank: std::cell::Cell::new(0_u64.into()),
-        step: std::cell::Cell::new(2_u64.into()),
-    })
-    .take(length)
-    .collect::<Vec<_>>();
-    let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-    for (row, ranking) in row_numbers(input.rows())?.zip(&rankings) {
-        let ordinal = groups::position(&mut partitions, &keys, row);
-        groups::data(&mut partitions, ordinal)?.push(Entry {
-            row,
-            ranking,
-            cached: caches.next().unwrap_or_default(),
-        });
-    }
-    let mut compare_rows = |left: &Entry<'_>, right: &Entry<'_>| {
-        for ((column, kind, mode, direction), (left_cache, right_cache)) in
-            comparisons.iter().zip(left.cached.iter().zip(right.cached))
-        {
-            let first = column.at(left.row);
-            let second = column.at(right.row);
-            if first == second {
-                continue;
-            }
-            let left_key = left_cache.get_or_init(|| prepared(resources, *kind, *mode, first));
-            let right_key = right_cache.get_or_init(|| prepared(resources, *kind, *mode, second));
-            let order = compare(left_key, right_key);
-            if order != Ordering::Equal {
-                return if *direction == SortDirection::Descending {
-                    order.reverse()
-                } else {
-                    order
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::OrderKernel for Owner
+{
+    type Arguments = OrderArguments;
+    /// Compute per-partition rank and change in positional order, then emit rows in source order.
+    fn order(
+        &self,
+        arguments: &OrderArguments,
+        input: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use crate::run::concepts::row_groups::schema::Groups;
+                use ryo_table::ColumnRead as _;
+                let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
+                let position = input.column(ordinal(shape, &arguments.position)?);
+                let mut comparisons = Vec::with_capacity(arguments.by.len());
+                for comparison in &arguments.by {
+                    let id = ordinal(shape, &comparison.column)?;
+                    comparisons.push((
+                        input.column(id),
+                        input.kind(id),
+                        comparison.kind,
+                        comparison.direction,
+                    ));
+                }
+                let length = usize::from(input.rows());
+                let cache_size = length
+                    .checked_mul(comparisons.len())
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let cached_keys = std::iter::repeat_with(std::cell::OnceCell::new)
+                    .take(cache_size)
+                    .collect::<Vec<_>>();
+                let mut caches = cached_keys.chunks(comparisons.len().max(1));
+                let rankings = std::iter::repeat_with(|| Ranking {
+                    rank: std::cell::Cell::new(0_u64.into()),
+                    step: std::cell::Cell::new(2_u64.into()),
+                })
+                .take(length)
+                .collect::<Vec<_>>();
+                let mut partitions = Groups::<Vec<Entry<'_>>>::default();
+                for (row, ranking) in row_numbers(input.rows())?.zip(&rankings) {
+                    let ordinal = groups::position(&mut partitions, &keys, row);
+                    groups::data(&mut partitions, ordinal)?.push(Entry {
+                        row,
+                        ranking,
+                        cached: caches.next().unwrap_or_default(),
+                    });
+                }
+                let mut compare_rows = |left: &Entry<'_>, right: &Entry<'_>| {
+                    for ((column, kind, mode, direction), (left_cache, right_cache)) in
+                        comparisons.iter().zip(left.cached.iter().zip(right.cached))
+                    {
+                        let first = column.at(left.row);
+                        let second = column.at(right.row);
+                        if first == second {
+                            continue;
+                        }
+                        let left_key =
+                            left_cache.get_or_init(|| prepared(resources, *kind, *mode, first));
+                        let right_key =
+                            right_cache.get_or_init(|| prepared(resources, *kind, *mode, second));
+                        let order = compare(left_key, right_key);
+                        if order != Ordering::Equal {
+                            return if *direction == SortDirection::Descending {
+                                order.reverse()
+                            } else {
+                                order
+                            };
+                        }
+                    }
+                    Ordering::Equal
                 };
-            }
-        }
-        Ordering::Equal
-    };
-    for crate::run::concepts::row_groups::schema::Group {
-        value: mut partition,
-        ..
-    } in groups::ordered(partitions)
-    {
-        partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
-        for [previous, current] in partition.array_windows() {
-            current
-                .ranking
-                .step
-                .set(match compare_rows(current, previous) {
-                    Ordering::Less => 0_u64.into(),
-                    Ordering::Equal => 1_u64.into(),
-                    Ordering::Greater => 2_u64.into(),
-                });
-        }
-        partition.sort_by(&mut compare_rows);
-        for (rank, entry) in partition.iter().enumerate() {
-            entry.ranking.rank.set(
-                u64::try_from(rank)
-                    .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-                    .into(),
-            );
-        }
+                for crate::run::concepts::row_groups::schema::Group {
+                    value: mut partition,
+                    ..
+                } in groups::ordered(partitions)
+                {
+                    partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
+                    for [previous, current] in partition.array_windows() {
+                        current
+                            .ranking
+                            .step
+                            .set(match compare_rows(current, previous) {
+                                Ordering::Less => 0_u64.into(),
+                                Ordering::Equal => 1_u64.into(),
+                                Ordering::Greater => 2_u64.into(),
+                            });
+                    }
+                    partition.sort_by(&mut compare_rows);
+                    for (rank, entry) in partition.iter().enumerate() {
+                        entry.ranking.rank.set(
+                            u64::try_from(rank)
+                                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+                                .into(),
+                        );
+                    }
+                }
+                writer.append(input);
+                writer.column(rankings.iter().map(|result| result.rank.get()).collect());
+                writer.column(
+                    rankings
+                        .into_iter()
+                        .map(|result| result.step.get())
+                        .collect(),
+                );
+                Ok(())
+            })
     }
-    writer.append(input);
-    writer.column(rankings.iter().map(|result| result.rank.get()).collect());
-    writer.column(
-        rankings
-            .into_iter()
-            .map(|result| result.step.get())
-            .collect(),
-    );
-    Ok(())
 }
 
 item!(Order, OrderArguments);
