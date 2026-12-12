@@ -284,3 +284,125 @@ pub(crate) trait ReplaceKernel {
         writer: &mut impl ryo_table::TableWrite,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Count in first-encounter group order, optionally counting distinct raw values.
+pub(crate) trait GroupCountKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Count in first-encounter group order, optionally counting distinct raw values.
+    fn group_count(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// For each first distinct row, append the number of distinct rows in its group at a lower order.
+pub(crate) trait GroupOrdinalKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// For each first distinct row, append the number of distinct rows in its group at a lower order.
+    fn group_ordinal(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
+pub(crate) trait GroupDigestKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Hash typed values, sort the distinct hashes, then fold them in deterministic order.
+    fn group_digest(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        resources: &mut impl Resources,
+        file: ryo_table::CellWord,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Write each segment prefix in the order it occurs in the spelling.
+pub(crate) trait PrefixesKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Write each segment prefix in the order it occurs in the spelling.
+    fn prefixes(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit the requested word forms for each text or path in encounter order.
+pub(crate) trait WordsKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Emit the requested word forms for each text or path in encounter order.
+    fn words(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Publish rows with a known spelling and append their first matching rank.
+pub(crate) trait RankKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Publish rows with a known spelling and append their first matching rank.
+    fn rank(
+        &self,
+        arguments: &Self::Arguments,
+        ranks: &Result<super::rank::types::RankLayers, OperatorFault>,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Search the checked span in each input row and publish matches in physical order.
+pub(crate) trait SourceMatchesKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Search the checked span in each input row and publish matches in physical order.
+    fn source_matches(
+        &self,
+        arguments: &Self::Arguments,
+        pattern: &Result<regex::bytes::Regex, OperatorFault>,
+        source: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Render each row at its source position and forward rows within the configured display width.
+pub(crate) trait FitsRenderedKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Render each row at its source position and forward rows within the configured display width.
+    fn fits_rendered(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}

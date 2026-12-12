@@ -36,21 +36,29 @@ pub(crate) fn shape(
     Ok(output.into())
 }
 
-/// Count in first-encounter group order, optionally counting distinct raw values.
-pub(crate) fn run(
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    arguments: &GroupCountArguments,
-    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{
-        cursors, ordinal, ordinals, row_numbers,
-    };
-    let columns = ordinals(shape, &arguments.keys)?;
-    let keys = cursors(source, &columns);
-    let shape_cols = ryo_table::table::service::columns(shape);
-    let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::GroupCountKernel for Owner
+{
+    type Arguments = GroupCountArguments;
+    /// Count in first-encounter group order, optionally counting distinct raw values.
+    fn group_count(
+        &self,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        arguments: &GroupCountArguments,
+        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use crate::operator_catalog::concepts::columns::service::{
+                    cursors, ordinal, ordinals, row_numbers,
+                };
+                let columns = ordinals(shape, &arguments.keys)?;
+                let keys = cursors(source, &columns);
+                let shape_cols = ryo_table::table::service::columns(shape);
+                let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
         == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
         && columns.len() >= 2
     {
@@ -66,48 +74,51 @@ pub(crate) fn run(
     } else {
         Vec::new()
     };
-    let hash_keys = if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
-        keys.clone()
-    } else {
-        cursors(source, &non_file_columns)
-    };
-    let distinct = match &arguments.distinct {
-        CountedRows::Every => None,
-        CountedRows::Distinct(name) => Some(source.column(ordinal(shape, name)?)),
-    };
-    let mut groups = Groups::<usize>::default();
-    let mut distinct_rows = Groups::<()>::default();
-    let mut distinct_keys = hash_keys.clone();
-    if let Some(value) = distinct {
-        distinct_keys.push(value);
+                let hash_keys =
+                    if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
+                        keys.clone()
+                    } else {
+                        cursors(source, &non_file_columns)
+                    };
+                let distinct = match &arguments.distinct {
+                    CountedRows::Every => None,
+                    CountedRows::Distinct(name) => Some(source.column(ordinal(shape, name)?)),
+                };
+                let mut groups = Groups::<usize>::default();
+                let mut distinct_rows = Groups::<()>::default();
+                let mut distinct_keys = hash_keys.clone();
+                if let Some(value) = distinct {
+                    distinct_keys.push(value);
+                }
+                let mut distinct_count = 0;
+                for index in row_numbers(source.rows())? {
+                    if distinct.is_some() {
+                        let group = groups::position(&mut distinct_rows, &distinct_keys, index);
+                        if group.0 < distinct_count {
+                            continue;
+                        }
+                        distinct_count += 1;
+                    }
+                    let group = groups::position(&mut groups, &hash_keys, index);
+                    *groups::data(&mut groups, group)? += 1;
+                }
+                for crate::run::concepts::row_groups::schema::Group {
+                    first,
+                    value: count,
+                } in groups::ordered(groups)
+                {
+                    groups::write_numbers(
+                        source,
+                        first,
+                        &columns,
+                        &keys,
+                        &[groups::count_word(count.into())],
+                        writer,
+                    );
+                }
+                Ok(())
+            })
     }
-    let mut distinct_count = 0;
-    for index in row_numbers(source.rows())? {
-        if distinct.is_some() {
-            let group = groups::position(&mut distinct_rows, &distinct_keys, index);
-            if group.0 < distinct_count {
-                continue;
-            }
-            distinct_count += 1;
-        }
-        let group = groups::position(&mut groups, &hash_keys, index);
-        *groups::data(&mut groups, group)? += 1;
-    }
-    for crate::run::concepts::row_groups::schema::Group {
-        first,
-        value: count,
-    } in groups::ordered(groups)
-    {
-        groups::write_numbers(
-            source,
-            first,
-            &columns,
-            &keys,
-            &[groups::count_word(count.into())],
-            writer,
-        );
-    }
-    Ok(())
 }
 
 item!(GroupCount, GroupCountArguments);

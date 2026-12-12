@@ -80,96 +80,110 @@ pub(super) fn append_outputs(
     Ok(())
 }
 
-/// Search the checked span in each input row and publish matches in physical order.
-pub(crate) fn run(
-    arguments: &SourceMatchesArguments,
-    pattern: &Result<regex::bytes::Regex, OperatorFault>,
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_table::ColumnRead as _;
-    if usize::from(source.rows()) > 0 {
-        validate_outputs(arguments)?;
-    }
-    let span_column = ordinal(shape, &arguments.span)?;
-    let span = source.column(span_column);
-    let base_line = match &arguments.base_line {
-        OptionalColumn::Written(name) => Some(source.column(ordinal(shape, name)?)),
-        OptionalColumn::Unwritten => None,
-    };
-    let output_columns = all_columns(source)?;
-    let mut generated = Vec::new();
-    append_outputs(arguments, |_, kind| generated.push(kind))?;
-    let mut row = vec![ryo_table::CellWord::default(); generated.len()];
-    let mut text = Vec::new();
-    for at in row_numbers(source.rows())? {
-        if source.kind(span_column) != CellKind::Span {
-            return Err(OperatorFault::ShapeMismatch);
-        }
-        let word = u64::from(span.at(at));
-        if word == u64::MAX
-            || word
-                == ((u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
-                    | u64::from(u32::from(ryo_table::NO_SPAN.end)))
-        {
-            continue;
-        }
-        let start = usize::try_from(word >> u32::BITS)
-            .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-        let end = usize::try_from(word & u64::from(u32::MAX))
-            .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-        let bytes = <&[u8]>::from(resources.source());
-        let Some(interval) = bytes.get(start..end) else {
-            return Err(OperatorFault::InvalidSourceMatchSpan);
-        };
-        // Resources lends source bytes and the mutable dictionary through the same owner.
-        text.clear();
-        text.extend_from_slice(interval);
-        let line = base_line
-            .as_ref()
-            .map_or(0, |cursor| u64::from(cursor.at(at)));
-        row.fill(ryo_table::CellWord::default());
-        occurrences(
-            arguments,
-            pattern.as_ref().map_err(Clone::clone)?,
-            Search {
-                start: start.into(),
-                text: text.as_slice().into(),
-                following: if bytes.get(end) == Some(&b'\n') {
-                    FollowingByte::LineFeed
-                } else {
-                    FollowingByte::Other
-                },
-                line: line.into(),
-            },
-            OccurrenceRow {
-                fields: &mut row,
-                prefix: 0_usize.into(),
-            },
-            resources.symbols(),
-            |matched| {
-                crate::operator_catalog::concepts::columns::service::with_fields(
-                    writer,
-                    source,
-                    &output_columns,
-                    at,
-                    generated.len().into(),
-                    |index| {
-                        generated
-                            .get(usize::from(index))
-                            .copied()
-                            .unwrap_or(CellKind::Number)
-                    },
-                    |index| matched.get(usize::from(index)).copied().unwrap_or_default(),
-                );
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::SourceMatchesKernel for Owner
+{
+    type Arguments = SourceMatchesArguments;
+    /// Search the checked span in each input row and publish matches in physical order.
+    fn source_matches(
+        &self,
+        arguments: &SourceMatchesArguments,
+        pattern: &Result<regex::bytes::Regex, OperatorFault>,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use crate::operator_catalog::concepts::columns::service::{
+                    all_columns, ordinal, row_numbers,
+                };
+                use ryo_table::ColumnRead as _;
+                if usize::from(source.rows()) > 0 {
+                    validate_outputs(arguments)?;
+                }
+                let span_column = ordinal(shape, &arguments.span)?;
+                let span = source.column(span_column);
+                let base_line = match &arguments.base_line {
+                    OptionalColumn::Written(name) => Some(source.column(ordinal(shape, name)?)),
+                    OptionalColumn::Unwritten => None,
+                };
+                let output_columns = all_columns(source)?;
+                let mut generated = Vec::new();
+                append_outputs(arguments, |_, kind| generated.push(kind))?;
+                let mut row = vec![ryo_table::CellWord::default(); generated.len()];
+                let mut text = Vec::new();
+                for at in row_numbers(source.rows())? {
+                    if source.kind(span_column) != CellKind::Span {
+                        return Err(OperatorFault::ShapeMismatch);
+                    }
+                    let word = u64::from(span.at(at));
+                    if word == u64::MAX
+                        || word
+                            == ((u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
+                                | u64::from(u32::from(ryo_table::NO_SPAN.end)))
+                    {
+                        continue;
+                    }
+                    let start = usize::try_from(word >> u32::BITS)
+                        .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
+                    let end = usize::try_from(word & u64::from(u32::MAX))
+                        .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
+                    let bytes = <&[u8]>::from(resources.source());
+                    let Some(interval) = bytes.get(start..end) else {
+                        return Err(OperatorFault::InvalidSourceMatchSpan);
+                    };
+                    // Resources lends source bytes and the mutable dictionary through the same owner.
+                    text.clear();
+                    text.extend_from_slice(interval);
+                    let line = base_line
+                        .as_ref()
+                        .map_or(0, |cursor| u64::from(cursor.at(at)));
+                    row.fill(ryo_table::CellWord::default());
+                    occurrences(
+                        arguments,
+                        pattern.as_ref().map_err(Clone::clone)?,
+                        Search {
+                            start: start.into(),
+                            text: text.as_slice().into(),
+                            following: if bytes.get(end) == Some(&b'\n') {
+                                FollowingByte::LineFeed
+                            } else {
+                                FollowingByte::Other
+                            },
+                            line: line.into(),
+                        },
+                        OccurrenceRow {
+                            fields: &mut row,
+                            prefix: 0_usize.into(),
+                        },
+                        resources.symbols(),
+                        |matched| {
+                            crate::operator_catalog::concepts::columns::service::with_fields(
+                                writer,
+                                source,
+                                &output_columns,
+                                at,
+                                generated.len().into(),
+                                |index| {
+                                    generated
+                                        .get(usize::from(index))
+                                        .copied()
+                                        .unwrap_or(CellKind::Number)
+                                },
+                                |index| {
+                                    matched.get(usize::from(index)).copied().unwrap_or_default()
+                                },
+                            );
+                            Ok(())
+                        },
+                    )?;
+                }
                 Ok(())
-            },
-        )?;
+            })
     }
-    Ok(())
 }
 
 /// Reject capture-dependent outputs on the first row before reading its physical span.

@@ -335,5 +335,38 @@ pub(crate) fn historical_worker_replays(
         "span-bounds"
     );
     worker_case!(ReplaceReplay, Replace, "item.replace", "replace");
+    worker_case!(
+        GroupCountReplay,
+        GroupCount,
+        "item.group-count",
+        "group-count"
+    );
+    worker_case!(
+        GroupOrdinalReplay,
+        GroupOrdinal,
+        "item.group-ordinal",
+        "group-ordinal"
+    );
+    worker_case!(
+        GroupDigestReplay,
+        GroupDigest,
+        "item.group-digest",
+        "group-digest"
+    );
+    worker_case!(PrefixesReplay, Prefixes, "item.prefixes", "prefixes");
+    worker_case!(WordsReplay, Words, "item.words", "words");
+    worker_case!(RankReplay, Rank, "item.rank", "rank");
+    worker_case!(
+        SourceMatchesReplay,
+        SourceMatches,
+        "item.source-matches",
+        "source-matches"
+    );
+    worker_case!(
+        FitsRenderedReplay,
+        FitsRendered,
+        "item.fits-rendered",
+        "fits-rendered"
+    );
     Ok(())
 }
