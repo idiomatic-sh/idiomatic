@@ -151,14 +151,15 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
+    // Project path lookup uses binary search. Walk files in the same sorted order.
     let sources: [(&str, &[u8]); 4] = [
-        ("src/main.rs", b"fn main() {}\n"),
-        ("src/lib.rs", b"mod a;\nmod b;\n"),
         (
             "src/a.rs",
             b"use crate::b::value;\npub fn run() -> u32 { value() }\n",
         ),
         ("src/b.rs", b"pub fn value() -> u32 { 1 }\n"),
+        ("src/lib.rs", b"mod a;\nmod b;\n"),
+        ("src/main.rs", b"fn main() {}\n"),
     ];
     let mut notes = Vec::with_capacity(sources.len() + 1);
     notes.push(Bytes::default());
@@ -203,13 +204,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         path: FilePath::from("Cargo.toml".to_owned()),
         text: ManifestText::from(manifest_text.to_owned()),
     }];
-    let files = [
-        FilePath::from("Cargo.toml".to_owned()),
-        FilePath::from("src/lib.rs".to_owned()),
-        FilePath::from("src/main.rs".to_owned()),
-        FilePath::from("src/a.rs".to_owned()),
-        FilePath::from("src/b.rs".to_owned()),
-    ];
+    let files = project_files(&sources);
     let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let wanted = [
         Relation::SourceDependency,
@@ -239,6 +234,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         resolved.refused
     );
 
+    assert_project_link(&out);
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
     check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
@@ -569,4 +565,24 @@ fn check_line_index_lifetime() -> Result<(), String> {
         assert_eq!(actual, expected, "file {id}");
     }
     Ok(())
+}
+
+/// The manifest occupies index zero. Keep every source in the same order as its note.
+fn project_files(sources: &[(&str, &[u8])]) -> Vec<FilePath> {
+    std::iter::once(FilePath::from("Cargo.toml".to_owned()))
+        .chain(
+            sources
+                .iter()
+                .map(|(path, _)| FilePath::from((*path).to_owned())),
+        )
+        .collect()
+}
+
+/// The import and call in src/a.rs target src/b.rs in the sorted file table.
+fn assert_project_link(out: &Collect) {
+    let links = out.rows.get(&Relation::SourceDependency);
+    assert!(
+        links.is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row.starts_with(&[1, 2]))),
+        "expected a link from src/a.rs to src/b.rs, got {links:?}"
+    );
 }
