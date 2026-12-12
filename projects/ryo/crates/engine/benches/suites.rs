@@ -188,3 +188,5 @@ single_dispatch!(
     "execute.scan.publish",
     |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
 );
+single_dispatch!(CompileRoots, screen::ScreenReplay, "screen.prepare.roots");
+single_dispatch!(FinalizeProofs, screen::ScreenReplay, "screen.prepare.proof");

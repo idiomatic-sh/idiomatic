@@ -3,10 +3,11 @@
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessProgram,
 };
+use crate::screen::types::{ScreenCount, ScreenPoint};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
 use ryo_operators::{RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand};
-use ryo_table::Count;
 
 /// Memoized traversal state for pattern-word interning analysis across domains and needs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,11 +243,31 @@ pub(crate) fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
     }
 }
 
-/// Sorts and deduplicates exact root certificates inside `program`, returning the count kept.
-#[must_use = "Use the returned certificate count for prepare.proof instrumentation."]
-pub(crate) fn finalize_exact_certificates(program: &mut WitnessProgram) -> Count {
-    let state = program;
-    state.exact.sort_unstable_by_key(|cert| cert.root);
-    state.exact.dedup_by_key(|cert| cert.root);
-    Count::from(state.exact.len())
+/// Finalizes the exact certificates attached to the compiled roots.
+#[derive(Debug)]
+pub(crate) struct ExactCertificates<I> {
+    /// Measures certificate finalization with the screen service's instrument kit.
+    instruments: I,
+}
+
+impl<I: Instruments> ExactCertificates<I> {
+    /// Bind the screen service's instruments once at construction.
+    #[must_use = "Store the certificate finalizer in the screen service."]
+    pub(crate) fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Sort and deduplicate exact certificates, counting only the roots retained.
+    pub(crate) fn finalize(&self, program: &mut WitnessProgram) {
+        let start = self.instruments.enter(ScreenPoint::PrepareProof.into());
+        program.exact.sort_unstable_by_key(|cert| cert.root);
+        program.exact.dedup_by_key(|cert| cert.root);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: ScreenCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(program.exact.len()).unwrap_or(u64::MAX)),
+            }],
+        );
+    }
 }

@@ -384,6 +384,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         CatalogService,
         DescriptionService,
         ryo_operators::OperatorCatalogService::new(Off),
+        Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
     let input = CompileInput {
@@ -515,6 +516,7 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         CatalogService,
         DescriptionService,
         ryo_operators::OperatorCatalogService::new(Off),
+        Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
     let input = CompileInput {
@@ -710,6 +712,7 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         CatalogService,
         DescriptionService,
         ryo_operators::OperatorCatalogService::new(Off),
+        Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
     let input = CompileInput {
@@ -956,6 +959,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         CatalogService,
         DescriptionService,
         ryo_operators::OperatorCatalogService::new(Off),
+        Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));
     let input = CompileInput {

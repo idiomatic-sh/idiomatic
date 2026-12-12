@@ -22,7 +22,8 @@ use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validi
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
 use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
 use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
-use crate::screen::types::{ScreenRequirements, ScreenTarget};
+use crate::screen::types::{ScreenPoint, ScreenRequirements, ScreenTarget};
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::prepare::service::select_arguments;
 use ryo_operators::prepare::types::SelectCall;
@@ -663,16 +664,18 @@ struct SplitBindingInput<'a> {
 
 /// Constructed preparation sub-service owning `PatternCompiler`, `ExactAnalyzer`, and `Description`.
 #[derive(Debug)]
-pub(crate) struct WitnessCompiler<C, Cat, Desc, Op> {
+pub(crate) struct WitnessCompiler<C, Cat, Desc, Op, I> {
     /// Owned pattern compiler and shared pattern memo.
     patterns: PatternCompiler<C>,
     /// Owned catalog-backed provenance analyzer.
     exact: ExactAnalyzer<Cat, Op>,
     /// Owned relation description lookup.
     description: Desc,
+    /// Records only the actual compilation pass.
+    instruments: I,
 }
 
-impl<C, Cat, Desc, Op> WitnessCompiler<C, Cat, Desc, Op>
+impl<C, Cat, Desc, Op, I: Instruments> WitnessCompiler<C, Cat, Desc, Op, I>
 where
     C: Compare,
     Cat: Catalog,
@@ -681,11 +684,18 @@ where
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
     #[must_use = "Store WitnessCompiler inside ScreenService to prepare witness programs and clauses."]
-    pub(crate) fn new(compare: C, catalog: Cat, description: Desc, operators: Op) -> Self {
+    pub(crate) fn new(
+        compare: C,
+        catalog: Cat,
+        description: Desc,
+        operators: Op,
+        instruments: I,
+    ) -> Self {
         Self {
             patterns: PatternCompiler::new(compare),
             exact: ExactAnalyzer::new(catalog, operators),
             description,
+            instruments,
         }
     }
 
@@ -2679,6 +2689,7 @@ where
         target: &CompileTarget,
         scope_tag: ScopeTag,
     ) -> WitnessProgram {
+        let start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
         let input = CompileInput {
             loaded: programs,
             plan: ryo_programs::bound_plan(bound),
@@ -2688,6 +2699,7 @@ where
         for &entry in admitted {
             self.compile_binding(&mut state, input, bound, entry);
         }
+        self.instruments.leave(start, &[]);
         state.program
     }
 

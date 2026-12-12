@@ -65,6 +65,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<suites::ScanCheck>(&dir)?;
     suite.run_corpus_matrix::<suites::ScanEvaluation>(&dir)?;
     suite.run_corpus_matrix::<suites::ScanPublish>(&dir)?;
+    suite.run_corpus_matrix::<suites::CompileRoots>(&dir)?;
+    suite.run_corpus_matrix::<suites::FinalizeProofs>(&dir)?;
     suite.finish()
 }
 

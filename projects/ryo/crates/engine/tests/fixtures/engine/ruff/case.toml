@@ -37,6 +37,8 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.scan.checks" = "src/scan/concepts/screening_pass/service.rs"
 "engine.scan.evaluation" = "src/scan/concepts/evaluation/service.rs"
 "engine.scan.publish" = "src/scan/concepts/rule_dispatch/service.rs"
+"engine.screen.prepare.roots" = "src/screen/concepts/compile/service.rs"
+"engine.screen.prepare.proof" = "src/screen/concepts/roots/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 6
@@ -61,6 +63,8 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.scan.checks" = 1
 "engine.scan.evaluation" = 1
 "engine.scan.publish" = 1
+"engine.screen.prepare.roots" = 1
+"engine.screen.prepare.proof" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -552,3 +556,15 @@ point = "execute.scan.publish"
 calls = 1
 counts = {}
 outcomes = { certified = 1 }
+
+[[points]]
+operation = "engine.screen.prepare.roots"
+point = "screen.prepare.roots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.proof"
+point = "screen.prepare.proof"
+calls = 1
+counts = { rows_out = 2 }
