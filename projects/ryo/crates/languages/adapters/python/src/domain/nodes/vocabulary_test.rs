@@ -2,7 +2,6 @@
 //! category its ASDL type says.
 
 use super::constants::STANDARD;
-use super::service::category;
 use super::types::{Category, Node};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
@@ -105,7 +104,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Node(node) => Ok(Seen::Named(
             <&str>::from(kind_name(Kind::Node(node))),
-            category(node),
+            Category::from(node),
         )),
     }
 }

@@ -1,7 +1,6 @@
-//! The `nodes` service: free functions named by verb over the domain's types, with no IO and no ports. It says a node's name and
-//! its category, the ASDL type it is a constructor of.
-
-use super::types::{Category, Node};
+//! Classify a node by the ASDL type it constructs.
+use super::interface::NodeCategories;
+use crate::domain::nodes::types::{Category, Node};
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {
@@ -82,7 +81,7 @@ const fn primary_category(node: Node) -> Option<Category> {
 
 /// The standard's category of a node.
 #[must_use = "caller classifies syntax nodes into ASDL categories"]
-pub(crate) const fn category(node: Node) -> Category {
+const fn category(node: Node) -> Category {
     if let Some(found) = primary_category(node) {
         return found;
     }
@@ -116,5 +115,36 @@ pub(crate) const fn category(node: Node) -> Category {
         Category::Part
     } else {
         Category::Operator
+    }
+}
+
+impl From<Node> for Category {
+    fn from(node: Node) -> Self {
+        category(node)
+    }
+}
+
+/// The classifier shared by all child reads of one relation.
+#[derive(Debug)]
+pub(crate) struct NodeCategoriesService<'i, I> {
+    /// The requesting worker.
+    instruments: &'i I,
+}
+impl<'i, I> NodeCategoriesService<'i, I> {
+    /// Bind the worker before reading any children.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: ryo_language::Instruments> NodeCategories for NodeCategoriesService<'_, I> {
+    fn category(&self, node: Node) -> Category {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NodeCategoriesService.category)
+            )),
+            || category(node),
+        )
     }
 }

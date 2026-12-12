@@ -16,6 +16,14 @@ use ryo_language::{
 
 /// The `node` concept interface.
 pub(crate) trait Node {
+    /// A lazy reader of expression children bound to the requesting worker.
+    type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
+
+    /// Share one classifier across a relation's child reads.
+    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Batch writer bound to the requesting worker.
     type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNode;
 
@@ -118,14 +126,6 @@ pub(crate) trait Node {
     #[must_use = "returns a value that should be used by the caller"]
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field;
 
-    /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
-    /// in the element table.
-    fn expressions_of<'f>(
-        &self,
-        file: &SyntaxFile<'f>,
-        id: Position,
-    ) -> impl Iterator<Item = Position> + use<'f, Self>;
-
     /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
     /// the model holds none.
     fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position;
@@ -156,4 +156,12 @@ pub(crate) trait WriteNode {
         words: &mut Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
+}
+
+/// Select children lazily with the relation's category reader.
+pub(crate) trait ExpressionChildren {
+    /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
+    /// in the element table.
+    fn expressions_of(&self, file: &SyntaxFile<'_>, id: Position)
+    -> impl Iterator<Item = Position>;
 }

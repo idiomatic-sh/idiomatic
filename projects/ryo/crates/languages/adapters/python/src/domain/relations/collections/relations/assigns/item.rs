@@ -5,7 +5,7 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_view::interface::BuildModel as _;
 
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;
 use ryo_language::TreeRead as _;
@@ -25,9 +25,10 @@ pub(crate) struct AssignsItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `assigns` from the walked file: the string a single name is bound to, once.
 ryo_language::fills! {
-    AssignsItem<I> => ryo_language::Assigns, walk(PythonWalk<I>) |file, _words, rows| {
+    AssignsItem<I> => ryo_language::Assigns, walk(PythonWalk<I>) |file, _words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
+        let children = NodeService.children(kit);
         file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let joined = &mut file.buffers.text;
@@ -35,7 +36,7 @@ ryo_language::fills! {
         for kind in [Node::Assign, Node::AnnAssign, Node::NamedExpr] {
             for Numbered { id, .. } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
                 expressions.clear();
-                expressions.extend(NodeService.expressions_of(&file.syntax, id));
+                expressions.extend(children.expressions_of(&file.syntax, id));
                 let count = expressions.len();
                 let (targets, value) = if kind == Node::Assign {
                     (count.saturating_sub(1), count.saturating_sub(1))

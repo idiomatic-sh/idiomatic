@@ -7,10 +7,12 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::node_categories::interface::NodeCategories as _;
+use crate::domain::node_categories::service::NodeCategoriesService;
 use crate::domain::nodes::types::Category;
 use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
-use crate::domain::syntax::service::{category_of, kind_bits, kind_of};
+use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
@@ -51,6 +53,14 @@ const fn operator_field(named: Token, field: Field) -> Field {
 pub(crate) struct NodeService;
 
 impl Node for NodeService {
+    type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
+    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NodeCategoriesService::new(instruments)
+    }
+
     type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
 
     fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
@@ -261,17 +271,6 @@ impl Node for NodeService {
         }
     }
 
-    fn expressions_of<'f>(
-        &self,
-        file: &SyntaxFile<'f>,
-        id: Position,
-    ) -> impl Iterator<Item = Position> + use<'f> {
-        let table = file.table;
-        table.children_of(id).iter().copied().filter(move |&child| {
-            category_of(kind_of(table.kind_of(child))) == Category::Expression
-        })
-    }
-
     fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position {
         self.place_of_id(file.tree, id)
             .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
@@ -443,5 +442,20 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
             }
         }
         self.instruments.leave(mark, &[]);
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ExpressionChildren
+    for NodeCategoriesService<'_, I>
+{
+    fn expressions_of(
+        &self,
+        file: &SyntaxFile<'_>,
+        id: Position,
+    ) -> impl Iterator<Item = Position> {
+        let table = file.table;
+        table.children_of(id).iter().copied().filter(move |&child| {
+            matches!(kind_of(table.kind_of(child)), Kind::Node(node) if self.category(node) == Category::Expression)
+        })
     }
 }

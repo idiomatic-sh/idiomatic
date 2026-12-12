@@ -37,6 +37,7 @@ pub(crate) mod model_view;
 pub(crate) mod module_context;
 pub(crate) mod name_facts;
 pub(crate) mod node;
+pub(crate) mod node_categories;
 pub(crate) mod node_fields;
 pub(crate) mod nodes;
 pub(crate) mod numeric_literals;

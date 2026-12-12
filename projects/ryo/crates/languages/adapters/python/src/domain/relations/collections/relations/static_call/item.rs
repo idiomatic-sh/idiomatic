@@ -5,7 +5,7 @@ use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -28,14 +28,15 @@ pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every call, by the dotted name it calls.
 ryo_language::fills! {
-    StaticCallItem<I> => ryo_language::StaticCall, walk(PythonWalk<I>) |file, words, rows| {
+    StaticCallItem<I> => ryo_language::StaticCall, walk(PythonWalk<I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
+        let children = NodeService.children(kit);
         file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::Call)) {
-            let Some(callee) = NodeService.expressions_of(&file.syntax, id).next() else {
+            let Some(callee) = children.expressions_of(&file.syntax, id).next() else {
                 continue;
             };
             let AnyNodeRef::ExprCall(call) = node else {

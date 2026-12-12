@@ -13,6 +13,7 @@ macro_rules! fixture_module {
 }
 
 fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
+fixture_module!(callee_category, "../fixtures/callee_category/expected.rs");
 fixture_module!(terminal_branch, "../fixtures/terminal_branch/expected.rs");
 fixture_module!(number_keys, "../fixtures/number_keys/expected.rs");
 fixture_module!(percent, "../fixtures/percent/expected.rs");
@@ -326,4 +327,9 @@ pub(super) fn number_keys_expected() -> Expected {
 /// The complete `FunctionTerminal` answer for the `terminal_branch` fixture.
 pub(super) fn terminal_branch_expected() -> Expected {
     terminal_branch::expected()
+}
+
+/// The complete `StaticCall` answer for the `callee_category` fixture.
+pub(super) fn callee_category_expected() -> Expected {
+    callee_category::expected()
 }

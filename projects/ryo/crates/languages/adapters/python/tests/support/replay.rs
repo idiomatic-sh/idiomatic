@@ -298,6 +298,11 @@ impl RowProvider for Provider {
             super::conformance::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
+        if (selection, file) == (Relation::StaticCall, Some("callee_category/input.py")) {
+            let mut rows = super::relations::callee_category_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
             let mut rows = super::relations::format_specs_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -852,6 +857,9 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
     suite.run::<ryo_replay::rows::CapturedRows<TerminalBranch>>(
         fixtures.join("terminal_branch/case.toml"),
     )?;
+    suite.run::<ryo_replay::rows::CapturedRows<CalleeCategory>>(
+        fixtures.join("callee_category/case.toml"),
+    )?;
     ryo_replay::vocabulary_case!(
         suite,
         fixtures.join("vocabulary/case.toml"),
@@ -936,4 +944,20 @@ impl ryo_replay::rows::RowSelection for TerminalBranch {
     const GROUPED: bool = true;
     const EXPECTED_SOURCE: &'static [u8] =
         include_bytes!("../fixtures/terminal_branch/expected.rs");
+}
+
+/// One `StaticCall` request selecting the `callee_category` pass.
+struct CalleeCategory;
+
+impl ryo_replay::rows::RowSelection for CalleeCategory {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("nodes.category");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::node_categories::service::NodeCategoriesService.category");
+    const SELECTION: Relation = Relation::StaticCall;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "callee_category/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] =
+        include_bytes!("../fixtures/callee_category/expected.rs");
 }
