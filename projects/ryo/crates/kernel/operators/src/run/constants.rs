@@ -242,9 +242,9 @@ impl From<OperatorsPoint> for PointName {
     }
 }
 
-impl From<super::schema::SlotReplacement> for OutcomeName {
-    fn from(replacement: super::schema::SlotReplacement) -> Self {
-        use super::schema::SlotReplacement;
+impl From<super::types::SlotReplacement> for OutcomeName {
+    fn from(replacement: super::types::SlotReplacement) -> Self {
+        use super::types::SlotReplacement;
         match replacement {
             SlotReplacement::FirstWrite => const { outcome_literal(b"FirstWrite") },
             SlotReplacement::Overwritten => const { outcome_literal(b"Overwritten") },

@@ -367,3 +367,12 @@ pub(crate) enum OperatorsOutcome {
     /// The worker must continue with this node.
     Proceed,
 }
+
+/// Whether replacing a memo slot overwrote an existing populated entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlotReplacement {
+    /// Slot was previously `Absent` for this node (first population in this file/request).
+    FirstWrite,
+    /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
+    Overwritten,
+}

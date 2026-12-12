@@ -458,7 +458,7 @@ where
 }
 
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
-use crate::run::schema::SlotReplacement;
+use crate::run::types::SlotReplacement;
 use instrumentation::Instruments;
 
 impl<S: Tables> PackTables for FileBuffers<S> {
