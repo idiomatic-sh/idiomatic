@@ -22,6 +22,17 @@ type Failure = ();
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("a_function_local_name_has_no_module_definitions_between_module_bindings"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                "before = 1\ndef f():\n    local = 2\n    return local\nafter = 3\n",
+                "local",
+            )
+        },
+        expect: Expect::Value(&[]),
+    },
+    Case {
         name: CaseName(
             "an_import_of_a_dotted_name_a_function_and_an_assignment_define_the_same_name",
         ),

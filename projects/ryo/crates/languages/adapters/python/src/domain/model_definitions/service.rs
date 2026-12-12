@@ -414,15 +414,15 @@ impl ModelDefinitions for ModelDefinitionsService {
         owner: Position,
         name: NameCode,
     ) -> &'a [DefinitionCode] {
+        // A name can be interned elsewhere without a definition in this namespace.
+        let Some(range) = model.index.get(&NamespaceKey { scope: owner, name }) else {
+            return &[];
+        };
+        // A truncated range must never expose a neighbouring name's definitions.
         model
-            .index
-            .get(&NamespaceKey { scope: owner, name })
-            .and_then(|range| {
-                model
-                    .sorted
-                    .get(usize::from(range.start)..usize::from(range.end))
-            })
-            .unwrap_or_default()
+            .sorted
+            .get(usize::from(range.start)..usize::from(range.end))
+            .unwrap_or(&[])
     }
 
     fn place_of(&self, model: &DefinitionModel, code: DefinitionCode) -> Position {
