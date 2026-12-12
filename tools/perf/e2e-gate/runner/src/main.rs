@@ -3,6 +3,9 @@
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 use cpu_time::ProcessTime;
+use instrumentation::{
+    Instruments, MeasurementCount, OutcomeName, PointName, outcome_literal, point_literal,
+};
 use ryo::query::report::{RoundTally, SessionReportPort};
 use ryo::query::{
     CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, ExecutablePermission,
@@ -29,8 +32,45 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+#[derive(Clone, Default)]
+struct PackHitInstruments {
+    hits: Arc<AtomicUsize>,
+    misses: Arc<AtomicUsize>,
+}
+
+impl PackHitInstruments {
+    fn counts(&self) -> (usize, usize) {
+        (
+            self.hits.load(Ordering::Relaxed),
+            self.misses.load(Ordering::Relaxed),
+        )
+    }
+}
+
+impl Instruments for PackHitInstruments {
+    type Start = ();
+
+    #[inline]
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    #[inline]
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    #[inline]
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        if point == const { point_literal(b"load.group") } {
+            if outcome == const { outcome_literal(b"hit") } {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+            } else if outcome == const { outcome_literal(b"miss") } {
+                self.misses.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 struct TallyCollector {
@@ -203,6 +243,14 @@ struct PassSummary {
     unknown_samples: Vec<String>,
     unread_samples: Vec<String>,
     skipped_by_reason: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incremental_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ryopack_hits: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ryopack_misses: Option<usize>,
 }
 
 struct Cli {
@@ -219,6 +267,9 @@ struct Cli {
     workers: usize,
     cache_dir: Option<PathBuf>,
     warm_second_pass: bool,
+    incremental_edit_one_file: bool,
+    incremental_file: Option<String>,
+    incremental_scope: String,
     include_ruf100: bool,
     exclude_rules: BTreeSet<String>,
     source_language: String,
@@ -242,6 +293,10 @@ fn parse_cli() -> Result<Cli, String> {
     let mut workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let mut cache_dir = None;
     let mut warm_second_pass = false;
+    let mut incremental_edit_one_file = false;
+    let mut incremental_file = None;
+    let mut incremental_scope = String::from("file");
+    let mut incremental_scope_set = false;
     let mut include_ruf100 = false;
     let mut exclude_rules = BTreeSet::new();
     let mut source_language = String::from("recognized");
@@ -279,6 +334,12 @@ fn parse_cli() -> Result<Cli, String> {
             }
             "--cache-dir" => cache_dir = Some(PathBuf::from(next(&mut i)?)),
             "--warm-second-pass" => warm_second_pass = true,
+            "--incremental-edit-one-file" => incremental_edit_one_file = true,
+            "--incremental-file" => incremental_file = Some(next(&mut i)?),
+            "--incremental-scope" => {
+                incremental_scope = next(&mut i)?;
+                incremental_scope_set = true;
+            }
             "--include-ruf100" => include_ruf100 = true,
             "--exclude-rules" => {
                 for item in next(&mut i)?.split(',') {
@@ -304,6 +365,16 @@ fn parse_cli() -> Result<Cli, String> {
     if repo_root.as_os_str().is_empty() {
         return Err("missing --repo-root".into());
     }
+    if incremental_scope != "file" && incremental_scope != "full" {
+        return Err(format!(
+            "invalid --incremental-scope `{incremental_scope}` (expected `file` or `full`)"
+        ));
+    }
+    if !incremental_edit_one_file && (incremental_file.is_some() || incremental_scope_set) {
+        return Err(
+            "--incremental-file and --incremental-scope require --incremental-edit-one-file".into(),
+        );
+    }
     Ok(Cli {
         mode,
         repo_root,
@@ -318,6 +389,9 @@ fn parse_cli() -> Result<Cli, String> {
         workers,
         cache_dir,
         warm_second_pass,
+        incremental_edit_one_file,
+        incremental_file,
+        incremental_scope,
         include_ruf100,
         exclude_rules,
         source_language,
@@ -347,8 +421,8 @@ fn load_module_catalog(
     if manifest_path.is_file() {
         let text = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-        let manifest: PackManifest = toml::from_str(&text)
-            .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+        let manifest: PackManifest =
+            toml::from_str(&text).map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
         map.extend(manifest.query_modules);
     }
     if let Some(prefix) = fallback_prefix {
@@ -382,8 +456,11 @@ fn load_module_catalog(
         }
         let body = fs::read_to_string(&full)
             .map_err(|e| format!("read module {}: {e}", full.display()))?;
-        let src = query_module_source_try_new(QueryView::from(name.as_str()), QueryView::from(body.as_str()))
-            .map_err(|e| format!("module `{name}`: {e}"))?;
+        let src = query_module_source_try_new(
+            QueryView::from(name.as_str()),
+            QueryView::from(body.as_str()),
+        )
+        .map_err(|e| format!("module `{name}`: {e}"))?;
         sources.push(src);
     }
     query_module_catalog_try_new(sources).map_err(|e| format!("catalog: {e}"))
@@ -396,16 +473,16 @@ fn load_pack_observations(pack: &Path) -> Result<BTreeMap<String, Vec<ObsJson>>,
     }
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let manifest: PackManifest = toml::from_str(&text)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+    let manifest: PackManifest =
+        toml::from_str(&text).map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
     Ok(manifest.rule_observations)
 }
 
 fn discover_rule_names(pack: &Path) -> Result<Vec<String>, String> {
     let rules_dir = pack.join("rules");
     let mut names = Vec::new();
-    for entry in fs::read_dir(&rules_dir)
-        .map_err(|e| format!("read {}: {e}", rules_dir.display()))?
+    for entry in
+        fs::read_dir(&rules_dir).map_err(|e| format!("read {}: {e}", rules_dir.display()))?
     {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.path().is_dir() && entry.path().join("query.ryoql").is_file() {
@@ -500,38 +577,42 @@ fn build_hosted_tables(
     Ok(relations)
 }
 
-fn load_rules_into_map(
-    pack: &Path,
-    catalog: &QueryModuleCatalog,
-    rule_names: &[String],
-    applicability: &BTreeMap<String, String>,
-    observations: &BTreeMap<String, Vec<ObsJson>>,
+struct RuleLoadSpec<'a> {
+    pack: &'a Path,
+    catalog: &'a QueryModuleCatalog,
+    rule_names: &'a [String],
+    applicability: &'a BTreeMap<String, String>,
+    observations: &'a BTreeMap<String, Vec<ObsJson>>,
     default_applicability: QueryApplicability,
-    include_globs: &[Glob],
-    id_prefix: Option<&str>,
+    include_globs: &'a [Glob],
+    id_prefix: Option<&'a str>,
+}
+
+fn load_rules_into_map(
+    spec: &RuleLoadSpec<'_>,
     out: &mut BTreeMap<RuleId, NamedQuery>,
 ) -> Result<usize, String> {
-    let selected_set: BTreeSet<&str> = rule_names.iter().map(String::as_str).collect();
+    let selected_set: BTreeSet<&str> = spec.rule_names.iter().map(String::as_str).collect();
     let mut count = 0usize;
-    for name in rule_names {
-        let query_path = pack.join("rules").join(name).join("query.ryoql");
+    for name in spec.rule_names {
+        let query_path = spec.pack.join("rules").join(name).join("query.ryoql");
         let text = fs::read_to_string(&query_path)
             .map_err(|e| format!("read {}: {e}", query_path.display()))?;
         let doc_id = format!("rules/{name}");
         let query: RyoQlQuery = with_modules(
             QueryView::from(doc_id.as_str()),
             QueryView::from(text.as_str()),
-            catalog,
+            spec.catalog,
         )
         .map_err(|e| format!("bundle {name}: {e}"))?;
-        let app = match applicability.get(name).map(String::as_str) {
+        let app = match spec.applicability.get(name).map(String::as_str) {
             Some("accepted-syntax") => QueryApplicability::AcceptedSyntax,
             Some("always") => QueryApplicability::Always,
-            None => default_applicability,
+            None => spec.default_applicability,
             Some(other) => return Err(format!("unknown applicability {other} for {name}")),
         };
         let mut obs_bindings = Vec::new();
-        if let Some(obs_list) = observations.get(name) {
+        if let Some(obs_list) = spec.observations.get(name) {
             for obs in obs_list {
                 let mut prod_ids = Vec::new();
                 let mut prod_output = obs.name.clone();
@@ -540,7 +621,7 @@ fn load_rules_into_map(
                         && selected_set.contains(rule.as_str())
                     {
                         prod_output = output.clone();
-                        let pid = match id_prefix {
+                        let pid = match spec.id_prefix {
                             Some(pref) => format!("{pref}{rule}"),
                             None => rule.clone(),
                         };
@@ -559,7 +640,7 @@ fn load_rules_into_map(
                 });
             }
         }
-        let full_id = match id_prefix {
+        let full_id = match spec.id_prefix {
             Some(pref) => format!("{pref}{name}"),
             None => name.clone(),
         };
@@ -569,7 +650,7 @@ fn load_rules_into_map(
                 query,
                 applicability: app,
                 parameters: BTreeMap::new(),
-                include: include_globs.to_vec(),
+                include: spec.include_globs.to_vec(),
                 exclude: Vec::new(),
                 observations: obs_bindings,
             },
@@ -610,7 +691,10 @@ fn walk_matching_files(
         None => root.to_path_buf(),
     };
     if !walk_root.is_dir() {
-        return Err(format!("walk root is not a directory: {}", walk_root.display()));
+        return Err(format!(
+            "walk root is not a directory: {}",
+            walk_root.display()
+        ));
     }
     let mut out = Vec::new();
     let mut stack = vec![walk_root];
@@ -637,13 +721,12 @@ fn walk_matching_files(
             };
             if ft.is_dir() {
                 stack.push(path);
-            } else if ft.is_file() {
-                if let Some(ext) = path.extension().and_then(|s| s.to_str())
-                    && exts.contains(&ext)
-                    && let Ok(rel) = path.strip_prefix(root)
-                {
-                    out.push(FilePath::from(rel.to_string_lossy().into_owned()));
-                }
+            } else if ft.is_file()
+                && let Some(ext) = path.extension().and_then(|s| s.to_str())
+                && exts.contains(&ext)
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.push(FilePath::from(rel.to_string_lossy().into_owned()));
             }
         }
     }
@@ -651,7 +734,10 @@ fn walk_matching_files(
     Ok(out)
 }
 
-fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<InstrumentsOff>, String> {
+fn build_registrations<K: Instruments>(
+    py_target: &str,
+    kit: K,
+) -> Result<LanguageRegistrations<K>, String> {
     let mut regs = LanguageRegistrations::default();
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,
@@ -666,7 +752,7 @@ fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<Instrume
     };
     macro_rules! reg {
         ($crate_ident:ident, $name:literal) => {
-            $crate_ident::register(InstrumentsOff, &mut regs)
+            $crate_ident::register(kit.clone(), &mut regs)
                 .map_err(|e| format!("{} register vocab: {e}", $name))?
                 .map_err(|e| format!("{} register: {e}", $name))?;
         };
@@ -676,7 +762,7 @@ fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<Instrume
     reg!(ryo_html, "html");
     reg!(ryo_json, "json");
     reg!(ryo_markdown, "markdown");
-    ryo_python::register_with_settings(PythonParserSettings::new(tv), InstrumentsOff, &mut regs)
+    ryo_python::register_with_settings(PythonParserSettings::new(tv), kit.clone(), &mut regs)
         .map_err(|e| format!("python register vocab: {e}"))?
         .map_err(|e| format!("python register: {e}"))?;
     reg!(ryo_rust, "rust");
@@ -685,21 +771,31 @@ fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<Instrume
     Ok(regs)
 }
 
-fn build_worker_pool(workers: usize) -> Result<WorkerPool<ryo::query::DefaultScheduler<InstrumentsOff>>, String> {
+fn build_worker_pool(
+    workers: usize,
+) -> Result<WorkerPool<ryo::query::DefaultScheduler<InstrumentsOff>>, String> {
     let nz = NonZeroUsize::new(workers).ok_or("workers must be >= 1")?;
     Ok(WorkerPool::with_workers(Workers(nz), InstrumentsOff))
 }
 
-fn summarize_report(
-    pass_name: &str,
+struct PassMeta<'a> {
+    pass_name: &'a str,
     rules_loaded: usize,
     files_listed: usize,
+    dump_jsonl: Option<&'a Path>,
+    dump_dedup_jsonl: Option<&'a Path>,
+}
+
+struct PassTiming {
     wall_ms: f64,
     cpu_ms: f64,
+}
+
+fn summarize_report(
+    meta: &PassMeta<'_>,
+    timing: PassTiming,
     answers: Vec<Result<QueryReport, ryo::query::QueryError>>,
     rounds: &[RoundTally],
-    dump_jsonl: Option<&Path>,
-    dump_dedup_jsonl: Option<&Path>,
 ) -> Result<PassSummary, String> {
     let mut rows_emitted = 0usize;
     let mut canonical_lines: Vec<Vec<u8>> = Vec::new();
@@ -726,7 +822,9 @@ fn summarize_report(
                         .find(|c| c.name.as_ref() == "span")
                         .map(|c| &c.value)
                     {
-                        Some(Slot::Value(Cell::Span(sp))) => (u32::from(sp.start), u32::from(sp.end)),
+                        Some(Slot::Value(Cell::Span(sp))) => {
+                            (u32::from(sp.start), u32::from(sp.end))
+                        }
                         _ => (0, 0),
                     };
                     let finding = CanonicalFinding {
@@ -735,14 +833,17 @@ fn summarize_report(
                         start,
                         end,
                     };
-                    canonical_lines.push(
-                        serde_json::to_vec(&finding).map_err(|e| e.to_string())?,
-                    );
+                    canonical_lines.push(serde_json::to_vec(&finding).map_err(|e| e.to_string())?);
                 }
                 unknowns += report.unknowns.len();
                 for u in report.unknowns.iter().take(10) {
                     if unknown_samples.len() < 10 {
-                        unknown_samples.push(format!("{}: {} -> {:?}", u.rule, u.path.as_ref(), u.explanation));
+                        unknown_samples.push(format!(
+                            "{}: {} -> {:?}",
+                            u.rule,
+                            u.path.as_ref(),
+                            u.explanation
+                        ));
                     }
                 }
                 unread += report.unread.len();
@@ -770,7 +871,7 @@ fn summarize_report(
     canonical_lines.sort_unstable();
     let canonical_findings = canonical_lines.len();
     let mut hasher_all = Sha256::new();
-    if let Some(path) = dump_jsonl {
+    if let Some(path) = meta.dump_jsonl {
         let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
         for line in &canonical_lines {
             w.write_all(line).map_err(|e| e.to_string())?;
@@ -787,7 +888,7 @@ fn summarize_report(
     let mut dedup_lines = canonical_lines;
     dedup_lines.dedup();
     let canonical_dedup_findings = dedup_lines.len();
-    if let Some(path) = dump_dedup_jsonl {
+    if let Some(path) = meta.dump_dedup_jsonl {
         let mut w = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
         for line in &dedup_lines {
             w.write_all(line).map_err(|e| e.to_string())?;
@@ -834,11 +935,11 @@ fn summarize_report(
     }
 
     Ok(PassSummary {
-        pass_name: pass_name.to_owned(),
-        rules_loaded,
-        files_listed,
-        wall_ms,
-        cpu_ms,
+        pass_name: meta.pass_name.to_owned(),
+        rules_loaded: meta.rules_loaded,
+        files_listed: meta.files_listed,
+        wall_ms: timing.wall_ms,
+        cpu_ms: timing.cpu_ms,
         rows_emitted,
         canonical_findings,
         canonical_dedup_findings,
@@ -865,21 +966,22 @@ fn summarize_report(
         unknown_samples,
         unread_samples,
         skipped_by_reason,
+        edited_file: None,
+        incremental_scope: None,
+        ryopack_hits: None,
+        ryopack_misses: None,
     })
 }
 
-fn run_once(
-    pass_name: &str,
+fn run_once<K: Instruments>(
+    meta: &PassMeta<'_>,
     py_target: &str,
     workers: usize,
     cache_dir: Option<&Path>,
     requests: Vec<QueryRequest>,
-    rules_loaded: usize,
-    files_listed: usize,
-    dump_jsonl: Option<&Path>,
-    dump_dedup_jsonl: Option<&Path>,
+    kit: K,
 ) -> Result<PassSummary, String> {
-    let regs = build_registrations(py_target)?;
+    let regs = build_registrations(py_target, kit.clone())?;
     let pool = build_worker_pool(workers)?;
     let collector = TallyCollector::default();
 
@@ -891,19 +993,13 @@ fn run_once(
                 regs,
                 pool,
                 cache::at(dir.to_path_buf()),
-                InstrumentsOff,
+                kit,
                 collector.clone(),
             );
             linter.lint(requests)
         }
         None => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                cache::off(),
-                InstrumentsOff,
-                collector.clone(),
-            );
+            let linter = Linter::instrumented(regs, pool, cache::off(), kit, collector.clone());
             linter.lint(requests)
         }
     };
@@ -915,30 +1011,18 @@ fn run_once(
         .lock()
         .map_err(|_| "lock poisoned")?
         .clone();
-    summarize_report(
-        pass_name,
-        rules_loaded,
-        files_listed,
-        wall_ms,
-        cpu_ms,
-        answers,
-        &rounds,
-        dump_jsonl,
-        dump_dedup_jsonl,
-    )
+    summarize_report(meta, PassTiming { wall_ms, cpu_ms }, answers, &rounds)
 }
 
 fn build_python_request(
     cli: &Cli,
     include_globs: &[Glob],
 ) -> Result<(QueryRequest, usize, usize, String), String> {
-    let pack = cli
-        .python_pack
-        .as_deref()
-        .ok_or("missing --python-pack")?;
+    let pack = cli.python_pack.as_deref().ok_or("missing --python-pack")?;
     let req_json: Option<BenchRequestJson> = match &cli.request_json {
         Some(path) => {
-            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
         }
         None => None,
@@ -981,14 +1065,16 @@ fn build_python_request(
 
     let mut rules = BTreeMap::new();
     let rules_loaded = load_rules_into_map(
-        pack,
-        &catalog,
-        &rule_names,
-        &applicability,
-        &observations,
-        QueryApplicability::AcceptedSyntax,
-        include_globs,
-        None,
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &observations,
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
@@ -999,17 +1085,22 @@ fn build_python_request(
 
     let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
-    } else if let Some(r) = &req_json && !r.files.is_empty() {
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi"])?
     };
     let files_count = files.len();
 
-    let search_scope = match req_json.as_ref().and_then(|r| r.project_search_roots.as_ref()) {
-        Some(roots) => ProjectSearchScope::Declared(
-            roots.iter().map(|s| FilePath::from(s.clone())).collect(),
-        ),
+    let search_scope = match req_json
+        .as_ref()
+        .and_then(|r| r.project_search_roots.as_ref())
+    {
+        Some(roots) => {
+            ProjectSearchScope::Declared(roots.iter().map(|s| FilePath::from(s.clone())).collect())
+        }
         None => ProjectSearchScope::Declared(vec![
             FilePath::from(String::new()),
             FilePath::from(String::from("src")),
@@ -1046,7 +1137,8 @@ fn build_rust_request(
     let pack = cli.rust_pack.as_deref().ok_or("missing --rust-pack")?;
     let req_json: Option<BenchRequestJson> = match &cli.request_json {
         Some(path) => {
-            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
         }
         None => None,
@@ -1070,20 +1162,24 @@ fn build_rust_request(
 
     let mut rules = BTreeMap::new();
     let rules_loaded = load_rules_into_map(
-        pack,
-        &catalog,
-        &rule_names,
-        &applicability,
-        &BTreeMap::new(),
-        QueryApplicability::Always,
-        include_globs,
-        None,
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::Always,
+            include_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
     let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
         load_files_list(&cli.repo_root, list_path)?
-    } else if let Some(r) = &req_json && !r.files.is_empty() {
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
         walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
@@ -1123,7 +1219,8 @@ fn build_typescript_request(
         .ok_or("missing --typescript-pack")?;
     let req_json: Option<BenchRequestJson> = match &cli.request_json {
         Some(path) => {
-            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let raw =
+                fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
             Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
         }
         None => None,
@@ -1150,14 +1247,16 @@ fn build_typescript_request(
 
     let mut rules = BTreeMap::new();
     let rules_loaded = load_rules_into_map(
-        pack,
-        &catalog,
-        &rule_names,
-        &applicability,
-        &BTreeMap::new(),
-        QueryApplicability::AcceptedSyntax,
-        include_globs,
-        None,
+        &RuleLoadSpec {
+            pack,
+            catalog: &catalog,
+            rule_names: &rule_names,
+            applicability: &applicability,
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
@@ -1229,25 +1328,29 @@ fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize),
 
     let mut rules = BTreeMap::new();
     let py_loaded = load_rules_into_map(
-        py_pack,
-        &py_catalog,
-        &py_rules,
-        &BTreeMap::new(),
-        &py_observations,
-        QueryApplicability::AcceptedSyntax,
-        &py_globs,
-        None,
+        &RuleLoadSpec {
+            pack: py_pack,
+            catalog: &py_catalog,
+            rule_names: &py_rules,
+            applicability: &BTreeMap::new(),
+            observations: &py_observations,
+            default_applicability: QueryApplicability::AcceptedSyntax,
+            include_globs: &py_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
     let rs_loaded = load_rules_into_map(
-        rs_pack,
-        &rs_catalog,
-        &rs_rules,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        QueryApplicability::Always,
-        &rs_globs,
-        None,
+        &RuleLoadSpec {
+            pack: rs_pack,
+            catalog: &rs_catalog,
+            rule_names: &rs_rules,
+            applicability: &BTreeMap::new(),
+            observations: &BTreeMap::new(),
+            default_applicability: QueryApplicability::Always,
+            include_globs: &rs_globs,
+            id_prefix: None,
+        },
         &mut rules,
     )?;
 
@@ -1350,8 +1453,8 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), S
         .tastemaker_pack
         .as_deref()
         .ok_or("missing --tastemaker-pack")?;
-    let raw = fs::read_to_string(pack_path)
-        .map_err(|e| format!("read {}: {e}", pack_path.display()))?;
+    let raw =
+        fs::read_to_string(pack_path).map_err(|e| format!("read {}: {e}", pack_path.display()))?;
     let pack: ExportedPack =
         serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", pack_path.display()))?;
 
@@ -1441,9 +1544,155 @@ fn build_tastemaker_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), S
     Ok((request, rules_loaded, files_count))
 }
 
+fn incremental_comment_for(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension().and_then(|s| s.to_str())?;
+    match ext {
+        "py" | "pyi" => Some("# ryo-incremental-edit"),
+        "rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "go" => {
+            Some("// ryo-incremental-edit")
+        }
+        _ => None,
+    }
+}
+
+fn append_harmless_comment(original: &str, comment: &str) -> String {
+    let mut edited = String::with_capacity(original.len() + comment.len() + 4);
+    edited.push_str(original);
+    if original.ends_with("\r\n") {
+        edited.push_str(comment);
+        edited.push_str("\r\n");
+    } else if original.ends_with('\n') || original.is_empty() {
+        edited.push_str(comment);
+        edited.push('\n');
+    } else if original.contains("\r\n") {
+        edited.push_str("\r\n");
+        edited.push_str(comment);
+    } else {
+        edited.push('\n');
+        edited.push_str(comment);
+    }
+    edited
+}
+
+fn escape_glob_literal(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn file_executable_permission(path: &Path) -> ExecutablePermission {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match fs::metadata(path) {
+            Ok(meta) if meta.permissions().mode() & 0o111 != 0 => {
+                ExecutablePermission::PosixExecutable
+            }
+            Ok(_) => ExecutablePermission::PosixNotExecutable,
+            Err(_) => ExecutablePermission::Unknown,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        ExecutablePermission::Unknown
+    }
+}
+
+fn pick_incremental_target_file(
+    root: &Path,
+    paths: &[FilePath],
+    explicit: Option<&str>,
+) -> Result<(String, String, &'static str), String> {
+    if let Some(rel) = explicit {
+        let comment = incremental_comment_for(rel)
+            .ok_or_else(|| format!("unsupported extension for --incremental-file `{rel}`"))?;
+        if !paths.iter().any(|p| p.as_ref() == rel) {
+            return Err(format!(
+                "--incremental-file `{rel}` is not in corpus file list"
+            ));
+        }
+        let full = root.join(rel);
+        let original = fs::read_to_string(&full)
+            .map_err(|e| format!("read --incremental-file {}: {e}", full.display()))?;
+        return Ok((rel.to_owned(), original, comment));
+    }
+
+    let mut fallback: Option<(String, String, &'static str)> = None;
+    for candidate in paths {
+        let rel = candidate.as_ref();
+        let Some(comment) = incremental_comment_for(rel) else {
+            continue;
+        };
+        let full = root.join(rel);
+        let Ok(meta) = fs::metadata(&full) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(original) = fs::read_to_string(&full) else {
+            continue;
+        };
+        if meta.len() >= 1 && meta.len() <= 16_384 {
+            return Ok((rel.to_owned(), original, comment));
+        }
+        if fallback.is_none() {
+            fallback = Some((rel.to_owned(), original, comment));
+        }
+    }
+    fallback.ok_or_else(|| {
+        format!(
+            "no readable UTF-8 source file found under {} for --incremental-edit-one-file",
+            root.display()
+        )
+    })
+}
+
+fn apply_incremental_edit(
+    cli: &Cli,
+    requests: &mut [QueryRequest],
+) -> Result<(String, String), String> {
+    if requests.len() > 1 {
+        return Err(
+            "--incremental-edit-one-file is not supported for multi-request batches".into(),
+        );
+    }
+    for req in requests.iter_mut() {
+        let listed_paths = match &req.corpus {
+            Corpus::Disk(CorpusListing::Listed(paths)) => paths.as_ref(),
+            _ => continue,
+        };
+        if listed_paths.is_empty() {
+            continue;
+        }
+        let (rel, original, comment) =
+            pick_incremental_target_file(&req.root, listed_paths, cli.incremental_file.as_deref())?;
+        let edited = append_harmless_comment(&original, comment);
+        let full = req.root.join(&rel);
+        let executable = file_executable_permission(&full);
+        req.beside.retain(|entry| entry.path.as_ref() != rel);
+        req.beside.push(CaseSource {
+            path: FilePath::from(rel.clone()),
+            text: SourceText::from(edited),
+            executable,
+        });
+        if cli.incremental_scope == "file" {
+            req.files = vec![glob_of(&escape_glob_literal(&rel))?];
+        }
+        return Ok((rel, cli.incremental_scope.clone()));
+    }
+    Err("no disk corpus request available for --incremental-edit-one-file".into())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
-    let (requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
+    let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
         "python" => {
             let (req, r, f, tgt) = build_python_request(&cli, &[])?;
             (vec![req], r, f, tgt)
@@ -1472,36 +1721,172 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         other => return Err(format!("unknown mode {other}").into()),
     };
 
-    let pass1 = run_once(
-        if cli.cache_dir.is_some() && !cli.warm_second_pass {
-            "single"
+    let incremental_info = if cli.incremental_edit_one_file {
+        Some(apply_incremental_edit(&cli, &mut requests)?)
+    } else {
+        None
+    };
+
+    let pass1_name = if let Some((_, ref scope)) = incremental_info {
+        if scope == "file" {
+            "inc-1f"
         } else {
-            "cold"
-        },
-        &py_target,
-        cli.workers,
-        cli.cache_dir.as_deref(),
-        requests.clone(),
+            "inc-full"
+        }
+    } else if cli.cache_dir.is_some() && !cli.warm_second_pass {
+        "single"
+    } else {
+        "cold"
+    };
+
+    let pass1_meta = PassMeta {
+        pass_name: pass1_name,
         rules_loaded,
         files_listed,
-        cli.dump_jsonl.as_deref(),
-        cli.dump_dedup_jsonl.as_deref(),
-    )?;
-    println!("{}", serde_json::to_string(&pass1)?);
-
-    if cli.warm_second_pass {
-        let pass2 = run_once(
-            "warm",
+        dump_jsonl: cli.dump_jsonl.as_deref(),
+        dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
+    };
+    let mut pass1 = if incremental_info.is_some() {
+        let pack_kit = PackHitInstruments::default();
+        let mut summary = run_once(
+            &pass1_meta,
             &py_target,
             cli.workers,
             cli.cache_dir.as_deref(),
-            requests,
+            requests.clone(),
+            pack_kit.clone(),
+        )?;
+        let (hits, misses) = pack_kit.counts();
+        summary.ryopack_hits = Some(hits);
+        summary.ryopack_misses = Some(misses);
+        summary
+    } else {
+        run_once(
+            &pass1_meta,
+            &py_target,
+            cli.workers,
+            cli.cache_dir.as_deref(),
+            requests.clone(),
+            InstrumentsOff,
+        )?
+    };
+    if let Some((ref edited_file, ref scope)) = incremental_info {
+        pass1.edited_file = Some(edited_file.clone());
+        pass1.incremental_scope = Some(scope.clone());
+    }
+    println!("{}", serde_json::to_string(&pass1)?);
+
+    if cli.warm_second_pass {
+        let pass2_meta = PassMeta {
+            pass_name: "warm",
             rules_loaded,
             files_listed,
-            None,
-            None,
-        )?;
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let mut pass2 = if incremental_info.is_some() {
+            let pack_kit = PackHitInstruments::default();
+            let mut summary = run_once(
+                &pass2_meta,
+                &py_target,
+                cli.workers,
+                cli.cache_dir.as_deref(),
+                requests,
+                pack_kit.clone(),
+            )?;
+            let (hits, misses) = pack_kit.counts();
+            summary.ryopack_hits = Some(hits);
+            summary.ryopack_misses = Some(misses);
+            summary
+        } else {
+            run_once(
+                &pass2_meta,
+                &py_target,
+                cli.workers,
+                cli.cache_dir.as_deref(),
+                requests,
+                InstrumentsOff,
+            )?
+        };
+        if let Some((edited_file, scope)) = incremental_info {
+            pass2.edited_file = Some(edited_file);
+            pass2.incremental_scope = Some(scope);
+        }
         println!("{}", serde_json::to_string(&pass2)?);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ryo_query::outbound::path_globs::factory::globset as globset_factory;
+    use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+    use ryo_query::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
+
+    #[test]
+    fn append_harmless_comment_preserves_eol_and_empty() {
+        assert_eq!(
+            append_harmless_comment("fn main() {}\n", "// ryo-incremental-edit"),
+            "fn main() {}\n// ryo-incremental-edit\n"
+        );
+        assert_eq!(
+            append_harmless_comment("fn main() {}\r\n", "// ryo-incremental-edit"),
+            "fn main() {}\r\n// ryo-incremental-edit\r\n"
+        );
+        assert_eq!(
+            append_harmless_comment("fn main() {}", "// ryo-incremental-edit"),
+            "fn main() {}\n// ryo-incremental-edit"
+        );
+        assert_eq!(
+            append_harmless_comment("a = 1\r\nb = 2", "# ryo-incremental-edit"),
+            "a = 1\r\nb = 2\r\n# ryo-incremental-edit"
+        );
+        assert_eq!(
+            append_harmless_comment("", "# ryo-incremental-edit"),
+            "# ryo-incremental-edit\n"
+        );
+    }
+
+    #[test]
+    fn incremental_comment_for_recognizes_source_extensions() {
+        assert_eq!(
+            incremental_comment_for("pkg/mod.py"),
+            Some("# ryo-incremental-edit")
+        );
+        assert_eq!(
+            incremental_comment_for("src/lib.rs"),
+            Some("// ryo-incremental-edit")
+        );
+        assert_eq!(
+            incremental_comment_for("src/app.tsx"),
+            Some("// ryo-incremental-edit")
+        );
+        assert_eq!(incremental_comment_for("Cargo.lock"), None);
+    }
+
+    #[test]
+    fn escape_glob_literal_matches_exact_metacharacter_path() {
+        let plain = "src/compiler/checker.ts";
+        assert_eq!(escape_glob_literal(plain), plain);
+
+        let tricky = "src/a[1]{x}*?!.py";
+        let escaped = escape_glob_literal(tricky);
+        let glob = glob_of(&escaped).expect("escaped literal must parse as Glob");
+        let port = globset_factory(InstrumentsOff);
+        let compiled = port.compile(&[glob]).expect("glob must compile");
+        let empty = port.compile(&[]).expect("empty glob must compile");
+        let sorted = SortedPaths::from(vec![
+            FilePath::from("src/a1xfoo!.py".to_owned()),
+            FilePath::from(tricky.to_owned()),
+        ]);
+        let mut matched: Vec<GlobPathOrdinal> = Vec::new();
+        port.select(&sorted, &[&compiled], &empty, &mut matched);
+        assert_eq!(matched.len(), 1);
+        assert_eq!(
+            sorted.as_ref()[usize::try_from(u32::from(matched[0])).expect("u32 fits usize")]
+                .as_ref(),
+            tricky
+        );
+    }
 }
