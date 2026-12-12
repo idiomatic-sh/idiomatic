@@ -12,3 +12,17 @@ fn json_enters_every_point() {
         "instrumentation point checks must pass"
     );
 }
+
+/// Every collection-owned public fill must return its independent rows on the root recorder.
+#[test]
+fn relation_item_contracts() -> Result<(), ryo_replay::ReplayError> {
+    use ryo_replay::rows::{RowProvider as _, check_item_contracts};
+    check_item_contracts(
+        support::relations::item_fixtures(),
+        env!("CARGO_MANIFEST_DIR"),
+        |case| (case.expected.relation, case.relation, case.expected.rows),
+        support::replay::Provider::open,
+        support::replay::Provider::read,
+        support::replay::Provider::expected,
+    )
+}

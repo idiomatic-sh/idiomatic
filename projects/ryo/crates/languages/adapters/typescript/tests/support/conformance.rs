@@ -278,10 +278,14 @@ pub(super) fn read_relation_file(
             let answer = file
                 .facts
                 .fill(relation, &demand, file.fact_words, &mut sink);
-            assert!(
-                !matches!(answer, ryo_language::FactAnswer::Refused(_)),
-                "fixture {shown} for {relation:?} unexpectedly refused: {answer:?}"
+            let shape = ryo_replay::rows::validate_fill(
+                relation,
+                &answer,
+                &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                &sink.columns,
+                kinds.len(),
             );
+            assert!(shape.is_ok(), "{shown}: {shape:?}");
             let lookup = ryo_language::share(file.fact_words);
             let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
             actual = remap_nodes(decoded, &dfs);

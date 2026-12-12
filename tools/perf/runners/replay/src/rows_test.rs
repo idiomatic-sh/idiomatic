@@ -43,3 +43,25 @@ fn changing_one_cell_fails_even_when_all_rows_and_widths_match() {
         "the changed second cell must fail"
     );
 }
+
+#[test]
+fn malformed_columns_cannot_be_decoded() {
+    let columns = [vec![1_u8, 2], vec![3_u8]];
+    let error = super::rows::validate_fill("selection", &true, &true, &columns, 2)
+        .expect_err("unequal column lengths");
+    assert!(error.to_string().contains("column lengths differ"));
+}
+
+#[test]
+fn an_empty_registry_fails_before_loading_inputs() {
+    let error = super::rows::check_item_contracts(
+        Vec::new(),
+        env!("CARGO_MANIFEST_DIR"),
+        |(): ()| ("missing", (), vec![vec![0]]),
+        Columns::open,
+        Columns::read,
+        Columns::expected,
+    )
+    .expect_err("empty registry");
+    assert!(error.to_string().contains("no registered unit cases"));
+}

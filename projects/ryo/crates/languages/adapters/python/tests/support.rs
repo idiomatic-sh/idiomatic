@@ -6,7 +6,7 @@ pub(crate) mod contract;
 pub(crate) mod numbered;
 pub(crate) mod points;
 pub(crate) mod relations;
-mod replay;
+pub(crate) mod replay;
 pub(crate) mod routes;
 pub(crate) mod table_fill;
 

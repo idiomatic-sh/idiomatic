@@ -15,8 +15,8 @@ use crate::{JsonPoint, linked, register};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    FactAnswer, FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
-    NumberedWalk, PointName, ProjectEngine,
+    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
+    PointName, ProjectEngine,
 };
 
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
@@ -112,17 +112,13 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check_item::<CommentItem>();
-            check_item::<EntryItem>();
-            check_item::<MappingItem>();
-            check_item::<SequenceElementItem>();
-            check_item::<SourceLocationItem>();
-            check_item::<StringLiteralItem>();
-            check_item::<SyntaxErrorItem>();
-            assert!(
-                matches!(reading::<EntryItem>("{\"a\": 1}"), FactAnswer::Answered(_)),
-                "reading helper must answer EntryItem"
-            );
+            check_item::<CommentItem>(&reading::<CommentItem>("// a\n{}"));
+            check_item::<EntryItem>(&reading::<EntryItem>(r#"{"key":1}"#));
+            check_item::<MappingItem>(&reading::<MappingItem>("{}"));
+            check_item::<SequenceElementItem>(&reading::<SequenceElementItem>("[0]"));
+            check_item::<SourceLocationItem>(&reading::<SourceLocationItem>("{}"));
+            check_item::<StringLiteralItem>(&reading::<StringLiteralItem>(r#""text""#));
+            check_item::<SyntaxErrorItem>(&reading::<SyntaxErrorItem>("["));
             assert!(
                 project().manifests().is_empty(),
                 "JSON project contract must declare no manifests"

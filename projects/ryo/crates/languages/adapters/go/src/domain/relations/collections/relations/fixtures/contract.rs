@@ -1,13 +1,18 @@
-//! What every item of the `relations` collection must pass: the rows owned by this provider.
+//! Checks the complete answer returned by a provider item fill.
 
 use crate::domain::file_view::types::GoWalk;
 use ryo_language::{CatalogMembership, FillItem, RelationsItem};
 
-/// Checks this provider's rows against one relation item.
-pub(crate) fn check<Item>()
+/// The selected item must fully answer the requested columns of its sample.
+pub(crate) fn check<Item>(answer: &ryo_language::FactAnswer)
 where
     Item: FillItem<Walk = GoWalk>,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let _relation = <Item::Relation as RelationsItem>::relation();
+    assert_eq!(
+        answer,
+        &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+        "{:?}: incomplete item fill",
+        <Item::Relation as RelationsItem>::relation()
+    );
 }

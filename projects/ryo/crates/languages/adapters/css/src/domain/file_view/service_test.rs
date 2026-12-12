@@ -12,8 +12,8 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::reading::reading;
 use ryo_language::{
-    ByteSlice, Count, FactAnswer, FileId, FileTree, FrozenDictionary, Lookup as _, NameText,
-    Offset, Position, TextId, TreeWrite as _, finished, layer, writer,
+    ByteSlice, Count, FileId, FileTree, FrozenDictionary, Lookup as _, NameText, Offset, Position,
+    TextId, TreeWrite as _, finished, layer, writer,
 };
 
 /// Scenarios exercising `FileViewService`.
@@ -90,13 +90,9 @@ fn subject(scenario: Input) -> Value {
                 && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
                 && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
                 && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
-            check::<CommentItem>();
             let answer = reading::<CommentItem>("/* hi */");
-            if ok && matches!(answer, FactAnswer::Answered(_)) {
-                "ok"
-            } else {
-                "mismatch"
-            }
+            check::<CommentItem>(&answer);
+            if ok { "ok" } else { "mismatch" }
         }
         Scenario::InternWord => {
             let mut words = layer(&FrozenDictionary::default());

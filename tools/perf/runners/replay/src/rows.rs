@@ -146,13 +146,16 @@ macro_rules! row_cases {
 ///
 /// # Errors
 /// Returns the observed mismatch when a partial outcome or malformed table would lose information.
-pub fn validate_fill<A: Debug + PartialEq, T>(
+pub fn validate_fill<A, T>(
     relation: impl Debug,
     answer: &A,
     expected: &A,
     columns: &[Vec<T>],
     width: usize,
-) -> Result<(), ReplayError> {
+) -> Result<(), ReplayError>
+where
+    A: Debug + PartialEq,
+{
     if answer != expected {
         return Err(ReplayError::new(format!(
             "{relation:?}: expected {expected:?} for the requested columns, observed {answer:?}"
@@ -199,13 +202,22 @@ fn inputs(directory: &Path, member: &str) -> Result<Vec<(PathBuf, String)>, Repl
 /// # Errors
 /// Reports an unregistered, absent or repeated implementation, missing input, wrong child, broken
 /// instrumentation span or different decoded answer.
-pub fn check_item_contracts<F, S: Copy, C: Debug + Ord, P, E: Display>(
+pub fn check_item_contracts<F, S, C, P, E>(
     cases: Vec<F>,
     manifest: &str,
     parts: impl Fn(F) -> (&'static str, S, Vec<Vec<C>>),
     open: impl Fn(ComponentKit) -> Result<P, E>,
     read: impl Fn(&P, S, &str, &[u8]) -> Result<Vec<Vec<C>>, ReplayError>,
-) -> Result<(), ReplayError> {
+    file_reference: impl Fn(S, Option<&str>) -> Result<Vec<Vec<C>>, ReplayError>,
+) -> Result<(), ReplayError>
+where
+    S: Copy,
+    C: Debug + Ord,
+    E: Display,
+{
+    if cases.is_empty() {
+        return Err(ReplayError::new("collection has no registered unit cases"));
+    }
     let root = Path::new(manifest);
     let collection = Path::new("src/domain/relations/collections/relations");
     let mut remaining = BTreeSet::new();
@@ -215,9 +227,6 @@ pub fn check_item_contracts<F, S: Copy, C: Debug + Ord, P, E: Display>(
             let _inserted = remaining.insert(entry.file_name());
         }
     }
-    if cases.is_empty() {
-        return Err(ReplayError::new("collection has no registered unit cases"));
-    }
     for case in cases {
         let (member, selection, mut expected) = parts(case);
         if !remaining.remove(OsStr::new(member)) {
@@ -225,26 +234,30 @@ pub fn check_item_contracts<F, S: Copy, C: Debug + Ord, P, E: Display>(
                 "{member}: duplicate case or missing production item"
             )));
         }
-        let source = collection.join(member).join("item.rs");
+        let source = root.join(collection).join(member).join("item.rs");
         let mut actual = Vec::new();
-        for (path, shown) in inputs(&root.join("tests/fixtures/relations"), member)? {
+        let files = inputs(&root.join("tests/fixtures/relations"), member)?;
+        let grouped = files.len() > 1;
+        for (path, shown) in files {
             let bytes = fs::read(path)?;
             let root_kit = RecordingKit::default();
             let port =
                 open(root_kit.component()).map_err(|err| ReplayError::new(err.to_string()))?;
             root_kit.begin_sample();
-            actual.extend(read(&port, selection, &shown, &bytes)?);
-            let observed = root_kit.observations().map_err(|err| ReplayError::new(format!("{member}: expected one production item entry on the root kit for {shown}: {err}")))?;
-            if observed.component_elapsed.is_none()
-                || !observed
-                    .first_entry
-                    .is_some_and(|file| Path::new(file).ends_with(&source))
-            {
-                return Err(ReplayError::new(format!(
-                    "{member}: expected one production item entry on the root kit for {shown}, observed {:?}",
-                    observed.first_entry
-                )));
+            let mut rows = read(&port, selection, &shown, &bytes)?;
+            root_kit.observations().and_then(|observed| observed.verify_source(&source))
+                .map_err(|err| ReplayError::new(format!("{member}: expected one production item entry on the root kit for {shown}: {err}")))?;
+            if grouped {
+                let mut reference = file_reference(selection, Some(&shown))?;
+                rows.sort();
+                reference.sort();
+                if rows != reference {
+                    return Err(ReplayError::new(format!(
+                        "{shown}: decoded rows {rows:?}, expected {reference:?}"
+                    )));
+                }
             }
+            actual.extend(rows);
         }
         actual.sort();
         expected.sort();

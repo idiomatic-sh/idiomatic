@@ -5,8 +5,8 @@ mod conformance;
 mod contract;
 mod numbered;
 mod points;
-mod relations;
-mod replay;
+pub(crate) mod relations;
+pub(crate) mod replay;
 mod routes;
 mod tables_fake;
 

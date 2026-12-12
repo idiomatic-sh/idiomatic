@@ -93,104 +93,56 @@ fixture_module!(
 fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
 fixture_module!(visibility, "../fixtures/relations/visibility/expected.rs");
 
-/// All 35 catalog relations answered by TypeScript's walk paired with their expected fixture rows.
-#[must_use = "returns all TypeScript catalog relation expectations"]
-pub(super) fn catalog_fixtures() -> Vec<(Relation, &'static str, Expected)> {
-    vec![
-        (Relation::Annotates, "annotates", annotates::expected()),
-        (Relation::Assigns, "assigns", assigns::expected()),
-        (
-            Relation::BindingRead,
-            "binding_read",
-            binding_read::expected(),
-        ),
-        (Relation::BindingUse, "binding_use", binding_use::expected()),
-        (
-            Relation::CallArgument,
-            "call_argument",
-            call_argument::expected(),
-        ),
-        (Relation::Comment, "comment", comment::expected()),
-        (
-            Relation::CompilerFeature,
-            "compiler_feature",
-            compiler_feature::expected(),
-        ),
-        (Relation::Decorates, "decorates", decorates::expected()),
-        (Relation::Defines, "defines", defines::expected()),
-        (Relation::Directive, "directive", directive::expected()),
-        (
-            Relation::ExpressionShape,
-            "expression_shape",
-            expression_shape::expected(),
-        ),
-        (Relation::FlowBlock, "flow_block", flow_block::expected()),
-        (Relation::FlowEdge, "flow_edge", flow_edge::expected()),
-        (Relation::FlowMember, "flow_member", flow_member::expected()),
-        (Relation::FlowStep, "flow_step", flow_step::expected()),
-        (Relation::Function, "function", function::expected()),
-        (Relation::Inherits, "inherits", inherits::expected()),
-        (
-            Relation::NumericLiteral,
-            "numeric_literal",
-            numeric_literal::expected(),
-        ),
-        (Relation::Parameter, "parameter", parameter::expected()),
-        (
-            Relation::PatternChild,
-            "pattern_child",
-            pattern_child::expected(),
-        ),
-        (
-            Relation::PatternParse,
-            "pattern_parse",
-            pattern_parse::expected(),
-        ),
-        (
-            Relation::PatternSyntax,
-            "pattern_syntax",
-            pattern_syntax::expected(),
-        ),
-        (Relation::Reference, "reference", reference::expected()),
-        (Relation::Resolves, "resolves", resolves::expected()),
-        (Relation::Scope, "scope", scope::expected()),
-        (
-            Relation::SemanticChild,
-            "semantic_child",
-            semantic_child::expected(),
-        ),
-        (
-            Relation::SemanticSyntax,
-            "semantic_syntax",
-            semantic_syntax::expected(),
-        ),
-        (
-            Relation::SourceLocation,
-            "source_location",
-            source_location::expected(),
-        ),
-        (Relation::StaticCall, "static_call", static_call::expected()),
-        (
-            Relation::StaticImport,
-            "static_import",
-            static_import::expected(),
-        ),
-        (
-            Relation::StringLiteral,
-            "string_literal",
-            string_literal::expected(),
-        ),
-        (
-            Relation::SyntaxChild,
-            "syntax_child",
-            syntax_child::expected(),
-        ),
-        (
-            Relation::SyntaxError,
-            "syntax_error",
-            syntax_error::expected(),
-        ),
-        (Relation::SyntaxTree, "syntax_tree", syntax_tree::expected()),
-        (Relation::Visibility, "visibility", visibility::expected()),
-    ]
+/// Pair the typed catalog selector with its independently declared expected rows.
+fn fixture(relation: Relation, expected: Expected) -> (Relation, &'static str, Expected) {
+    (relation, expected.relation, expected)
+}
+
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<(Relation, &'static str, Expected)> {
+    Vec::from([
+        fixture(Relation::Annotates, annotates::expected()),
+        fixture(Relation::Assigns, assigns::expected()),
+        fixture(Relation::BindingRead, binding_read::expected()),
+        fixture(Relation::BindingUse, binding_use::expected()),
+        fixture(Relation::CallArgument, call_argument::expected()),
+        fixture(Relation::Comment, comment::expected()),
+        fixture(Relation::CompilerFeature, compiler_feature::expected()),
+        fixture(Relation::Decorates, decorates::expected()),
+        fixture(Relation::Defines, defines::expected()),
+        fixture(Relation::Directive, directive::expected()),
+        fixture(Relation::ExpressionShape, expression_shape::expected()),
+        fixture(Relation::FlowBlock, flow_block::expected()),
+        fixture(Relation::FlowEdge, flow_edge::expected()),
+        fixture(Relation::FlowMember, flow_member::expected()),
+        fixture(Relation::FlowStep, flow_step::expected()),
+        fixture(Relation::Function, function::expected()),
+        fixture(Relation::Inherits, inherits::expected()),
+        fixture(Relation::NumericLiteral, numeric_literal::expected()),
+        fixture(Relation::Parameter, parameter::expected()),
+        fixture(Relation::PatternChild, pattern_child::expected()),
+        fixture(Relation::PatternParse, pattern_parse::expected()),
+        fixture(Relation::PatternSyntax, pattern_syntax::expected()),
+        fixture(Relation::Reference, reference::expected()),
+        fixture(Relation::Resolves, resolves::expected()),
+        fixture(Relation::Scope, scope::expected()),
+        fixture(Relation::StaticCall, static_call::expected()),
+        fixture(Relation::StaticImport, static_import::expected()),
+        fixture(Relation::StringLiteral, string_literal::expected()),
+        fixture(Relation::SyntaxError, syntax_error::expected()),
+        fixture(Relation::Visibility, visibility::expected()),
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<(Relation, &'static str, Expected)> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
+        fixture(Relation::SyntaxTree, syntax_tree::expected()),
+    ]);
+    cases
 }

@@ -335,6 +335,26 @@ impl Observations {
         })
     }
 
+    /// Compare the originating production source to the exact file owned by the registration.
+    pub(crate) fn verify_source(&self, source: &std::path::Path) -> Result<(), ReplayError> {
+        let expected = source.canonicalize()?;
+        let entered = self.first_entry.and_then(|entry| {
+            // Rustc can report a workspace-relative file while Cargo runs in the member crate.
+            std::env::current_dir()
+                .ok()?
+                .ancestors()
+                .find_map(|root| root.join(entry).canonicalize().ok())
+        });
+        if entered.as_ref() == Some(&expected) {
+            Ok(())
+        } else {
+            Err(ReplayError::new(format!(
+                "expected first production entry in {}, observed {entered:?}",
+                expected.display()
+            )))
+        }
+    }
+
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
@@ -369,22 +389,7 @@ impl Observations {
             );
         }
         if let Some(source) = capture.reference().components.get(<&str>::from(operation)) {
-            let entered = self.first_entry.and_then(|entry| {
-                // Rustc can report a workspace-relative path. Cargo runs each bench in its crate.
-                std::env::current_dir()
-                    .ok()?
-                    .ancestors()
-                    .find_map(|root| root.join(entry).canonicalize().ok())
-            });
-            let result = if entered.as_ref() == Some(source) {
-                Ok(())
-            } else {
-                Err(ReplayError::new(format!(
-                    "expected first production entry in {}, observed {entered:?}",
-                    source.display()
-                )))
-            };
-            checks.check("component-entry", result);
+            checks.check("component-entry", self.verify_source(source));
         }
         checks
     }

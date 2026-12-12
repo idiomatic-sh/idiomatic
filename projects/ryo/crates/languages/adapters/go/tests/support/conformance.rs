@@ -273,53 +273,58 @@ impl<'a> FixtureReader<'a> {
         };
         let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
         self.reader
-            .visit(visit, &mut self.tree, &mut self.symbols, &mut |file, syms| {
-                record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
-                let dfs_map = dfs_order_map(file.tree);
-                let tree_rel = if relation == Relation::SyntaxTree {
-                    Some(TreeRelation::SyntaxTree)
-                } else if relation == Relation::SyntaxChild {
-                    Some(TreeRelation::SyntaxChild)
-                } else if relation == Relation::SemanticSyntax {
-                    Some(TreeRelation::SemanticSyntax)
-                } else if relation == Relation::SemanticChild {
-                    Some(TreeRelation::SemanticChild)
-                } else {
-                    None
-                };
-                if let Some(kind) = tree_rel {
-                    let view = TreeView {
-                        tree: file.tree,
-                        words: file.words,
-                        symbols: syms,
-                        kinds: &vocabulary.kinds.0,
-                        fields: &file.fields.0,
-                        source: bytes,
-                        shown,
-                        dfs_map: &dfs_map,
+            .visit(
+                visit,
+                &mut self.tree,
+                &mut self.symbols,
+                &mut |file, syms| {
+                    record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+                    let dfs_map = dfs_order_map(file.tree);
+                    let tree_rel = if relation == Relation::SyntaxTree {
+                        Some(TreeRelation::SyntaxTree)
+                    } else if relation == Relation::SyntaxChild {
+                        Some(TreeRelation::SyntaxChild)
+                    } else if relation == Relation::SemanticSyntax {
+                        Some(TreeRelation::SemanticSyntax)
+                    } else if relation == Relation::SemanticChild {
+                        Some(TreeRelation::SemanticChild)
+                    } else {
+                        None
                     };
-                    actual_rows = Some(project_tree_relation(kind, &view));
-                } else {
-                    self.sink.recycle();
-                    let kinds = CatalogService.kinds(relation);
-                    let demand = all_columns(kinds.len());
-                    let answer = file.facts.fill(relation, &demand, file.fact_words, &mut self.sink);
-                    assert!(
-                        !matches!(answer, ryo_language::FactAnswer::Refused(_)),
-                        "conformance fixture {shown} unexpectedly refused {relation:?}: {answer:?}"
-                    );
-                    let lookup = ryo_language::share(file.fact_words);
-                    let decoded = decode_columns(
-                        &self.sink,
-                        kinds,
-                        &lookup,
-                        bytes,
-                        shown,
-                        unknowns,
-                    );
-                    actual_rows = Some(remap_nodes(decoded, &dfs_map));
-                }
-            })
+                    if let Some(kind) = tree_rel {
+                        let view = TreeView {
+                            tree: file.tree,
+                            words: file.words,
+                            symbols: syms,
+                            kinds: &vocabulary.kinds.0,
+                            fields: &file.fields.0,
+                            source: bytes,
+                            shown,
+                            dfs_map: &dfs_map,
+                        };
+                        actual_rows = Some(project_tree_relation(kind, &view));
+                    } else {
+                        self.sink.recycle();
+                        let kinds = CatalogService.kinds(relation);
+                        let demand = all_columns(kinds.len());
+                        let answer =
+                            file.facts
+                                .fill(relation, &demand, file.fact_words, &mut self.sink);
+                        let shape = ryo_replay::rows::validate_fill(
+                            relation,
+                            &answer,
+                            &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                            &self.sink.columns,
+                            kinds.len(),
+                        );
+                        assert!(shape.is_ok(), "{shown}: {shape:?}");
+                        let lookup = ryo_language::share(file.fact_words);
+                        let decoded =
+                            decode_columns(&self.sink, kinds, &lookup, bytes, shown, unknowns);
+                        actual_rows = Some(remap_nodes(decoded, &dfs_map));
+                    }
+                },
+            )
             .map_err(|err| format!("walk fixture {shown} failed: {err:?}"))?;
         actual_rows.ok_or_else(|| format!("visit did not run for {shown}"))
     }

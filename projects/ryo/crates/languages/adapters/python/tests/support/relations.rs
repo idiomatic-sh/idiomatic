@@ -190,10 +190,9 @@ fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
     RelationFixture { relation, expected }
 }
 
-/// Returns all 52 catalog relation fixtures for Python.
-#[must_use = "returns all 52 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
         fixture(Relation::Annotates, annotates::expected()),
         fixture(
             Relation::AnnotationEvaluation,
@@ -205,8 +204,6 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::BindingResolution, binding_resolution::expected()),
         fixture(Relation::BindingShadow, binding_shadow::expected()),
         fixture(Relation::BindingUse, binding_use::expected()),
-        fixture(Relation::BraceFormatField, brace_format_field::expected()),
-        fixture(Relation::BraceFormatParse, brace_format_parse::expected()),
         fixture(Relation::BytesLiteral, bytes_literal::expected()),
         fixture(Relation::CallArgument, call_argument::expected()),
         fixture(Relation::Comment, comment::expected()),
@@ -220,12 +217,6 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         ),
         fixture(Relation::ExpressionShape, expression_shape::expected()),
         fixture(Relation::ExpressionType, expression_type::expected()),
-        fixture(Relation::FormatField, format_field::expected()),
-        fixture(Relation::FormatParse, format_parse::expected()),
-        fixture(
-            Relation::FormatSpecification,
-            format_specification::expected(),
-        ),
         fixture(Relation::Function, function::expected()),
         fixture(Relation::FunctionTerminal, function_terminal::expected()),
         fixture(Relation::Identifier, identifier::expected()),
@@ -236,23 +227,14 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
             interpolated_string_literal::expected(),
         ),
         fixture(Relation::LanguageTarget, language_target::expected()),
-        fixture(
-            Relation::LiteralExpressionParse,
-            literal_expression_parse::expected(),
-        ),
         fixture(Relation::LiteralProperties, literal_properties::expected()),
         fixture(Relation::LookupScope, lookup_scope::expected()),
         fixture(Relation::NumericLiteral, numeric_literal::expected()),
         fixture(Relation::Parameter, parameter::expected()),
         fixture(Relation::QualifiedName, qualified_name::expected()),
-        fixture(Relation::RawFormatField, raw_format_field::expected()),
-        fixture(Relation::RawFormatSegment, raw_format_segment::expected()),
         fixture(Relation::Reference, reference::expected()),
         fixture(Relation::Resolves, resolves::expected()),
         fixture(Relation::Scope, scope::expected()),
-        fixture(Relation::SemanticChild, semantic_child::expected()),
-        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
-        fixture(Relation::SourceLocation, source_location::expected()),
         fixture(
             Relation::StandardLibraryImport,
             standard_library_import::expected(),
@@ -260,11 +242,36 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
         fixture(Relation::StaticCall, static_call::expected()),
         fixture(Relation::StaticImport, static_import::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
-        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(Relation::BraceFormatField, brace_format_field::expected()),
+        fixture(Relation::BraceFormatParse, brace_format_parse::expected()),
+        fixture(Relation::FormatField, format_field::expected()),
+        fixture(Relation::FormatParse, format_parse::expected()),
+        fixture(
+            Relation::FormatSpecification,
+            format_specification::expected(),
+        ),
+        fixture(
+            Relation::LiteralExpressionParse,
+            literal_expression_parse::expected(),
+        ),
+        fixture(Relation::RawFormatField, raw_format_field::expected()),
+        fixture(Relation::RawFormatSegment, raw_format_segment::expected()),
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
         fixture(Relation::TokenLink, token_link::expected()),
-    ]
+    ]);
+    cases
 }
 
 /// Returns expected decoded rows for Python's named `indent-region` relation fixture.

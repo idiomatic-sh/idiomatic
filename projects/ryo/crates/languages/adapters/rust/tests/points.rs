@@ -32,6 +32,7 @@ fn check_item_contracts(
         |case| (case.expected.relation, case.relation, case.expected.rows),
         link,
         support::replay::Provider::read,
+        support::replay::Provider::expected,
     )
     .map_err(|err| err.to_string())
 }

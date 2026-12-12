@@ -13,7 +13,7 @@ global-tool-dependencies = "0.1.0"
 ci = "0.2.0"
 global-instrumentation = "0.1.1"
 profiler-tool = "0.1.0"
-replay-runner = "0.1.0"
+replay-runner = "0.2.0"
 workflows = "0.2.0"
 
 [packages."idiomatic.arch".templates]

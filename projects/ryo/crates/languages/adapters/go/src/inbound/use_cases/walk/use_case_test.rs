@@ -312,13 +312,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
-    >();
     let answer = crate::fixtures::reading::reading::<
         crate::domain::relations::collections::relations::function::item::FunctionItem,
     >("package p\nfunc f() {}\n");
-    assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        crate::domain::relations::collections::relations::function::item::FunctionItem,
+    >(&answer);
     run(CASES, Word::Succeeds, subject);
 }
 
