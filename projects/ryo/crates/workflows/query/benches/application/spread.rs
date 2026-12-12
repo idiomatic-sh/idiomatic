@@ -86,6 +86,11 @@ fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
     })
 }
 
+/// Resolve the relation through the same catalog used to shape the prepared base.
+fn file_package_name() -> RelationName {
+    RelationName::from(<&str>::from(CatalogService.name(Relation::FilePackage)).to_owned())
+}
+
 /// Builds a two-rule project-only `Programs` so `SpreadReplay` exercises real multi-shard fan-out.
 fn build_replay_spread_programs() -> Programs {
     let lower = build_spread_lower();
@@ -105,7 +110,7 @@ fn build_replay_spread_programs() -> Programs {
         })
         .collect();
     let relations = vec![PlanRelation {
-        name: RelationName::from("project.file-package".to_owned()),
+        name: file_package_name(),
         source: RelationSource::Catalog(Relation::FilePackage),
         shape: Shape::from(cols),
     }];
@@ -151,7 +156,11 @@ fn build_replay_spread_programs() -> Programs {
             rule: planned.rule,
             result: Ok(AdmittedRule {
                 plan: prepared,
-                bases: Box::new([]),
+                bases: Box::from([ryo_programs::ProgramBase {
+                    name: file_package_name(),
+                    input: RelationInput::from(0_u32),
+                    node: ryo_operators::PlanNodeId::from(0_u32),
+                }]),
                 hosted: Box::new([]),
                 admission: Admission {
                     file_cells: HostFiles::Unkeyed,
@@ -164,7 +173,7 @@ fn build_replay_spread_programs() -> Programs {
                     RuleCoverage {
                         emit: StepScope::CrossFile,
                         frontiers: Box::new([]),
-                        reads: Box::new([]),
+                        reads: Box::from([file_package_name()]),
                         negative_file: Box::new([]),
                         negative_project: Box::new([]),
                     },
@@ -227,7 +236,7 @@ where
 /// Prepared state for [`SpreadReplay`].
 pub(crate) struct SpreadState<I> {
     /// Corpus file paths.
-    file_paths: Vec<FilePath>,
+    file_paths: ryo_query::SortedPaths,
     /// Pre-built two-group closed `Programs`.
     programs: Programs,
     /// Recording measurement kit.
@@ -272,6 +281,35 @@ fn replay_request_files(paths: &[FilePath]) -> Vec<RequestFile<'_>> {
         .collect()
 }
 
+/// Verify evidence and the answer of every scheduled shard, including empty results.
+fn verify_spread(answers: &ryo_engine::CrossFileAnswers<ReplayStore>) -> Result<(), ReplayError> {
+    if !answers.unread.is_empty()
+        || answers.dependencies.len() != answers.rules.len()
+        || answers
+            .dependencies
+            .iter()
+            .zip(&answers.rules)
+            .any(|(dep, rule)| {
+                dep.request != rule.request || !dep.observed.is_empty() || !dep.consulted.is_empty()
+            })
+    {
+        return Err(ReplayError::new(format!(
+            "unexpected spread evidence: {answers:?}"
+        )));
+    }
+    for entry in &answers.rules {
+        if !matches!(&entry.answer, ryo_engine::RuleAnswer::Empty { partial } if partial.is_empty())
+            || !entry.skipped.is_empty()
+            || !entry.partial.is_empty()
+        {
+            return Err(ReplayError::new(format!(
+                "expected complete empty spread answer, observed {entry:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl<I> ReplayCase<I> for SpreadReplay<I>
 where
     I: Instruments + 'static,
@@ -290,11 +328,13 @@ where
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.spread\t")?;
-        let file_paths = fixture
+        let file_paths: Vec<FilePath> = fixture
             .files
             .iter()
             .map(|file| FilePath::from(file.path.clone()))
             .collect();
+        // ProjectInputs numbers its inventory in path order before assigning file IDs.
+        let file_paths = ryo_query::SortedPaths::from(file_paths);
         Ok(Preparation {
             prepared: SpreadState {
                 file_paths,
@@ -329,7 +369,7 @@ where
         let scope = ProjectSearchScope::Undeclared;
         let given = GivenProjectInventory::default();
         let observe = ReplayEmptyProject(scope.clone());
-        let inv_files = replay_request_files(&state.file_paths);
+        let inv_files = replay_request_files(state.file_paths.as_ref());
         let bindings = replay_spread_bindings();
         let closed_a = [ClosedRule {
             binding: BindingPlace(Count::from(0_usize)),
@@ -351,7 +391,7 @@ where
                     root: &root,
                     authority: ProjectAuthority::Given,
                     root_check: ProjectRoot::Usable,
-                    inventory: &state.file_paths,
+                    inventory: state.file_paths.as_ref(),
                     scope: &scope,
                     given_inventory: &given,
                     observe: &observe,
@@ -380,6 +420,7 @@ where
                 &mut retained,
             )
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        verify_spread(&answers)?;
         let order: Vec<String> = answers
             .rules
             .iter()
@@ -387,7 +428,7 @@ where
             .collect();
         Ok(vec![format!(
             "query.spread\tfiles={}\tanswers={}\torder={}",
-            state.file_paths.len(),
+            state.file_paths.as_ref().len(),
             answers.rules.len(),
             order.join(",")
         )])
