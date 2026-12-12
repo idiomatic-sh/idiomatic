@@ -4,7 +4,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
-use crate::run::concepts::native_tables::service as native;
+use crate::run::concepts::native_tables::interface::NativeProjection as _;
+use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::{FactSource, ResolvedInput};
@@ -282,11 +283,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                             let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
                                 return Err(OperatorFault::MissingInput);
                             };
-                            native::materialize(
+                            self.materialize(
                                 run.buffers,
                                 run.inputs,
                                 run.resources,
-                                native::Projection {
+                                Projection {
                                     writer: if matches!(bound.call, OperatorCall::Base(_)) {
                                         WriterSlot::Output(owner)
                                     } else {

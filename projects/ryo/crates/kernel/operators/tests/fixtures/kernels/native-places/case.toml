@@ -1,0 +1,29 @@
+corpus_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+engine_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+operator = "native-places"
+producer = "Transcribed from kind_and_field_words_come_from_plan_inputs in projects/ryo/crates/kernel/operators/src/run/service_test/tree_rows/test.rs, Places branch."
+workload = "Read the original single-file two-element syntax tree with a multibyte decoded token, CRLF and CR through the base worker."
+schema = "The input stores UTF-8 source, token byte offsets, decoded spelling, root end and the fallback row. Check all nine projected columns in tree order, including packed spans, lines and byte columns."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "a14637abf0043619b6f68f9b74f34f80049d8ba2a3e3bff825df0f2f0fd802c3"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "7d73ee9f39b045b5389c900a4108abe22359c177b082712452bdb209db2e9576"
+
+[components]
+"run.native-places" = "src/run/concepts/native_tables/service.rs"
+
+[operations]
+"run.native-places" = 1
+
+[[points]]
+operation = "run.native-places"
+point = "ryo_operators::run::concepts::native_tables::service::materialize"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

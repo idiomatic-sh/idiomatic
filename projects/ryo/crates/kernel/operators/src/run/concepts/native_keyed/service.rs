@@ -420,7 +420,7 @@ where
         NativeExtent::Filled => return Ok(NativePartner::Declined),
     };
     let matched = positions(&key, driving, run.inputs, file, limit)?;
-    let projection = crate::run::concepts::native_tables::service::Projection {
+    let projection = crate::run::concepts::native_tables::schema::Projection {
         writer: crate::run::types::WriterSlot::Source,
         shape,
         form,
@@ -489,7 +489,7 @@ where
             run.inputs,
             run.resources,
             crate::run::concepts::native_tables::service::BucketScan {
-                projection: crate::run::concepts::native_tables::service::Projection {
+                projection: crate::run::concepts::native_tables::schema::Projection {
                     writer: crate::run::types::WriterSlot::Source,
                     shape,
                     form: resolved.source.form,
