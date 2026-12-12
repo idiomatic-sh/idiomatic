@@ -18,9 +18,7 @@ use crate::load::concepts::assembly::service::{
 use crate::load::concepts::assembly::types::{
     AssembledEntry, AssembledLoad, ClassifiedCandidates, SharedPlanBuild, SliceRuleCoverage,
 };
-use crate::load::concepts::catalog_parse::service::{
-    merge_declared_shapes, observed_producers, partition_pack_rules, record_parsed_rules,
-};
+use crate::load::concepts::catalog_parse::service::{CatalogParser, merge_declared_shapes};
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
@@ -30,11 +28,10 @@ use ryo_operators::{
     HostedNumber, OperatorCall, OperatorFault, Prepare, PreparedProgram, RuleOrdinal,
 };
 use ryo_plan::{
-    BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, RuleCut, RuleEmit,
-    WorkerRule,
+    BindingSlice, Lower, LowerRequest, Plan, PlanEmit, PlanError, RuleCut, RuleEmit, WorkerRule,
 };
 use ryo_relations::{HostedRelation, KindVocabularies, Terms};
-use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
+use ryo_ryoql::Parse;
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
@@ -58,7 +55,7 @@ pub trait LoadEnv: Send + Sync {
 #[derive(Debug)]
 pub struct LoadService<E: LoadEnv> {
     /// Parser collaborator.
-    parse: E::Parse,
+    parse: CatalogParser<E::Parse, E::Instruments>,
     /// Lowering collaborator.
     lower: E::Lower,
     /// Preparation collaborator.
@@ -80,85 +77,11 @@ impl<E: LoadEnv> LoadService<E> {
         instruments: E::Instruments,
     ) -> Self {
         Self {
-            parse,
+            parse: CatalogParser::new(parse, instruments.clone()),
             lower,
             prepare,
             terms,
             instruments,
-        }
-    }
-
-    /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
-    fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
-        let producers = observed_producers(request);
-        let mut order = Vec::new();
-        let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
-        let mut catalog_cache: HashMap<&QueryModuleCatalog, Result<ParsedModules, UnreadFragment>> =
-            HashMap::new();
-        let mut catalog_positions: HashMap<&QueryModuleCatalog, Count> = HashMap::new();
-        let mut packs: Vec<PackPrograms> = Vec::new();
-        let mut parsed_count = 0_usize;
-
-        for pack in request.packs {
-            for rule in pack.rules {
-                order.push(RuleOrderEntry {
-                    ordinal: rule.ordinal,
-                    role: rule.role,
-                });
-            }
-            if pack.rules.is_empty() {
-                continue;
-            }
-            let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
-                cached.clone()
-            } else {
-                let parsed = self.parse.modules(pack.modules);
-                let _prev = catalog_cache.insert(pack.modules, parsed.clone());
-                parsed
-            };
-            let parsed_modules = match fragments {
-                Ok(modules) => modules,
-                Err(unread) => {
-                    for rule in pack.rules {
-                        let _prev =
-                            pre_refused.insert(rule.ordinal, RuleRefusal::Module(unread.clone()));
-                    }
-                    continue;
-                }
-            };
-            let pack_index = if let Some(existing) = catalog_positions.get(pack.modules).copied() {
-                existing
-            } else {
-                let index = Count::from(packs.len());
-                packs.push(PackPrograms {
-                    rules: Vec::new(),
-                    fragments: parsed_modules,
-                });
-                let _prev = catalog_positions.insert(pack.modules, index);
-                index
-            };
-            if let Some(target) = packs.get_mut(usize::from(pack_index)) {
-                let to_parse =
-                    partition_pack_rules(pack.rules, &producers, target, &mut pre_refused);
-                if !to_parse.texts.is_empty() {
-                    let parsed_programs = self.parse.rules(&to_parse.texts);
-                    let added = record_parsed_rules(
-                        &to_parse.rules,
-                        parsed_programs,
-                        &producers,
-                        target,
-                        &mut pre_refused,
-                    );
-                    parsed_count += usize::from(added);
-                }
-            }
-        }
-        packs.retain(|pack| !pack.rules.is_empty());
-        ParsedLoad {
-            packs,
-            pre_refused,
-            order,
-            parsed_count: Count::from(parsed_count),
         }
     }
 
@@ -304,18 +227,20 @@ pub(crate) fn compact_step_call(
     crate::load::concepts::admission::service::step_call(catalog, pool_index)
 }
 
-/// Build `rows_in` and `rows_out` measurement counts.
-fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
-    [
-        MeasurementCount {
-            name: ProgramsCount::RowsIn.into(),
-            value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
-        },
-        MeasurementCount {
-            name: ProgramsCount::RowsOut.into(),
-            value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
-        },
-    ]
+impl ProgramsCount {
+    /// Build `rows_in` and `rows_out` measurement counts.
+    pub(crate) fn rows(input: Count, output: Count) -> [MeasurementCount; 2] {
+        [
+            MeasurementCount {
+                name: ProgramsCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
+            },
+            MeasurementCount {
+                name: ProgramsCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
+            },
+        ]
+    }
 }
 
 impl From<ProgramsPoint> for PointName {
@@ -354,18 +279,11 @@ impl<E: LoadEnv> Load for LoadService<E> {
         let load_start = self.instruments.enter(ProgramsPoint::Load.into());
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
 
-        let parse_start = self.instruments.enter(ProgramsPoint::LoadParse.into());
         let ParsedLoad {
             packs,
             pre_refused,
             order,
-            parsed_count,
-        } = self.parse_packs(&request);
-        self.instruments.leave(
-            parse_start,
-            &row_counts(Count::from(total_rules), parsed_count),
-        );
-
+        } = self.parse.parse_packs(&request);
         let declared = merge_declared_shapes(request.languages);
         let kinds = KindVocabularies(
             request
@@ -397,7 +315,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
         drop(kinds);
         let planned_count = Count::from(plan.rules.len());
         self.instruments
-            .leave(lower_start, &row_counts(pack_count, planned_count));
+            .leave(lower_start, &ProgramsCount::rows(pack_count, planned_count));
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
         let assembled = self.assemble_load(plan, &order, &pre_refused, request.hosted);
@@ -413,12 +331,14 @@ impl<E: LoadEnv> Load for LoadService<E> {
             programs: built,
             refused: assembled.refused,
         };
-        self.instruments
-            .leave(assemble_start, &row_counts(planned_count, accepted_count));
+        self.instruments.leave(
+            assemble_start,
+            &ProgramsCount::rows(planned_count, accepted_count),
+        );
 
         self.instruments.leave(
             load_start,
-            &row_counts(Count::from(total_rules), accepted_count),
+            &ProgramsCount::rows(Count::from(total_rules), accepted_count),
         );
         loaded
     }

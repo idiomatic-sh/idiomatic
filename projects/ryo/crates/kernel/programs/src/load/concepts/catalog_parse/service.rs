@@ -1,4 +1,7 @@
-//! Pure rule-text classification, pack-rule construction, and declared shape merging.
+//! Parse compatible catalogs and rule texts at most once per load.
+use super::types::{ParsedLoad, RuleOrderEntry};
+use crate::load::types::{ProgramsCount, ProgramsPoint};
+use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
 
 use crate::load::constants::MISSING_QUERY_MESSAGE;
 use crate::load::types::{LinkedLanguage, LoadRequest, RuleRefusal, RuleSource};
@@ -190,4 +193,97 @@ pub(crate) fn merge_declared_shapes(languages: &[LinkedLanguage]) -> Vec<Declare
         merged.retain(|declared| !conflicted.contains(&declared.name));
     }
     merged
+}
+
+/// Loads each distinct catalog once and retains rule order across packs.
+#[derive(Debug)]
+pub(crate) struct CatalogParser<P, I> {
+    /// Parser chosen by the application.
+    parse: P,
+    /// Recorder shared with the load service.
+    instruments: I,
+}
+impl<P: Parse, I: instrumentation::Instruments> CatalogParser<P, I> {
+    /// Bind the parser and recorder for this loader.
+    pub(crate) const fn new(parse: P, instruments: I) -> Self {
+        Self { parse, instruments }
+    }
+
+    /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
+    pub(crate) fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
+        let start = self.instruments.enter(ProgramsPoint::LoadParse.into());
+        let producers = observed_producers(request);
+        let mut order = Vec::new();
+        let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
+        let mut catalog_cache: HashMap<&QueryModuleCatalog, Result<ParsedModules, UnreadFragment>> =
+            HashMap::new();
+        let mut catalog_positions: HashMap<&QueryModuleCatalog, Count> = HashMap::new();
+        let mut packs: Vec<PackPrograms> = Vec::new();
+        let mut parsed_count = 0_usize;
+
+        for pack in request.packs {
+            for rule in pack.rules {
+                order.push(RuleOrderEntry {
+                    ordinal: rule.ordinal,
+                    role: rule.role,
+                });
+            }
+            if pack.rules.is_empty() {
+                continue;
+            }
+            let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
+                cached.clone()
+            } else {
+                let parsed = self.parse.modules(pack.modules);
+                let _prev = catalog_cache.insert(pack.modules, parsed.clone());
+                parsed
+            };
+            let parsed_modules = match fragments {
+                Ok(modules) => modules,
+                Err(unread) => {
+                    for rule in pack.rules {
+                        let _prev =
+                            pre_refused.insert(rule.ordinal, RuleRefusal::Module(unread.clone()));
+                    }
+                    continue;
+                }
+            };
+            let pack_index = if let Some(existing) = catalog_positions.get(pack.modules).copied() {
+                existing
+            } else {
+                let index = Count::from(packs.len());
+                packs.push(PackPrograms {
+                    rules: Vec::new(),
+                    fragments: parsed_modules,
+                });
+                let _prev = catalog_positions.insert(pack.modules, index);
+                index
+            };
+            if let Some(target) = packs.get_mut(usize::from(pack_index)) {
+                let to_parse =
+                    partition_pack_rules(pack.rules, &producers, target, &mut pre_refused);
+                if !to_parse.texts.is_empty() {
+                    let parsed_programs = self.parse.rules(&to_parse.texts);
+                    let added = record_parsed_rules(
+                        &to_parse.rules,
+                        parsed_programs,
+                        &producers,
+                        target,
+                        &mut pre_refused,
+                    );
+                    parsed_count += usize::from(added);
+                }
+            }
+        }
+        packs.retain(|pack| !pack.rules.is_empty());
+        self.instruments.leave(
+            start,
+            &ProgramsCount::rows(Count::from(order.len()), Count::from(parsed_count)),
+        );
+        ParsedLoad {
+            packs,
+            pre_refused,
+            order,
+        }
+    }
 }

@@ -261,3 +261,50 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
         );
     }
 }
+
+/// Independently priced loader stages reuse the full rule oracle.
+pub(crate) trait LoadTarget {
+    /// Manifest operation to select.
+    const OPERATION: OperationId;
+    /// Entry measured by the loader's recorder.
+    const POINT: &'static str;
+}
+
+/// Run the production load with one selected entry.
+pub(crate) struct LoadStageReplay<T>(PhantomData<T>);
+impl<T: LoadTarget> ReplayCase<ryo_replay::RecordingKit> for LoadStageReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = LoadState<ryo_replay::ComponentKit>;
+    type Expected = LoadExpected;
+    type Output<'a> = LoadedRules;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
+        Ok(Preparation {
+            prepared: LoadState {
+                loader: build_loader(kit.at_point(T::POINT)),
+                inputs,
+            },
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_corpus_load(&state.loader, &state.inputs)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        LoadReplay::<Off>::verify(expected, actual, checks);
+    }
+}
+
+/// Select the catalog parse stage of the real loader.
+pub(crate) struct ParsePacks;
+impl LoadTarget for ParsePacks {
+    const OPERATION: OperationId = OperationId::new("programs.parse-packs");
+    const POINT: &'static str = "programs.load.parse";
+}

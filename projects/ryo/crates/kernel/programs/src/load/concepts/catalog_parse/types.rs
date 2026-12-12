@@ -3,7 +3,6 @@
 use crate::load::types::RuleRefusal;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{PackPrograms, RuleRole};
-use ryo_table::Count;
 use std::collections::HashMap;
 
 /// Metadata retained for each rule in original request order across parse and lowering.
@@ -22,6 +21,4 @@ pub(crate) struct ParsedLoad {
     pub pre_refused: HashMap<RuleOrdinal, RuleRefusal>,
     /// Original request order of all input rules.
     pub order: Vec<RuleOrderEntry>,
-    /// Number of rules successfully parsed into a program.
-    pub parsed_count: Count,
 }
