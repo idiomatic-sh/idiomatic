@@ -5,6 +5,7 @@ use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
+use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
@@ -152,7 +153,10 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
         package_reader: PackagesService.reader(QuietKit),
-        merger: LinksService.merger(QuietKit),
+        merger: LinksService.merger(
+            QuietKit,
+            crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
+        ),
         manifest: toml(QuietKit),
         matching: globset(QuietKit),
         scheduler: job_scheduler(QuietKit),

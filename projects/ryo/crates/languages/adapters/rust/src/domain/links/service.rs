@@ -4,7 +4,7 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::module_tree::interface::{BuildTree as _, ModuleTree as _};
 use crate::domain::module_tree::service::ModuleTreeService;
 use crate::domain::package_index::interface::PackageIndex as _;
 use crate::domain::package_index::service::PackageIndexService;
@@ -87,25 +87,6 @@ fn place_of(files: &[FilePath], path: &RepoPath) -> Option<ListIndex> {
         Ok(place) => Some(ListIndex(place)),
         // The search answers where the path would go: the run does not list it.
         Err(_) => None,
-    }
-}
-
-/// The module trees of the crate roots of one package, drawn from the facts of its files: the package's directory and its trees.
-/// `facts` are the facts of each source file, by its place.
-#[must_use = "discarding the returned value drops computed data"]
-fn draw(run: LinkRun<'_>, package: &Package) -> Drawn {
-    let facts_of = |path: &RepoPath| {
-        place_of(run.files, path)
-            .and_then(|place| run.facts.get(place.0))
-            .and_then(Option::as_ref)
-    };
-    Drawn {
-        directory: package.directory.clone(),
-        trees: package
-            .roots
-            .iter()
-            .map(|root| ModuleTreeService.tree(run.kept, &package.directory, root, &facts_of))
-            .collect::<Vec<ModuleTree>>(),
     }
 }
 
@@ -447,11 +428,15 @@ pub(crate) struct LinksService;
 impl super::interface::Links for LinksService {
     type Merger<I: ryo_language::Instruments> = LinkMerger<I>;
 
-    fn merger<I>(&self, instruments: I) -> Self::Merger<I>
+    fn merger<I>(
+        &self,
+        instruments: I,
+        trees: crate::domain::module_tree::types::TreeBuilder<I>,
+    ) -> Self::Merger<I>
     where
         I: ryo_language::Instruments,
     {
-        LinkMerger { instruments }
+        LinkMerger { trees, instruments }
     }
 
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
@@ -464,10 +449,6 @@ impl super::interface::Links for LinksService {
 
     fn packaged_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Option<Packaged> {
         packaged_in(input)
-    }
-
-    fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn {
-        draw(run, package)
     }
 
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
@@ -504,6 +485,24 @@ impl super::interface::Links for LinksService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::MergeLinks for LinkMerger<I> {
+    fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn {
+        let facts_of = |path: &RepoPath| {
+            place_of(run.files, path)
+                .and_then(|place| run.facts.get(place.0))
+                .and_then(Option::as_ref)
+        };
+        Drawn {
+            directory: package.directory.clone(),
+            trees: package
+                .roots
+                .iter()
+                .map(|root| {
+                    self.trees
+                        .tree(run.kept, &package.directory, root, &facts_of)
+                })
+                .collect::<Vec<ModuleTree>>(),
+        }
+    }
     fn merged(
         &self,
         run: LinkRun<'_>,

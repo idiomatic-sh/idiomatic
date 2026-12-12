@@ -14,6 +14,7 @@ use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
+use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
@@ -155,7 +156,10 @@ where
     ProjectContract::new(RustProjectPorts {
         indexer: PackageIndexService.builder(instruments.clone()),
         package_reader: PackagesService.reader(instruments.clone()),
-        merger: LinksService.merger(instruments.clone()),
+        merger: LinksService.merger(
+            instruments.clone(),
+            domain::module_tree::service::ModuleTreeService.builder(instruments.clone()),
+        ),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),
         scheduler: job_scheduler(instruments.clone()),

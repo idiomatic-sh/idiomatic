@@ -95,7 +95,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Reads each round of Cargo package discovery.
     type PackageReader: ReadPackages;
     /// Merges per-file examination results into project links.
-    type Merger: MergeLinks;
+    type Merger: MergeLinks + Sync;
     /// Measuring kit injected at link time.
     type Kit: Instruments;
 
@@ -122,7 +122,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Borrows the reader for each round of the workspace search.
     fn package_reader(&self) -> &Self::PackageReader;
 
-    /// Borrows the merger for the serial end of the project run.
+    /// Borrows the merger for parallel tree construction and the serial merge.
     fn merger(&self) -> &Self::Merger;
 
     /// Borrows the measuring kit.
@@ -218,9 +218,8 @@ impl<E: ProjectPorts> ProjectContract<E> {
             files: request.files,
             facts: &facts,
         };
-        let drawn = self.spread(&owners.directories, &|_, package| {
-            LinksService.draw(run, package)
-        });
+        let merger = self.env.merger();
+        let drawn = self.spread(&owners.directories, &|_, package| merger.draw(run, package));
         let trees: BTreeMap<_, _> = drawn
             .into_iter()
             .map(|each| (each.directory, each.trees))
@@ -232,7 +231,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
         drop(trees);
         drop(externs);
         drop(owners);
-        Ok(self.env.merger().merged(run, gaps, examined))
+        Ok(merger.merged(run, gaps, examined))
     }
 
     /// Reads packages either from disk or from a host-supplied file list.

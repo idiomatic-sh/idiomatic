@@ -3,6 +3,7 @@
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
+use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
@@ -375,7 +376,10 @@ pub(crate) fn use_case(
     ProjectContract::new(FakeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
         package_reader: PackagesService.reader(QuietKit),
-        merger: LinksService.merger(QuietKit),
+        merger: LinksService.merger(
+            QuietKit,
+            crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
+        ),
         manifest: toml(QuietKit),
         files,
         matching: globset(QuietKit),

@@ -20,7 +20,16 @@ pub(crate) trait ModuleTree {
         tree: &super::types::ModuleTree,
         written: &'w [ModuleSegment],
     ) -> &'w [ModuleSegment];
+    /// A crate-tree builder selected when the provider links.
+    type Builder<I: ryo_language::Instruments>: BuildTree;
+    /// Bind the kit for all of the project's crate roots.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+}
 
+/// Draw a single crate's module tree from the run's kept files.
+pub(crate) trait BuildTree {
     /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
     fn tree<'f>(
         &self,

@@ -85,6 +85,24 @@ fn assert_all_points_paired(events: &[Event]) {
             "point {name} had {enters} enters vs {leaves} leaves"
         );
     }
+    // One tree per crate root (lib and binary), regardless of the child module count.
+    let tree_point = "ryo_rust::domain::module_tree::service::TreeBuilder.tree";
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::Enter(name) if *name == tree_point))
+            .count(),
+        2,
+        "expected both library and binary tree builds to start"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::Leave(name, 0) if *name == tree_point))
+            .count(),
+        2,
+        "expected both library and binary tree builds to finish"
+    );
 }
 
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
@@ -124,7 +142,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let sources: [(&str, &[u8]); 3] = [
+    let sources: [(&str, &[u8]); 4] = [
+        ("src/main.rs", b"fn main() {}\n"),
         ("src/lib.rs", b"mod a;\nmod b;\n"),
         (
             "src/a.rs",
@@ -178,6 +197,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let files = [
         FilePath::from("Cargo.toml".to_owned()),
         FilePath::from("src/lib.rs".to_owned()),
+        FilePath::from("src/main.rs".to_owned()),
         FilePath::from("src/a.rs".to_owned()),
         FilePath::from("src/b.rs".to_owned()),
     ];

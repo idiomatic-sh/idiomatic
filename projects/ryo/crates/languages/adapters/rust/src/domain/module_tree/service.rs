@@ -274,6 +274,15 @@ impl super::interface::ModuleTree for ModuleTreeService {
         exported(tree, written)
     }
 
+    type Builder<I: ryo_language::Instruments> = super::types::TreeBuilder<I>;
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::TreeBuilder { instruments }
+    }
+}
+impl<I: ryo_language::Instruments> super::interface::BuildTree for super::types::TreeBuilder<I> {
     fn tree<'f>(
         &self,
         files: &BTreeSet<RepoPath>,
@@ -281,6 +290,15 @@ impl super::interface::ModuleTree for ModuleTreeService {
         root: &RepoPath,
         facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     ) -> ModuleTree {
-        tree(files, package, root, facts_of)
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TreeBuilder.tree)
+            )));
+        let answer = tree(files, package, root, facts_of);
+        self.instruments.leave(mark, &[]);
+        answer
     }
 }

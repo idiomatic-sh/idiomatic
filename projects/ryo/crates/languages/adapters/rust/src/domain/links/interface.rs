@@ -16,7 +16,11 @@ pub(crate) trait Links {
     type Merger<I: ryo_language::Instruments>: MergeLinks;
 
     /// Bind the provider kit for all project merges.
-    fn merger<I>(&self, instruments: I) -> Self::Merger<I>
+    fn merger<I>(
+        &self,
+        instruments: I,
+        trees: crate::domain::module_tree::types::TreeBuilder<I>,
+    ) -> Self::Merger<I>
     where
         I: ryo_language::Instruments;
 
@@ -29,9 +33,6 @@ pub(crate) trait Links {
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
     /// Nothing when the project has no manifest of the language.
     fn packaged_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Option<Packaged>;
-
-    /// The module trees of the crate roots of one package, drawn from the facts of its files: the package's directory and its trees.
-    fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn;
 
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;
@@ -62,6 +63,9 @@ pub(crate) trait Links {
 
 /// Combines completed per-file work into one project result.
 pub(crate) trait MergeLinks {
+    /// The module trees of the crate roots of one package, drawn from the facts of its files: the package's directory and its trees.
+    fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn;
+
     /// What linking came to, from the gaps and the examination of each file, in the order of the files.
     fn merged(&self, run: LinkRun<'_>, gaps: Vec<Unfollowed>, examined: Vec<Examination>)
     -> Linked;
