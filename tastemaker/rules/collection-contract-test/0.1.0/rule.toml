@@ -1,0 +1,72 @@
+description = "Each production collection member has a non-ignored test invoking its shared checker."
+why = "The production directory determines which members owe tests. Static discovery rejects missing or unrelated tests. The compiled gate verifies the checker and concrete type that actually ran."
+
+query = '''
+param checker: string;
+param entry: string;
+let files = project(from="filesystem.file", columns=["path"]);
+let items = capture(from=files, path="path", pattern="{*base}/{member}/item.rs", captures=["base","member"]);
+let tests = capture(from=files, path="path", pattern="{*base}/{member}/item_test.rs", captures=["base","member"]);
+let pairs = select i.path as path, t.path as file from items as i join tests as t on i.base = t.base and i.member = t.member;
+let entries = select id from "defines" where name = $entry;
+let marked = select declaration from "decorates" where target = "test";
+let ignored = select declaration from "decorates" where target = "ignore";
+let active = antijoin(left=marked, right=ignored, left-on=["declaration"], right-on=["declaration"]);
+let own = select e.id as id from entries as e join active as a on e.id = a.declaration;
+let calls = select file, owner, occurrence from "static-call" where target = $checker;
+let exercised = select c.file as file, c.occurrence as occurrence from calls as c join own as o on c.owner = o.id;
+let subjects = select call from "call-argument" where position = 0;
+let passing = select e.file as file from exercised as e join subjects as s on e.occurrence = s.call;
+let checked = select p.path as path from pairs as p join passing as a on p.file = a.file;
+let missing = antijoin(left=items, right=checked, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "collection member {path} lacks its shared contract test"
+help = "Call the collection's qualified checker on this member from the contract test in its sibling item_test.rs."
+
+[params]
+checker = { type = "string", description = "Qualified shared checker path beginning with crate::." }
+entry = { type = "string", description = "The Rust test in each member's item_test module." }
+
+[given]
+include = ["**/*.rs"]
+params = { checker = "crate::cases::check", entry = "item_contract" }
+files."demo/items/one/item.rs" = "pub struct One;"
+
+[[scenarios]]
+id = "direct"
+scenario = "The named test directly exercises the configured checker."
+given.files."demo/items/one/item_test.rs" = "#[test] fn item_contract() { crate::cases::check(&super::item::One); }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The production item itself establishes the obligation."
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "other-owner"
+scenario = "A sibling member and a same-named member in another collection cannot discharge the obligation."
+given.files."demo/items/two/item_test.rs" = "#[test] fn item_contract() { crate::cases::check(&Two); }"
+given.files."demo/other/one/item_test.rs" = "#[test] fn item_contract() { crate::cases::check(&One); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored test produces no compiled evidence."
+given.files."demo/items/one/item_test.rs" = "#[test] #[ignore] fn item_contract() { crate::cases::check(&One); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "helper"
+scenario = "The contract test cannot leave its checker in a helper."
+given.files."demo/items/one/item_test.rs" = "fn helper() { crate::cases::check(&One); } #[test] fn item_contract() { helper(); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "substitute"
+scenario = "A different checker, missing argument, or unrelated test is insufficient."
+given.files."demo/items/one/item_test.rs" = "#[test] fn unrelated() { crate::cases::check(&One); } #[test] fn item_contract() { crate::cases::other(&One); crate::cases::check(); }"
+then.findings = [{ path = "demo/items/one/item.rs" }]

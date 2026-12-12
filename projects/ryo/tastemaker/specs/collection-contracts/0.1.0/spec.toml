@@ -1,0 +1,29 @@
+description = "Run the same typed Rust behavior checker on every member of a collection."
+why = "The Rust test gate and Tastemaker both discover obligations from production item directories. Test helpers and the member registry cannot opt out a new implementation."
+rules = [
+  { rule = "idiomatic.arch/collection-contract-test@0.1.0", include = ["*/item.rs", "*/item_test.rs"], params = { checker = { param = "checker" }, entry = { param = "entry" } }, description = "Require a direct call from the named member test." },
+]
+
+[params]
+checker = { type = "string", description = "Qualified shared checker path beginning with crate::." }
+entry = { type = "string", description = "The Rust test in each member's item_test module." }
+
+[given]
+files."tastemaker.toml" = """
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/collection-contracts", include = ["demo/items"], params = { checker = "crate::cases::exercise", entry = "member_contract" } }]
+"""
+files."demo/items/one/item.rs" = "pub struct One;"
+
+[[scenarios]]
+id = "active"
+scenario = "The checker is applied to a collection member."
+given.files."demo/items/one/item_test.rs" = "#[test] fn member_contract() { crate::cases::exercise(&super::item::One); }"
+
+[[scenarios]]
+id = "new-member"
+scenario = "Adding a member creates an obligation without enrolling its test."
+given.files."demo/items/one/item_test.rs" = "#[test] fn member_contract() { crate::cases::exercise(&super::item::One); }"
+given.files."demo/items/two/item.rs" = "pub struct Two;"
+then.findings = [{ rule = "idiomatic.arch/collection-contract-test", path = "demo/items/two/item.rs" }]
