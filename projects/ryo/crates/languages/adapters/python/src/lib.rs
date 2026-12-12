@@ -120,6 +120,12 @@ where
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
+            evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                instruments.clone(),
+            ),
+            terminals: domain::terminal_facts::service::TerminalFactsService::new(
+                instruments.clone(),
+            ),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(
                 domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
@@ -193,6 +199,12 @@ where
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
+            evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                instruments.clone(),
+            ),
+            terminals: domain::terminal_facts::service::TerminalFactsService::new(
+                instruments.clone(),
+            ),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(
                 domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),

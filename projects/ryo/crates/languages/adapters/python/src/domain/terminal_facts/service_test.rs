@@ -54,7 +54,10 @@ fn subject(source: Input) -> &'static str {
     with_file(source, &mut |file| {
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtFunctionDef(function) = numbered.node {
-                shown.push(<&str>::from(TerminalFactsService.outcome(function)));
+                shown.push(<&str>::from(
+                    TerminalFactsService::new(crate::fixtures::contract::QuietKit)
+                        .outcome(function),
+                ));
             }
         }
     });

@@ -104,6 +104,11 @@ pub(crate) struct WalkNotes<N, I> {
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
+    /// File-level evaluations writer.
+    pub(crate) evaluations:
+        crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+    /// File-level terminals writer.
+    pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<I>,
     /// File-level layout analysis.
     pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The reader for the named indentation relation.
@@ -426,6 +431,8 @@ where
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
                     builder: &self.ports.builder,
+                    evaluations: &self.ports.evaluations,
+                    terminals: &self.ports.terminals,
                     layout: &self.ports.layout,
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,

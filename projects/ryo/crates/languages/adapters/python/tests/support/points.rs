@@ -124,6 +124,15 @@ impl PointLog {
         guard.counts.clear();
     }
 
+    /// Total scopes with this exact production name.
+    fn scope_count(&self, point: &str) -> usize {
+        let guard = match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.entered.iter().filter(|name| **name == point).count()
+    }
+
     /// File passes in the order they first became necessary, including any rebuilds.
     fn semantic_passes(&self) -> Vec<&'static str> {
         let guard = match self.state.lock() {
@@ -582,6 +591,7 @@ pub(crate) fn run() {
     exercise_walk_points(&language, &log);
     exercise_string_rounds(&language, &log);
     exercise_semantic_passes(&language, &log);
+    exercise_writers(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -691,4 +701,72 @@ fn check_semantic_passes(
     assert_eq!(walked, Ok(()), "semantic walk");
     assert_eq!(visits, 1, "one visited file");
     log.assert_balanced_and_reset("lazy semantic passes");
+}
+
+/// Both kinds of functions share a single batch. Unannotated files skip evaluation entirely.
+fn exercise_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    for (source, evaluations) in [
+        ("def f(): pass\nasync def g(): return 1\n", 0_usize),
+        (
+            "def f(x: int): pass\nasync def g() -> int: return 1\n",
+            1_usize,
+        ),
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("writers.py"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        let mut terminals = ColumnSink::default();
+        let mut annotations = ColumnSink::default();
+        let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            for (relation, sink) in [
+                (Relation::FunctionTerminal, &mut terminals),
+                (Relation::AnnotationEvaluation, &mut annotations),
+            ] {
+                let answer = file.facts.fill(
+                    relation,
+                    &super::conformance::all_columns_demand(relation),
+                    file.fact_words,
+                    sink,
+                );
+                assert!(
+                    matches!(answer, FactAnswer::Answered(_)),
+                    "{relation:?}: {answer:?}"
+                );
+            }
+        });
+        assert_eq!(walked, Ok(()), "writer walk for {source}");
+        assert_eq!(
+            terminals.columns.first().map(Vec::len),
+            Some(2),
+            "synchronous and asynchronous functions"
+        );
+        assert_eq!(
+            annotations
+                .columns
+                .first()
+                .is_some_and(|column| !column.is_empty()),
+            evaluations > 0,
+            "annotation rows for {source}"
+        );
+        assert_eq!(log.scope_count("ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows"),evaluations,"annotation batches for {source}");
+        assert_eq!(
+            log.scope_count(
+                "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
+            ),
+            1,
+            "terminal batches for {source}"
+        );
+        log.assert_balanced_and_reset(source);
+    }
 }

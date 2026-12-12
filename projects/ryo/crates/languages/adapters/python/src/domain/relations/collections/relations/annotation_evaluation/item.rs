@@ -2,7 +2,6 @@
 
 use super::constants::INCOMPLETE;
 use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
-use crate::domain::annotation_evaluation::service::AnnotationEvaluationService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 
@@ -22,12 +21,12 @@ ryo_language::fills! {
         type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
             rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
-        } else if AnnotationEvaluationService.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
+        } else if file.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
             let future = feature_flag(file.syntax.table.property_of(Position::from(0), MODULE_FUTURE_ANNOTATIONS));
-            let target = AnnotationEvaluationService.target(future, file.target);
+            let target = file.evaluations.target(future, file.target);
             let memo = &mut file.model.words.get_mut().fixed;
             let number = file.syntax.file;
-            AnnotationEvaluationService.rows(
+            file.evaluations.rows(
                 file.syntax.table,
                 target,
                 file.syntax.tree.segments.iter().map(|segment| segment.root),

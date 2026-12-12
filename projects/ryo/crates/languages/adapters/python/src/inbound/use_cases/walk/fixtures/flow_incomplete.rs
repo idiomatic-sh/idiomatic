@@ -29,6 +29,11 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         let target = view.model.target;
         let mut file = PythonFile {
             builder: &crate::model_builder(QuietKit),
+            evaluations:
+                &crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                    QuietKit,
+                ),
+            terminals: &crate::domain::terminal_facts::service::TerminalFactsService::new(QuietKit),
             layout: &crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
             indentation: &crate::domain::indent_region::service::IndentRegionService::new(
                 crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),

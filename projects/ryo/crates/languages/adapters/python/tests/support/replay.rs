@@ -403,6 +403,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     note_cases(&mut suite, &root)?;
     register_syntax(&mut suite, &root, &fixtures.join("diagnostics"))?;
     register_semantics(&mut suite, &root)?;
+    register_writers(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
         TokenLink => ("fill.token_link", "token_link", "input.py"),
@@ -589,6 +590,15 @@ fn register_semantics(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
         Resolves at "ryo_python::domain::model_resolution::service::ResolutionBuilder.build" => ("model.resolution", "resolves", "input.py"),
         FlowRead as BindingRead at "ryo_python::domain::model_flow::service::FlowBuilder.build" => ("model.flow", "binding_read", "input.py"),
         BindingEvent at "ryo_python::domain::model_schedule::service::ModelScheduleService.build" => ("model.schedule", "binding_event", "input.py"),
+    );
+    Ok(())
+}
+
+/// Whole-file row writers selected by their consuming production relations.
+fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        AnnotationEvaluation at "ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows" => ("rows.annotation_evaluation", "annotation_evaluation", "input.py"),
+        FunctionTerminal at "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows" => ("rows.function_terminal", "function_terminal", "input.py"),
     );
     Ok(())
 }

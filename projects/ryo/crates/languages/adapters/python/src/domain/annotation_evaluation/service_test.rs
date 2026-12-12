@@ -68,7 +68,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies annotation evaluation mode for `(future, version)`.
 fn subject((future, version): Input) -> Value {
-    AnnotationEvaluationService.target(future, version)
+    AnnotationEvaluationService::new(crate::fixtures::contract::QuietKit).target(future, version)
 }
 
 #[test]

@@ -68,6 +68,8 @@ fn with_python_file<N, B, F, L, I, R>(
         });
     let mut view = PythonFile {
         builder: walk_file.builder,
+        evaluations: walk_file.evaluations,
+        terminals: walk_file.terminals,
         layout: walk_file.layout,
         indentation: walk_file.indentation,
         syntax: SyntaxFile {

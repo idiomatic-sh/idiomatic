@@ -129,6 +129,11 @@ pub(crate) struct PythonFile<'f, I> {
     pub(crate) builder: &'f ModelBuilder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    /// File-level evaluations writer.
+    pub(crate) evaluations:
+        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+    /// File-level terminals writer.
+    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The file tree, the typed node of each syntax node and the text.
@@ -152,6 +157,11 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
     pub(crate) builder: &'f ModelBuilder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    /// File-level evaluations writer.
+    pub(crate) evaluations:
+        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+    /// File-level terminals writer.
+    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// Finalized engine node table.

@@ -85,6 +85,11 @@ pub(crate) fn walk() -> PythonWalk<
     let builder = crate::model_builder(QuietKit);
     PythonWalk {
         ports: WalkPorts {
+            evaluations:
+                crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                    QuietKit,
+                ),
+            terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(QuietKit),
             layout: crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
             indentation: crate::domain::indent_region::service::IndentRegionService::new(
                 crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),

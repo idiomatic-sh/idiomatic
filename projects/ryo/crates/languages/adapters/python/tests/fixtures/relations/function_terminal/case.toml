@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "2841120cbff8d0d931e0f5e2ba428739d3bbffaa1aa974ab87f0d0f2ef69765a"
 
 [components]
+"rows.function_terminal" = "src/domain/terminal_facts/service.rs"
 "fill.function_terminal" = "src/domain/relations/collections/relations/function_terminal/item.rs"
 
 [operations]
+"rows.function_terminal" = 1
 "fill.function_terminal" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.function_terminal" = ["decoded-rows"]
 "fill.function_terminal" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.function_terminal" = "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
+
+[[points]]
+operation = "rows.function_terminal"
+point = "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.function_terminal"
+point = "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
+calls = 1
+counts = {}

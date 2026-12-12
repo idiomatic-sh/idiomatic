@@ -305,10 +305,20 @@ fn resolve_nearest_root(
 }
 
 /// The `annotation_evaluation` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct AnnotationEvaluationService;
+#[derive(Debug)]
+pub(crate) struct AnnotationEvaluationService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I> AnnotationEvaluationService<I> {
+    /// Bind one writer to the linked provider.
+    #[must_use = "returns the bound writer"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl AnnotationEvaluation for AnnotationEvaluationService {
+impl<I: ryo_language::Instruments> AnnotationEvaluation for AnnotationEvaluationService<I> {
     fn has_annotation(&self, tree: &FileTree) -> Flag {
         let ann_code: FieldCode = NodeService.field_code(Field::Annotation);
         let ret_code: FieldCode = NodeService.field_code(Field::Returns);
@@ -346,74 +356,93 @@ impl AnnotationEvaluation for AnnotationEvaluationService {
         scratch: &mut AnnotationScratch,
         emit: &mut impl FnMut(EvaluationRow),
     ) {
-        if target.future == PostponeFuture::Unknown {
-            return;
-        }
-        let count = tree.element_count();
-        let total = usize::from(count);
-        mark_roots_and_bodies(tree, target, count, scratch);
-        scratch.bodies.extend(embedded);
-        if scratch.class.iter().flatten().all(|bits| bits.0 == 0_u8) {
-            return;
-        }
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(AnnotationEvaluationService.rows)
+            )));
+        emit_rows(tree, target, embedded, scratch, emit);
+        self.instruments.leave(mark, &[]);
+    }
+}
 
-        scratch.excluded.clear();
-        scratch.excluded.resize(total, Flag::Lowered);
-        for &body in &scratch.bodies {
-            if let Some(flag) = scratch
+/// Classify the annotation elements that are evaluated under this target.
+fn emit_rows(
+    tree: &FileTree,
+    target: Target,
+    embedded: impl IntoIterator<Item = Position>,
+    scratch: &mut AnnotationScratch,
+    emit: &mut impl FnMut(EvaluationRow),
+) {
+    if target.future == PostponeFuture::Unknown {
+        return;
+    }
+    let count = tree.element_count();
+    let total = usize::from(count);
+    mark_roots_and_bodies(tree, target, count, scratch);
+    scratch.bodies.extend(embedded);
+    if scratch.class.iter().flatten().all(|bits| bits.0 == 0_u8) {
+        return;
+    }
+
+    scratch.excluded.clear();
+    scratch.excluded.resize(total, Flag::Lowered);
+    for &body in &scratch.bodies {
+        if let Some(flag) = scratch
+            .excluded
+            .get_mut(usize::from(NodeService.index_of(body)))
+        {
+            *flag = Flag::Raised;
+        }
+    }
+    scratch.nearest.clear();
+    scratch.nearest.resize(total, NO_ROOT);
+    scratch.done.clear();
+    scratch.done.resize(total, Flag::Lowered);
+
+    let mut write = |element: Position, root: Position, bits: EvalBits| {
+        for (bit_index, names) in CLASSES.iter().enumerate() {
+            if bits.0 & (1_u8 << bit_index) != 0_u8 {
+                emit(EvaluationRow {
+                    id: element,
+                    root,
+                    evaluation: names.evaluation,
+                    mode: names.mode,
+                });
+            }
+        }
+    };
+
+    let limit = u32::try_from(total).unwrap_or(u32::MAX);
+    for raw in 0..limit {
+        let element = Position::from(raw);
+        let element_idx = usize::from(NodeService.index_of(element));
+        let found = resolve_nearest_root(tree, element, scratch);
+        if parent_of(tree, element).is_some_and(|above| {
+            scratch
                 .excluded
-                .get_mut(usize::from(NodeService.index_of(body)))
-            {
-                *flag = Flag::Raised;
-            }
+                .get(usize::from(NodeService.index_of(above)))
+                .copied()
+                == Some(Flag::Raised)
+        }) && let Some(flag) = scratch.excluded.get_mut(element_idx)
+        {
+            *flag = Flag::Raised;
         }
-        scratch.nearest.clear();
-        scratch.nearest.resize(total, NO_ROOT);
-        scratch.done.clear();
-        scratch.done.resize(total, Flag::Lowered);
-
-        let mut write = |element: Position, root: Position, bits: EvalBits| {
-            for (bit_index, names) in CLASSES.iter().enumerate() {
-                if bits.0 & (1_u8 << bit_index) != 0_u8 {
-                    emit(EvaluationRow {
-                        id: element,
-                        root,
-                        evaluation: names.evaluation,
-                        mode: names.mode,
-                    });
-                }
-            }
-        };
-
-        let limit = u32::try_from(total).unwrap_or(u32::MAX);
-        for raw in 0..limit {
-            let element = Position::from(raw);
-            let element_idx = usize::from(NodeService.index_of(element));
-            let found = resolve_nearest_root(tree, element, scratch);
-            if parent_of(tree, element).is_some_and(|above| {
-                scratch
-                    .excluded
-                    .get(usize::from(NodeService.index_of(above)))
-                    .copied()
-                    == Some(Flag::Raised)
-            }) && let Some(flag) = scratch.excluded.get_mut(element_idx)
-            {
-                *flag = Flag::Raised;
-            }
-            if scratch.excluded.get(element_idx).copied() == Some(Flag::Raised) {
-                continue;
-            }
-            if found != NO_ROOT {
-                let bits = scratch
-                    .class
-                    .get(usize::from(NodeService.index_of(found)))
-                    .and_then(|&slot| slot)
-                    .unwrap_or(EvalBits(0_u8));
-                write(element, found, bits);
-            }
-            if let Some(bits) = scratch.class.get(element_idx).and_then(|&slot| slot) {
-                write(element, element, bits);
-            }
+        if scratch.excluded.get(element_idx).copied() == Some(Flag::Raised) {
+            continue;
+        }
+        if found != NO_ROOT {
+            let bits = scratch
+                .class
+                .get(usize::from(NodeService.index_of(found)))
+                .and_then(|&slot| slot)
+                .unwrap_or(EvalBits(0_u8));
+            write(element, found, bits);
+        }
+        if let Some(bits) = scratch.class.get(element_idx).and_then(|&slot| slot) {
+            write(element, element, bits);
         }
     }
 }
