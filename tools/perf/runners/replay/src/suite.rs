@@ -206,13 +206,16 @@ impl<W: Write> ReplaySuite<W> {
         };
         report.completed(Stage::Run)?;
         let elapsed = observed_run.elapsed;
+        // Verifiers may inspect the output through additional instrumented production ports.
+        // Freeze the measured observations before any of those calls can contribute evidence.
+        let observed = kit.observations();
         let mut checks = OracleChecks::default();
         let verified = guarded(|| C::verify(&expected, observed_run.output, &mut checks));
         if let Err(error) = verified {
             checks.verifier_error(error);
         }
         report.oracle(checks)?;
-        let observed = match kit.observations() {
+        let observed = match observed {
             Ok(observed) => observed,
             Err(error) => {
                 report.failed(

@@ -18,11 +18,13 @@ counts = {}
 outcomes = { complete = 1 }
 
 [operations]
+verifier-only = 1
 component-read = 1
 wrong-component = 1
 extra-calls = 1
 
 [components]
+verifier-only = "src/registration_test.rs"
 component-read = "src/registration_test.rs"
 wrong-component = "src/capture.rs"
 extra-calls = "src/registration_test.rs"
@@ -43,4 +45,10 @@ counts = {}
 operation = "extra-calls"
 point = "component.read"
 calls = 2
+counts = {}
+
+[[points]]
+operation = "verifier-only"
+point = "verifier.read"
+calls = 1
 counts = {}
