@@ -23,3 +23,6 @@ operation = "fill.resolves"
 point = "ryo_rust::domain::relations::collections::relations::resolves::item::ResolvesItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.resolves" = ["decoded-rows"]

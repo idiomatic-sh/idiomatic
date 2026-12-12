@@ -23,3 +23,6 @@ operation = "fill.inherits"
 point = "ryo_typescript::domain::relations::collections::relations::inherits::item::InheritsItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.inherits" = ["decoded-rows"]

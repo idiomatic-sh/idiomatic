@@ -26,3 +26,6 @@ operation = "item.render-syntax"
 point = "ryo_operators::operator_catalog::collections::operators::render_syntax::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.render-syntax" = ["ordered-table-and-dictionary"]

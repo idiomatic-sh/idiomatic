@@ -26,3 +26,6 @@ operation = "item.span-between"
 point = "ryo_operators::operator_catalog::collections::operators::span_between::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.span-between" = ["ordered-table-and-dictionary"]

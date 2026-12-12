@@ -906,3 +906,23 @@ operation = "ryoql.program_text"
 point = "ryoql.syntax.read"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"ryoql.query_tokens" = ["written-call-argument-labels"]
+"ryoql.query_syntax" = ["root-select-and-call-expressions"]
+"ryoql.program" = ["fragment-identity-boundaries"]
+"ryoql.validation" = ["reject-unregistered-source"]
+"ryoql.rooting" = ["root-emit-attribution"]
+"ryoql.remapping" = ["hygienic-step-identities"]
+"ryoql.program_text" = ["truncated-captured-statement"]
+"ryoql.program_line" = ["written-emit-subject-key-range"]
+"ryoql.operation_shapes" = ["first-use-operator-roles"]
+"ryoql.observation_inputs" = ["reject-shadowed-observation-source"]
+"ryoql.linking" = ["linked-origin-and-trace-depth"]
+"ryoql.expanding" = ["ordered-expanded-step-names"]
+"ryoql.conditions" = ["unique-and-ambiguous-kind-sites"]
+"ryoql.checking" = ["duplicate-output-column-and-declaration-origin", "checked-fragment-output-columns"]
+"ryoql.binding" = ["missing-required-scalar-and-call-origin", "bound-fragment-input-spans"]
+"ryoql.check" = ["parsed-roots", "step-names-and-source-offsets", "all-imported-signatures", "checked-admission", "relation-summary", "operator-summary"]
+"ryoql.parse.modules" = ["all-imported-signatures"]
+"ryoql.syntax.root" = ["parsed-roots", "step-names-and-source-offsets"]

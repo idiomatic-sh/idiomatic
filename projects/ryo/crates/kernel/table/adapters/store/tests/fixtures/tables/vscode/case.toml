@@ -208,3 +208,9 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 120
 rows_out = 120
+
+[expected_outputs]
+"store.kept_indexes.build" = ["recorded-postings"]
+"store.column_pool.retained" = ["retained-cell-charges"]
+"store.column_pool.round" = ["returned-batch-widths"]
+"store.tables.pack_and_probe" = ["row-count", "distinct-keys", "probe-postings"]

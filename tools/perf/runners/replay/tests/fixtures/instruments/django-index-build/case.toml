@@ -21,3 +21,6 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 1043
 rows_out = 1043
+
+[expected_outputs]
+"measure.instruments.span" = ["off-emitted-no-observations"]

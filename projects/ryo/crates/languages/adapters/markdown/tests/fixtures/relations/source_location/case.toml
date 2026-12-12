@@ -23,3 +23,6 @@ operation = "fill.source_location"
 point = "ryo_markdown::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.source_location" = ["decoded-rows"]

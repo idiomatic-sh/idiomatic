@@ -166,3 +166,12 @@ operation = "parser.gomod.invalid"
 point = "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"parser.gomod.valid" = ["project-answer"]
+"parser.gomod.invalid" = ["project-answer"]
+"manifest.file_package" = ["project-answer"]
+"manifest.manifest_diagnostic" = ["project-answer"]
+"manifest.package_dependency" = ["project-answer"]
+"manifest.source_dependency" = ["project-answer"]
+"manifest.workspace_member" = ["project-answer"]

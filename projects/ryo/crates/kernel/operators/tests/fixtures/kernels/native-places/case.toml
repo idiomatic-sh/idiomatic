@@ -27,3 +27,6 @@ point = "ryo_operators::run::concepts::native_tables::service::materialize"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"run.native-places" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

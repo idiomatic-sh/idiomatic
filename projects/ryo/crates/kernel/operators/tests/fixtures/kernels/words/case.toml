@@ -62,3 +62,10 @@ point = "ryo_operators::run::concepts::writers::service::finish_lazy"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"run.finish-lazy" = ["ordered-table-and-dictionary"]
+"kernel.execute-unary" = ["ordered-table-and-dictionary"]
+"kernel.run-unary" = ["ordered-table-and-dictionary"]
+"kernel.dispatch" = ["ordered-table-and-dictionary"]
+"item.words" = ["ordered-table-and-dictionary"]

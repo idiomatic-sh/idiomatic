@@ -26,3 +26,6 @@ operation = "item.group-digest"
 point = "ryo_operators::operator_catalog::collections::operators::group_digest::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.group-digest" = ["ordered-table-and-dictionary"]

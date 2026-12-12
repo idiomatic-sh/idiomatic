@@ -52,3 +52,9 @@ operation = "walk.comment"
 point = "ryo_python::inbound::use_cases::walk::service::comment"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"fill.comment" = ["decoded-rows"]

@@ -23,3 +23,6 @@ operation = "fill.literal_properties"
 point = "ryo_python::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.literal_properties" = ["decoded-rows"]

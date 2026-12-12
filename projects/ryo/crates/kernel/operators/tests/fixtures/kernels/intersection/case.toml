@@ -26,3 +26,6 @@ operation = "item.intersection"
 point = "ryo_operators::operator_catalog::collections::operators::intersection::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.intersection" = ["ordered-table-and-dictionary"]

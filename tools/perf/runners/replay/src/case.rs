@@ -37,7 +37,8 @@ pub trait ReplayCase<I: Instruments> {
     /// Execute the production work.
     fn run(state: &mut Self::Prepared) -> Self::Output<'_>;
     /// Record each independent reference expectation outside the collection interval.
-    /// Give one meaningful name to each logical check, including comparisons of entire sequences.
+    /// Match the names in this capture's `expected_outputs` exactly. Compare the returned
+    /// values or effects against an independent reference, including order and faults.
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a;

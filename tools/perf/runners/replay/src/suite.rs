@@ -185,6 +185,15 @@ impl<W: Write> ReplaySuite<W> {
         C: ReplayCase<RecordingKit>,
     {
         let mut report = self.report.sample(C::OPERATION, corpus, sample);
+        let operation = <&str>::from(C::OPERATION);
+        let Some(outputs) = capture.reference().expected_outputs.get(operation) else {
+            report.failed(
+                Stage::Prepare,
+                ReplayError::new(format!("missing output contract for {operation}")),
+                crate::report::reference::unavailable(capture, C::OPERATION),
+            )?;
+            return Ok(());
+        };
         let kit = RecordingKit::for_replay();
         let restored =
             guarded(|| C::prepare(capture, kit.clone())).and_then(std::convert::identity);
@@ -230,6 +239,7 @@ impl<W: Write> ReplaySuite<W> {
         if let Err(error) = verified {
             checks.verifier_error(error);
         }
+        checks.require_outputs(outputs);
         report.oracle(checks)?;
         let observed = match observed {
             Ok(observed) => observed,

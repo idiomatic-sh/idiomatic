@@ -103,3 +103,8 @@ point = "ryo_operators::run::service::install"
 calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
+
+[expected_outputs]
+"kernel.run-filled" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"item.axis" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"axis" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

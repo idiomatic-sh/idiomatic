@@ -23,3 +23,6 @@ operation = "fill.flow_member"
 point = "ryo_typescript::domain::relations::collections::relations::flow_member::item::FlowMemberItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.flow_member" = ["decoded-rows"]

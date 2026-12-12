@@ -26,3 +26,6 @@ operation = "project.primary_role"
 point = "ryo_rust::inbound::use_cases::project::use_case::ProjectContract.primary_role"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"project.primary_role" = ["path-classification"]

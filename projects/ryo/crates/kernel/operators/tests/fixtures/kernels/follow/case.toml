@@ -26,3 +26,6 @@ operation = "item.follow"
 point = "ryo_operators::operator_catalog::collections::operators::follow::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.follow" = ["ordered-table-and-dictionary"]

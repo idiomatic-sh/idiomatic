@@ -172,3 +172,13 @@ point = "ryo_operators::run::concepts::native_keyed::service::select_bucket"
 calls = 2
 counts = {}
 outcomes = { Declined = 2 }
+
+[expected_outputs]
+"kernel.compile-projections" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"compare.bind-select" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.plan-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.multiplicity" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.plan-select" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.run-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"item.select" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

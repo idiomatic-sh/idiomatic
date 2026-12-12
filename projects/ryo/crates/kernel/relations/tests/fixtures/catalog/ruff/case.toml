@@ -67,3 +67,11 @@ sha256 = "77cd16777f59d54a537df38e7a0426332b8a1dbaeb94eb579314bef587ed7e70"
 path = "declared-terms.capture"
 roles = ["expected"]
 sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"
+
+[expected_outputs]
+"relations.catalog" = ["ordered-column-names"]
+"relations.cells" = ["stored-span-words"]
+"relations.row_writer" = ["ordered-tree-edges", "typed-partial-kind"]
+"relations.terms" = ["ordinary-symbol-meanings"]
+"relations.description" = ["class-of"]
+"relations.form" = ["scope-of"]

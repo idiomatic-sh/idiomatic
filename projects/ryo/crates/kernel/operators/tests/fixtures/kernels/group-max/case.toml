@@ -26,3 +26,6 @@ operation = "item.group-max"
 point = "ryo_operators::operator_catalog::collections::operators::group_max::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.group-max" = ["ordered-table-and-dictionary"]

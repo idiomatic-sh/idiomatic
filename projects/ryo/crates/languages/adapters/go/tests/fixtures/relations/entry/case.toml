@@ -23,3 +23,6 @@ operation = "fill.entry"
 point = "ryo_go::domain::relations::collections::relations::entry::item::EntryItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.entry" = ["decoded-rows"]

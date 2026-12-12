@@ -63,3 +63,9 @@ operation = "notes.extract"
 point = "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"notes.extract" = ["note-bytes"]
+"notes.read" = ["project-answer"]
+"notes.write" = ["note-bytes"]
+"fill.static_import" = ["decoded-rows"]

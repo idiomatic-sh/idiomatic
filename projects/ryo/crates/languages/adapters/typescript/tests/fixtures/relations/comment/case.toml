@@ -87,3 +87,12 @@ operation = "walk.finished"
 point = "typescript.walk.finished"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"walk.finished" = ["decoded-rows"]
+"fill.comment.js" = ["decoded-rows"]
+"fill.comment.mts" = ["decoded-rows"]
+"fill.comment.ts" = ["decoded-rows"]

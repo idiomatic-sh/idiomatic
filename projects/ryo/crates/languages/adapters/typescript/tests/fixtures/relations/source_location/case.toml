@@ -23,3 +23,6 @@ operation = "fill.source_location"
 point = "ryo_typescript::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.source_location" = ["decoded-rows"]

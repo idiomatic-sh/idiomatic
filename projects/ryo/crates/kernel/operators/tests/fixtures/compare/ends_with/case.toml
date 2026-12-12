@@ -25,3 +25,6 @@ operation = "scalar.ends_with.bind"
 point = "ryo_operators::compare::collections::functions::ends_with::item::bind"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"scalar.ends_with.bind" = ["bound-verdicts"]

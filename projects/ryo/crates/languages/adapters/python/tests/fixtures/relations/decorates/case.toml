@@ -23,3 +23,6 @@ operation = "fill.decorates"
 point = "ryo_python::domain::relations::collections::relations::decorates::item::DecoratesItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.decorates" = ["decoded-rows"]

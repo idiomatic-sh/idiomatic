@@ -49,3 +49,8 @@ operation = "fill.token_link.key.target"
 point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.fill_key"
 calls = 1
 counts = { key_count = 2, key_ordinal = 2 }
+
+[expected_outputs]
+"fill.token_link.key.target" = ["decoded-rows"]
+"fill.token_link.key.source" = ["decoded-rows"]
+"fill.token_link" = ["decoded-rows"]

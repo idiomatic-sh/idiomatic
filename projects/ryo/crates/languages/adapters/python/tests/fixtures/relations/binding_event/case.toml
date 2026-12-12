@@ -23,3 +23,6 @@ operation = "fill.binding_event"
 point = "ryo_python::domain::relations::collections::relations::binding_event::item::BindingEventItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.binding_event" = ["decoded-rows"]

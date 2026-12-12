@@ -26,3 +26,6 @@ operation = "item.group-ordinal"
 point = "ryo_operators::operator_catalog::collections::operators::group_ordinal::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.group-ordinal" = ["ordered-table-and-dictionary"]

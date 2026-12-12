@@ -36,3 +36,9 @@ point = "table.row_lookup.build"
 calls = 1
 rows_in = 5
 rows_out = 5
+
+[expected_outputs]
+"table.row_lookup.build" = ["posting-counts", "ordered-postings"]
+"table.row_lookup.get" = ["reply-lengths", "ordered-replies"]
+"table.row_key.from_cells" = ["key-widths", "ordered-cells"]
+"table.schema.column_number" = ["resolved-columns", "column-ordinals"]

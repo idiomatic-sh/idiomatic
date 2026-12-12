@@ -75,3 +75,9 @@ operation = "notes.extract"
 point = "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"notes.extract" = ["note-bytes"]
+"notes.read" = ["project-answer"]
+"notes.write" = ["note-bytes"]
+"fill.static_import" = ["decoded-rows"]

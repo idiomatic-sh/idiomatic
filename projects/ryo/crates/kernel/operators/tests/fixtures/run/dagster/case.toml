@@ -289,3 +289,18 @@ operation = "prepare-union"
 point = "ryo_operators::prepare::concepts::prefix::service::compile_program"
 calls = 1
 counts = { rows_in = 1, rows_out = 0 }
+
+[expected_outputs]
+"run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"prepare.collect-demands" = ["ordered-output-names", "global-columns", "rule-columns"]
+"run.resolve-input" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"run.first-rows" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.bind-project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"prepare.graph" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"item.project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"item.union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"catalog-project-shape" = ["ordered-output-names"]
+"prepare-union" = ["ordered-output-names"]
+"stop-project" = ["original-nonempty-source-proceeds"]
+"project" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

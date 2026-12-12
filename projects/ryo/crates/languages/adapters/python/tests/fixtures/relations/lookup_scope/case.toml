@@ -101,3 +101,12 @@ operation = "fill.lookup_scope.key"
 point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill_key"
 calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"fill.lookup_scope.key" = ["decoded-rows"]
+"fill.lookup_scope.class.py" = ["decoded-rows"]
+"fill.lookup_scope.comprehension.py" = ["decoded-rows"]
+"fill.lookup_scope.global.py" = ["decoded-rows"]
+"fill.lookup_scope.nested-global.py" = ["decoded-rows"]
+"fill.lookup_scope.py" = ["decoded-rows"]
+"fill.lookup_scope.type-parameter.py" = ["decoded-rows"]

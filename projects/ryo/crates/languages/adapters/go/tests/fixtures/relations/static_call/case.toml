@@ -23,3 +23,6 @@ operation = "fill.static_call"
 point = "ryo_go::domain::relations::collections::relations::static_call::item::StaticCallItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.static_call" = ["decoded-rows"]

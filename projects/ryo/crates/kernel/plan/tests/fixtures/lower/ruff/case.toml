@@ -403,3 +403,14 @@ operation = "plan.typing.check"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 271 }
+
+[expected_outputs]
+"plan.typing.check" = ["captured-typed-verdicts", "type-mismatch-control"]
+"plan.lower" = ["lower-summary", "lower-planned-rules", "lower-relations"]
+"plan.logical" = ["logical-merged-nodes"]
+"plan.judge" = ["judge-steps-and-headings"]
+"plan.passes" = ["passes-marks-summary"]
+"plan.partition" = ["partition-cuts-and-slices"]
+"plan.expansion" = ["expansion-steps-and-relations"]
+"plan.kind_check" = ["kind-check-known-and-unknown"]
+"plan.typing" = ["typing-accepted-and-refused"]

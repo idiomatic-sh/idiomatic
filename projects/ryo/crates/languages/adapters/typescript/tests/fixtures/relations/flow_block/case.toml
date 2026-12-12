@@ -36,3 +36,7 @@ operation = "fill.flow_block.ts"
 point = "ryo_typescript::domain::relations::collections::relations::flow_block::item::FlowBlockItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.flow_block.js" = ["decoded-rows"]
+"fill.flow_block.ts" = ["decoded-rows"]

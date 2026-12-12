@@ -23,3 +23,6 @@ operation = "fill.syntax_error"
 point = "ryo_rust::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.syntax_error" = ["decoded-rows"]

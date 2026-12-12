@@ -26,3 +26,6 @@ operation = "item.source-matches"
 point = "ryo_operators::operator_catalog::collections::operators::source_matches::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.source-matches" = ["ordered-table-and-dictionary"]

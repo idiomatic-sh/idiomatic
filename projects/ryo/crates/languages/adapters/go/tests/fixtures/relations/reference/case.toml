@@ -23,3 +23,6 @@ operation = "fill.reference"
 point = "ryo_go::domain::relations::collections::relations::reference::item::ReferenceItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.reference" = ["decoded-rows"]

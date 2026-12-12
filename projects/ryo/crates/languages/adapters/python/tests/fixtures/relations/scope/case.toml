@@ -36,3 +36,7 @@ operation = "fill.scope.key"
 point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.fill_key"
 calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"fill.scope.key" = ["decoded-rows"]
+"fill.scope" = ["decoded-rows"]

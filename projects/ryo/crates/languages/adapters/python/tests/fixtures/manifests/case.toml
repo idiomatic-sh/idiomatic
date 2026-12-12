@@ -350,3 +350,23 @@ operation = "parser.pipenv.invalid"
 point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"parser.pep621.valid" = ["project-answer"]
+"parser.pep621.invalid" = ["project-answer"]
+"parser.poetry.valid" = ["project-answer"]
+"parser.poetry.invalid" = ["project-answer"]
+"parser.uv.valid" = ["project-answer"]
+"parser.uv.invalid" = ["project-answer"]
+"parser.pip.valid" = ["project-answer"]
+"parser.pip.invalid" = ["project-answer"]
+"parser.pipenv.valid" = ["project-answer"]
+"parser.pipenv.invalid" = ["project-answer"]
+"manifest.analyzed_source" = ["project-answer"]
+"manifest.file_package" = ["project-answer"]
+"manifest.manifest_diagnostic" = ["project-answer"]
+"manifest.module_identity" = ["project-answer"]
+"manifest.package_dependency" = ["project-answer"]
+"manifest.project_namespace_membership" = ["project-answer"]
+"manifest.source_dependency" = ["project-answer"]
+"manifest.workspace_member" = ["project-answer"]

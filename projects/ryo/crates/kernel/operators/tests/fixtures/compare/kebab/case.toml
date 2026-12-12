@@ -25,3 +25,6 @@ operation = "scalar.kebab.write"
 point = "ryo_operators::compare::collections::functions::kebab::item::write"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"scalar.kebab.write" = ["one-enclosing-select", "projected-spelling"]

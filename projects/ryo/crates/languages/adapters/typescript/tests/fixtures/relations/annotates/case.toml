@@ -23,3 +23,6 @@ operation = "fill.annotates"
 point = "ryo_typescript::domain::relations::collections::relations::annotates::item::AnnotatesItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.annotates" = ["decoded-rows"]

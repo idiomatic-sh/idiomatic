@@ -61,3 +61,10 @@ operation = "walk.finished"
 point = "go.walk.finished"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"walk.finished" = ["decoded-rows"]
+"fill.comment" = ["decoded-rows"]

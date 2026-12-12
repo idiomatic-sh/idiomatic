@@ -170,3 +170,13 @@ operation = "parser.toml.invalid"
 point = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"parser.toml.valid" = ["project-answer"]
+"parser.toml.invalid" = ["project-answer"]
+"manifest.analyzed_source" = ["project-answer"]
+"manifest.file_package" = ["project-answer"]
+"manifest.source_dependency" = ["project-answer"]
+"manifest.manifest_diagnostic" = ["project-answer"]
+"manifest.package_dependency" = ["project-answer"]
+"manifest.workspace_member" = ["project-answer"]

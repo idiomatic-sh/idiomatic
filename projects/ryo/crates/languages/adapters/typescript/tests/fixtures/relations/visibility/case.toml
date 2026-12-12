@@ -23,3 +23,6 @@ operation = "fill.visibility"
 point = "ryo_typescript::domain::relations::collections::relations::visibility::item::VisibilityItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.visibility" = ["decoded-rows"]

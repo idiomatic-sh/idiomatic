@@ -35,3 +35,7 @@ point = "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"kernel.ordered-dfs" = ["ordered-table-and-dictionary"]
+"item.ordered-dfs" = ["ordered-table-and-dictionary"]

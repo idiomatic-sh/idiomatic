@@ -25,3 +25,6 @@ operation = "scalar.snake.write"
 point = "ryo_operators::compare::collections::functions::snake::item::write"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"scalar.snake.write" = ["one-enclosing-select", "projected-spelling"]

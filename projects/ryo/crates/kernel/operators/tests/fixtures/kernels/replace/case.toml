@@ -26,3 +26,6 @@ operation = "item.replace"
 point = "ryo_operators::operator_catalog::collections::operators::replace::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.replace" = ["ordered-table-and-dictionary"]

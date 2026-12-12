@@ -23,3 +23,6 @@ operation = "fill.qualified_name"
 point = "ryo_python::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.qualified_name" = ["decoded-rows"]

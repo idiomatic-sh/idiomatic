@@ -23,3 +23,6 @@ operation = "fill.defines"
 point = "ryo_python::domain::relations::collections::relations::defines::item::DefinesItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.defines" = ["decoded-rows"]

@@ -23,3 +23,6 @@ operation = "fill.flow_edge"
 point = "ryo_typescript::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.flow_edge" = ["decoded-rows"]

@@ -153,3 +153,16 @@ operation = "fill.binding_resolution.py"
 point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.binding_resolution.c2.py" = ["decoded-rows"]
+"fill.binding_resolution.c3-conditional-delete.py" = ["decoded-rows"]
+"fill.binding_resolution.c3-delete.py" = ["decoded-rows"]
+"fill.binding_resolution.c3-routed.py" = ["decoded-rows"]
+"fill.binding_resolution.c3.py" = ["decoded-rows"]
+"fill.binding_resolution.c5-method.py" = ["decoded-rows"]
+"fill.binding_resolution.c5-outside.py" = ["decoded-rows"]
+"fill.binding_resolution.c6.py" = ["decoded-rows"]
+"fill.binding_resolution.c8.py" = ["decoded-rows"]
+"fill.binding_resolution.c9.py" = ["decoded-rows"]
+"fill.binding_resolution.py" = ["decoded-rows"]
