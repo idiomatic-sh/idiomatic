@@ -31,8 +31,8 @@ use jsonc_parser::{
     parse_to_ast,
 };
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
-    Trees as _, TreesService,
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, SyntaxAcceptance,
+    TreeWrite as _, Trees as _,
 };
 
 /// The `jsonc_parser` syntax adapter.
@@ -254,7 +254,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxJsoncParserAdapter<I> {
                 stringify!(::),
                 stringify!(SyntaxJsoncParserAdapter.read)
             )));
-        let readable = TreesService.readable_text(ByteSlice::from(text.0));
+        let readable =
+            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
             kind_bits(piece_kind(Piece::File)),

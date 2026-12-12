@@ -23,8 +23,8 @@ use crate::domain::{
 };
 use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
 use ryo_language::{
-    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees as _,
-    TreesService, WalkError, WrittenTarget,
+    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, SourceTextService,
+    Trees as _, WalkError, WrittenTarget,
 };
 use std::collections::HashSet;
 use swc_atoms::Atom;
@@ -328,7 +328,11 @@ impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
     /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
     /// tokens its tokenizer delivered.
     fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-        let source = <&str>::from(TreesService.readable_text(ByteSlice::from(text.0)).0);
+        let source = <&str>::from(
+            SourceTextService::new(&self.writer.instruments)
+                .readable_text(ByteSlice::from(text.0))
+                .0,
+        );
         let readable = source.len();
         let lexer = Lexer::new(StringInput::new(
             source,

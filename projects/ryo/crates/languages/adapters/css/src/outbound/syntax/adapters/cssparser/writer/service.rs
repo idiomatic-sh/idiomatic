@@ -13,7 +13,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser};
-use ryo_language::{ByteSlice, Trees as _, TreesService};
+use ryo_language::{ByteSlice, SourceTextService, Trees as _};
 use ryo_language::{Count, NameText, Offset, ReportText, SourcePath};
 
 /// The writer of the tree: the library's callbacks, and the tokens between them.
@@ -316,7 +316,10 @@ impl<I: ryo_language::Instruments> SheetWriter<I> {
                 stringify!(::),
                 stringify!(SheetWriter.sheet_into)
             )));
-        let readable: &str = TreesService.readable_text(ByteSlice::from(text.0)).0.into();
+        let readable: &str = SourceTextService::new(&self.instruments)
+            .readable_text(ByteSlice::from(text.0))
+            .0
+            .into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
             None => (0, readable),

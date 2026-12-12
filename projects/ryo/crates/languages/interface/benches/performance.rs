@@ -53,6 +53,10 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
+    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
+    suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
+    suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
+    suite.run::<author::PrefixReplay<2>>(sources.join("empty/case.toml"))?;
     suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
     suite.run::<connection::LinkedVocabularyReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -747,3 +747,48 @@ impl ReplayCase<RecordingKit> for ShapeReplay {
         );
     }
 }
+
+use ryo_language::SourceTextService;
+
+/// One parser input, including empty files and malformed byte sequences.
+pub(crate) struct PrefixReplay<const INPUT: usize>;
+impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
+    const OPERATION: OperationId = OperationId::new(match INPUT {
+        0 => "language.source.complete",
+        1 => "language.source.invalid",
+        _ => "language.source.empty",
+    });
+    type Prepared = (Vec<u8>, ComponentKit);
+    type Output<'a> = &'a str;
+    type Expected = Vec<u8>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        Ok(Preparation {
+            prepared: (
+                capture.file("source.bin")?.to_vec(),
+                kit.at_point("language.source.prefix"),
+            ),
+            expected: capture.file("prefix.txt")?.to_vec(),
+        })
+    }
+    fn run((bytes, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        SourceTextService::new(kit)
+            .readable_text(ByteSlice::from(bytes.as_slice()))
+            .0
+            .into()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "prefix-bytes",
+            (actual.as_bytes() == expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("UTF-8 prefix differs")),
+        );
+    }
+}

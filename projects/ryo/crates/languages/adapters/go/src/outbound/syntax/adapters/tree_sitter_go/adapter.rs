@@ -7,7 +7,9 @@
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
 
-use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees as _, TreesService};
+use ryo_language::{
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, Trees as _,
+};
 use tree_sitter::{Node as Library, Parser, TreeCursor};
 
 use crate::domain::extras::types::Extra;
@@ -476,7 +478,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
                 stringify!(SyntaxTreeSitterGoAdapter.read)
             )));
         let out = &mut GoTreeWriter { builder };
-        let readable_text = TreesService.readable_text(ByteSlice::from(text.0));
+        let readable_text =
+            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
         let readable = <&str>::from(readable_text.0);
         let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (Base(BYTE_ORDER_MARK.len_utf8()), rest),

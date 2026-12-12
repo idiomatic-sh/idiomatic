@@ -243,6 +243,7 @@ fn check_piggybacked_semantics() -> String {
         assert_eq!(
             log.completed(),
             [
+                PointName::from("language.source.prefix"),
                 PointName::from(
                     "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
                 ),

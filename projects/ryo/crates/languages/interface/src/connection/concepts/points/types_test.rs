@@ -63,6 +63,10 @@ fn language_points_map_to_stable_names() {
             point_literal(b"language.linked_vocabularies"),
         ),
         (
+            LanguagePoint::ReadPrefix,
+            point_literal(b"language.source.prefix"),
+        ),
+        (
             LanguagePoint::ShapeIndex,
             point_literal(b"language.shapes.index"),
         ),

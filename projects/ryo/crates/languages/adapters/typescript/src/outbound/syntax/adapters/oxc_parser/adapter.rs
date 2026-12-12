@@ -47,8 +47,9 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
-    SyntaxAcceptance, Trees as _, TreesService, WalkError, WordForm,
+    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset,
+    SourceTextService, SourceWords, SyntaxAcceptance, Trees as _, TreesService, WalkError,
+    WordForm,
 };
 
 /// The Oxc syntax adapter.
@@ -441,7 +442,9 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
         out: &mut NumberedWriter<'_, '_, '_>,
         scratch: &mut OxcWalkScratch,
     ) {
-        let source = TreesService.readable_text(ByteSlice::from(text.0)).0;
+        let source = SourceTextService::new(&self.passes.instruments)
+            .readable_text(ByteSlice::from(text.0))
+            .0;
         let source_str = <&str>::from(source);
         let source_type = source_type_of(dialect);
         let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));

@@ -59,6 +59,8 @@ pub(crate) enum LanguagePoint {
     DiagnosticRows,
     /// Building a cold expression-shape index.
     ShapeIndex,
+    /// Reading one parser input buffer up to the first invalid byte.
+    ReadPrefix,
     /// Writing per-file project notes.
     Notes,
     /// Filling one catalog relation for a file.
@@ -141,6 +143,7 @@ impl From<LanguagePoint> for PointName {
             #[cfg(test)]
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
+            LanguagePoint::ReadPrefix => const { point_literal(constants::POINT_READ_PREFIX) },
             LanguagePoint::ShapeIndex => const { point_literal(constants::POINT_SHAPE_INDEX) },
             LanguagePoint::DiagnosticRows => {
                 const { point_literal(constants::POINT_DIAGNOSTIC_ROWS) }
@@ -206,7 +209,7 @@ pub(crate) enum LanguageCount {
     Refused,
     /// Walked tree elements and token words.
     Elements,
-    /// Written per-file project note bytes.
+    /// Input source bytes or written per-file project note bytes.
     Bytes,
 }
 

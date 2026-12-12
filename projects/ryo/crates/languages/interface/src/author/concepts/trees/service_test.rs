@@ -194,3 +194,51 @@ fn text_is_read_up_to_its_first_byte_that_is_not_utf8() {
         "invalid UTF-8 stops at the valid prefix"
     );
 }
+
+#[derive(Clone, Default)]
+struct SourceProbe(std::sync::Arc<std::sync::Mutex<Vec<u64>>>);
+impl instrumentation::Instruments for SourceProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            instrumentation::point_literal(b"language.source.prefix")
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(
+            start,
+            instrumentation::point_literal(b"language.source.prefix")
+        );
+        let [count] = counts else {
+            panic!("expected one input length")
+        };
+        assert_eq!(count.name, instrumentation::count_literal(b"bytes"));
+        self.0
+            .lock()
+            .expect("source probe")
+            .push(u64::from(count.value));
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix() {
+    let probe = SourceProbe::default();
+    let reader = super::service::SourceTextService::new(&probe);
+    for (bytes, expected) in [
+        (&b""[..], ""),
+        ("aπ".as_bytes(), "aπ"),
+        (&b"ab\xffcd"[..], "ab"),
+        (&b"\xc2"[..], ""),
+        (&b"\xffa"[..], ""),
+    ] {
+        let value = <&str>::from(reader.readable_text(ByteSlice::from(bytes)).0);
+        assert_eq!(value, expected);
+        if !value.is_empty() {
+            assert_eq!(value.as_ptr(), bytes.as_ptr());
+        }
+    }
+    assert_eq!(*probe.0.lock().expect("source probe"), [0, 3, 5, 1, 2]);
+}
