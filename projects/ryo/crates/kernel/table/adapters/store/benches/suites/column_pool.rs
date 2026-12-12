@@ -95,44 +95,44 @@ pub(crate) struct ColumnPoolReplay;
 
 impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
     const OPERATION: OperationId = OperationId::new("store.column_pool.round");
-    type Prepared = PoolPrepared<I>;
-    type Expected = usize;
-    type Output<'a> = usize;
+    type Prepared = (PoolPrepared<I>, Vec<Count>);
+    type Expected = Vec<Count>;
+    type Output<'a> = Vec<Count>;
 
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
+        let widths: Vec<usize> = serde_json::from_slice(capture.file("pool-expected-widths.json")?)
+            .map_err(|error| ReplayError::new(format!("invalid expected pool widths: {error}")))?;
+        let output = Vec::with_capacity(prepared.widths.len());
         Ok(Preparation {
-            expected: prepared.widths.len(),
-            prepared,
+            expected: widths.into_iter().map(Count::from).collect(),
+            prepared: (prepared, output),
         })
     }
 
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((state, output): &mut Self::Prepared) -> Self::Output<'_> {
         let pool = state.pool.clone();
         let widths = &state.widths;
         let rows = state.rows;
+        let mut observed = std::mem::take(output);
         std::thread::scope(|scope| {
-            scope
-                .spawn(move || {
-                    let share = pool.share(WorkerShare(Count::from(1)));
-                    let bound = pool.for_share(&share);
-                    let mut completed = 0_usize;
-                    for &width in widths {
-                        let mut batch = bound.list(width);
-                        if usize::from(width) > 0 {
-                            bound.take(rows, width, &mut batch);
-                        }
-                        bound.give(batch);
-                        completed += 1;
+            let _worker = scope.spawn(|| {
+                let share = pool.share(WorkerShare(Count::from(1)));
+                let bound = pool.for_share(&share);
+                for &width in widths {
+                    let mut batch = bound.list(width);
+                    if usize::from(width) > 0 {
+                        bound.take(rows, width, &mut batch);
                     }
-                    completed
-                })
-                .join()
-                .unwrap_or(0)
-        })
+                    observed.push(batch.width());
+                    bound.give(batch);
+                }
+            });
+        });
+        observed
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -140,10 +140,10 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
         Self::Prepared: 'a,
     {
         checks.check(
-            "pool-rounds",
+            "returned-batch-widths",
             (actual == *expected)
                 .then_some(())
-                .ok_or_else(|| ReplayError::new("completed pool rounds differ from capture")),
+                .ok_or_else(|| ReplayError::new("returned batch widths differ from capture")),
         );
     }
 }
