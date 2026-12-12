@@ -1,3 +1,7 @@
+# 0.2.3
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
 # 0.2.2
 
 Require complete port and adapter layouts, including their interfaces and shared contracts.

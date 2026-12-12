@@ -1,9 +1,30 @@
-description = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
-why = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct whose fields include `*::Instruments`."
+description = "Inject the measured constructor’s kit as an owned generic, a reference to an Instruments-bound generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
+why = "Inject the measured constructor’s kit as an owned generic, a reference to an Instruments-bound generic, an environment associated type, or a Form B `*Parts<E>` struct whose fields include `*::Instruments`."
 query = '''
 let ctors = select id, file, span from "defines" where name = "new" and glob_any(kind, "{function,method}");
 let kits-direct = select p.owner as id from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{I,K,*::Instruments}");
 let nodes = select id, kind, file from "syntax-tree" where text = "";
+let borrowed-parameters = select p.owner as id, a.annotation as spelling from "parameter" as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "\A&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?[IK]\z");
+let borrowed = select c.id as id, p.spelling as spelling from ctors as c join borrowed-parameters as p on c.id = p.id;
+let borrowed-types = replace(from=borrowed, text="spelling", pattern="^&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?", replacement="", output="kit");
+let member-lists = select b.id as id, l.parent as list from borrowed as b join "syntax-child" as l on b.id = l.child;
+let owners = select m.id as id, r.parent as owner from member-lists as m join "syntax-child" as r on m.list = r.child;
+let owner-edges = select o.id as id, e.child as child from owners as o join "syntax-child" as e on o.owner = e.parent;
+let generics = select o.id as id, n.id as list from owner-edges as o join nodes as n on o.child = n.id where n.kind = "generic-param-list";
+let generic-edges = select g.id as id, e.child as child from generics as g join "syntax-child" as e on g.list = e.parent;
+let type-params = select g.id as id, n.id as tp from generic-edges as g join nodes as n on g.child = n.id where n.kind = "type-param";
+let type-edges = select t.id as id, t.tp as tp, e.child as child from type-params as t join "syntax-child" as e on t.tp = e.parent;
+let type-names = select e.id as id, e.tp as tp, n.id as name from type-edges as e join nodes as n on e.child = n.id where n.kind = "name";
+let name-tokens = select t.id as id, t.tp as tp, e.child as tok from type-names as t join "syntax-child" as e on t.name = e.parent;
+let names = select t.id as id, t.tp as tp, n.text as kit from name-tokens as t join "syntax-tree" as n on t.tok = n.id;
+let same-type = select b.id as id, n.tp as tp from borrowed-types as b join names as n on b.id = n.id and b.kit = n.kit;
+let bounds = select e.tp as tp, n.id as list from type-edges as e join nodes as n on e.child = n.id where n.kind = "type-bound-list";
+let bound-edges = select b.tp as tp, e.child as bound from bounds as b join "syntax-child" as e on b.list = e.parent;
+let bound-kids = select b.tp as tp, e.child as child from bound-edges as b join "syntax-child" as e on b.bound = e.parent;
+let bound-types = select b.tp as tp, n.id as ptype from bound-kids as b join nodes as n on b.child = n.id where n.kind = "path-type";
+let bound-paths = select b.tp as tp, e.child as path from bound-types as b join "syntax-child" as e on b.ptype = e.parent;
+let measured = select b.tp as tp from bound-paths as b join "reference" as r on b.path = r.occurrence where glob_any(r.target, "{Instruments,*::Instruments}");
+let kits-borrowed = select t.id as id from same-type as t join measured as m on t.tp = m.tp;
 let ctor-children = select l.id as ctor, l.file as file, r.child as child from ctors as l join "syntax-child" as r on l.id = r.parent;
 let param-lists = select l.ctor as ctor, l.file as file, r.id as list from ctor-children as l join nodes as r on l.child = r.id where r.kind = "param-list";
 let param-edges = select l.ctor as ctor, l.file as file, r.child as child from param-lists as l join "syntax-child" as r on l.list = r.parent;
@@ -26,14 +47,15 @@ let parts-struct-refs = select l.sid as sid, r.target as target from parts-field
 let parts-with-kit = select l.sid as sid from parts-struct-refs as l where glob_any(l.target, "{I,K,*::Instruments}");
 let valid-parts = select l.file as file, l.sname as sname from parts-structs as l join parts-with-kit as r on l.sid = r.sid;
 let kits-parts = select l.ctor as id from parts-param-leaf as l join valid-parts as r on l.file = r.file and l.sname = r.sname;
-let kits = union(left=kits-direct, right=kits-parts);
+let kits-param = union(left=kits-direct, right=kits-borrowed);
+let kits = union(left=kits-param, right=kits-parts);
 let found = antijoin(left=ctors, right=kits, left-on=["id"], right-on=["id"]);
 emit found subject "file" key("span");
 '''
 [diagnostic]
 primary = 'span'
-message = "Inject the measured constructor’s kit as a generic or an environment associated type."
-help = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
+message = "Inject the measured constructor’s kit as a generic, a borrow of the bound generic, an environment associated type or a Parts field."
+help = "Inject the measured constructor’s kit as an owned generic, a reference to an Instruments-bound generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
 [given]
 include = ['**/*.rs']
 
@@ -111,4 +133,46 @@ then.findings = [{ path = 'src/service.rs', line = 12 }]
 id = 'missing-kit'
 scenario = 'missing kit.'
 given.files.'src/service.rs' = "impl Service { fn new() -> Self { Self } }"
+then.findings = [{ path = 'src/service.rs', line = 1 }]
+
+[[scenarios]]
+id = 'borrowed-kit'
+scenario = 'A const constructor borrows the kit selected by its owner.'
+given.files.'src/service.rs' = "impl<'i, I: Instruments> Worker<'i, I> { const fn new(kit: &'i I) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'elided-kit'
+scenario = 'An elided reference to the bound generic is a kit.'
+given.files.'src/service.rs' = "impl<K: instrumentation::Instruments> Worker<K> { fn new(kit: &K) -> Self { Self(kit.clone()) } }"
+
+[[scenarios]]
+id = 'unrelated-borrow'
+scenario = 'A bound on a different parameter does not qualify a borrowed dependency.'
+given.files.'src/service.rs' = "impl<'a, I, K: Instruments> Worker<'a, I, K> { fn new(value: &'a I) -> Self { todo!() } }"
+then.findings = [{ path = 'src/service.rs', line = 1 }]
+
+[[scenarios]]
+id = 'sibling-bound'
+scenario = 'A bound on a different implementation does not qualify an unrelated generic.'
+given.files.'src/service.rs' = """
+impl<I: Instruments> Measured<I> { fn new(kit: &I) -> Self { Self(kit.clone()) } }
+impl<I: Iterator> Worker<I> { fn new(value: &I) -> Self { todo!() } }
+"""
+then.findings = [{ path = 'src/service.rs', line = 2 }]
+
+[[scenarios]]
+id = 'phantom-borrow'
+scenario = 'A wrapper around the parameter is not a direct borrow of the selected instruments.'
+given.files.'src/service.rs' = "impl<I: Instruments> Worker<I> { fn new(value: &PhantomData<I>) -> Self { todo!() } }"
+then.findings = [{ path = 'src/service.rs', line = 1 }]
+
+[[scenarios]]
+id = 'borrowed-multiple-bounds'
+scenario = 'An instrument bound alongside another trait still qualifies the constructor.'
+given.files.'src/service.rs' = "impl<'kit, I: Clone + Instruments> Worker<'kit, I> { fn new(kit: &'kit I) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'borrowed-non-instrument'
+scenario = 'The conventional letter I alone cannot qualify a borrowed value.'
+given.files.'src/service.rs' = "impl<'i, I: Iterator> Worker<'i, I> { fn new(iter: &'i I) -> Self { Self(iter) } }"
 then.findings = [{ path = 'src/service.rs', line = 1 }]

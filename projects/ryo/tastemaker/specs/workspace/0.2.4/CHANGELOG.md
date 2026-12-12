@@ -1,3 +1,7 @@
+## 0.2.4
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
 ## 0.2.3
 
 - Bump `idiomatic.arch/idiomatic-rust` to `0.2.2` (`no-unwrap-or-default@0.1.0`, `no-ignored-port-params@0.1.0`, `no-conditional-contract-test@0.1.0`).

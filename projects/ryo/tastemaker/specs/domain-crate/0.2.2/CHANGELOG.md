@@ -1,3 +1,7 @@
+# 0.2.2
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
 # 0.2.1
 
 Classify catalog relation descriptors as checked data declarations.
