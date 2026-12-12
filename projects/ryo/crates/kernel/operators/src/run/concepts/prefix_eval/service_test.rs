@@ -69,7 +69,9 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
 
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
-    crate::prefix::PrefixService::new(Off).run_active_pass(
+    let kit = instrumentation::recording::Recorder::default();
+    let service = crate::prefix::PrefixService::new(kit.clone());
+    service.run_active_pass(
         &program,
         &PrefixPassInput {
             tree: &tree,
@@ -83,4 +85,22 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     );
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(scratch.hit_positions, vec![Position::from(1_u32)]);
+    for words in [&kind_words[..1], &kind_words[..0]] {
+        service.run_active_pass(
+            &program,
+            &PrefixPassInput {
+                tree: &tree,
+                source: OpenFileBytes::from(source.as_slice()),
+                kind_words: words,
+                field_words: &[],
+                text_kinds: &text_kinds,
+            },
+            |_| panic!("missing vocabulary must decline before extent lookup"),
+            &mut scratch,
+        );
+        assert_eq!(scratch.hit_positions, Vec::<Position>::new());
+    }
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_eval::service::run_active_pass"];
+    assert_eq!(point.calls, 3);
 }

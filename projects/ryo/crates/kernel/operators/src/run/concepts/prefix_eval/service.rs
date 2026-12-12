@@ -1,6 +1,6 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
 
-use super::types::{CachedRelationExtent, SeededCounts};
+use super::types::{CachedRelationExtent, KindBucketSlice, SeededCounts};
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
@@ -545,20 +545,6 @@ fn collect_kind_active(
     }
 }
 
-/// Per-kind position slices and vocabulary metadata passed to [`eval_kind_bucket`].
-struct KindBucketSlice<'a> {
-    /// Interned dictionary word for the active kind.
-    kind_word: LiteralWord,
-    /// Whether elements of this kind carry source text.
-    carriage: TextCarriage,
-    /// Whether the tree contains embedded segments past `own_end`.
-    has_embedded: Presence,
-    /// Host-file positions of this kind (`< own_end`).
-    own_ids: &'a [Position],
-    /// All positions of this kind (host + embedded).
-    ids: &'a [Position],
-}
-
 /// Evaluate all non-trivial active matchers gathered in `scratch.kind_active` for one kind bucket.
 fn eval_kind_bucket<T>(
     program: &SyntaxPrefixProgram,
@@ -749,52 +735,60 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     ) where
         T: TreeRead,
     {
-        let file_epoch = bump_file_epoch(scratch);
-        scratch.evaluated_fingerprint = program.fingerprint;
-        scratch.hit_positions.clear();
-        scratch.multi_hits.clear();
-        if program.matchers.is_empty()
-            || scratch.active_list.is_empty()
-            || input.kind_words.is_empty()
-        {
-            return;
-        }
-        if ryo_tree::tree_read::service::kinds(input.tree.kinds_present())
-            .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
-        {
-            return;
-        }
-        let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
-        if usize::from(seeded.single_nodes)
-            + usize::from(seeded.patterns)
-            + usize::from(seeded.unions)
-            == 0
-        {
-            return;
-        }
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run_active_pass)).into(),
+            || {
+                let file_epoch = bump_file_epoch(scratch);
+                scratch.evaluated_fingerprint = program.fingerprint;
+                scratch.hit_positions.clear();
+                scratch.multi_hits.clear();
+                if program.matchers.is_empty()
+                    || scratch.active_list.is_empty()
+                    || input.kind_words.is_empty()
+                {
+                    return;
+                }
+                if ryo_tree::tree_read::service::kinds(input.tree.kinds_present())
+                    .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
+                {
+                    return;
+                }
+                let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
+                if usize::from(seeded.single_nodes)
+                    + usize::from(seeded.patterns)
+                    + usize::from(seeded.unions)
+                    == 0
+                {
+                    return;
+                }
 
-        let own_end = input.tree.own_end();
-        let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-            < usize::from(input.tree.element_count())
-        {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        if usize::from(seeded.single_nodes) > 0 {
-            scan_kind_buckets(program, input, own_end, has_embedded, scratch);
-        }
-        if usize::from(seeded.patterns) > 0 {
-            crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
-                program,
-                input,
-                own_end,
-                has_embedded,
-                scratch,
-            );
-        }
-        if usize::from(seeded.unions) > 0 {
-            crate::run::concepts::prefix_union::service::prescreen_union_matchers(program, scratch);
-        }
+                let own_end = input.tree.own_end();
+                let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
+                    < usize::from(input.tree.element_count())
+                {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                };
+                if usize::from(seeded.single_nodes) > 0 {
+                    scan_kind_buckets(program, input, own_end, has_embedded, scratch);
+                }
+                if usize::from(seeded.patterns) > 0 {
+                    crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
+                        program,
+                        input,
+                        own_end,
+                        has_embedded,
+                        scratch,
+                    );
+                }
+                if usize::from(seeded.unions) > 0 {
+                    crate::run::concepts::prefix_union::service::prescreen_union_matchers(
+                        program, scratch,
+                    );
+                }
+            },
+        );
     }
 }

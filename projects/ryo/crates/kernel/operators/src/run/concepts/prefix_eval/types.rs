@@ -1,7 +1,10 @@
 //! Scratch records used while seeding active matchers.
+use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::steps::types::RelationInput;
 use crate::run::types::NativeExtent;
-use ryo_table::Count;
+use crate::run::types::TextCarriage;
+use ryo_table::{Count, Position};
+use ryo_tree::Presence;
 
 /// Cached relation-extent pair avoiding repeated callback lookups inside `seed_active_states`.
 #[derive(Clone, Copy)]
@@ -21,4 +24,18 @@ pub(super) struct SeededCounts {
     pub(super) patterns: Count,
     /// Active union matchers.
     pub(super) unions: Count,
+}
+
+/// Per-kind position slices and vocabulary metadata passed to `eval_kind_bucket`.
+pub(super) struct KindBucketSlice<'a> {
+    /// Interned dictionary word for the active kind.
+    pub(super) kind_word: LiteralWord,
+    /// Whether elements of this kind carry source text.
+    pub(super) carriage: TextCarriage,
+    /// Whether the tree contains embedded segments past `own_end`.
+    pub(super) has_embedded: Presence,
+    /// Host-file positions of this kind (`< own_end`).
+    pub(super) own_ids: &'a [Position],
+    /// All positions of this kind (host + embedded).
+    pub(super) ids: &'a [Position],
 }
