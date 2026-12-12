@@ -16,12 +16,14 @@ roles = ["expected"]
 sha256 = "ab77ee23c212dd2712b25c96c2d1ef5ae805c880f686b4accae355a391dbc044"
 
 [components]
+"prepare.bind-kinds" = "src/prepare/concepts/prefix_predicates/service.rs"
 "run.materialize-prefix" = "src/run/concepts/prefix/service.rs"
 "prepare.index-prefix" = "src/prepare/concepts/prefix_anchors/service.rs"
 "run.write-prefix-hits" = "src/run/concepts/prefix_materialize/service.rs"
 "prepare.compile-prefix" = "src/prepare/concepts/prefix/service.rs"
 
 [operations]
+"prepare.bind-kinds" = 1
 "run.materialize-prefix" = 1
 "prepare.index-prefix" = 1
 "run.write-prefix-hits" = 1
@@ -53,7 +55,15 @@ calls = 1
 counts = {}
 outcomes = { Materialized = 1 }
 
+[[points]]
+operation = "prepare.bind-kinds"
+point = "ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"
+calls = 1
+counts = {}
+outcomes = { Bound = 1 }
+
 [expected_outputs]
+"prepare.bind-kinds" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.index-prefix" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.write-prefix-hits" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.compile-prefix" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

@@ -27,8 +27,9 @@ use crate::prepare::concepts::prefix_joins::service::compile_select_pair;
 use crate::prepare::concepts::prefix_patterns::service::{
     compile_multi_reg_select, edges_source_chain,
 };
+use crate::prepare::concepts::prefix_predicates::interface::KindBinding;
 use crate::prepare::concepts::prefix_predicates::service::{
-    and_expr, compile_scalar, condition_needs, extract_kinds, simplify_for_kinds,
+    and_expr, compile_scalar, condition_needs, extract_kinds,
 };
 use crate::prepare::concepts::prefix_probes::service::{compile_antijoin, compile_axis};
 use crate::prepare::types::{
@@ -565,6 +566,7 @@ fn intern_single_node_matcher(
 
 /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
 fn register_chain_matcher(
+    owner: &impl KindBinding,
     chain: &ChainState,
     compiler: &mut PrefixCompiler,
 ) -> Option<PrefixNodeBinding> {
@@ -574,10 +576,7 @@ fn register_chain_matcher(
         let KindConstraint::Only(required) = extract_kinds(&reg.expr, reg.reads_base_text) else {
             return None;
         };
-        if required.is_empty() {
-            return None;
-        }
-        let condition = simplify_for_kinds(reg.expr.clone(), &required)?;
+        let condition = owner.bind_kinds(&reg.expr, &required)?;
         let matcher = intern_single_node_matcher(
             compiler,
             relation,
@@ -640,7 +639,7 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &(impl PrefixDispatch + UnionRegistration),
+    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding),
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &impl Lookup,
@@ -674,7 +673,7 @@ fn build_program(
         match step {
             StepResult::Single(boxed) => {
                 let chain = *boxed;
-                if let Some(binding) = register_chain_matcher(&chain, &mut compiler) {
+                if let Some(binding) = register_chain_matcher(owner, &chain, &mut compiler) {
                     if let (Some(ms), Some(bs), Some(cs)) = (
                         node_to_matcher.get_mut(idx),
                         node_to_binding.get_mut(idx),
@@ -699,7 +698,9 @@ fn build_program(
             }
             StepResult::Union(branches) => {
                 if let Some(binding) =
-                    owner.register_union_matcher(&branches, &mut compiler, register_chain_matcher)
+                    owner.register_union_matcher(&branches, &mut compiler, |chain, state| {
+                        register_chain_matcher(owner, chain, state)
+                    })
                     && let (Some(ms), Some(bs), Some(us)) = (
                         node_to_matcher.get_mut(idx),
                         node_to_binding.get_mut(idx),

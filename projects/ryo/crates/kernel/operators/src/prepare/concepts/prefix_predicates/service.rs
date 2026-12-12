@@ -1,7 +1,7 @@
-//! Compile `Select` scalar predicates into deduplicated byte predicates and evaluate them directly.
+//! Compile `Select` scalar predicates into deduplicated byte predicates.
 
 use crate::compare::types::{
-    BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, PredicateOutcome, Scalar,
+    BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, Scalar,
 };
 use crate::prepare::concepts::prefix::schema::{
     CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
@@ -10,7 +10,7 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
     PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
-use ryo_symbols::{Lookup, TextBytes, TextId};
+use ryo_symbols::{Lookup, TextId};
 use ryo_table::CellKind;
 use ryo_tree::Presence;
 
@@ -757,42 +757,28 @@ pub(crate) fn condition_needs(cond: &PrefixCondition) -> ConditionNeeds {
     needs
 }
 
-/// Evaluate one [`BytePredicate`] directly against a raw byte slice (zero dictionary interning).
-#[inline]
-pub(crate) fn eval_predicate(pred: &BytePredicate, text: TextBytes<'_>) -> PredicateOutcome {
-    let bytes: &[u8] = text.into();
-    let matched = match pred {
-        BytePredicate::Eq(target) => bytes == target.0.as_ref(),
-        BytePredicate::Ne(target) => bytes != target.0.as_ref(),
-        BytePredicate::InSet(set) => in_byte_set(set, text) == Presence::Present,
-        BytePredicate::NotInSet(set) => in_byte_set(set, text) == Presence::Absent,
-        BytePredicate::StartsWith(prefix) => bytes.starts_with(prefix.0.as_ref()),
-        BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
-        BytePredicate::Regex(regex) => regex.is_match(bytes),
-        BytePredicate::Glob(program) => {
-            return crate::compare::concepts::glob_matching::service::holds(program, text);
-        }
-    };
-    if matched {
-        PredicateOutcome::Holds
-    } else {
-        PredicateOutcome::Fails
-    }
-}
-
-/// Check membership of `text` in a sorted unique byte-slice set.
-#[inline]
-fn in_byte_set(set: &[PrefixPatternBytes], text: TextBytes<'_>) -> Presence {
-    let bytes: &[u8] = text.into();
-    let found = if set.len() <= 8 {
-        set.iter().any(|item| item.0.as_ref() == bytes)
-    } else {
-        set.binary_search_by(|item| item.0.as_ref().cmp(bytes))
-            .is_ok()
-    };
-    if found {
-        Presence::Present
-    } else {
-        Presence::Absent
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::KindBinding for Owner
+{
+    fn bind_kinds(&self, expr: &CompiledExpr, required: &[LiteralWord]) -> Option<PrefixCondition> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::bind_kinds)).into();
+        let start = kit.enter(point);
+        let binding = if required.is_empty() {
+            None
+        } else {
+            simplify_for_kinds(expr.clone(), required)
+        };
+        kit.outcome(
+            point,
+            if binding.is_some() {
+                stringify!(Bound).into()
+            } else {
+                stringify!(Declined).into()
+            },
+        );
+        kit.leave(start, &[]);
+        binding
     }
 }

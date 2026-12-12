@@ -709,6 +709,13 @@ pub(crate) fn syntax_replays(
     );
     register!(
         PrefixReplay,
+        BindKinds,
+        aliases,
+        "prepare.bind-kinds",
+        "ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"
+    );
+    register!(
+        PrefixReplay,
         IndexPrefix,
         aliases,
         "prepare.index-prefix",

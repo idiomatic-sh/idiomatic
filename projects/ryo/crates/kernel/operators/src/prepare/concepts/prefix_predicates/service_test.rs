@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 use super::service::{
-    and_expr, compile_scalar, condition_needs, eval_predicate, extract_kinds, simplify_for_kinds,
+    and_expr, compile_scalar, condition_needs, extract_kinds, simplify_for_kinds,
 };
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
@@ -10,6 +10,7 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
     PrefixPhysicalCol, PrefixReg,
 };
+use crate::run::concepts::prefix_match::service::eval_predicate;
 use ryo_symbols::{FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
@@ -81,4 +82,24 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
         &kinds,
     );
     assert_eq!(trivial, Some(PrefixCondition::Always));
+}
+
+#[test]
+fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
+    use super::interface::KindBinding as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
+    let kinds = [LiteralWord(7)];
+    assert_eq!(owner.bind_kinds(&kind, &[]), None);
+    assert_eq!(owner.bind_kinds(&CompiledExpr::False, &kinds), None);
+    assert_eq!(
+        owner.bind_kinds(&kind, &kinds),
+        Some(PrefixCondition::Always)
+    );
+    let recording = kit.snapshot().unwrap();
+    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["Declined"], 2);
+    assert_eq!(point.outcomes["Bound"], 1);
 }
