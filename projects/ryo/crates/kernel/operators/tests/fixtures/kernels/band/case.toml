@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"compare.bind-select" = "src/compare/concepts/binding/service.rs"
 "kernel.plan-candidates" = "src/operator_catalog/concepts/select_execution/service.rs"
 "kernel.multiplicity" = "src/kernels/concepts/select_uniqueness/service.rs"
 "kernel.plan-select" = "src/kernels/concepts/select/service.rs"
@@ -23,6 +24,7 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"compare.bind-select" = 1
 "kernel.plan-candidates" = 1
 "kernel.multiplicity" = 1
 "kernel.plan-select" = 1
@@ -115,3 +117,10 @@ point = "ryo_operators::operator_catalog::concepts::select_execution::service::p
 calls = 1
 counts = {}
 outcomes = { Pair = 1 }
+
+[[points]]
+operation = "compare.bind-select"
+point = "ryo_operators::compare::concepts::binding::service::bind_select_step"
+calls = 1
+counts = {}
+outcomes = { Done = 1 }

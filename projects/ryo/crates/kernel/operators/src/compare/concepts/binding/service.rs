@@ -573,15 +573,33 @@ fn reduce_list_frame<'a>(
     }
 }
 
-/// Advance `binder` until it either finishes the `BoundSelect` or needs a `Compare` compilation.
-pub(crate) fn step_select(
-    binder: &mut super::schema::SelectBinder<'_>,
-    compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
-    shapes: &[&Shape],
-    symbols: &mut impl Intern,
-) -> Result<super::schema::SelectBindStep, OperatorFault> {
-    let outcome = step_select_inner(binder, compiled, shapes, symbols);
-    outcome.map_err(|later| binder.admission.take().map_or(later, |first| *first))
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::SelectBinding for Owner
+{
+    fn bind_select_step(
+        &self,
+        binder: &mut super::schema::SelectBinder<'_>,
+        compiled: Option<Result<crate::compare::types::BoundComparison, OperatorFault>>,
+        shapes: &[&Shape],
+        symbols: &mut impl Intern,
+    ) -> Result<super::schema::SelectBindStep, OperatorFault> {
+        use super::schema::SelectBindStep;
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::bind_select_step)).into();
+        let start = kit.enter(point);
+        let result = step_select_inner(binder, compiled, shapes, symbols)
+            .map_err(|later| binder.admission.take().map_or(later, |first| *first));
+        let outcome = match &result {
+            Ok(SelectBindStep::Done(_)) => stringify!(Done),
+            Ok(SelectBindStep::NeedGlobs(_)) => stringify!(NeedGlobs),
+            Ok(SelectBindStep::NeedLiteral(_, _)) => stringify!(NeedLiteral),
+            Err(_) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
+    }
 }
 
 /// Column identity key for folding repeated equality or inequality tests into one `MemberSet`.

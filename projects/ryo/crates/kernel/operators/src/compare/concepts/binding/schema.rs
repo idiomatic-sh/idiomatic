@@ -144,7 +144,7 @@ pub(crate) struct SelectBinder<'a> {
     pub stage: SelectStage<'a>,
 }
 
-/// One non-recursive step result from `step_select`.
+/// One non-recursive step result from `bind_select_step`.
 pub(crate) enum SelectBindStep {
     /// Selection expressions are fully bound.
     Done(BoundSelect),

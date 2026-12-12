@@ -42,6 +42,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
         &kernels_dir.join("select"),
     ))?;
     let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
+    suite.run::<prepare::BindingReplay<prepare::Expressions>>(&band)?;
     suite.run::<prepare::BindingReplay<prepare::Selection>>(&band)?;
     suite.run::<prepare::BindingReplay<prepare::Multiplicity>>(&band)?;
     suite.run::<prepare::BindingReplay<prepare::Candidates>>(&band)?;

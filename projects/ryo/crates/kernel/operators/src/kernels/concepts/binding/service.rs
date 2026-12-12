@@ -281,8 +281,9 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
         _kinds: &[CellWord],
         symbols: &mut impl Intern,
     ) -> Result<PreparedStep, OperatorFault> {
+        use crate::compare::concepts::binding::interface::SelectBinding as _;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
-        use crate::compare::concepts::binding::service::{begin_select, step_select};
+        use crate::compare::concepts::binding::service::begin_select;
         use crate::kernels::concepts::select::interface::SelectionPlanning as _;
         use crate::kernels::concepts::select::service as select_kernel;
         use crate::kernels::service::{compare_of, instruments_of};
@@ -308,7 +309,7 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                     let mut binder = begin_select(arguments);
                     let mut compiled = None;
                     loop {
-                        match step_select(&mut binder, compiled.take(), inputs, symbols) {
+                        match self.bind_select_step(&mut binder, compiled.take(), inputs, symbols) {
                             Ok(SelectBindStep::Done(bound)) => {
                                 let values = match bound.columns {
                                     BoundColumns::All => {
