@@ -16,6 +16,7 @@ use ruff_python_ast::AnyNodeRef;
 enum Scenario {
     Source(&'static str),
     RefusedPending,
+    RefusedClasses,
 }
 type Input = Scenario;
 /// For each expression statement of the source, the text of the constant its class is named by, or `-` for one with no key;
@@ -25,6 +26,12 @@ type Failure = crate::domain::model::types::KeyTableState;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("oversized_class_storage_stops_before_keyed_interning_and_closes_the_pass"),
+        word: Word::Refuses,
+        input: || Input::RefusedClasses,
+        expect: Expect::Error(Failure::Partial),
+    },
     Case {
         name: CaseName("staging_refusal_invalidates_earlier_constant_classes"),
         word: Word::Refuses,
@@ -52,6 +59,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
+    if matches!(input, Input::RefusedClasses) {
+        return Err(preflight());
+    }
     let Input::Source(source) = input else {
         let mut index = crate::domain::model::types::KeyTable::default();
         index.reservations.refuse_after = Some(1);
@@ -136,4 +146,30 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+/// A complete parse with a refused class vector must exit before any structural key is interned.
+fn preflight() -> Failure {
+    let mut index = crate::domain::model::types::KeyTable::default();
+    index.reservations.class_count = Some(ryo_language::Count::from(usize::MAX));
+    let probe = crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+        "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+    ));
+    with_file("1\n2\n", &mut |file| {
+        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut text = TextBuffer::default();
+        KeyFactsService::new(probe.clone()).keyed(
+            file,
+            &mut KeyBuild {
+                index: &mut index,
+                words: &mut words,
+                text: &mut text,
+            },
+        );
+    });
+    probe.check();
+    assert_eq!(index.classes.len(), 0);
+    assert_eq!(index.pending.len(), 0);
+    assert_eq!(index.index, ryo_language::RetainedKeyIndex::default());
+    index.state
 }

@@ -9,6 +9,8 @@ use std::sync::{
 /// Local reservation script. Only the request size changes; the real Vec performs the refusal.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KeyReservations {
+    /// Override the class count in the real preflight for this table only.
+    pub(crate) class_count: Option<Count>,
     /// Stage the next word with an impossible reservation after this many pushes.
     pub(crate) refuse_after: Option<usize>,
     /// Number of committed slots visible immediately before each attempted push.

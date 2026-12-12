@@ -12,6 +12,13 @@ pub(crate) trait Model {
         additional: Count,
     ) -> KeyTableState;
 
+    /// Start a new reverse pass only if all positions and class slots can be represented.
+    fn prepare_key_table<Class, Word>(
+        &self,
+        table: &mut KeyTable<Class, Word>,
+        count: Count,
+    ) -> KeyTableState;
+
     /// Discard every class after a failed key reservation.
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>);
 

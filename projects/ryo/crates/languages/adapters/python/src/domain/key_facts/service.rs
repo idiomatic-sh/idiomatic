@@ -260,8 +260,12 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
                 stringify!(KeyFactsService.keyed)
             )));
         KeysService.clear_keys(&mut build.index.index);
-        ModelService.clear_key_table(build.index);
-        build.index.classes.resize(file.tree.nodes.len(), None);
+        if ModelService.prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
+            == KeyTableState::Partial
+        {
+            self.instruments.leave(mark, &[]);
+            return;
+        }
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             build.index.pending.clear();
             let number = match key_words(build, *node) {

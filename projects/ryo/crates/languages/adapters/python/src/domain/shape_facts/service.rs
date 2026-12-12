@@ -12,6 +12,7 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
+use crate::domain::model::types::KeyTableState;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
@@ -325,8 +326,14 @@ impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
                 stringify!(ShapeFactsService.shapes)
             )));
         KeysService.clear_keys(&mut build.index.index);
-        ModelService.clear_key_table(build.index);
-        build.index.classes.resize(file.tree.nodes.len(), None);
+        if ModelService.prepare_key_table(
+            build.index,
+            ryo_language::Count::from(file.tree.nodes.len()),
+        ) == KeyTableState::Partial
+        {
+            self.instruments.leave(mark, &[]);
+            return;
+        }
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             let at = NodeService.table_id(
                 file.tree.segments,
