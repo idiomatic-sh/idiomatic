@@ -10,7 +10,15 @@ use instrumentation::recording::Recorder;
 fn passes_contract() {
     let recorder = Recorder::default();
     let adapter = SessionReportNodeCountersEventAdapter::new(recorder.clone());
-    check(&adapter);
+    let events = crate::outbound::session_report::fixtures::events::Events::default();
+    events.observe(|| check(&adapter));
+    assert_eq!(
+        events.take(),
+        [
+            "INFO\tryo::node_counters\tmessage=\"run\"\tnodes=0\truns=0",
+            "INFO\tryo::node_counters\tmessage=\"run\"\tnodes=25\truns=10",
+        ]
+    );
 
     let snapshot = recorder.snapshot().expect("balanced node_counters spans");
     assert!(

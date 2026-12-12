@@ -10,7 +10,12 @@ use instrumentation::recording::Recorder;
 fn passes_contract() {
     let recorder = Recorder::default();
     let adapter = SessionReportOffAdapter::new(recorder.clone());
-    check(&adapter);
+    let events = crate::outbound::session_report::fixtures::events::Events::default();
+    events.observe(|| check(&adapter));
+    assert!(
+        events.take().is_empty(),
+        "silent reporter emitted a tracing event"
+    );
 
     let snapshot = recorder.snapshot().expect("balanced off spans");
     assert!(

@@ -8,7 +8,13 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "django/db/models/query.py"
 workload = "Replay django edit-invalidation query execution across all 25 query workflow components."
 
+[entry_clocks]
+"query.session_report.node_counters_event" = "session_report.round"
+"query.session_report.off" = "session_report.round"
+
 [components]
+"query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
+"query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
@@ -40,6 +46,13 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.session_report.node_counters_event" = 1
 "query.session_report.off" = 1
 
+# Session counters from #193 (e4488232b), one cold worker and the selected source file.
+# Source file SHA-256 3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c.
+[[files]]
+path = "session-counters.capture"
+roles = ["input"]
+sha256 = "bbfe79d21a876fc86455110fb5eef132adaf9dd4334748023caf12acbd88d8a7"
+
 [[files]]
 path = "corpus.txt"
 roles = ["input"]
@@ -48,7 +61,7 @@ sha256 = "439f78b19c29d68fd998ca5554a91d4a1cc78ace5deff6332e5e2f7d6c4832a3"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "e1f3240ec8bc9fd71a6ad77787335c5f0fd47f03d4160280451732959821bf52"
+sha256 = "d2a5140505554b1331f2a2e637423bb19240306907d3678545fa251ec2bc6567"
 
 [[points]]
 operation = "query.budget"

@@ -8,7 +8,13 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 workload = "Replay dagster warm-cache query execution across all 25 query workflow components."
 
+[entry_clocks]
+"query.session_report.node_counters_event" = "session_report.round"
+"query.session_report.off" = "session_report.round"
+
 [components]
+"query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
+"query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
@@ -40,6 +46,13 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.session_report.node_counters_event" = 1
 "query.session_report.off" = 1
 
+# Session counters from #193 (e4488232b), one cold worker and the selected source file.
+# Source file SHA-256 8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179.
+[[files]]
+path = "session-counters.capture"
+roles = ["input"]
+sha256 = "b80abf9566b93ce8f27cf9dbfabcc1d6d4bfece37f5dd3e068f6945814c6ba3c"
+
 [[files]]
 path = "corpus.txt"
 roles = ["input"]
@@ -48,7 +61,7 @@ sha256 = "0ce7e438061a9427031290dad4eb399906fbd0d46b769a1e677a35fc3deb484a"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "c769b748deaef78029a7bc63cb815fd0d4b946fdecbb7c76962754b614299b97"
+sha256 = "4cbae211fcc2c88af4ef3c8d8e4f2fb6ecc7d6f0d7e4e55c55573c9320c95d72"
 
 [[points]]
 operation = "query.budget"

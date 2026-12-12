@@ -8,7 +8,13 @@ image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f
 source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Replay ruff error and refusal query execution across all 25 query workflow components."
 
+[entry_clocks]
+"query.session_report.node_counters_event" = "session_report.round"
+"query.session_report.off" = "session_report.round"
+
 [components]
+"query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
+"query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
@@ -40,6 +46,13 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.node_counters_event" = 1
 "query.session_report.off" = 1
 
+# Session counters from #193 (e4488232b), one cold worker and the selected source file.
+# Source file SHA-256 823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7.
+[[files]]
+path = "session-counters.capture"
+roles = ["input"]
+sha256 = "10afc2e5c77d2e45c80a42a4e188111705782a8df0ffd289d5d7bcf35dd44c15"
+
 [[files]]
 path = "corpus.txt"
 roles = ["input"]
@@ -48,7 +61,7 @@ sha256 = "8ad7eaf752a10f64aed65cb2627aa2dbe335858f16979b8c4a40833173474950"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "397c75b9f8e338a79d5bdd4762f51c8ad3dc5faf263525c94224a749c8072977"
+sha256 = "25487fa552805f5eb5d8459d4cc73cccfa094532f283a1770c780d770c3e4380"
 
 [[points]]
 operation = "query.budget"
