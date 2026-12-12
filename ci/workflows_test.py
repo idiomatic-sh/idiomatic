@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.0: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over Asymptote 0.2.3: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 
@@ -138,8 +138,7 @@ def problems(workflow: dict) -> list[str]:
     found = []
     for name, job in jobs.items():
         positions = checks(job)
-        # Asymptote 0.2.0 `--diff <rev>` reads `.asymptote/operations/*.lock` from `<rev>` alone (ignoring PR `up`/`down`),
-        # so a PR job may pair working-tree `lint,pr-clippy` (or `lint,clippy` on main) with `pr-test --diff origin/<base_ref>`.
+        # Both checks use working-tree locks. Only the PR tests use --diff to select changed targets.
         is_ratchet_plus_diff_tests = (
             len(positions) == 2
             and positions[1] == positions[0] + 1
