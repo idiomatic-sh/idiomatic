@@ -14,7 +14,7 @@ use super::concepts::evaluate::service::run_checks_pass_unmeasured;
 use super::concepts::evaluate::types::BitWord;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
-    AdmittedBinding, collect_word_intern_bindings, finalize_exact_certificates,
+    AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
 };
 use super::interface::{Screen, ScreenFile};
 use super::types::{
@@ -77,8 +77,16 @@ pub struct ScreenParts<E: ScreenEnv> {
     pub instruments: E::Instruments,
 }
 
+/// Compiler bound to the screen service's own collaborators.
+type ScreenCompiler<E> = WitnessCompiler<
+    <E as ScreenEnv>::Compare,
+    <E as ScreenEnv>::Catalog,
+    <E as ScreenEnv>::Description,
+    <E as ScreenEnv>::Operators,
+    <E as ScreenEnv>::Instruments,
+>;
+
 /// Concrete [`Screen`] service holding its injected collaborators and per-instance scope counter.
-#[derive(Debug)]
 pub struct ScreenService<E: ScreenEnv> {
     /// Cost-ordering strategy for witness programs.
     price: E::Price,
@@ -87,11 +95,34 @@ pub struct ScreenService<E: ScreenEnv> {
     /// Checks-pass strategy.
     witness_run: E::WitnessRun,
     /// Constructed witness and requirement compiler owning `Compare`, `Catalog`, `Description`, and `Operators`.
-    compiler: WitnessCompiler<E::Compare, E::Catalog, E::Description, E::Operators>,
+    compiler: ScreenCompiler<E>,
+    /// Finalizes and counts the exact root proofs.
+    certificates: ExactCertificates<E::Instruments>,
     /// Measuring adapter.
     instruments: E::Instruments,
     /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     next_scope: AtomicU64,
+}
+
+impl<E: ScreenEnv> core::fmt::Debug for ScreenService<E>
+where
+    E::Price: core::fmt::Debug,
+    E::Clauses: core::fmt::Debug,
+    E::WitnessRun: core::fmt::Debug,
+    ScreenCompiler<E>: core::fmt::Debug,
+    E::Instruments: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ScreenService")
+            .field("price", &self.price)
+            .field("clauses", &self.clauses)
+            .field("witness_run", &self.witness_run)
+            .field("compiler", &self.compiler)
+            .field("certificates", &self.certificates)
+            .field("instruments", &self.instruments)
+            .field("next_scope", &self.next_scope)
+            .finish()
+    }
 }
 
 impl<E: ScreenEnv> ScreenService<E> {
@@ -116,7 +147,14 @@ impl<E: ScreenEnv> ScreenService<E> {
             price,
             clauses,
             witness_run,
-            compiler: WitnessCompiler::new(compare, catalog, description, operators),
+            compiler: WitnessCompiler::new(
+                compare,
+                catalog,
+                description,
+                operators,
+                instruments.clone(),
+            ),
+            certificates: ExactCertificates::new(instruments.clone()),
             instruments,
             next_scope: AtomicU64::new(initial_scope),
         }
@@ -251,7 +289,6 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             return Screens::empty();
         }
 
-        let roots_start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
         let raw_scope = self.next_scope.fetch_add(1_u64, Ordering::Relaxed);
         let scope_tag = ScopeTag(raw_scope);
         let mut program = self.compiler.compile_witness_roots(
@@ -261,12 +298,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             &compile_target,
             scope_tag,
         );
-        self.instruments.leave(roots_start, &[]);
-
-        let proof_start = self.instruments.enter(ScreenPoint::PrepareProof.into());
-        let certified_roots = finalize_exact_certificates(&mut program);
-        let proof_counts = out_count(certified_roots);
-        self.instruments.leave(proof_start, &proof_counts);
+        self.certificates.finalize(&mut program);
 
         self.price.arrange(&mut program);
 

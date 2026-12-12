@@ -1,6 +1,9 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
-use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
+use crate::corpus::{
+    Branch, FixtureFile, PublishedRows, check_all, check_ops, decode_capture, expected_rows,
+    synthetic_file,
+};
 use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::{
@@ -111,47 +114,6 @@ where
 
 /// Keep published answers for verification outside the measured scan.
 pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<BenchStore>>);
-
-/// Each file has an all-token projection, a literal filter, and a carried rule.
-type PublishedRows = [Vec<[u64; 3]>; 3];
-
-/// Derive the two local projections directly from the capture, independently of
-/// the language walker, screen proofs, evaluator and table codecs.
-pub(super) fn expected_rows(
-    file: &FixtureFile,
-    ordinal: usize,
-    literal: &[u8],
-) -> Result<PublishedRows, ReplayError> {
-    let ordinal = u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?;
-    let file_id = u64::from(ordinal);
-    let mut rows = [Vec::new(), Vec::new(), Vec::new()];
-    // Tree positions assign all nodes first, then tokens in capture order.
-    let mut position = u64::try_from(file.events.iter().filter(|event| event.0 == 0).count())
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    let offset =
-        |value: u32| usize::try_from(value).map_err(|err| ReplayError::new(err.to_string()));
-    for event in &file.events {
-        if matches!(event.0, 1 | 2) {
-            let (start, end) = (event.2, event.3);
-            let text = file
-                .source
-                .get(offset(start)?..offset(end)?)
-                .ok_or_else(|| ReplayError::new("token outside source"))?;
-            let row = [
-                (file_id << u32::BITS) | position,
-                file_id,
-                (u64::from(start) << u32::BITS) | u64::from(end),
-            ];
-            rows[0].push(row);
-            if text == literal {
-                rows[1].push(row);
-            }
-
-            position += 1;
-        }
-    }
-    Ok(rows)
-}
 
 /// Check each binding separately, including empty and partial answers.
 fn verify_rows(
@@ -432,7 +394,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.scan.visit_and_publish");
     type Prepared = ScanPrepared<I>;
-    type Expected = ([u64; 7], Vec<(String, PublishedRows)>);
+    type Expected = ScanExpected;
     type Output<'a>
         = ScanObserved
     where
@@ -494,4 +456,31 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     if let Ok(state) = build_scan_state("target", raw, Off) {
         let _ignored = run_scan_all(&state, Some(bencher));
     }
+}
+
+/// The pinned batch totals and per-file projection from the original syntax events.
+pub(crate) type ScanExpected = ([u64; 7], Vec<(String, PublishedRows)>);
+
+/// One file with both local projections certified or the filtered projection skipped.
+pub(super) fn branch_case(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    branch: Branch,
+) -> Result<Preparation<ScanPrepared<ryo_replay::ComponentKit>, ScanExpected>, ReplayError> {
+    let (word, file) = crate::corpus::select_file(capture, branch)?;
+    let rows = expected_rows(&file, 0, word.as_bytes())?;
+    let published = u64::try_from(rows[0].len() + rows[1].len())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let counts = match branch {
+        Branch::Match => [1, published, 2, 3, 0, 1, 1],
+        Branch::Miss => [1, published, 1, 2, 1, 1, 1],
+        Branch::Recovered => {
+            return Err(ReplayError::new("scan walk declares complete syntax"));
+        }
+    };
+    let expected = (counts, vec![(file.path.clone(), rows)]);
+    Ok(Preparation {
+        prepared: build_scan_state(&word, vec![file], kit)?,
+        expected,
+    })
 }

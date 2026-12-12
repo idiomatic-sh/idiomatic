@@ -377,6 +377,27 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
     );
 }
 
+fn assert_compilation_phases(kit: &RecordingKit) {
+    let events = kit.events.lock().expect("recorded screen timings");
+    let phases: Vec<_> = events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| {
+            event.ends_with("screen.prepare.roots") || event.ends_with("screen.prepare.proof")
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "enter:screen.prepare.roots",
+            "leave:screen.prepare.roots",
+            "enter:screen.prepare.proof",
+            "leave:screen.prepare.proof"
+        ]
+        .repeat(2)
+    );
+}
+
 #[test]
 fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let kit = RecordingKit::default();
@@ -456,6 +477,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
         "consecutive prepare_screens calls on one ScreenService must assign distinct scope tags"
     );
 
+    assert_compilation_phases(&kit);
     let other_service = make_service(&kit);
     let mut dict_c = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
     let s_c = other_service.prepare_screens(
