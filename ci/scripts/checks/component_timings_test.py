@@ -262,3 +262,78 @@ def test_first_capture_can_establish_a_baseline(tmp_path, monkeypatch):
 
     monkeypatch.setattr(timings, "inventory", inventory)
     assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) == 0
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_removing_a_comparison_and_its_declaration_is_a_regression(tmp_path, move):
+    baseline = tmp_path / "base"
+    candidate = tmp_path / "head"
+
+    def write(root, directory, outputs):
+        manifest = root / "crates/demo/tests/fixtures" / directory / "case.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        (root / "crates/demo/Cargo.toml").write_text('[package]\nname = "demo"\n')
+        manifest.write_text(f"""[[files]]
+path = "payload"
+roles = ["input", "expected"]
+sha256 = "same"
+[operations]
+probe = 1
+[expected_outputs]
+probe = {outputs}
+""")
+
+    write(baseline, "example", ["row-count", "cell-values"])
+    directory = "moved" if move else "example"
+    write(candidate, directory, ["row-count"])
+    write(candidate, "sibling", ["row-count", "cell-values"])
+    write(baseline, "sibling", ["row-count", "cell-values"])
+    with pytest.raises(ValueError, match="cell-values"):
+        timings.verify_output_coverage(baseline, candidate)
+    write(candidate, directory, ["row-count", "cell-values", "order"])
+    timings.verify_output_coverage(baseline, candidate)
+
+
+def test_workflow_contracts_follow_the_package_and_input_even_across_swaps(tmp_path):
+    def write(root, crate, case, digest, output):
+        package = root / "crates/workflows" / crate
+        manifest = package / "tests/fixtures" / case / "case.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        (package / "Cargo.toml").write_text('[package]\nname = "workflow"\n')
+        manifest.write_text(f'''[[files]]
+path = "data"
+roles = ["input", "expected"]
+sha256 = "{digest}"
+[operations]
+run = 1
+[expected_outputs]
+run = ["{output}"]
+''')
+        return manifest
+
+    base, head = tmp_path / "base", tmp_path / "head"
+    write(base, "old", "a", "first", "rows")
+    write(base, "old", "b", "first", "cells")
+    write(base, "old", "c", "second", "ids")
+    write(head, "new", "d", "first", "rows")
+    write(head, "new", "e", "first", "cells")
+    case = write(head, "new", "f", "second", "ids")
+    timings.verify_output_coverage(base, head)
+    case.unlink()
+    with pytest.raises(ValueError, match="ids"):
+        timings.verify_output_coverage(base, head)
+    write(head, "new", "f", "first", "ids")
+    with pytest.raises(ValueError, match="second"):
+        timings.verify_output_coverage(base, head)
+    case.write_text(case.read_text().replace('"input", ', ""))
+    with pytest.raises(ValueError, match="lacks a pinned input"):
+        timings.verify_output_coverage(base, head)
+
+
+def test_selecting_one_case_does_not_disable_output_coverage(tmp_path, monkeypatch):
+    def missing(*_):
+        raise ValueError("missing expected outputs")
+
+    monkeypatch.setattr(timings, "verify_output_coverage", missing)
+    with pytest.raises(ValueError, match="missing expected outputs"):
+        timings.run(tmp_path / "base", tmp_path / "head", tmp_path, "pkg", "probe")

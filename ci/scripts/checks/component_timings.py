@@ -9,10 +9,12 @@ import statistics
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+
+import tomllib
 
 if __package__:
     from .component_replays import (
@@ -243,8 +245,48 @@ def collect(
     )
 
 
+def output_contracts(root):
+    """Count each required comparison per package, operation and pinned input."""
+    contracts = defaultdict(Counter)
+    owners = {}
+    for path in sorted((root / "crates").glob("**/tests/fixtures/**/case.toml")):
+        capture = tomllib.loads(path.read_text(encoding="utf-8"))
+        declarations = capture.get("expected_outputs", {})
+        if not declarations:
+            continue
+        package = path.relative_to(root).as_posix().partition("/tests/fixtures/")[0]
+        if package not in owners:
+            manifest = root / package / "Cargo.toml"
+            owners[package] = tomllib.loads(manifest.read_text(encoding="utf-8"))[
+                "package"
+            ]["name"]
+        try:
+            inputs = tuple(
+                sorted(f["sha256"] for f in capture["files"] if "input" in f["roles"])
+            )
+        except KeyError as error:
+            raise ValueError(f"{path}: incomplete artifact inventory") from error
+        if not inputs:
+            raise ValueError(f"{path}: output contract lacks a pinned input")
+        for operation, names in declarations.items():
+            contracts[owners[package], operation, inputs].update(set(names))
+    return contracts
+
+
+def verify_output_coverage(reference, candidate):
+    """Detect removed checks on existing workloads, independent of fixture paths."""
+    current = output_contracts(candidate)
+    for key, required in output_contracts(reference).items():
+        package, operation, inputs = key
+        if missing := required - current[key]:
+            raise ValueError(
+                f"{package}/{operation} input {inputs}: removed expected outputs {dict(missing)}"
+            )
+
+
 def run(reference, candidate, target, package_name, selected):
     roots = (reference / "projects/ryo", candidate / "projects/ryo")
+    verify_output_coverage(*roots)
     old, new = [inventory(root, package_name, selected) for root in roots]
     if not new:
         raise ValueError("no candidate component captures registered for the selection")
