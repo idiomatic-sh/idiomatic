@@ -16,9 +16,10 @@ use ryo_plan::LowerService;
 use ryo_plan::lower::service::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, FieldWord, FixedName, KindVocabularies, KindVocabulary,
-    KindWord, RowWriter, TermsService,
+    KindWord, RowWriter,
 };
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::{CheckPort, JudgePort};
@@ -150,7 +151,7 @@ where
         typing: ryo_plan::TypingService::new(
             CatalogService,
             DescriptionService,
-            TermsService,
+            VocabularyReader::new(kit.clone()),
             kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),

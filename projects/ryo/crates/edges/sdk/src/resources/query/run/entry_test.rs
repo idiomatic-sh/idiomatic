@@ -47,7 +47,6 @@ use ryo_query::{
 };
 use ryo_relations::{
     CatalogService, Description as _, DescriptionService, FileId, Provenance, RowWriter,
-    TermsService,
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
@@ -852,7 +851,7 @@ fn check_headings_spec_parity() -> RunVerdict {
             typing: ryo_plan::TypingService::new(
                 CatalogService,
                 DescriptionService,
-                TermsService,
+                ryo_relations::terms::service::VocabularyReader::new(kit),
                 kit,
             ),
             passes: PassesService::new(kit),

@@ -100,28 +100,15 @@ impl Terms for TermsService {
             .chain(DependencyOrigin::iter().map(declared))
     }
     fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
-        (0..=u8::MAX)
-            .map_while(|number| {
-                let ordinal = u32::from(number).into();
-                match block {
-                    WordBlock::Declaration => {
-                        vocabularies::declaration_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Parameter => {
-                        vocabularies::parameter_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Value => vocabularies::value_kind::item::spelling_at(ordinal),
-                    WordBlock::Mapping => vocabularies::mapping_kind::item::spelling_at(ordinal),
-                    WordBlock::Dependency => {
-                        vocabularies::dependency_kind::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Origin => {
-                        vocabularies::dependency_origin::item::spelling_at(ordinal)
-                    }
-                    WordBlock::Unknown => None,
-                }
-            })
-            .collect()
+        match block {
+            WordBlock::Declaration => vocabularies::declaration_kind::item::ordered_words(),
+            WordBlock::Parameter => vocabularies::parameter_kind::item::ordered_words(),
+            WordBlock::Value => vocabularies::value_kind::item::ordered_words(),
+            WordBlock::Mapping => vocabularies::mapping_kind::item::ordered_words(),
+            WordBlock::Dependency => vocabularies::dependency_kind::item::ordered_words(),
+            WordBlock::Origin => vocabularies::dependency_origin::item::ordered_words(),
+            WordBlock::Unknown => Vec::new(),
+        }
     }
     fn owner_of(&self, block: WordBlock) -> NameText<'static> {
         match block {
@@ -163,4 +150,79 @@ pub const fn unknown_reason_from_le_bytes(bytes: ReasonBytes) -> UnknownReason {
 #[must_use = "use the decoded catalog spelling"]
 pub const fn reason_name_literal<const N: usize>(bytes: &'static ReasonTextBytes<N>) -> ReasonName {
     super::types::wrap_reason_name(crate::catalog::service::checked_spelling(bytes))
+}
+
+impl From<super::types::VocabularyPoint> for instrumentation::PointName {
+    fn from(value: super::types::VocabularyPoint) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
+}
+
+/// Read closed vocabularies during typing using the query worker's measurement adapter.
+#[derive(Debug, Clone, Copy)]
+pub struct VocabularyReader<I> {
+    /// The worker's kit, shared only with this owner’s vocabulary implementations.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> VocabularyReader<I> {
+    /// Bind the query worker's instruments.
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Collect the selected vocabulary while preserving the declaring item's source location.
+    #[track_caller]
+    pub(in crate::terms) fn project(
+        &self,
+        point: super::types::VocabularyPoint,
+        collect: impl FnOnce() -> Vec<NameText<'static>>,
+    ) -> Vec<NameText<'static>> {
+        self.instruments.measure(point.into(), collect)
+    }
+}
+
+impl<I: instrumentation::Instruments> Terms for VocabularyReader<I> {
+    fn term_symbol<T>(&self, term: T) -> Symbol
+    where
+        T: Term,
+    {
+        term_symbol(term)
+    }
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
+        TermsService.unknown_symbol(reason)
+    }
+    fn symbol_meaning(&self, symbol: Symbol) -> SymbolMeaning {
+        TermsService.symbol_meaning(symbol)
+    }
+    fn is_term(&self, symbol: Symbol) -> Wordness {
+        TermsService.is_term(symbol)
+    }
+    fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
+        TermsService.declared_terms()
+    }
+    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
+        TermsService.owner_of(block)
+    }
+    fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
+        TermsService.reason_name(cause)
+    }
+    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+        use vocabularies::interface::CollectWords;
+        if block == WordBlock::Unknown {
+            return Vec::new();
+        }
+        self.instruments.measure(
+            super::types::VocabularyPoint::Words.into(),
+            || match block {
+                WordBlock::Declaration => CollectWords::<DeclarationKind>::collect_words(self),
+                WordBlock::Parameter => CollectWords::<ParameterKind>::collect_words(self),
+                WordBlock::Value => CollectWords::<ValueKind>::collect_words(self),
+                WordBlock::Mapping => CollectWords::<MappingKind>::collect_words(self),
+                WordBlock::Dependency => CollectWords::<DependencyKind>::collect_words(self),
+                WordBlock::Origin => CollectWords::<DependencyOrigin>::collect_words(self),
+                WordBlock::Unknown => Vec::new(),
+            },
+        )
+    }
 }

@@ -31,6 +31,12 @@ pub trait Term: Copy {
     fn text(self) -> ryo_table::NameText<'static>;
 }
 
+/// Build one ordered block from its own closed vocabulary.
+pub(in crate::terms) trait CollectWords<V: Term> {
+    /// Collect every declared spelling in wire order.
+    fn collect_words(&self) -> Vec<ryo_table::NameText<'static>>;
+}
+
 /// Keep the numeric encoder and static spelling decoder on the same wire ordinals.
 macro_rules! vocabulary_ordinals {
     ($kind:ident, $block:ident; $( $variant:ident = $ordinal:literal ),+ $(,)?) => {
@@ -45,6 +51,25 @@ macro_rules! vocabulary_ordinals {
                 text.into()
             }
         }
+
+        /// All declared spellings of this block in wire ordinal order.
+        pub(in crate::terms) fn ordered_words() -> Vec<NameText<'static>> {
+            (0..=u8::MAX)
+                .map_while(|number| spelling_at(u32::from(number).into()))
+                .collect()
+        }
+
+        impl<I: instrumentation::Instruments> super::super::interface::CollectWords<$kind>
+            for crate::terms::service::VocabularyReader<I>
+        {
+            fn collect_words(&self) -> Vec<NameText<'static>> {
+                self.project(
+                    crate::terms::types::VocabularyPoint::$block,
+                    ordered_words,
+                )
+            }
+        }
+
         /// Static spelling of an ordinal in this densely numbered vocabulary.
         #[inline]
         pub(in crate::terms) fn spelling_at(number: ChildOrdinal) -> Option<NameText<'static>> {

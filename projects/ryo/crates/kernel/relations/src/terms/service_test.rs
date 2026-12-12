@@ -138,3 +138,46 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
     );
     assert_eq!(u32::from(NO_SYMBOL), u32::MAX);
 }
+
+#[test]
+fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
+    use super::service::VocabularyReader;
+    use crate::WordBlock;
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = VocabularyReader::new(kit.clone());
+    let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
+    let blocks = [
+        WordBlock::Declaration,
+        WordBlock::Parameter,
+        WordBlock::Value,
+        WordBlock::Mapping,
+        WordBlock::Dependency,
+        WordBlock::Origin,
+    ];
+    assert_eq!(input.lines().count(), blocks.len());
+    for (block, words) in blocks.into_iter().zip(input.lines()) {
+        let expected = words
+            .split_ascii_whitespace()
+            .map(ryo_table::NameText::from)
+            .collect::<Vec<_>>();
+        assert_eq!(reader.words_of(block), expected);
+        assert_eq!(TermsService.words_of(block), expected);
+    }
+    assert_eq!(
+        reader.words_of(WordBlock::Unknown),
+        Vec::<ryo_table::NameText<'static>>::new()
+    );
+    let snapshot = kit.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["relations.terms.words"].calls, 6);
+    for point in [
+        "relations.words.declaration",
+        "relations.words.parameter",
+        "relations.words.value",
+        "relations.words.mapping",
+        "relations.words.dependency",
+        "relations.words.origin",
+    ] {
+        assert_eq!(points[point].calls, 1);
+    }
+}

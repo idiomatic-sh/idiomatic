@@ -8,7 +8,8 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
-use ryo_relations::{CatalogService, DescriptionService, KindVocabularies, TermsService};
+use ryo_relations::terms::service::VocabularyReader;
+use ryo_relations::{CatalogService, DescriptionService, KindVocabularies};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
@@ -150,7 +151,8 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Operators = OperatorCatalogService<K>;
     type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, K>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, VocabularyReader<K>, K>;
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;

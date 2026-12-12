@@ -1,0 +1,84 @@
+corpus_revision = "e6fcd398b961c0069562b1f315d10e2c1ffaa00e"
+engine_revision = "e6fcd398b961c0069562b1f315d10e2c1ffaa00e"
+producer = "Manually transcribed frozen blocks from the published vocabulary_ordinals declarations and their kebab-case names."
+workload = "Resolve the ordered words of one closed vocabulary for a typed query column."
+schema = "Requested blocks in input line order. Separate expected lines record all wire spellings in ordinal order for each block."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "784813fddb5967b1d6e7aca600cbff25632f5ede4a3ab688ba36e2a5e8affa51"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "37b472277e4f4e3fbc9d13fd1cbc0d531881b10cba1cd9e0240b7963f7d9ae0f"
+
+[components]
+"relations.terms.words" = "src/terms/service.rs"
+"relations.words.declaration" = "src/terms/collections/vocabularies/declaration_kind/item.rs"
+"relations.words.parameter" = "src/terms/collections/vocabularies/parameter_kind/item.rs"
+"relations.words.value" = "src/terms/collections/vocabularies/value_kind/item.rs"
+"relations.words.mapping" = "src/terms/collections/vocabularies/mapping_kind/item.rs"
+"relations.words.dependency" = "src/terms/collections/vocabularies/dependency_kind/item.rs"
+"relations.words.origin" = "src/terms/collections/vocabularies/dependency_origin/item.rs"
+
+[operations]
+"relations.terms.words" = 1
+"relations.words.declaration" = 1
+"relations.words.parameter" = 1
+"relations.words.value" = 1
+"relations.words.mapping" = 1
+"relations.words.dependency" = 1
+"relations.words.origin" = 1
+
+[[points]]
+operation = "relations.terms.words"
+point = "relations.terms.words"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.declaration"
+point = "relations.words.declaration"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.parameter"
+point = "relations.words.parameter"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.value"
+point = "relations.words.value"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.mapping"
+point = "relations.words.mapping"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.dependency"
+point = "relations.words.dependency"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.words.origin"
+point = "relations.words.origin"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"relations.terms.words" = ["block-size", "ordinal-spellings"]
+"relations.words.declaration" = ["block-size", "ordinal-spellings"]
+"relations.words.parameter" = ["block-size", "ordinal-spellings"]
+"relations.words.value" = ["block-size", "ordinal-spellings"]
+"relations.words.mapping" = ["block-size", "ordinal-spellings"]
+"relations.words.dependency" = ["block-size", "ordinal-spellings"]
+"relations.words.origin" = ["block-size", "ordinal-spellings"]

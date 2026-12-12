@@ -103,6 +103,17 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::form::FormReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::row_writer::RowWriterReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::terms::TermsReplay>(&subject_dir)?;
+    let vocabulary = ryo_replay::Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/terms/closed-vocabularies"),
+    );
+    suite.run::<suites::terms::DispatchReplay>(&vocabulary)?;
+    suite.run::<suites::terms::DeclarationReplay>(&vocabulary)?;
+    suite.run::<suites::terms::ParameterReplay>(&vocabulary)?;
+    suite.run::<suites::terms::ValueReplay>(&vocabulary)?;
+    suite.run::<suites::terms::MappingReplay>(&vocabulary)?;
+    suite.run::<suites::terms::DependencyReplay>(&vocabulary)?;
+    suite.run::<suites::terms::OriginReplay>(&vocabulary)?;
     suite.finish()
 }
 /// Use the dev runner's common parser to price the existing N/4N growth checks.

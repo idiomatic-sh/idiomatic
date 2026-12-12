@@ -221,3 +221,88 @@ pub(crate) fn terms_declared_terms(bencher: divan::Bencher<'_, '_>, size: u32) {
         }
     });
 }
+
+use ryo_relations::terms::service::VocabularyReader;
+use ryo_replay::{ComponentKit, RecordingKit};
+
+/// Bound worker and the selected block.
+type BlockInput = (VocabularyReader<ComponentKit>, WordBlock);
+
+/// Resolve a requested closed block using its pinned ordinal spellings.
+fn vocabulary(
+    capture: &Capture,
+    kit: ComponentKit,
+    index: usize,
+) -> Result<Preparation<BlockInput, Vec<String>>, ReplayError> {
+    let block = match lines(capture, "input.capture")?.nth(index) {
+        Some("declaration") => WordBlock::Declaration,
+        Some("parameter") => WordBlock::Parameter,
+        Some("value") => WordBlock::Value,
+        Some("mapping") => WordBlock::Mapping,
+        Some("dependency") => WordBlock::Dependency,
+        Some("origin") => WordBlock::Origin,
+
+        _ => return Err(ReplayError::new("missing vocabulary block")),
+    };
+    let expected = lines(capture, "expected.capture")?
+        .nth(index)
+        .ok_or_else(|| ReplayError::new("missing reference words"))?
+        .split_ascii_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if expected.is_empty() {
+        return Err(ReplayError::new("empty reference block"));
+    }
+    Ok(Preparation {
+        prepared: (VocabularyReader::new(kit), block),
+        expected,
+    })
+}
+
+/// Select a single measured owner through the production vocabulary reader.
+macro_rules! projection {
+    ($name:ident,$point:literal,$index:literal) => {
+        #[doc=concat!("Check the complete ordinal projection for ",$point,".")]
+        pub(crate) struct $name;
+        impl ReplayCase<RecordingKit> for $name {
+            const OPERATION: OperationId = OperationId::new($point);
+            type Prepared = BlockInput;
+            type Expected = Vec<String>;
+            type Output<'a> = Vec<ryo_table::NameText<'static>>;
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                check_length(capture, Self::OPERATION, 1)?;
+                vocabulary(capture, kit.at_point($point), $index)
+            }
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                state.0.words_of(state.1)
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                verdict(checks, "block-size", actual.len() == expected.len());
+                verdict(
+                    checks,
+                    "ordinal-spellings",
+                    actual
+                        .into_iter()
+                        .map(<&str>::from)
+                        .eq(expected.iter().map(String::as_str)),
+                );
+            }
+        }
+    };
+}
+projection!(DispatchReplay, "relations.terms.words", 0);
+projection!(DeclarationReplay, "relations.words.declaration", 0);
+projection!(ParameterReplay, "relations.words.parameter", 1);
+projection!(ValueReplay, "relations.words.value", 2);
+projection!(MappingReplay, "relations.words.mapping", 3);
+projection!(DependencyReplay, "relations.words.dependency", 4);
+projection!(OriginReplay, "relations.words.origin", 5);

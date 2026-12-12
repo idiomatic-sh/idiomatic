@@ -32,6 +32,7 @@ use ryo_query::{
     SchedulerCrossFileSpread, SchedulerPort, SessionReportPort, SkippedDirectories, WorkerCount,
     WorkersAsked,
 };
+use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService, RelationName, TermsService};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
@@ -159,7 +160,8 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
     type Operators = OperatorCatalogService<I>;
     type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, VocabularyReader<I>, I>;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -455,7 +457,7 @@ where
         typing: ryo_plan::TypingService::new(
             CatalogService,
             DescriptionService,
-            TermsService,
+            VocabularyReader::new(kit.clone()),
             kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),

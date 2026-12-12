@@ -164,3 +164,29 @@ impl From<Symbol> for u32 {
 pub(super) const fn wrap_symbol(value: SymbolBits) -> Symbol {
     Symbol(value)
 }
+
+/// Projection of a closed vocabulary requested by a query.
+#[derive(strum::IntoStaticStr)]
+pub(in crate::terms) enum VocabularyPoint {
+    /// Dispatch and collect a complete, ordered set of words.
+    #[strum(serialize = "relations.terms.words")]
+    Words,
+    /// Enumerate `DeclarationKind` spellings.
+    #[strum(serialize = "relations.words.declaration")]
+    Declaration,
+    /// Enumerate `ParameterKind` spellings.
+    #[strum(serialize = "relations.words.parameter")]
+    Parameter,
+    /// Enumerate `ValueKind` spellings.
+    #[strum(serialize = "relations.words.value")]
+    Value,
+    /// Enumerate `MappingKind` spellings.
+    #[strum(serialize = "relations.words.mapping")]
+    Mapping,
+    /// Enumerate `DependencyKind` spellings.
+    #[strum(serialize = "relations.words.dependency")]
+    Dependency,
+    /// Enumerate `DependencyOrigin` spellings.
+    #[strum(serialize = "relations.words.origin")]
+    Origin,
+}
