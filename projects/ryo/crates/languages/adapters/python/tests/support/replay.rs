@@ -289,10 +289,11 @@ fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         EmbeddedExpression at "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round" => ("ruff.write_round", "embedded_expression", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        FutureErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives" => ("ruff.directives", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
-        ScopesErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope" => ("ruff.module_scope", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
-        DeclarationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations" => ("ruff.declarations", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
-        AnnotationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations" => ("ruff.annotations", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
+        // Replay-only diagnostics use a Python path in memory. Reserve input.* for the frozen route corpus.
+        FutureErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives" => ("ruff.directives", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
+        ScopesErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope" => ("ruff.module_scope", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
+        DeclarationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations" => ("ruff.declarations", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
+        AnnotationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations" => ("ruff.annotations", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete" => ("ruff.lexical", "syntax_error", "input.py"),

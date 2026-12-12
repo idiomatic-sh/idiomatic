@@ -3,7 +3,7 @@ engine_revision = "4d43b464d5e33f754ca6bd25d6a9b087d31413a2"
 producer = "Diagnostic rows checked through the linked syntax-error fill before measuring the semantic passes."
 
 [[files]]
-path = "input.txt"
+path = "diagnostics.txt"
 roles = ["input"]
 sha256 = "56cab51cc7f11bc69f5ee0294392279949029822b660eb82d123f9837abc079b"
 

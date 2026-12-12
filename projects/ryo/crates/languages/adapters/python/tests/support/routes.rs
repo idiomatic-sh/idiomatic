@@ -1118,3 +1118,24 @@ pub(crate) fn run() {
 
     check_spelled_coverage(walk, &samples, &fixtures.join("unreachable_kinds.tsv"));
 }
+
+/// Replay payloads named input.* silently join the frozen corpus before a single route runs.
+#[test]
+fn replay_payloads_do_not_change_the_frozen_route_inputs() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut expected = frozen_body(&tests.join("frozen/completeness.tsv"), None)
+        .into_iter()
+        .map(|row| {
+            let Some((name, _)) = row.split_once('\t') else {
+                panic!("missing completeness verdict for {row}");
+            };
+            name.to_owned()
+        })
+        .collect::<Vec<_>>();
+    expected.sort();
+    let actual = routes_samples(&tests.join("fixtures"))
+        .into_iter()
+        .map(|sample| sample.path)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected, "reserve input.* for frozen route samples");
+}
