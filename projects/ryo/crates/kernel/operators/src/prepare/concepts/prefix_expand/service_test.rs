@@ -67,3 +67,20 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
     };
     assert!(compile_extend_values(&invalid, &EmptyLookup, &mut compiler).is_none());
 }
+
+#[test]
+fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
+    use super::interface::UnionRegistration as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let mut compiler = PrefixCompiler::default();
+    let binding = owner.register_union_matcher(&[], &mut compiler, |_, _| {
+        panic!("empty union has no branches to bind")
+    });
+    assert!(binding.is_none());
+    assert_eq!(compiler.matchers.len(), 0);
+    let recording = kit.snapshot().expect("registration closes on decline");
+    let point = &recording.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_expand::service::register_union_matcher"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.outcomes["Declined"], 1);
+}

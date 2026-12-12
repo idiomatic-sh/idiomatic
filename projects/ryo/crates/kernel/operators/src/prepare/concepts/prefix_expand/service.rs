@@ -14,9 +14,9 @@ use crate::prepare::concepts::prefix::schema::{
 };
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, CheckPolarity, ChildCountIdx, ChildCountSpec, ChildOrdinalGuard, MatcherPlan,
-    PatternCountLit, PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher,
-    PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes,
-    PrefixPhysicalCol, PrefixReg, PrefixTextId, UnionBranch,
+    PatternCountLit, PatternGuard, PrefixAtom, PrefixDedup, PrefixMatcher, PrefixMatcherId,
+    PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixPhysicalCol,
+    PrefixReg, PrefixTextId, UnionBranch,
 };
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, build_node_check, collect_chain_text_buckets, promote_rhs_to_upstream,
@@ -492,103 +492,84 @@ pub(crate) fn compile_antijoin_union(
     Some(left)
 }
 
-/// Whether `condition` contains a positive selective byte/span predicate worth seeding eagerly
-/// as a shared `SingleNode` matcher (skipping negated `!=` / `not in` filters that match ~99%).
-pub(crate) fn is_selective_seed_condition(
-    condition: &PrefixCondition,
-    predicates: &[BytePredicate],
-) -> Presence {
-    let selective = match condition {
-        PrefixCondition::Always | PrefixCondition::Tree(_) => false,
-        PrefixCondition::All(atoms) => atoms.iter().any(|atom| match *atom {
-            PrefixAtom::SpanRegex(_) => true,
-            PrefixAtom::Text(pid) => predicates
-                .get(usize::try_from(pid.0).unwrap_or(usize::MAX))
-                .is_some_and(|pred| {
-                    matches!(
-                        pred,
-                        BytePredicate::Eq(_)
-                            | BytePredicate::InSet(_)
-                            | BytePredicate::StartsWith(_)
-                            | BytePredicate::EndsWith(_)
-                            | BytePredicate::Regex(_)
-                            | BytePredicate::Glob(_)
-                    )
-                }),
-            PrefixAtom::NotText(_)
-            | PrefixAtom::KindEq(_)
-            | PrefixAtom::KindNe(_)
-            | PrefixAtom::KindIn(_)
-            | PrefixAtom::KindNotIn(_) => false,
-        }),
-    };
-    if selective {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Intern a deduplicated [`MatcherPlan::Union`] over already-registerable `Direct` branch chains.
-pub(crate) fn register_union_matcher(
-    branches: &[ChainState],
-    compiler: &mut PrefixCompiler,
-    register_chain: fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
-) -> Option<PrefixNodeBinding> {
-    if branches.len() < 2 {
-        return None;
-    }
-    let mut union_branches: Vec<UnionBranch> = Vec::with_capacity(branches.len());
-    for branch in branches {
-        if branch.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        let binding = register_chain(branch, compiler)?;
-        if binding.mode != PrefixMaterializeMode::Direct {
-            return None;
-        }
-        let dedup = if binding.dedup == PrefixDedup::None
-            && output_determines_all_regs(branch) == Presence::Present
-        {
-            PrefixDedup::None
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::UnionRegistration for Owner
+{
+    fn register_union_matcher(
+        &self,
+        branches: &[ChainState],
+        compiler: &mut PrefixCompiler,
+        register_chain: fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
+    ) -> Option<PrefixNodeBinding> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::register_union_matcher)).into();
+        let start = kit.enter(point);
+        let result = (|| {
+            if branches.len() < 2 {
+                return None;
+            }
+            let mut union_branches: Vec<UnionBranch> = Vec::with_capacity(branches.len());
+            for branch in branches {
+                if branch.mode != PrefixMaterializeMode::Direct {
+                    return None;
+                }
+                let binding = register_chain(branch, compiler)?;
+                if binding.mode != PrefixMaterializeMode::Direct {
+                    return None;
+                }
+                let dedup = if binding.dedup == PrefixDedup::None
+                    && output_determines_all_regs(branch) == Presence::Present
+                {
+                    PrefixDedup::None
+                } else {
+                    PrefixDedup::Distinct
+                };
+                union_branches.push(UnionBranch {
+                    matcher: binding.matcher,
+                    output: binding.output,
+                    dedup,
+                });
+            }
+            let Ok(first_idx) = usize::try_from(union_branches.first()?.matcher.0) else {
+                return None;
+            };
+            let first_rel = compiler.matchers.get(first_idx)?.relation;
+            let boxed = union_branches.into_boxed_slice();
+            let key = MatcherKey::Union {
+                branches: boxed.clone(),
+            };
+            let matcher = if let Some(&existing) = compiler.matcher_index.get(&key) {
+                existing
+            } else {
+                let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
+                    return None;
+                };
+                let id = PrefixMatcherId(raw_id);
+                compiler.matchers.push(PrefixMatcher {
+                    relation: first_rel,
+                    edges_relation: None,
+                    plan: MatcherPlan::Union(boxed),
+                });
+                let _old = compiler.matcher_index.insert(key, id);
+                id
+            };
+            Some(PrefixNodeBinding {
+                matcher,
+                output: Box::new([]),
+                dedup: PrefixDedup::Distinct,
+                mode: PrefixMaterializeMode::Direct,
+            })
+        })();
+        let outcome = if result.is_some() {
+            stringify!(Registered)
         } else {
-            PrefixDedup::Distinct
+            stringify!(Declined)
         };
-        union_branches.push(UnionBranch {
-            matcher: binding.matcher,
-            output: binding.output,
-            dedup,
-        });
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
     }
-    let Ok(first_idx) = usize::try_from(union_branches.first()?.matcher.0) else {
-        return None;
-    };
-    let first_rel = compiler.matchers.get(first_idx)?.relation;
-    let boxed = union_branches.into_boxed_slice();
-    let key = MatcherKey::Union {
-        branches: boxed.clone(),
-    };
-    let matcher = if let Some(&existing) = compiler.matcher_index.get(&key) {
-        existing
-    } else {
-        let Ok(raw_id) = u32::try_from(compiler.matchers.len()) else {
-            return None;
-        };
-        let id = PrefixMatcherId(raw_id);
-        compiler.matchers.push(PrefixMatcher {
-            relation: first_rel,
-            edges_relation: None,
-            plan: MatcherPlan::Union(boxed),
-        });
-        let _old = compiler.matcher_index.insert(key, id);
-        id
-    };
-    Some(PrefixNodeBinding {
-        matcher,
-        output: Box::new([]),
-        dedup: PrefixDedup::Distinct,
-        mode: PrefixMaterializeMode::Direct,
-    })
 }
 
 /// Report whether `expr` contains a [`PrefixAtom::SpanRegex`] predicate.

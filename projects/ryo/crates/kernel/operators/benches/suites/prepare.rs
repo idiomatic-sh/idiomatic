@@ -622,13 +622,9 @@ fn prefix_fixture(
 }
 
 /// Price compilation while verifying all resulting prefix hits.
-pub(crate) struct PrefixReplay<const INDEX: bool>;
-impl<const INDEX: bool> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<INDEX> {
-    const OPERATION: OperationId = OperationId::new(if INDEX {
-        "prepare.index-prefix"
-    } else {
-        "prepare.compile-prefix"
-    });
+pub(crate) struct PrefixReplay<T>(std::marker::PhantomData<T>);
+impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
     type Prepared = (PrefixInput, ryo_replay::ComponentKit);
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
@@ -638,14 +634,7 @@ impl<const INDEX: bool> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<IN
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
         Ok(Preparation {
-            prepared: (
-                input,
-                kit.at_point(if INDEX {
-                    "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
-                } else {
-                    "ryo_operators::prepare::concepts::prefix::service::compile_program"
-                }),
-            ),
+            prepared: (input, kit.at_point(T::POINT)),
             expected,
         })
     }
@@ -660,38 +649,17 @@ impl<const INDEX: bool> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<IN
     }
 }
 
-/// Select only the worker entry that owns this materialization.
-pub(crate) trait HitTarget {
+/// Select the planner or worker entry that owns a syntax operation.
+pub(crate) trait PrefixTarget {
     /// Manifest operation.
     const OPERATION: OperationId;
     /// Single priced service entry.
     const POINT: &'static str;
 }
 
-/// Direct hit writing.
-pub(crate) struct WriteHits;
-impl HitTarget for WriteHits {
-    const OPERATION: OperationId = OperationId::new("run.write-prefix-hits");
-    const POINT: &'static str =
-        "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples";
-}
-/// Materialization dispatch.
-pub(crate) struct DispatchHits;
-impl HitTarget for DispatchHits {
-    const OPERATION: OperationId = OperationId::new("run.materialize-prefix");
-    const POINT: &'static str = "ryo_operators::run::concepts::prefix::service::try_materialize";
-}
-/// Deduplicated union materialization.
-pub(crate) struct UnionHits;
-impl HitTarget for UnionHits {
-    const OPERATION: OperationId = OperationId::new("run.prefix-union");
-    const POINT: &'static str =
-        "ryo_operators::run::concepts::prefix_union::service::materialize_union";
-}
-
 /// Time hit materialization after compiling and activating the prefix.
 pub(crate) struct HitReplay<T>(std::marker::PhantomData<T>);
-impl<T: HitTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
+impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = crate::builder::Work<ryo_replay::ComponentKit>;
     type Expected = crate::suites::Oracle;
@@ -713,4 +681,66 @@ impl<T: HitTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     {
         crate::suites::verify(expected, actual, checks);
     }
+}
+
+/// Register each syntax entry with the capture and preparation phase it needs.
+pub(crate) fn syntax_replays(
+    suite: &mut ryo_replay::Suite,
+    directory: &std::path::Path,
+) -> Result<(), ReplayError> {
+    macro_rules! register {
+        ($replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
+            struct $case;
+            impl PrefixTarget for $case {
+                const OPERATION: OperationId = OperationId::new($op);
+                const POINT: &'static str = $point;
+            }
+            suite.run::<$replay<$case>>(&$manifest)?;
+        };
+    }
+    let aliases = Capture::manifest(&directory.join("prefix-aliases"));
+    let union = Capture::manifest(&directory.join("prefix-union"));
+    register!(
+        PrefixReplay,
+        CompilePrefix,
+        aliases,
+        "prepare.compile-prefix",
+        "ryo_operators::prepare::concepts::prefix::service::compile_program"
+    );
+    register!(
+        PrefixReplay,
+        IndexPrefix,
+        aliases,
+        "prepare.index-prefix",
+        "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
+    );
+    register!(
+        PrefixReplay,
+        RegisterUnion,
+        union,
+        "prepare.register-union",
+        "ryo_operators::prepare::concepts::prefix_expand::service::register_union_matcher"
+    );
+    register!(
+        HitReplay,
+        WriteHits,
+        aliases,
+        "run.write-prefix-hits",
+        "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples"
+    );
+    register!(
+        HitReplay,
+        DispatchHits,
+        aliases,
+        "run.materialize-prefix",
+        "ryo_operators::run::concepts::prefix::service::try_materialize"
+    );
+    register!(
+        HitReplay,
+        UnionHits,
+        union,
+        "run.prefix-union",
+        "ryo_operators::run::concepts::prefix_union::service::materialize_union"
+    );
+    Ok(())
 }

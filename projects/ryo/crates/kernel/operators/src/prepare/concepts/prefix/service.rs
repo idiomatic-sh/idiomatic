@@ -4,9 +4,9 @@ use super::schema::{
     ChainState, CompiledExpr, KindConstraint, MatcherKey, PrefixCompiler, RegState, StepResult,
 };
 use super::types::{
-    MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
-    PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
-    SyntaxPrefixProgram,
+    BytePredicate, MatcherPlan, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher,
+    PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol,
+    PrefixReg, SyntaxPrefixProgram,
 };
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -18,9 +18,9 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
 use crate::prepare::concepts::prefix_anchors::service::build_tree_pattern;
+use crate::prepare::concepts::prefix_expand::interface::UnionRegistration;
 use crate::prepare::concepts::prefix_expand::service::{
     compile_antijoin_union, compile_unary_step, compile_union, compile_union_select_with,
-    is_selective_seed_condition, register_union_matcher,
 };
 use crate::prepare::concepts::prefix_fields::service::{field_always, field_is_always};
 use crate::prepare::concepts::prefix_joins::service::compile_select_pair;
@@ -489,6 +489,43 @@ fn compile_bound_step(
     }
 }
 
+/// Whether `condition` contains a positive selective byte/span predicate worth seeding eagerly
+/// as a shared `SingleNode` matcher (skipping negated `!=` / `not in` filters that match ~99%).
+fn is_selective_seed_condition(
+    condition: &PrefixCondition,
+    predicates: &[BytePredicate],
+) -> Presence {
+    let selective = match condition {
+        PrefixCondition::Always | PrefixCondition::Tree(_) => false,
+        PrefixCondition::All(atoms) => atoms.iter().any(|atom| match *atom {
+            PrefixAtom::SpanRegex(_) => true,
+            PrefixAtom::Text(pid) => predicates
+                .get(usize::try_from(pid.0).unwrap_or(usize::MAX))
+                .is_some_and(|pred| {
+                    matches!(
+                        pred,
+                        BytePredicate::Eq(_)
+                            | BytePredicate::InSet(_)
+                            | BytePredicate::StartsWith(_)
+                            | BytePredicate::EndsWith(_)
+                            | BytePredicate::Regex(_)
+                            | BytePredicate::Glob(_)
+                    )
+                }),
+            PrefixAtom::NotText(_)
+            | PrefixAtom::KindEq(_)
+            | PrefixAtom::KindNe(_)
+            | PrefixAtom::KindIn(_)
+            | PrefixAtom::KindNotIn(_) => false,
+        }),
+    };
+    if selective {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
 /// Intern or reuse a deduplicated `SingleNode` [`PrefixMatcherId`].
 fn intern_single_node_matcher(
     compiler: &mut PrefixCompiler,
@@ -603,7 +640,7 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &impl PrefixDispatch,
+    owner: &(impl PrefixDispatch + UnionRegistration),
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &impl Lookup,
@@ -662,7 +699,7 @@ fn build_program(
             }
             StepResult::Union(branches) => {
                 if let Some(binding) =
-                    register_union_matcher(&branches, &mut compiler, register_chain_matcher)
+                    owner.register_union_matcher(&branches, &mut compiler, register_chain_matcher)
                     && let (Some(ms), Some(bs), Some(us)) = (
                         node_to_matcher.get_mut(idx),
                         node_to_binding.get_mut(idx),
