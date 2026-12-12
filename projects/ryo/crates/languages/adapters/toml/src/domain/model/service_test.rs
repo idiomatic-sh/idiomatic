@@ -2,8 +2,10 @@
 
 use super::interface::Model as _;
 use super::service::ModelService;
-use super::types::{MappingFact, TomlModel};
+use super::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::key_slots::types::{Child, ChildKey, KeyId, KeyProbe, NamedKey};
+use ryo_language::ValueKind;
 use ryo_language::{Integer, MappingKind, Position};
 
 /// Case input type.
@@ -30,9 +32,57 @@ fn subject((): Input) -> Value {
         owner: Position::from(0_u32),
         ordinal: Integer::from(0_i64),
     });
-    let capacity = model.mappings.capacity();
-    ModelService.clear(&mut model);
-    model.mappings.is_empty() && model.mappings.capacity() >= capacity
+    let owner = Position::from(0_u32);
+    let occurrence = Position::from(1_u32);
+    let ordinal = Integer::from(0_i64);
+    model.entries.push(EntryFact {
+        occurrence,
+        kind: ValueKind::Sequence,
+        owner,
+        ordinal,
+        value: Some(occurrence),
+        readability: Readability::Readable,
+    });
+    model.elements.push(ElementFact {
+        occurrence: Position::from(2_u32),
+        kind: ValueKind::String,
+        owner: occurrence,
+        ordinal,
+    });
+    assert!(
+        model
+            .children
+            .insert(
+                ChildKey {
+                    owner,
+                    key: KeyId(2),
+                    probe: KeyProbe(0)
+                },
+                NamedKey {
+                    at: occurrence,
+                    child: Child::Value
+                }
+            )
+            .is_none()
+    );
+    assert!(model.counts.insert(owner, Integer::from(1_i64)).is_none());
+    let capacities = |state: &TomlModel| {
+        [
+            state.mappings.capacity(),
+            state.entries.capacity(),
+            state.elements.capacity(),
+            state.children.capacity(),
+            state.counts.capacity(),
+        ]
+    };
+    let before = capacities(&model);
+    ModelService::new(crate::fixtures::contract::QuietKit).clear(&mut model);
+    model.mappings.is_empty()
+        && model.entries.is_empty()
+        && model.elements.is_empty()
+        && model.children.is_empty()
+        && model.counts.is_empty()
+        && capacities(&model) == before
 }
 
 #[test]

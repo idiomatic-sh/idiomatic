@@ -144,6 +144,8 @@ pub(crate) struct Decodings {
 /// Bound file-opening handle, created once for a linked provider.
 #[derive(Debug)]
 pub(crate) struct FileViews<I> {
+    /// Reset the previous file's tables before building a document.
+    pub(crate) model: crate::domain::model::service::ModelService<I>,
     /// Instruments supplied by the composition root.
     pub(crate) instruments: I,
 }

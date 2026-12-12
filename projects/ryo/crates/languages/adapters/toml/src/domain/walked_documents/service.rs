@@ -20,7 +20,6 @@ use crate::domain::key_slots::types::{
     Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey,
 };
 use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::value_kind;
@@ -397,7 +396,7 @@ impl<I: ryo_language::Instruments> BuildDocument for FileViews<I> {
                 stringify!(::),
                 stringify!(FileViews.build)
             )));
-        ModelService.clear(model);
+        self.model.clear(model);
         let root = Position::from(0_u32);
         // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.
         record_mapping(

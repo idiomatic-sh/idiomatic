@@ -7,6 +7,7 @@ use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{TomlScratch, TomlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::model::interface::Model as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -252,17 +253,21 @@ where
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let mut file = self.views.open(tree, &request, scratch);
-        let finished_tree = file.syntax.table;
-        let mut source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
-            tree: finished_tree,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            facts: &mut source,
-        });
+        {
+            let mut file = self.views.open(tree, &request, scratch);
+            let finished_tree = file.syntax.table;
+            let mut source =
+                ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
+            visit.visit(FileFacts {
+                tree: finished_tree,
+                source: request.source,
+                file: request.file,
+                path: request.path,
+                facts: &mut source,
+            });
+        }
+        // Release the document after the final fill, before the reader trims oversized buffers.
+        self.views.model.clear(&mut scratch.model);
         Ok(())
     }
 }

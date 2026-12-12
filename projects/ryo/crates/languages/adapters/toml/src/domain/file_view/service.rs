@@ -23,7 +23,10 @@ impl FileView for FileViewService {
     where
         I: ryo_language::Instruments,
     {
-        FileViews { instruments }
+        FileViews {
+            model: crate::domain::model::service::ModelService::new(instruments.clone()),
+            instruments,
+        }
     }
 
     fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
