@@ -17,9 +17,11 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_always, field_is_false,
 };
+use crate::prepare::concepts::prefix_patterns::interface::PatternSources as _;
+use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use crate::prepare::concepts::prefix_patterns::service::{
     apply_one_conjunct, finalize_multiplicity, is_connected, merge_opt_rel, merged_rel_option,
-    resolve_input_chain, resolve_out_col,
+    resolve_out_col,
 };
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col_map};
 use crate::prepare::concepts::prefix_semijoins::service::{
@@ -610,7 +612,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
         let start = kit.enter(point);
-        let result = compile_pair(ctx, symbols, compiler);
+        let result = if ctx.selection.admission.is_some() {
+            None
+        } else {
+            self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains, ctx.tree_source_fn)
+                .and_then(|sources| compile_pair(ctx, sources, symbols, compiler))
+        };
         let outcome = if result.is_some() {
             stringify!(Bound)
         } else {
@@ -625,26 +632,10 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).
 fn compile_pair(
     ctx: &PairSelectCtx<'_>,
+    [left_res, right_res]: [ResolvedInputChain; 2],
     symbols: &impl Lookup,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
-    if ctx.selection.admission.is_some() {
-        return None;
-    }
-    let left_res = resolve_input_chain(
-        ctx.graph,
-        ctx.bound,
-        SourceOrdinal::from(0_usize),
-        ctx.chains,
-        ctx.tree_source_fn,
-    )?;
-    let right_res = resolve_input_chain(
-        ctx.graph,
-        ctx.bound,
-        SourceOrdinal::from(1_usize),
-        ctx.chains,
-        ctx.tree_source_fn,
-    )?;
     let left = left_res.chain;
     let right = right_res.chain;
     if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct {
