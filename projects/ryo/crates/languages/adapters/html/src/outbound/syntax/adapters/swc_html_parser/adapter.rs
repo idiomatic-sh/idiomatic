@@ -8,9 +8,9 @@ use super::{
 };
 use crate::domain::{
     bases::{
-        interface::Bases as _,
+        interface::{Bases as _, ReadBase as _},
         service::BasesService,
-        types::{Targeting, UrlBuffer, Whose},
+        types::{BaseReader, Targeting, UrlBuffer, Whose},
     },
     extras::types::Extra,
     nodes::types::Node,
@@ -41,6 +41,8 @@ use swc_html_parser::{
 pub(crate) struct SyntaxSwcHtmlParserAdapter<I> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) writer: LexicalWriter<I>,
+    /// Determines the document base before URL resolution.
+    pub(crate) bases: BaseReader<I>,
 }
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
@@ -358,7 +360,7 @@ impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
                         value: NameText::from(document.mode.as_str()),
                     }],
                 );
-                let targeting = BasesService.based(at, base_href(&document.children));
+                let targeting = self.bases.based(at, base_href(&document.children));
                 let mut url_scratch = UrlBuffer::default();
                 for item in &document.children {
                     child(out, item, &targeting, &mut url_scratch);

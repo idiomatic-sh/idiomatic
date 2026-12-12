@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::HtmlWalk;
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
 use crate::fixtures::contract::{Cell, OracleRows, RelationRows};
-use crate::outbound::syntax::factory::swc_html_parser;
+use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::fixtures::library;
 use crate::outbound::syntax::interface::SyntaxPort as _;
@@ -67,7 +67,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
         Given::Empty => {
-            let shown = elements_of(&swc_html_parser(crate::fixtures::contract::QuietKit), "")
+            let shown = elements_of(&syntax(), "")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
                 .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -79,7 +79,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             )
         }
         Given::Text => {
-            let shown = elements_of(&swc_html_parser(crate::fixtures::contract::QuietKit), "a")
+            let shown = elements_of(&syntax(), "a")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
                 .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -102,11 +102,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&swc_html_parser(crate::fixtures::contract::QuietKit));
+    check(&syntax());
     run(CASES, Word::Succeeds, subject);
     let mut tree = FileTree::default();
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    swc_html_parser(crate::fixtures::contract::QuietKit)
+    syntax()
         .read(
             SyntaxSource(b"<p>\xc3\xa9\xfftail"),
             SourcePath::from("bad.html"),
@@ -132,7 +132,7 @@ fn succeeds() {
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
     let mut tree = FileTree::default();
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    swc_html_parser(crate::fixtures::contract::QuietKit)
+    syntax()
         .read(
             SyntaxSource(source.as_bytes()),
             SourcePath::from("a.html"),

@@ -1,5 +1,6 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
+use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlWalk;
@@ -16,7 +17,7 @@ pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
-            syntax: swc_html_parser(QuietKit),
+            syntax: syntax(),
             instruments: QuietKit,
         },
     }
@@ -26,4 +27,9 @@ pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
 #[must_use = "returns the HTML project contract instance"]
 pub(crate) const fn project() -> ProjectContract<QuietKit> {
     ProjectContract::new(QuietKit)
+}
+
+/// Real parser with both document and token readers bound to the quiet fixture kit.
+pub(crate) fn syntax() -> impl SyntaxPort {
+    swc_html_parser(QuietKit, BasesService.reader(QuietKit))
 }

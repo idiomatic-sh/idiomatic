@@ -5,7 +5,7 @@ use super::constants::{
     SEPARATOR, SLASH,
 };
 use super::interface::Bases;
-use super::types::{Base, BasePath, RelativePathShape, Targeting, UrlBuffer, Whose};
+use super::types::{Base, BasePath, BaseReader, RelativePathShape, Targeting, UrlBuffer, Whose};
 use ryo_language::{
     NameText, SourcePath, TargetReach, Targets as _, TargetsService, WrittenTarget,
 };
@@ -15,36 +15,12 @@ use ryo_language::{
 pub(crate) struct BasesService;
 
 impl Bases for BasesService {
-    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
-        let base = match href {
-            None => Base::Absent,
-            Some(target) if TargetsService.reach_of(target) == TargetReach::Outside => {
-                Base::Outside
-            }
-            Some(target) => {
-                // The URL without its query and fragment: they are not part of the directory the base names.
-                let raw = <&str>::from(target.0);
-                let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);
-                let path = before_fragment
-                    .split_once(QUERY)
-                    .map_or(before_fragment, |(path, _)| path);
-                if path.is_empty() {
-                    // A base that names no path is the document's own address.
-                    Base::Absent
-                } else {
-                    let named = String::from(
-                        TargetsService.resolve_target(file, WrittenTarget(NameText::from(path))),
-                    );
-                    // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.
-                    Base::Inside(BasePath(if path.ends_with(SEPARATOR) || named.is_empty() {
-                        format!("{named}{SEPARATOR}{IN_DIRECTORY}")
-                    } else {
-                        named
-                    }))
-                }
-            }
-        };
-        Targeting { file, base }
+    type Reader<I: ryo_language::Instruments> = BaseReader<I>;
+    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        BaseReader { instruments }
     }
 
     fn resolved<'a>(
@@ -95,5 +71,48 @@ fn relative_path_shape(written: WrittenTarget<'_>) -> RelativePathShape {
         RelativePathShape::Normalized
     } else {
         RelativePathShape::NeedsResolve
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> {
+    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BaseReader.based)
+            )));
+        let base = match href {
+            None => Base::Absent,
+            Some(target) if TargetsService.reach_of(target) == TargetReach::Outside => {
+                Base::Outside
+            }
+            Some(target) => {
+                // The URL without its query and fragment: they are not part of the directory the base names.
+                let raw = <&str>::from(target.0);
+                let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);
+                let path = before_fragment
+                    .split_once(QUERY)
+                    .map_or(before_fragment, |(path, _)| path);
+                if path.is_empty() {
+                    // A base that names no path is the document's own address.
+                    Base::Absent
+                } else {
+                    let named = String::from(
+                        TargetsService.resolve_target(file, WrittenTarget(NameText::from(path))),
+                    );
+                    // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.
+                    Base::Inside(BasePath(if path.ends_with(SEPARATOR) || named.is_empty() {
+                        format!("{named}{SEPARATOR}{IN_DIRECTORY}")
+                    } else {
+                        named
+                    }))
+                }
+            }
+        };
+        let result = Targeting { file, base };
+        self.instruments.leave(mark, &[]);
+        result
     }
 }

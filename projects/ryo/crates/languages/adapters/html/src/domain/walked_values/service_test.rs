@@ -8,7 +8,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TextBuffer;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Defined, Kind, Reference, Wording};
-use crate::outbound::syntax::factory::swc_html_parser;
+use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, FileTree, SourcePath};
@@ -49,7 +49,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> Value {
     let mut tree = FileTree::default();
     let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
-    let walked = swc_html_parser(crate::fixtures::contract::QuietKit).read(
+    let walked = syntax().read(
         SyntaxSource(b"<section id=\"s\"><h1>Hello  <span>world</span></h1><p>Read <code>x</code> <a href=\"a.html\">now</a>.</p></section>"),
         SourcePath::from("doc.html"),
         &mut writer,

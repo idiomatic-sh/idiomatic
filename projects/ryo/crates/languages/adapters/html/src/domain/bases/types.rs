@@ -47,3 +47,10 @@ pub(crate) enum RelativePathShape {
     /// Requires path resolution via `TargetsService`.
     NeedsResolve,
 }
+
+/// Determines a document's effective base once before traversing its contents.
+#[derive(Debug)]
+pub(crate) struct BaseReader<I> {
+    /// Kit supplied by the composition root.
+    pub(crate) instruments: I,
+}

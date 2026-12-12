@@ -1,6 +1,6 @@
 //! The `bases` service's cases: a URL of a document is resolved against the base the document names, else against the file.
 
-use super::interface::Bases as _;
+use super::interface::{Bases as _, ReadBase as _};
 use super::service::BasesService;
 use super::types::{UrlBuffer, Whose};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -15,6 +15,17 @@ type Failure = ();
 
 /// Expected target pairs for each case row in `docs/a.html`.
 const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
+    Case {
+        name: CaseName("a_fragment_only_base_keeps_the_document_directory"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                (Some("#section"), "guide.html", Whose::Other),
+                "docs/guide.html",
+            )
+        },
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("with_no_base_a_url_is_resolved_against_the_file"),
         word: Word::Succeeds,
@@ -127,10 +138,12 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 
 /// Resolves one `(base, written, whose)` triple and checks it against `expected`.
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
-    let at = BasesService.based(
-        SourcePath::from("docs/a.html"),
-        base.map(|href| WrittenTarget(NameText::from(href))),
-    );
+    let at = BasesService
+        .reader(crate::fixtures::contract::QuietKit)
+        .based(
+            SourcePath::from("docs/a.html"),
+            base.map(|href| WrittenTarget(NameText::from(href))),
+        );
     let mut scratch = UrlBuffer::default();
     let actual = <&str>::from(BasesService.resolved(
         &at,

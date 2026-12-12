@@ -7,6 +7,7 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
+use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlWalk;
@@ -25,7 +26,10 @@ where
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
-            syntax: swc_html_parser(instruments.clone()),
+            syntax: swc_html_parser(
+                instruments.clone(),
+                BasesService.reader(instruments.clone()),
+            ),
             instruments,
         },
     }

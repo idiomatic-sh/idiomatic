@@ -7,8 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::types::{Kind, Property};
+use crate::fixtures::contracts::syntax;
 use crate::fixtures::reading::reading;
-use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
@@ -53,7 +53,7 @@ fn subject(scenario: Scenario) -> Value {
         Scenario::WalkAndRead => {
             let mut tree = FileTree::default();
             let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
-            let walked = swc_html_parser(crate::fixtures::contract::QuietKit).read(
+            let walked = syntax().read(
                 SyntaxSource(b"<!-- hi --><p id=\"x\">ok</p>"),
                 SourcePath::from("sample.html"),
                 &mut writer,

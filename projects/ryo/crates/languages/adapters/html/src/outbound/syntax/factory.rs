@@ -3,12 +3,17 @@
 //! only by an edge.
 
 use super::adapters::swc_html_parser::types::LexicalWriter;
+use crate::domain::bases::types::BaseReader;
 use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `swc_html_parser` syntax adapter: the parser library the language reads with.
 #[must_use = "returns the SWC HTML parser adapter implementing SyntaxPort"]
-pub(crate) fn swc_html_parser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
+pub(crate) fn swc_html_parser<I>(instruments: I, bases: BaseReader<I>) -> impl SyntaxPort
+where
+    I: ryo_language::Instruments,
+{
     super::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter {
+        bases,
         writer: LexicalWriter { instruments },
     }
 }
