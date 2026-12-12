@@ -9,10 +9,12 @@ source = "src/vs/editor/common/model/textModel.ts"
 workload = "Validate vscode corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [components]
+"validate.single" = "src/inbound/use_cases/validate/use_case.rs"
 "validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
 
 [operations]
+"validate.single" = 1
 "validate.judge.plan" = 1
 "validate.check.ryoql" = 1
 "validate.validate" = 2
@@ -146,7 +148,15 @@ point = "validate.judge.plan"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "validate.single"
+point = "validate.validate"
+calls = 1
+counts = {}
+outcomes = { valid = 1 }
+
 [expected_outputs]
+"validate.single" = ["validate-verdicts"]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]
 "validate.judge" = ["judge-steps-and-headings"]

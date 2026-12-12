@@ -20,7 +20,10 @@ use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     RelationName, RowWriter, TermsService,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
@@ -645,6 +648,13 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
     where
         Self::Prepared: 'a,
     {
+        if actual.len() != expected.rule_ids.len() {
+            checks.check(
+                "validate-verdicts",
+                Err(ReplayError::new("wrong number of validation results")),
+            );
+            return;
+        }
         let mut found = Vec::with_capacity(actual.len());
         for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
             match verdict {
@@ -719,4 +729,44 @@ pub(crate) fn validate_growth(
             }
         });
     Ok(())
+}
+
+/// Isolate the first complete validation call, retaining the multi-query workflow separately.
+pub(crate) struct SingleValidationReplay;
+
+impl ReplayCase<RecordingKit> for SingleValidationReplay {
+    const OPERATION: OperationId = OperationId::new("validate.single");
+    type Prepared = ValidateInput<ComponentKit>;
+    type Expected = ValidateExpected;
+    type Output<'a> = Vec<Result<ValidateReport, ValidateError>>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut case = ValidateReplay::prepare(capture, kit.at_point("validate.validate"))?;
+        if case.prepared.requests.is_empty()
+            || case.expected.rows.len() != case.prepared.requests.len()
+            || case.expected.rule_ids.len() != case.prepared.requests.len()
+        {
+            return Err(ReplayError::new(
+                "validation reference must cover every query",
+            ));
+        }
+        case.prepared.requests.truncate(1);
+        case.expected.rows.truncate(1);
+        case.expected.rule_ids.truncate(1);
+        Ok(case)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        ValidateReplay::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        ValidateReplay::<ComponentKit>::verify(expected, actual, checks);
+    }
 }
