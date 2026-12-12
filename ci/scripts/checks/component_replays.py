@@ -1,4 +1,4 @@
-"""Verify each spec-backed Ryo component operation in an independent bench process."""
+"""Run every declared Ryo replay independently and verify component ownership."""
 
 import json
 import os
@@ -25,6 +25,20 @@ TIMING_PROTOCOL = 1
 
 def verify_report(
     operation, expected, stdout, single_points=None, *, required_enclosures=()
+):
+    """Each measured component must enter the claimed production source."""
+    _verify_samples(
+        operation, expected, stdout, single_points, required_enclosures, True
+    )
+
+
+def verify_workflow(operation, expected, stdout):
+    """A workflow without a component owner still owes a checked answer for every capture."""
+    _verify_samples(operation, expected, stdout, None, (), False)
+
+
+def _verify_samples(
+    operation, expected, stdout, single_points, required_enclosures, component
 ):
     """Require a finished, successful suite and a measured answer for each capture."""
     lines = stdout.splitlines()
@@ -67,12 +81,10 @@ def verify_report(
                 or metrics.get("corpus") != corpus
             ):
                 raise ValueError("measured sample does not match the declared capture")
-            if "component-entry" not in passed or not any(
-                stage.startswith("oracle.") for stage in passed
-            ):
-                raise ValueError(
-                    f"capture {digest} lacks a verified component entry or answer"
-                )
+            if not any(stage.startswith("oracle.") for stage in passed):
+                raise ValueError(f"capture {digest} lacks a verified answer")
+            if component and "component-entry" not in passed:
+                raise ValueError(f"capture {digest} lacks a verified component entry")
             if digest in required_enclosures and "component-clock" not in passed:
                 raise ValueError(f"capture {digest} did not verify the enclosing span")
             if single_points and digest in single_points:
@@ -127,13 +139,26 @@ def packages(root, selected):
 
 
 def captures(directory, selected=None):
+    """Only components have production ownership and a timing comparison."""
+    components, _ = inventory(directory, selected)
+    return components
+
+
+def inventory(directory, selected=None):
+    """Separate component captures from workflow answers in one pass over the manifests."""
+    workflows = defaultdict(Counter)
     operations = defaultdict(dict)
     sources = {}
     fixture_dir = directory / "tests/fixtures"
     for manifest in sorted(fixture_dir.rglob("case.toml")):
         raw = manifest.read_bytes()
         capture = tomllib.loads(raw.decode())
-        for operation, source in capture.get("components", {}).items():
+        components = capture.get("components", {})
+        digest = sha256(raw).hexdigest()
+        for operation in capture.get("operations", {}):
+            if operation not in components and (not selected or operation == selected):
+                workflows[operation][digest] += 1
+        for operation, source in components.items():
             if selected and operation != selected:
                 continue
             previous = sources.setdefault(operation, source)
@@ -164,7 +189,7 @@ def captures(directory, selected=None):
             ).hexdigest()
             operations[operation][manifest.relative_to(fixture_dir).as_posix()] = (
                 ComponentCapture(
-                    sha256(raw).hexdigest(),
+                    digest,
                     workload,
                     source,
                     single,
@@ -173,7 +198,12 @@ def captures(directory, selected=None):
                     capture.get("entry_clocks", {}).get(operation),
                 )
             )
-    return operations
+    mixed = sources.keys() & workflows.keys()
+    if mixed:
+        raise ValueError(
+            f"{directory}: inconsistent component declarations for {sorted(mixed)}"
+        )
+    return operations, workflows
 
 
 def build_binary(root, package, profile=(), environment=None):
@@ -218,6 +248,19 @@ def build_binary(root, package, profile=(), environment=None):
     return binary
 
 
+def run_case(binary, directory, operation, echo):
+    """Each operation starts a fresh benchmark process."""
+    result = subprocess.check_output(
+        [binary, "--case", operation, "--samples", "1"],
+        cwd=directory,
+        env=dict(os.environ, RYO_REPLAY_FORMAT="text"),
+        text=True,
+    )
+    if echo:
+        print(result, end="", flush=True)
+    return result
+
+
 def checked_output(
     binary,
     directory,
@@ -227,14 +270,7 @@ def checked_output(
     echo=False,
     checks=(verify_report, dispatched_key),
 ):
-    result = subprocess.check_output(
-        [binary, "--case", operation, "--samples", "1"],
-        cwd=directory,
-        env=dict(os.environ, RYO_REPLAY_FORMAT="text"),
-        text=True,
-    )
-    if echo:
-        print(result, end="", flush=True)
+    result = run_case(binary, directory, operation, echo)
     verify, dispatch = checks
     enclosed = {f.digest for f in fixtures.values() if f.entry_clock}
     verify(
@@ -260,11 +296,24 @@ def main() -> None:
     root = Path(__file__).resolve().parents[3] / "projects/ryo"
     failures = []
     checked = 0
+    checked_workflows = 0
     for package, directory in packages(root, args.package):
-        operations = captures(directory, args.case)
-        if not operations:
+        operations, workflows = inventory(directory, args.case)
+        if not operations and not workflows:
             continue
         binary = build_binary(root, package)
+        for operation, digests in workflows.items():
+            try:
+                result = run_case(binary, directory, operation, echo=True)
+                verify_workflow(operation, digests, result)
+                checked_workflows += 1
+            except subprocess.CalledProcessError as error:
+                print(error.output, end="", flush=True)
+                failures.append(
+                    f"{package['name']}/{operation} exited {error.returncode}"
+                )
+            except (ValueError, KeyError) as error:
+                failures.append(f"{package['name']}/{operation}: {error}")
         keys_by_source = defaultdict(dict)
         for operation, fixtures in operations.items():
             try:
@@ -292,8 +341,9 @@ def main() -> None:
                     failures.append(f"{package['name']}/{error}")
     if failures:
         sys.exit("\n".join(failures))
-    if not checked:
-        sys.exit("no component replays registered")
+    if not checked and not checked_workflows:
+        sys.exit("no replays registered")
+    print(f"Verified {checked_workflows} independently selected workflow operations.")
     print(f"Verified {checked} individually selected component operations.")
 
 
