@@ -8,18 +8,17 @@ use crate::expansion::concepts::join::service::lower_join_select;
 use crate::expansion::concepts::operators::service::OperatorCalls;
 use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
 use crate::expansion::concepts::relations::service::{
-    classify_unbound_step, context_table_call, describe_declared_or_bound, intern_relation,
-    observation_producer_steps, producer_select,
+    RelationInputs, classify_unbound_step, context_table_call, observation_producer_steps,
+    producer_select,
 };
 use crate::expansion::concepts::state::service::{
-    RuleScopes, arg_key_ref, col_num, find_existing_step, hash_call, input_shapes_for, lookup_step,
+    RuleScopes, arg_key_ref, find_existing_step, hash_call, input_shapes_for, lookup_step,
     operator_spelling, record_admitted_step, relation_key_ref, step_binding,
 };
 use crate::expansion::concepts::state::types::{
     ArgKey, ArgKeyRef, FragmentAlias, FragmentInstance, LoweredArg, LoweredArgValue, ModuleId,
-    ModuleRef, ObservationVisibility, OperatorSpelling, PackExpander, ProgramScope,
-    RelationDescriptor, RelationKeyRef, RelationLen, ResolvedRelation, RollbackMark, ShapeSlot,
-    StepBinding, StepLen, UnboundStepKind,
+    ModuleRef, ObservationVisibility, OperatorSpelling, PackExpander, ProgramScope, RelationKeyRef,
+    RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
 use crate::expansion::concepts::statements::service::{
     build_fragment_scope, lookup_fragment, lower_fragment_parameters, require_named_arg,
@@ -28,17 +27,14 @@ use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUME
 use crate::expansion::interface::{Expand, ExpandRequest};
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
 use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::lower::types::{
-    PackRule, PlanLoweringError, RelationSource, RuleContext, RuleEmit, WrittenText,
-};
+use crate::lower::types::{PackRule, PlanLoweringError, RuleContext, RuleEmit, WrittenText};
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{
-    CountMark, HostedNumber, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName,
-    OperatorWord, ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber,
-    UnionArguments,
+    CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
+    ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_relations::{Catalog, HostedRelation, NameRef, Relation, RelationLookup};
+use ryo_relations::Catalog;
 use ryo_ryoql::check::service::observation_name_text;
 use ryo_ryoql::parse::service::{program as shared_program, text as unread_text};
 use ryo_ryoql::syntax::service::{
@@ -49,7 +45,7 @@ use ryo_ryoql::{
     Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
     QuerySource, QuerySpan, RuleProgram, Select, SourceReference, WrittenProgram,
 };
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use ryo_table::Shape;
 use ryo_tree::Presence;
 
 /// Borrowed call-site details for inlining one imported fragment.
@@ -150,8 +146,8 @@ pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: 
 /// Concrete [`Expand`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub struct ExpansionService<C, O, I> {
-    /// Built-in relation catalog.
-    catalog: C,
+    /// Resolve relation names and build the admitted input shapes.
+    relations: RelationInputs<C, I>,
     /// Operator catalog.
     operators: O,
     /// Resolve observations and written output columns.
@@ -176,7 +172,7 @@ where
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
     pub fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
-            catalog,
+            relations: RelationInputs::new(catalog, instruments.clone()),
             arguments: CallArguments::new(instruments.clone()),
             calls: OperatorCalls::new(instruments.clone()),
             scopes: RuleScopes::new(instruments.clone()),
@@ -188,13 +184,7 @@ where
 
     /// Run the two-pass expansion (producers first, then deferred observers) for one pack.
     fn expand_pack_inner(&self, request: &ExpandRequest<'_>) -> ExpandedPack {
-        let file_inventory = if let RelationLookup::Found(rel) = self.catalog.relation_named(
-            NameRef::from(crate::partition::constants::FILE_INVENTORY_NAME),
-        ) {
-            Some(rel)
-        } else {
-            None
-        };
+        let file_inventory = self.relations.file_inventory();
         let mut expander = new_expander(request, file_inventory);
         let mut rules = Vec::new();
         let mut unplanned = Vec::new();
@@ -310,23 +300,6 @@ where
         ))
     }
 
-    /// Build the admitted [`Shape`] for a built-in catalog relation.
-    fn catalog_relation_shape(&self, relation: Relation) -> Shape {
-        let columns: Vec<ShapeColumn> = self
-            .catalog
-            .columns(relation)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = self.catalog.column_name(col).into();
-                ShapeColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: self.catalog.kind(col),
-                }
-            })
-            .collect();
-        Shape::from(columns)
-    }
-
     /// Resolve a relation base name to either a context table `rows` step or a `Base(RelationInput)`.
     fn lower_base(
         &self,
@@ -350,7 +323,7 @@ where
                 span,
             );
         }
-        let resolved = self.resolve_relation(expander, relation_name)?;
+        let resolved = self.relations.resolve_relation(expander, relation_name)?;
         self.push_step(
             expander,
             OperatorCall::Base(resolved.input),
@@ -359,74 +332,6 @@ where
             origin,
             span,
         )
-    }
-
-    /// Resolve a relation name against catalog, declared, hosted, or bound observations.
-    fn resolve_relation(
-        &self,
-        expander: &mut PackExpander<'_>,
-        name: RelationKeyRef<'_>,
-    ) -> Result<ResolvedRelation, ExpandedFailure> {
-        let descriptor = self.describe_relation(expander, name)?;
-        Ok(intern_relation(expander, name, descriptor))
-    }
-
-    /// Look up relation provenance and column shape across catalog, declared, hosted, and bound sources.
-    fn describe_relation(
-        &self,
-        expander: &PackExpander<'_>,
-        name: RelationKeyRef<'_>,
-    ) -> Result<RelationDescriptor, ExpandedFailure> {
-        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(name.0)) {
-            return Ok(RelationDescriptor {
-                source: RelationSource::Catalog(rel),
-                base_use: BaseUse::Catalog {
-                    relation: rel,
-                    scope: self.catalog.scope_of(rel),
-                    form: self.catalog.fact_form(rel),
-                },
-                shape: self.catalog_relation_shape(rel),
-            });
-        }
-        if let Some(descriptor) = describe_declared_or_bound(expander, name) {
-            return Ok(descriptor);
-        }
-        if let Some((idx, host)) = expander
-            .hosted
-            .iter()
-            .enumerate()
-            .find(|(_, item)| item.name.as_ref() == name.0)
-        {
-            return Ok(self.describe_hosted(ShapeSlot(idx), host));
-        }
-        Err(ExpandedFailure::Lowering(
-            PlanLoweringError::RelationArgument(WrittenText::from(name.0.to_owned())),
-        ))
-    }
-
-    /// Describe one hosted relation's provenance, file columns, and admitted shape.
-    fn describe_hosted(&self, index: ShapeSlot, host: &HostedRelation) -> RelationDescriptor {
-        let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
-        let mut file_cols = Vec::new();
-        let mut columns = Vec::with_capacity(host.columns.len());
-        for (col_idx, col) in host.columns.iter().enumerate() {
-            let kind = self.catalog.host_cell_kind(col.kind);
-            if kind == CellKind::File {
-                file_cols.push(col_num(ShapeSlot(col_idx)));
-            }
-            columns.push(ShapeColumn {
-                name: ColumnName::from(col.name.as_ref().to_owned()),
-                kind,
-            });
-        }
-        RelationDescriptor {
-            source: RelationSource::Hosted(host_num),
-            base_use: BaseUse::Hosted {
-                host: host_num,
-                file_columns: file_cols.into_boxed_slice(),
-            },
-            shape: Shape::from(columns),
-        }
     }
 
     /// Resolve a step name or a rule observation (union of surviving producer outputs).

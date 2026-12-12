@@ -1,21 +1,26 @@
-//! Pure relation lowering helpers: context table calls, declared/bound descriptions, and interning.
+//! Relation lowering: context table calls, declared/bound descriptions, and interning.
 
+use crate::expansion::concepts::state::service::col_num;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, RelationDescriptor, RelationKeyRef,
-    ResolvedRelation, StepBinding, UnboundStepKind,
+    ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
 };
+use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{
-    ContextObservation, ContextTable, PlanRelation, RelationSource, RuleContext,
+    ContextObservation, ContextTable, PlanLoweringError, PlanRelation, RelationSource, RuleContext,
+    WrittenText,
 };
 use crate::partition::types::BaseUse;
+use instrumentation::Instruments;
 use ryo_operators::{
-    ConstantRow, CountMark, ExpressionColumn, LiteralText, ObservationBindingId, OperatorCall,
-    PlanExpression, ProbeMark, RelationInput, RowCondition, RowsArguments, SelectArguments,
-    SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias, StepNumber,
+    ConstantRow, CountMark, ExpressionColumn, HostedNumber, LiteralText, ObservationBindingId,
+    OperatorCall, PlanExpression, ProbeMark, RelationInput, RowCondition, RowsArguments,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias,
+    StepNumber,
 };
-use ryo_relations::RelationName;
+use ryo_relations::{Catalog, HostedRelation, NameRef, Relation, RelationLookup, RelationName};
 use ryo_ryoql::check::service::{observation_binding_name_text, observation_name_text};
-use ryo_table::{ColumnName, Shape, ShapeColumn};
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 /// Classify a step binding missing from local scope against bound and rule observations.
 pub(crate) fn classify_unbound_step<'a>(
@@ -169,4 +174,120 @@ pub(crate) fn producer_select(output: StepNumber, columns: &[ColumnName]) -> Ope
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     })
+}
+
+/// Resolve relation inputs against one catalog and the active pack's declarations.
+#[derive(Debug)]
+pub(crate) struct RelationInputs<C, I> {
+    /// Supplies built-in relation identities, shapes and provenance.
+    catalog: C,
+    /// Shared with the expansion service.
+    instruments: I,
+}
+impl<C: Catalog, I: Instruments> RelationInputs<C, I> {
+    /// Bind base resolution to the same catalog as inventory discovery.
+    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+
+    /// Return the catalog's file inventory if available.
+    pub(crate) fn file_inventory(&self) -> Option<Relation> {
+        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(
+            crate::partition::constants::FILE_INVENTORY_NAME,
+        )) {
+            Some(rel)
+        } else {
+            None
+        }
+    }
+    /// Build the admitted [`Shape`] for a built-in catalog relation.
+    fn catalog_relation_shape(&self, relation: Relation) -> Shape {
+        let columns: Vec<ShapeColumn> = self
+            .catalog
+            .columns(relation)
+            .iter()
+            .map(|&col| {
+                let col_name: &str = self.catalog.column_name(col).into();
+                ShapeColumn {
+                    name: ColumnName::from(col_name.to_owned()),
+                    kind: self.catalog.kind(col),
+                }
+            })
+            .collect();
+        Shape::from(columns)
+    }
+
+    /// Resolve a relation name against catalog, declared, hosted, or bound observations.
+    pub(crate) fn resolve_relation(
+        &self,
+        expander: &mut PackExpander<'_>,
+        name: RelationKeyRef<'_>,
+    ) -> Result<ResolvedRelation, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::resolve_relation)).into();
+        self.instruments.measure(point, || {
+            let descriptor = self.describe_relation(expander, name)?;
+            Ok(intern_relation(expander, name, descriptor))
+        })
+    }
+
+    /// Look up relation provenance and column shape across catalog, declared, hosted, and bound sources.
+    fn describe_relation(
+        &self,
+        expander: &PackExpander<'_>,
+        name: RelationKeyRef<'_>,
+    ) -> Result<RelationDescriptor, ExpandedFailure> {
+        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(name.0)) {
+            return Ok(RelationDescriptor {
+                source: RelationSource::Catalog(rel),
+                base_use: BaseUse::Catalog {
+                    relation: rel,
+                    scope: self.catalog.scope_of(rel),
+                    form: self.catalog.fact_form(rel),
+                },
+                shape: self.catalog_relation_shape(rel),
+            });
+        }
+        if let Some(descriptor) = describe_declared_or_bound(expander, name) {
+            return Ok(descriptor);
+        }
+        if let Some((idx, host)) = expander
+            .hosted
+            .iter()
+            .enumerate()
+            .find(|(_, item)| item.name.as_ref() == name.0)
+        {
+            return Ok(self.describe_hosted(ShapeSlot(idx), host));
+        }
+        Err(ExpandedFailure::Lowering(
+            PlanLoweringError::RelationArgument(WrittenText::from(name.0.to_owned())),
+        ))
+    }
+
+    /// Describe one hosted relation's provenance, file columns, and admitted shape.
+    fn describe_hosted(&self, index: ShapeSlot, host: &HostedRelation) -> RelationDescriptor {
+        let host_num = HostedNumber::from(u32::try_from(index.0).unwrap_or(u32::MAX));
+        let mut file_cols = Vec::new();
+        let mut columns = Vec::with_capacity(host.columns.len());
+        for (col_idx, col) in host.columns.iter().enumerate() {
+            let kind = self.catalog.host_cell_kind(col.kind);
+            if kind == CellKind::File {
+                file_cols.push(col_num(ShapeSlot(col_idx)));
+            }
+            columns.push(ShapeColumn {
+                name: ColumnName::from(col.name.as_ref().to_owned()),
+                kind,
+            });
+        }
+        RelationDescriptor {
+            source: RelationSource::Hosted(host_num),
+            base_use: BaseUse::Hosted {
+                host: host_num,
+                file_columns: file_cols.into_boxed_slice(),
+            },
+            shape: Shape::from(columns),
+        }
+    }
 }

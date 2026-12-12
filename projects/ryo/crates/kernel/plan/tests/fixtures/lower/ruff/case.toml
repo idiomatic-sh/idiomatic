@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
 "plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
 "plan.expansion.operator-call" = "src/expansion/concepts/operators/service.rs"
 "plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
@@ -53,6 +54,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.relation-input" = 1
 "plan.expansion.call-arguments" = 1
 "plan.expansion.operator-call" = 1
 "plan.expansion.rule-scope" = 1
@@ -202,7 +204,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "83a941d81ae748bc8adbfeb84b24429dbef0fd3cb16588e0b36e3fcb7d3e0b29"
+sha256 = "7cf36541306a0edc2ebf19069488df8ad76276e4279af91beef5a3de14d6a592"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1241,7 +1243,50 @@ point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
 calls = 65
 counts = {}
 
+[[points]]
+operation = "plan.expansion.relation-input"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 32
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 37
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 32
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 64
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 37
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
+calls = 32
+counts = {}
+
 [expected_outputs]
+"plan.expansion.relation-input" = ["catalog-shape"]
 "plan.expansion.call-arguments" = ["ordered-projection"]
 "plan.expansion.operator-call" = ["ordered-projection"]
 "plan.expansion.rule-scope" = ["bound-scan"]

@@ -36,3 +36,4 @@ AXIS	direction=Descendant	exists=Unmarked
 JOIN-FILTER	key=a.id=b.id	test=b.kind=call
 EMIT	step=1	subject=file	column=1	keys=span
 PROJECT	from=1	columns=span,file	emit=2
+CATALOG-INPUT	index=0	name=syntax-tree	shape=id:Node,kind:Symbol,text:Symbol,file:File,span:Span

@@ -646,3 +646,54 @@ impl ReplayCase<RecordingKit> for CallArgumentsReplay {
         OperatorCallsReplay::verify(expected, actual, checks);
     }
 }
+
+/// Verify the catalog base identity and its full ordered shape before projection.
+pub(crate) struct RelationInputsReplay;
+
+impl ReplayCase<RecordingKit> for RelationInputsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.relation-input");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/direct.ryoql",
+            "CATALOG-INPUT\t",
+            kit.at_point("ryo_plan::expansion::concepts::relations::service::resolve_relation"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::OperatorCall;
+        let mut found = Vec::new();
+        if let ([_], [], [relation]) = (
+            actual.rules.as_slice(),
+            actual.unplanned.as_slice(),
+            actual.relations.as_slice(),
+        ) && let RelationSource::Catalog(ryo_relations::Relation::SyntaxTree) = relation.source
+            && let [OperatorCall::Base(input), OperatorCall::Select(_)] =
+                ryo_plan::expansion::service::calls(&actual.steps)
+        {
+            let columns = ryo_table::table::service::columns(&relation.shape)
+                .iter()
+                .map(|column| format!("{}:{:?}", column.name.as_ref(), column.kind))
+                .collect::<Vec<_>>()
+                .join(",");
+            found.push(format!(
+                "CATALOG-INPUT\tindex={}\tname={}\tshape={columns}",
+                u32::from(*input),
+                relation.name.as_ref()
+            ));
+        }
+        matches_rows(checks, "catalog-shape", expected, &found);
+    }
+}
