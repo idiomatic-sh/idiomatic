@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "511f1dbabfadcf08a3b8ddd0d53eaedba7bd4a65eb30fe0f0fe7428eb5fd9cf6"
 
 [components]
+"rows.visibility" = "src/domain/visibilities/service.rs"
 "fill.visibility" = "src/domain/relations/collections/relations/visibility/item.rs"
 
 [operations]
+"rows.visibility" = 1
 "fill.visibility" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.visibility" = ["decoded-rows"]
 "fill.visibility" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.visibility" = "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows"
+
+[[points]]
+operation = "rows.visibility"
+point = "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.visibility"
+point = "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows"
+calls = 1
+counts = {}

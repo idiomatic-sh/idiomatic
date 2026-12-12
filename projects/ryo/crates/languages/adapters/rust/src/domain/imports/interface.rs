@@ -5,6 +5,14 @@ use ryo_language::Tree;
 
 /// Operations provided by the `imports` domain concept.
 pub(crate) trait Imports {
+    /// Write each binding from a use tree in leaf order.
+    fn static_import_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+    );
+
     /// The leaves of the `use` tree at `use_tree`, in source order: the trees that name what they bring in, none of the groups above them.
     fn leaves<'a>(
         &self,

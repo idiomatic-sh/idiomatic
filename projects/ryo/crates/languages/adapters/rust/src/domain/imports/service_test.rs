@@ -43,7 +43,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
             .find(|at| kind(&tree, *at) == Kind::Node(Node::UseTree))
             .ok_or(())?;
-    let found: Vec<&'static str> = ImportsService
+    let found: Vec<&'static str> = ImportsService::new(&crate::fixtures::contract::QuietKit)
         .leaves(&tree, root)
         .map(|leaf| text(&tree, leaf))
         .collect();

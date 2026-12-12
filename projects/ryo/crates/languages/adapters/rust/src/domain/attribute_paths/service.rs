@@ -1,13 +1,15 @@
-//! The `attribute_paths` service: free functions named by verb that find the paths a file's attributes write and the name each is
-//! written as, with no IO and no ports. Nothing here allocates: a path is found by stepping from sibling to sibling, and its name
-//! is pushed into the symbols token by token.
+//! Stream attribute paths in the order in which they are written.
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
+use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService, ElementReads as _};
 use ryo_language::{Position, Tree};
 
 use super::types::{PathExtent, Segmenthood, Significance};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{
-    end, is_inside, is_token, kind, last_descendant, parent, start,
+    end, is_inside, is_token, kind, kind_bits, last_descendant, parent, start,
 };
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
@@ -155,11 +157,61 @@ fn segmenthood(tree: &Tree<'_>, at: Position) -> Segmenthood {
     }
 }
 
-/// Stateless service implementing `AttributePaths`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct AttributePathsService;
+/// Reads attribute path rows for one requested file.
+#[derive(Debug)]
+pub(crate) struct AttributePathsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl super::interface::AttributePaths for AttributePathsService {
+impl<'i, I> AttributePathsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::AttributePaths
+    for AttributePathsService<'_, I>
+{
+    fn attribute_path_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<AttributePathRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(AttributePathsService.attribute_path_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::Path)),
+            kind_bits(Kind::Node(Node::TokenTree)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            for path in self.written_paths(&tree, at) {
+                let name = self.path_name(&tree, symbols, path);
+                rows.write(AttributePathRow {
+                    id: CellsService.node_id(tree.file, path.first),
+                    name: FileViewService.cell(name, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, path.first),
+                        end: end(&tree, path.last),
+                    },
+                });
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+
     fn written_paths<'a>(
         &self,
         tree: &'a Tree<'a>,

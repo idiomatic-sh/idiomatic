@@ -36,6 +36,7 @@ roles = ["expected"]
 sha256 = "bfe0c5f505c34c3fc62a2bc6f0505338c937b9945f7133edad7825a3024f39fe"
 
 [components]
+"rows.static_import" = "src/domain/imports/service.rs"
 "project.schedule" = "src/outbound/job_scheduling/adapters/rayon/adapter.rs"
 "notes.extract" = "src/domain/fact_extraction/service.rs"
 "notes.read" = "src/outbound/notes/adapters/postcard/adapter.rs"
@@ -43,6 +44,7 @@ sha256 = "bfe0c5f505c34c3fc62a2bc6f0505338c937b9945f7133edad7825a3024f39fe"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
+"rows.static_import" = 1
 "project.schedule" = 1
 "notes.extract" = 1
 "notes.read" = 1
@@ -56,6 +58,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"rows.static_import" = "ryo_rust::domain::imports::service::ImportsService.static_import_rows"
 "project.schedule" = "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run"
 "notes.extract" = "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
 "notes.read" = "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
@@ -80,6 +83,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.static_import" = ["decoded-rows"]
 "project.schedule" = ["project-answer"]
 "notes.extract" = ["note-bytes"]
 "notes.read" = ["project-answer"]
@@ -91,3 +95,15 @@ operation = "project.schedule"
 point = "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run"
 calls = 1
 counts = { jobs = 1 }
+
+[[points]]
+operation = "rows.static_import"
+point = "ryo_rust::domain::imports::service::ImportsService.static_import_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_rust::domain::imports::service::ImportsService.static_import_rows"
+calls = 1
+counts = {}

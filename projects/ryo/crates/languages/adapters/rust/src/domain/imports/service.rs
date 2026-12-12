@@ -1,14 +1,21 @@
-//! The `imports` service: free functions named by verb that read the names a `use` brings in, with
-//! no IO and no ports. A `use` tree is a path, a group of trees under it, a glob or a rename.
+//! Write each binding from a use tree in leaf order.
 
 use super::constants::{GLOB, ROOT, SELF_SEGMENT, UNDERSCORE};
 use super::types::{Ending, Import, Imported, Rooting};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, StaticImportRow};
 
-use crate::domain::syntax::service::{child, kind, last_descendant, name_text, parent};
+use crate::domain::syntax::service::{
+    child, end, kind, kind_bits, last_descendant, name_text, parent, start,
+};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
@@ -224,11 +231,64 @@ fn import_of(
     })
 }
 
-/// Stateless service implementing `Imports`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ImportsService;
+/// Reads static import rows for one requested file.
+#[derive(Debug)]
+pub(crate) struct ImportsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl super::interface::Imports for ImportsService {
+impl<'i, I> ImportsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<'_, I> {
+    fn static_import_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<StaticImportRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ImportsService.static_import_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let use_kind = kind_bits(Kind::Node(Node::Use));
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != use_kind {
+                continue;
+            }
+            let Some(use_tree) = child(&tree, at, Kind::Node(Node::UseTree)) else {
+                continue;
+            };
+            for leaf in self.leaves(&tree, use_tree) {
+                let Some(import) = self.import_of(&tree, symbols, leaf) else {
+                    continue;
+                };
+                let owner = ScopesService.owner(&tree, at);
+                rows.write(StaticImportRow {
+                    occurrence: CellsService.node_id(tree.file, leaf),
+                    owner: FileViewService.cell(owner, symbols, tree.source, words),
+                    binding: FileViewService.cell(import.binding, symbols, tree.source, words),
+                    target: FileViewService.cell(import.target, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, leaf),
+                        end: end(&tree, leaf),
+                    },
+                });
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+
     fn leaves<'a>(
         &self,
         tree: &'a Tree<'a>,

@@ -56,7 +56,11 @@ fn subject(scenario: Input) -> Value {
             let found = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
-                .and_then(|at| VisibilitiesService.visible(&tree, at).next())
+                .and_then(|at| {
+                    VisibilitiesService::new(&crate::fixtures::contract::QuietKit)
+                        .visible(&tree, at)
+                        .next()
+                })
                 .is_some_and(|decl| kind(&tree, decl) == Kind::Node(Node::Fn));
             if found { "fn" } else { "none" }
         }

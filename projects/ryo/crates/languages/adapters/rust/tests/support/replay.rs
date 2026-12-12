@@ -232,6 +232,10 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         StaticCall at "ryo_rust::domain::references::service::ReferenceWriter.static_call_rows" => ("rows.static_call", "static_call", "input.rs"),
         CallArgument at "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows" => ("rows.call_argument", "call_argument", "input.rs"),
         Decorates at "ryo_rust::domain::references::service::ReferenceWriter.decorates_rows" => ("rows.decorates", "decorates", "input.rs"),
+        AttributePath at "ryo_rust::domain::attribute_paths::service::AttributePathsService.attribute_path_rows" => ("rows.attribute_path", "attribute_path", "input.rs"),
+        Visibility at "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows" => ("rows.visibility", "visibility", "input.rs"),
+        StaticImport at "ryo_rust::domain::imports::service::ImportsService.static_import_rows" => ("rows.static_import", "static_import", "input.rs"),
+        Resolves at "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows" => ("rows.resolves", "resolves", "input.rs"),
     );
     Ok(())
 }

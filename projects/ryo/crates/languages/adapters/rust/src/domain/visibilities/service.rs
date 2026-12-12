@@ -1,12 +1,15 @@
-//! The `visibilities` service: free functions named by verb that read the declarations a visibility is written on, each by the node
-//! its `defines` row is known by, with no IO and no ports.
+//! Emit each explicit visibility for the declarations that it governs.
 
 use super::types::Declaring;
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
+use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, VisibilityRow};
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, end, kind, parent, start};
+use crate::domain::syntax::service::{child, collapsed, end, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
@@ -59,11 +62,57 @@ fn declares(tree: &Tree<'_>, at: ryo_language::Position) -> Declaring {
     }
 }
 
-/// Stateless service implementing `Visibilities`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct VisibilitiesService;
+/// Reads visibility rows for one requested file.
+#[derive(Debug)]
+pub(crate) struct VisibilitiesService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl super::interface::Visibilities for VisibilitiesService {
+impl<'i, I> VisibilitiesService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Visibilities for VisibilitiesService<'_, I> {
+    fn visibility_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<VisibilityRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(VisibilitiesService.visibility_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let vis_kind = kind_bits(Kind::Node(Node::Visibility));
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != vis_kind {
+                continue;
+            }
+            for declaration in self.visible(&tree, at) {
+                let text = collapsed(&tree, symbols, at);
+                rows.write(VisibilityRow {
+                    occurrence: CellsService.node_id(tree.file, at),
+                    declaration: CellsService.node_id(tree.file, declaration),
+                    text: FileViewService.cell(text, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, at),
+                        end: end(&tree, at),
+                    },
+                });
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+
     fn visible<'a>(
         &self,
         tree: &'a Tree<'a>,

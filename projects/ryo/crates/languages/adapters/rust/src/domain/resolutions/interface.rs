@@ -4,6 +4,14 @@ use ryo_language::Tree;
 
 /// Operations provided by the `resolutions` domain concept.
 pub(crate) trait Resolutions {
+    /// Resolve unqualified type names in the current file.
+    fn resolves_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+    );
+
     /// The one name the path type at `at` writes: a type of a path of a single name, with no qualifier before it.
     fn plain_type_name(
         &self,

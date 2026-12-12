@@ -142,6 +142,7 @@ where
 
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_declaration_batches()?;
     check_reference_batches()?;
     let log = PointLog::default();
     let linked =
@@ -352,4 +353,40 @@ fn check_writer_batches<const N: usize>(
         assert_eq!(actual, expected, "one batch per request for {source}");
     }
     Ok(())
+}
+
+/// Exercise repeated declaration requests with and without matching syntax.
+fn check_declaration_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::AttributePath,
+            "ryo_rust::domain::relations::collections::relations::attribute_path::item::AttributePathItem.fill",
+            "ryo_rust::domain::attribute_paths::service::AttributePathsService.attribute_path_rows",
+        ),
+        (
+            Relation::Visibility,
+            "ryo_rust::domain::relations::collections::relations::visibility::item::VisibilityItem.fill",
+            "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows",
+        ),
+        (
+            Relation::StaticImport,
+            "ryo_rust::domain::relations::collections::relations::static_import::item::StaticImportItem.fill",
+            "ryo_rust::domain::imports::service::ImportsService.static_import_rows",
+        ),
+        (
+            Relation::Resolves,
+            "ryo_rust::domain::relations::collections::relations::resolves::item::ResolvesItem.fill",
+            "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            (
+                "#[inline] pub fn run(x: T) {} struct T; use a::{b,c};",
+                [1, 1, 2, 1],
+            ),
+            ("fn run() {}", [0; 4]),
+        ],
+    )
 }

@@ -33,10 +33,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Extracts attribute meta path names from `tree`.
 fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> Vec<String> {
+    let paths = AttributePathsService::new(&crate::fixtures::contract::QuietKit);
     let mut names = Vec::new();
     for pos in ElementReadsService.positions(tree.elements) {
-        for path in AttributePathsService.written_paths(tree, pos) {
-            let sym = AttributePathsService.path_name(tree, symbols, path);
+        for path in paths.written_paths(tree, pos) {
+            let sym = paths.path_name(tree, symbols, path);
             if let SymbolText::Text(name) = SymbolTableService.text_of(symbols, tree.source, sym) {
                 names.push(<&str>::from(name).to_owned());
             }

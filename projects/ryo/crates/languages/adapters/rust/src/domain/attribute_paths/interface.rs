@@ -5,6 +5,14 @@ use ryo_language::{Position, Tree};
 
 /// Operations provided by the `attribute_paths` domain concept.
 pub(crate) trait AttributePaths {
+    /// Stream attribute paths in the order in which they are written.
+    fn attribute_path_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::AttributePathRow>,
+    );
+
     /// The paths the element at `at` writes when it is part of an attribute: the path of a meta (the outermost path node, not one of
     /// its qualifiers), or every path written among the tokens directly in a token tree, a run of segments joined by `::` with an
     /// optional leading `::`. Any other element writes none.

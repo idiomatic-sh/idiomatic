@@ -60,12 +60,13 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
+            let resolutions = ResolutionsService::new(&crate::fixtures::contract::QuietKit);
             let resolved = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::PathType))
                 .and_then(|at| {
-                    let sym = ResolutionsService.plain_type_name(&tree, at)?;
-                    let def = ResolutionsService.binding_of(&tree, at, sym)?;
+                    let sym = resolutions.plain_type_name(&tree, at)?;
+                    let def = resolutions.binding_of(&tree, at, sym)?;
                     Some(kind(&tree, def) == Kind::Node(Node::Struct))
                 })
                 .unwrap_or(false);

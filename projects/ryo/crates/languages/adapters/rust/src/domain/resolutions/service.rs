@@ -1,13 +1,18 @@
-//! The `resolutions` service: free functions named by verb that say which declaration binds a type name where it is written, with no IO and
-//! no ports.
+//! Resolve unqualified type names in the current file.
 
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
+use ryo_language::{ByteSpan, Cells as _, ElementReads as _, ResolvesRow};
 
-use crate::domain::syntax::service::{ancestors, child, kind, last_descendant, name_text};
+use crate::domain::syntax::service::{
+    ancestors, child, end, kind, kind_bits, last_descendant, name_text, start,
+};
 use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
@@ -116,11 +121,62 @@ fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
     )
 }
 
-/// Stateless service implementing `Resolutions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ResolutionsService;
+/// Reads resolves rows for one requested file.
+#[derive(Debug)]
+pub(crate) struct ResolutionsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl super::interface::Resolutions for ResolutionsService {
+impl<'i, I> ResolutionsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Resolutions for ResolutionsService<'_, I> {
+    fn resolves_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ResolvesRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ResolutionsService.resolves_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let path_type_kind = kind_bits(Kind::Node(Node::PathType));
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
+                continue;
+            }
+            let Some(name) = self.plain_type_name(&tree, at) else {
+                continue;
+            };
+            let Some(definition) = self.binding_of(&tree, at, name) else {
+                continue;
+            };
+            let owner = self.holder(&tree, at);
+            rows.write(ResolvesRow {
+                occurrence: ryo_language::CellsService.node_id(tree.file, at),
+                owner: FileViewService.cell(owner, symbols, tree.source, words),
+                name: FileViewService.cell(name, symbols, tree.source, words),
+                definition: ryo_language::CellsService.node_id(tree.file, definition),
+                file: tree.file,
+                span: ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+
     fn plain_type_name(
         &self,
         tree: &Tree<'_>,
