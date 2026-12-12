@@ -118,30 +118,9 @@ fn assert_all_points_paired(events: &[Event]) {
     }
 }
 
-/// Key requests fall back to the same complete streamed batches as ordinary fills.
-fn check_definition_demands() -> Result<(), String> {
-    use super::contract::all_columns;
-    use super::tables_fake::ColumnSink;
-    use ryo_language::{
-        Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer, FillExtent,
-        Relation,
-    };
-
-    let log = PointLog::default();
-    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
-    let request = VisitRequest {
-        request: WalkRequest {
-            path: SourcePath::from("definitions.go"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(
-                &b"package p\nvar first string = \"x\"\nvar second string = \"y\"\n"[..],
-            ),
-            fields: FieldRequest::Wanted,
-        },
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
-        words: WordRequest::Unwanted,
-    };
+/// Check ordinary and keyed requests against production writers.
+fn check_file_demands() -> Result<(), String> {
+    use ryo_language::Relation;
     let batches = [
         (
             Relation::Defines,
@@ -159,6 +138,57 @@ fn check_definition_demands() -> Result<(), String> {
             "ryo_go::domain::relations::collections::relations::annotates::item::AnnotatesItem.fill",
         ),
     ];
+    check_batches(
+        b"package p\nvar first string = \"x\"\nvar second string = \"y\"\n",
+        batches,
+        [2, 2, 2],
+    )?;
+    let signatures = [
+        (
+            Relation::Function,
+            "ryo_go::domain::signatures::service::SignatureWriter.function_rows",
+            "ryo_go::domain::relations::collections::relations::function::item::FunctionItem.fill",
+        ),
+        (
+            Relation::Parameter,
+            "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows",
+            "ryo_go::domain::relations::collections::relations::parameter::item::ParameterItem.fill",
+        ),
+    ];
+    check_batches(
+        b"package p\nfunc f(x int){}\nfunc g(y string){}\n",
+        signatures,
+        [2, 2],
+    )?;
+    check_batches(b"package p\n", signatures, [0; 2])?;
+    Ok(())
+}
+
+/// Key requests fall back to the same complete streamed batches as ordinary fills.
+fn check_batches<const N: usize>(
+    source: &[u8],
+    batches: [(ryo_language::Relation, &'static str, &'static str); N],
+    counts: [usize; N],
+) -> Result<(), String> {
+    use super::contract::all_columns;
+    use super::tables_fake::ColumnSink;
+    use ryo_language::{
+        Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer, FillExtent,
+    };
+
+    let log = PointLog::default();
+    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("definitions.go"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
     linked
         .walk()
         .open()
@@ -167,7 +197,7 @@ fn check_definition_demands() -> Result<(), String> {
             &mut FileTree::default(),
             &mut Symbols::default(),
             &mut |file, _| {
-                for (relation, ..) in batches {
+                for ((relation, ..), count) in batches.into_iter().zip(counts) {
                     let demand = all_columns(CatalogService.kinds(relation).len());
                     let mut ordinary = ColumnSink::default();
                     let answer = file
@@ -180,10 +210,10 @@ fn check_definition_demands() -> Result<(), String> {
                     );
                     assert_eq!(
                         ordinary.columns.first().map(Vec::len),
-                        Some(2),
-                        "two declaration sites for {relation:?}"
+                        Some(count),
+                        "all sites for {relation:?}"
                     );
-                    // Node zero is the module, outside the declaration sites.
+                    // Node zero is the module, outside the selected sites.
                     let key = Demand::Key {
                         column: ColumnNumber::from(0_u32),
                         key: CellWord::from(0_u64),
@@ -202,7 +232,7 @@ fn check_definition_demands() -> Result<(), String> {
                 }
             },
         )
-        .map_err(|err| format!("definition walk failed: {err:?}"))?;
+        .map_err(|err| format!("file batch walk failed: {err:?}"))?;
     let events = log.snapshot()?;
     for (_, point, item) in batches {
         assert_batch_boundaries(&events, point, item);
@@ -235,7 +265,7 @@ fn assert_batch_boundaries(events: &[Event], point: &'static str, item: &'static
 
 /// Runs the `GoPoint` instrumentation check across `.go`, `go.mod`, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    check_definition_demands()?;
+    check_file_demands()?;
     let log = PointLog::default();
     let linked =
         ryo_go::linked(log.clone()).map_err(|err| format!("ryo_go::linked failed: {err}"))?;

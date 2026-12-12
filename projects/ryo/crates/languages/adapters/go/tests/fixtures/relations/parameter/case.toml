@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "325066e5c5a9177a22fc91e5e5f8f902fda62981ad4d3d50ff20befe4d9c1cb0"
 
 [components]
+"rows.parameter" = "src/domain/signatures/service.rs"
 "fill.parameter" = "src/domain/relations/collections/relations/parameter/item.rs"
 
 [operations]
+"rows.parameter" = 1
 "fill.parameter" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.parameter" = ["decoded-rows"]
 "fill.parameter" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.parameter" = "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows"
+
+[[points]]
+operation = "rows.parameter"
+point = "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows"
+calls = 1
+counts = {}

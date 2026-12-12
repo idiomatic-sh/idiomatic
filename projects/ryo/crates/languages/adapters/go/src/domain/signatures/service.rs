@@ -2,15 +2,20 @@
 
 use super::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
 use super::interface::Signatures;
+use super::types::SignatureWriter;
 use super::types::{Callable, Listing, Signature, SignatureParam};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::word;
 use crate::domain::syntax::service::{child, children, first_token_text, kind, nodes, parent};
+use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::NameText;
+use ryo_language::TreeRead as _;
 use ryo_language::{Count, Integer, ParameterKind, Position};
 
 /// Stateless service implementing `Signatures`.
@@ -71,6 +76,14 @@ fn place(before: Count, offset: Count) -> Integer {
 }
 
 impl Signatures for SignaturesService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = SignatureWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        SignatureWriter { instruments }
+    }
+
     fn signature(&self, tree: &WalkedTree<'_>, function: Position) -> Signature {
         let Some(function_type) =
             nodes(tree, function).find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
@@ -175,5 +188,70 @@ impl Signatures for SignaturesService {
                 callable: callable.callable,
             })
         })
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteSignatures for SignatureWriter<'_, I> {
+    fn function_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SignatureWriter.function_rows)
+            )));
+        for &at in tree
+            .table
+            .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
+        {
+            let Some(identifier) = SignaturesService.signature(tree, at).name else {
+                continue;
+            };
+            let Some(name) = GoNamesService.name_of(tree, words, identifier) else {
+                continue;
+            };
+            rows.write(ryo_language::FunctionRow {
+                id: node_cell(tree, at),
+                name,
+                file: tree.file,
+                span: span_of(tree, at),
+            });
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn parameter_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SignatureWriter.parameter_rows)
+            )));
+        for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
+            for parameter in SignaturesService.parameters(tree, words, at) {
+                let refinement = word(words, NameText::from(parameter.word.0));
+                rows.write(ryo_language::ParameterRow {
+                    id: node_cell(tree, parameter.named),
+                    kind: parameter.kind,
+                    refinement,
+                    name: parameter.name,
+                    ordinal: parameter.ordinal,
+                    owner: node_cell(tree, parameter.callable),
+                    file: tree.file,
+                    span: span_of(tree, parameter.named),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }
