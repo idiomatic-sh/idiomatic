@@ -26,6 +26,32 @@ pub(crate) const fn descend_depth(depth: WireDepth) -> Result<WireDepth, PackDec
     }
 }
 
+/// Writer construction shared by compiled packs.
+#[derive(Debug)]
+pub(crate) struct PayloadWriter<I> {
+    /// Root load recorder.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> PayloadWriter<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Start a binary payload with its length-prefixed byte pool.
+    pub(crate) fn writer_with_bytes(&self, pool: WireBytes<'_>) -> WireWriter {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::writer_with_bytes)).into(),
+            || {
+                let mut writer = WireWriter::default();
+                write_bytes(&mut writer, pool);
+                writer
+            },
+        )
+    }
+}
+
 /// Construct a [`WireReader`] positioned at byte 0 of `bytes`.
 pub(crate) const fn reader_new(bytes: WireBytes<'_>) -> WireReader<'_> {
     WireReader {

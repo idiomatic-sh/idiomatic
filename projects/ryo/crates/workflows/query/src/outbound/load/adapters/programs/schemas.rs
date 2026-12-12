@@ -4,7 +4,8 @@
 //! `[32B BLAKE3(body)] [5B b"RYPK\x01"] [u64 LE build_len + UTF-8 build] [32B group_key] [postcard CompiledPackSchema]`.
 
 use super::concepts::pack_wire::types::WireBytes;
-use super::concepts::program_codec::service::{decode_programs_payload, encode_programs_payload};
+use super::concepts::program_codec::service::ProgramEncoder;
+use super::concepts::program_codec::service::decode_programs_payload;
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
 use super::types::{EncodedPack, PackDecodeFault, PackGroupKey};
 use crate::outbound::load::types::PackBuildIdentity;
@@ -66,52 +67,69 @@ impl TryFrom<CompiledPackSchema<'_>> for ProgramsSnapshot {
     }
 }
 
-/// Encodes a refusal-free [`Programs`] into a checksummed `.ryopack` frame ready for atomic persistence.
-///
-/// Returns `None` if `programs` contains refusals or serialization fails.
-#[must_use = "persist or decode the encoded .ryopack bytes"]
-pub(super) fn encode_pack(
-    build: &PackBuildIdentity,
-    group_key: PackGroupKey,
-    programs: &Programs,
-) -> Option<EncodedPack> {
-    let snapshot = match snapshot_programs(programs) {
-        Ok(snap) => snap,
-        Err(_err) => return None,
-    };
-    let encoded_payload = encode_programs_payload(&snapshot);
-    drop(snapshot);
+/// Frame a compiled program using the cache's bound payload encoder.
+#[derive(Debug)]
+pub(super) struct PackEncoder<I> {
+    /// Binary payload writer.
+    programs: ProgramEncoder<I>,
+}
 
-    let build_bytes = build.as_ref().as_bytes();
-    let build_len = u64::try_from(build_bytes.len()).unwrap_or(u64::MAX);
-    let estimated_len = PACK_CHECKSUM_BYTES
-        + PACK_FILE_HEADER.len()
-        + PACK_U64_BYTES
-        + build_bytes.len()
-        + GROUP_KEY_BYTES
-        + encoded_payload.0.len()
-        + PACK_U64_BYTES;
+impl<I: instrumentation::Instruments> PackEncoder<I> {
+    /// Bind the complete writing path when configuring the cache.
+    pub(super) fn new(instruments: I) -> Self {
+        Self {
+            programs: ProgramEncoder::new(instruments),
+        }
+    }
 
-    let mut framed = Vec::with_capacity(estimated_len);
-    framed.extend_from_slice(&[0_u8; PACK_CHECKSUM_BYTES]);
-    framed.extend_from_slice(&PACK_FILE_HEADER);
-    framed.extend_from_slice(&build_len.to_le_bytes());
-    framed.extend_from_slice(build_bytes);
-    framed.extend_from_slice(&group_key.0);
+    /// Encodes a refusal-free [`Programs`] into a checksummed `.ryopack` frame ready for atomic persistence.
+    ///
+    /// Returns `None` if `programs` contains refusals or serialization fails.
+    #[must_use = "persist or decode the encoded .ryopack bytes"]
+    pub(super) fn encode_pack(
+        &self,
+        build: &PackBuildIdentity,
+        group_key: PackGroupKey,
+        programs: &Programs,
+    ) -> Option<EncodedPack> {
+        let snapshot = match snapshot_programs(programs) {
+            Ok(snap) => snap,
+            Err(_err) => return None,
+        };
+        let encoded_payload = self.programs.encode_programs_payload(&snapshot);
+        drop(snapshot);
 
-    let schema = CompiledPackSchema {
-        payload: encoded_payload.0.as_slice(),
-    };
-    let mut framed = match postcard::to_extend(&schema, framed) {
-        Ok(bytes) => bytes,
-        Err(_err) => return None,
-    };
-    drop(encoded_payload);
+        let build_bytes = build.as_ref().as_bytes();
+        let build_len = u64::try_from(build_bytes.len()).unwrap_or(u64::MAX);
+        let estimated_len = PACK_CHECKSUM_BYTES
+            + PACK_FILE_HEADER.len()
+            + PACK_U64_BYTES
+            + build_bytes.len()
+            + GROUP_KEY_BYTES
+            + encoded_payload.0.len()
+            + PACK_U64_BYTES;
 
-    let (checksum_slot, body) = framed.split_at_mut_checked(PACK_CHECKSUM_BYTES)?;
-    let digest = blake3::hash(body);
-    checksum_slot.copy_from_slice(digest.as_bytes());
-    Some(EncodedPack(framed))
+        let mut framed = Vec::with_capacity(estimated_len);
+        framed.extend_from_slice(&[0_u8; PACK_CHECKSUM_BYTES]);
+        framed.extend_from_slice(&PACK_FILE_HEADER);
+        framed.extend_from_slice(&build_len.to_le_bytes());
+        framed.extend_from_slice(build_bytes);
+        framed.extend_from_slice(&group_key.0);
+
+        let schema = CompiledPackSchema {
+            payload: encoded_payload.0.as_slice(),
+        };
+        let mut framed = match postcard::to_extend(&schema, framed) {
+            Ok(bytes) => bytes,
+            Err(_err) => return None,
+        };
+        drop(encoded_payload);
+
+        let (checksum_slot, body) = framed.split_at_mut_checked(PACK_CHECKSUM_BYTES)?;
+        let digest = blake3::hash(body);
+        checksum_slot.copy_from_slice(digest.as_bytes());
+        Some(EncodedPack(framed))
+    }
 }
 
 /// Reads exactly `count` bytes from `cursor`, returning `Truncated` on short input.

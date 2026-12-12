@@ -21,16 +21,25 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 "query.load.miss" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.load.hit" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.pack.key" = "src/outbound/load/adapters/programs/concepts/pack_key/service.rs"
+"query.pack.payload" = "src/outbound/load/adapters/programs/concepts/program_codec/service.rs"
+"query.pack.plan" = "src/outbound/load/adapters/programs/concepts/prepared_codec/service.rs"
+"query.pack.pool" = "src/outbound/load/adapters/programs/concepts/pack_wire/service.rs"
 
 [operations]
 "query.load.miss" = 1
 "query.load.hit" = 1
 "query.pack.key" = 1
+"query.pack.payload" = 1
+"query.pack.plan" = 1
+"query.pack.pool" = 1
 
 [entry_clocks]
 "query.load.miss" = "load.groups"
 "query.load.hit" = "load.groups"
 "query.pack.key" = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+"query.pack.payload" = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
+"query.pack.plan" = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
+"query.pack.pool" = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
 
 [[points]]
 operation = "query.load.miss"
@@ -49,6 +58,24 @@ outcomes = { miss = 1 }
 [[points]]
 operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
 calls = 1
 counts = {}
 
@@ -75,5 +102,23 @@ counts = {}
 [[points]]
 operation = "query.pack.key"
 point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.payload"
+point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.plan"
+point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.pool"
+point = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
 calls = 1
 counts = {}

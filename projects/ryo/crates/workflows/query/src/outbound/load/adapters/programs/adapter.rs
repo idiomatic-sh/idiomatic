@@ -2,7 +2,7 @@
 //! fail-closed on-disk `.ryopack` caching.
 
 use super::concepts::pack_key::service::PackKeyService;
-use super::schemas::{decode_pack, encode_pack};
+use super::schemas::{PackEncoder, decode_pack};
 use super::types::{PackCacheState, PackFrameBytes};
 use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
 use crate::outbound::load::interface::LoadPort;
@@ -21,7 +21,7 @@ pub(crate) struct LoadProgramsAdapter<L, I> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
     /// Optional resolved on-disk pack cache state.
-    cache: Option<PackCacheState<PackKeyService<I>>>,
+    cache: Option<PackCacheState<PackKeyService<I>, PackEncoder<I>>>,
     /// Injected measurement kit.
     instruments: I,
 }
@@ -48,6 +48,7 @@ impl<L, I: Instruments> LoadProgramsAdapter<L, I> {
             PackCachePolicy::Enabled(loc) => {
                 resolve_pack_build(&loc.build).map(|build| PackCacheState {
                     keys: PackKeyService::new(instruments.clone()),
+                    encoder: PackEncoder::new(instruments.clone()),
                     directory: loc.directory,
                     build,
                 })
@@ -130,7 +131,10 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
                 } else {
                     let compiled = load_uncached(&self.loader, group);
                     if compiled.refused.is_empty()
-                        && let Some(encoded) = encode_pack(&cache.build, key, &compiled.programs)
+                        && let Some(encoded) =
+                            cache
+                                .encoder
+                                .encode_pack(&cache.build, key, &compiled.programs)
                     {
                         write_pack_atomic(
                             &cache.directory,

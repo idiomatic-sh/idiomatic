@@ -30,7 +30,7 @@ use tempfile::TempDir;
 
 /// A cold load must compile once. A restored pack must bypass compilation.
 #[derive(Clone, Copy)]
-pub(crate) enum Start {
+enum Start {
     /// No cache directory exists.
     Cold,
     /// A previous build left a valid pack.
@@ -38,7 +38,7 @@ pub(crate) enum Start {
 }
 
 /// Select the port envelope or a particular nested production call.
-pub(crate) trait Target {
+trait Target {
     /// Instrumentation supplied at adapter construction.
     type Kit: Instruments;
     /// Independently addressable operation.
@@ -50,7 +50,7 @@ pub(crate) trait Target {
 }
 
 /// Observe the complete cold load.
-pub(crate) struct LoadMiss;
+struct LoadMiss;
 impl Target for LoadMiss {
     type Kit = RecordingKit;
     const OPERATION: OperationId = OperationId::new("query.load.miss");
@@ -61,7 +61,7 @@ impl Target for LoadMiss {
 }
 
 /// Observe the complete warm load.
-pub(crate) struct LoadHit;
+struct LoadHit;
 impl Target for LoadHit {
     type Kit = RecordingKit;
     const OPERATION: OperationId = OperationId::new("query.load.hit");
@@ -71,16 +71,51 @@ impl Target for LoadHit {
     }
 }
 
-/// Observe only the address calculation on the path to a persisted pack.
-pub(crate) struct GroupKey;
-impl Target for GroupKey {
+/// An isolated dispatch in the cold load, indexed into the owner table below.
+struct Selected<const INDEX: usize>;
+impl<const INDEX: usize> Selected<INDEX> {
+    /// Resolve the operation and point together at compile time.
+    const OWNER: (&'static str, &'static str) =
+        *OWNERS.split_at(INDEX).1.first().expect("registered owner");
+}
+
+impl<const INDEX: usize> Target for Selected<INDEX> {
     type Kit = ComponentKit;
-    const OPERATION: OperationId = OperationId::new("query.pack.key");
+    const OPERATION: OperationId = OperationId::new(Self::OWNER.0);
     const START: Start = Start::Cold;
     fn kit(root: RecordingKit) -> Self::Kit {
-        root.at_point("ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key")
+        root.at_point(Self::OWNER.1)
     }
 }
+
+/// Standalone component name and exact production entry.
+const OWNERS: &[(&str, &str)] = &[
+    (
+        "query.pack.key",
+        "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key",
+    ),
+    (
+        "query.pack.payload",
+        "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload",
+    ),
+    (
+        "query.pack.plan",
+        "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared",
+    ),
+    (
+        "query.pack.pool",
+        "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes",
+    ),
+];
+
+/// Measure `query.pack.key`.
+type GroupKey = Selected<0>;
+/// Measure `query.pack.payload`.
+type ProgramPayload = Selected<1>;
+/// Measure `query.pack.plan`.
+type PreparedPlan = Selected<2>;
+/// Measure `query.pack.pool`.
+type BytePool = Selected<3>;
 
 /// Count real compilations independently of reported cache outcomes.
 struct Counted<L> {
@@ -97,7 +132,7 @@ impl<L: Load> Load for Counted<L> {
 }
 
 /// Materialized request and cache location.
-pub(crate) struct Request<I> {
+struct Request<I> {
     /// Captured query.
     text: RuleText,
     /// Location passed to the ordinary cache factory.
@@ -109,7 +144,7 @@ pub(crate) struct Request<I> {
 }
 
 /// Independent reference retained across the measured load.
-pub(crate) struct Expected {
+struct Expected {
     /// Temporary cache kept alive until verification completes.
     root: TempDir,
     /// Pinned cache filename.
@@ -186,7 +221,7 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
 }
 
 /// Reuse one historical pack across separately timed owners.
-pub(crate) struct PackReplay<T>(PhantomData<T>);
+struct PackReplay<T>(PhantomData<T>);
 impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = Request<T::Kit>;
@@ -295,4 +330,18 @@ impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
             actual.and_then(|groups| check_program(&groups)),
         );
     }
+}
+
+/// Register the persisted cache cases and each participating encoder.
+pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<(), ReplayError> {
+    let persisted = Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted"),
+    );
+    suite.run::<PackReplay<LoadMiss>>(&persisted)?;
+    suite.run::<PackReplay<LoadHit>>(&persisted)?;
+    suite.run::<PackReplay<GroupKey>>(&persisted)?;
+    suite.run::<PackReplay<ProgramPayload>>(&persisted)?;
+    suite.run::<PackReplay<PreparedPlan>>(&persisted)?;
+    suite.run::<PackReplay<BytePool>>(&persisted)?;
+    Ok(())
 }
