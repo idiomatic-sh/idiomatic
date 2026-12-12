@@ -72,6 +72,7 @@ enum Scenario {
     CacheLookupDegradesToMiss,
     UnknownSourceLanguageRefused,
     SpannedRuleRefusal,
+    RefusedDiskRequests,
     SchedulerFailure,
     ProjectOnlyFilesystemFile,
     MixedClaimedAndUnclaimedLanguageFilled,
@@ -301,6 +302,7 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
         Scenario::RayonMultiWorkerDeterminism => run_rayon_determinism_scenario(),
         Scenario::CacheLookupDegradesToMiss => run_cache_lookup_degraded_scenario(),
         Scenario::UnknownSourceLanguageRefused => run_unknown_language_scenario(),
+        Scenario::RefusedDiskRequests => run_refused_disk_requests_scenario(),
         Scenario::SpannedRuleRefusal => run_spanned_refusal_scenario(),
         Scenario::SchedulerFailure => run_scheduler_failure_scenario(),
         Scenario::ProjectOnlyFilesystemFile => run_project_only_filesystem_file_scenario(),
@@ -771,6 +773,14 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
 fn extra_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     let mut rows = vec![
         Case {
+            name: CaseName("refused_disk_requests_do_not_read_or_scan_listed_sources"),
+            word: Word::Refuses,
+            input: || Scenario::RefusedDiskRequests,
+            expect: Expect::Error(QueryError::SourceLanguage {
+                name: LanguageName::from("unknown".to_owned()),
+            }),
+        },
+        Case {
             name: CaseName("project_only_filesystem_file_query_returns_exact_paths"),
             word: Word::Succeeds,
             input: || Scenario::ProjectOnlyFilesystemFile,
@@ -1001,8 +1011,7 @@ fn full_disk_query_request(
     }
 }
 
-#[test]
-fn refused_disk_requests_do_not_read_or_scan_listed_sources() {
+fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     use crate::outbound::corpus::factory::ignore as ignore_corpus;
     use crate::outbound::corpus::types::SkippedDirectories;
     use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
@@ -1067,6 +1076,11 @@ fn refused_disk_requests_do_not_read_or_scan_listed_sources() {
             "{name}"
         );
     }
+    Err(answers
+        .into_iter()
+        .last()
+        .expect("second refusal")
+        .expect_err("unknown language"))
 }
 
 fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryError> {
