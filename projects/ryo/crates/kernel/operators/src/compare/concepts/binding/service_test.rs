@@ -224,3 +224,62 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         PredicateOutcome::Holds
     );
 }
+
+#[test]
+fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
+    use super::schema::SelectBindStep;
+    use super::service::begin_select;
+    use crate::compare::concepts::select_binding::interface::SelectBinding as _;
+    use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    let mut symbols = layer(&FrozenDictionary::default());
+    let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
+    let args = SelectArguments {
+        sources: vec![],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![literal(), PlanExpression::List(vec![literal()])],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    let mut binder = begin_select(&args);
+    assert!(matches!(
+        kernels.bind_select_step(
+            &mut binder,
+            Some(Err(OperatorFault::NotRun)),
+            &[],
+            &mut symbols
+        ),
+        Err(OperatorFault::WrongBinding)
+    ));
+    for first in [None, Some(OperatorFault::SourceNotText)] {
+        let mut active = begin_select(&args);
+        active.admission = first.clone().map(Box::new);
+        assert!(
+            matches!(kernels.bind_select_step(&mut active,None, &[],&mut symbols), Ok(SelectBindStep::NeedGlobs(patterns)) if patterns.len()==1)
+        );
+        assert_eq!(
+            kernels
+                .bind_select_step(
+                    &mut active,
+                    Some(Err(OperatorFault::NotRun)),
+                    &[],
+                    &mut symbols
+                )
+                .err(),
+            Some(first.unwrap_or(OperatorFault::NotRun))
+        );
+        assert!(active.admission.is_none());
+    }
+    let snapshot = kit.snapshot().expect("binding faults close their own call");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
+    assert_eq!(point.calls, 5);
+    assert_eq!(point.outcomes["NeedGlobs"], 2);
+    assert_eq!(point.outcomes["Failed"], 3);
+}

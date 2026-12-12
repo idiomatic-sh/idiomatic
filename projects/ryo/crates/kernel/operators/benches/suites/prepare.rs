@@ -236,6 +236,13 @@ target!(
     crate::kernels::band_invocation
 );
 
+target!(
+    Expressions,
+    "compare.bind-select",
+    "ryo_operators::compare::concepts::binding::service::bind_select_step",
+    crate::kernels::band_invocation
+);
+
 /// Measure one preparation service and execute the resulting graph to check the recipe.
 pub(crate) struct BindingReplay<T>(std::marker::PhantomData<T>);
 impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T> {

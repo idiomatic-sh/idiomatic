@@ -281,7 +281,8 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
 #[test]
 fn symbol_set_and_hoisted_constant_predicate_binding() {
     use super::service::{MembershipHit, build_symbol_set, symbol_set_contains};
-    use crate::compare::concepts::binding::service::{begin_select, step_select};
+    use crate::compare::concepts::binding::service::begin_select;
+    use crate::compare::concepts::select_binding::interface::SelectBinding as _;
     use crate::compare::types::{
         ExpressionColumn, ExpressionPair, FunctionCall, PlanConstant, PlanExpression, PlanNumber,
         Scalar, SourceAlias, WholeNumber,
@@ -348,10 +349,15 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     };
     let compare = CompareService::new(Off);
     let mut symbols = layer(&FrozenDictionary::default());
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
     let mut binder = begin_select(&args);
     let mut compiled = None;
     let bound = loop {
-        match step_select(&mut binder, compiled.take(), &[&shape], &mut symbols).expect("bind") {
+        match kernels
+            .bind_select_step(&mut binder, compiled.take(), &[&shape], &mut symbols)
+            .expect("bind")
+        {
             crate::compare::concepts::binding::schema::SelectBindStep::Done(done) => break done,
             crate::compare::concepts::binding::schema::SelectBindStep::NeedGlobs(patterns) => {
                 compiled = Some(compare.bind_globs(&patterns));
@@ -364,6 +370,11 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
             }
         }
     };
+    let snapshot = kit.snapshot().expect("binding completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::binding::service::bind_select_step"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["NeedLiteral"], 1);
+    assert_eq!(point.outcomes["Done"], 1);
     let Scalar::And(left, right) = bound.condition else {
         panic!("expected And")
     };
