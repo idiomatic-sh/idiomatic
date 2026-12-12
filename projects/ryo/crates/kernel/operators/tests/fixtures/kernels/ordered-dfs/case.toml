@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "38a7c173baa1ec92c0eec89e76f043a926821b16191c086c796ad91d2dc7f859"
 
 [components]
+"kernel.ordered-dfs" = "src/kernels/concepts/traversal/service.rs"
 "item.ordered-dfs" = "src/operator_catalog/collections/operators/ordered_dfs/item.rs"
 
 [operations]
+"kernel.ordered-dfs" = 1
 "item.ordered-dfs" = 1
 
 [[points]]
@@ -26,3 +28,10 @@ operation = "item.ordered-dfs"
 point = "ryo_operators::operator_catalog::collections::operators::ordered_dfs::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "kernel.ordered-dfs"
+point = "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

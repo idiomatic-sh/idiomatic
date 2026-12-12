@@ -101,11 +101,21 @@ fn rows_and_ordered_pairs_publish_their_written_columns() {
             vec![vec![1], vec![2], vec![3], vec![4]],
         ),
     ] {
-        let mut work = workload(name, 4, Off).expect("workload binds");
+        let kit = instrumentation::recording::Recorder::default();
+        let mut work = workload(name, 4, kit.clone()).expect("workload binds");
         let NodeTable::Materialized(table) = execute(&mut work).expect("worker succeeds") else {
             panic!("missing {name:?} rows")
         };
         assert!(table.names().eq(columns));
         assert_eq!(table.rows_as_words(), expected, "{name:?}");
+        let snapshot = kit.snapshot().expect("closed kernel spans");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let point = "ryo_operators::kernels::concepts::ordered_sets::service::as_of";
+        if name == OperatorName::AsOf {
+            assert_eq!(points[point].calls, 1);
+            assert_eq!(points[point].outcomes["Succeeded"], 1);
+        } else {
+            assert!(!points.contains_key(point));
+        }
     }
 }

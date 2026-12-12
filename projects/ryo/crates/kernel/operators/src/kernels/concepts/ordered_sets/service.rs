@@ -15,6 +15,7 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
+use instrumentation::Instruments as _;
 use operators::interface::{
     AsOfKernel as _, DifferenceKernel as _, IntersectionKernel as _, OrderedMatchKernel as _,
     RowsKernel as _,
@@ -84,28 +85,33 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
     where
         S: Tables,
     {
-        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-            return Err(OperatorFault::ShapeMismatch);
-        };
-        let result = {
-            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-            let outcome = self.write_as_of(
-                arguments,
-                ShapedInput {
-                    rows: left,
-                    shape: left_shape,
-                },
-                ShapedInput {
-                    rows: right,
-                    shape: right_shape,
-                },
-                run.excluded,
-                &mut out,
-            );
-            finish_lazy(out, outcome)?
-        };
-        publish_optional(run, result);
-        Ok(())
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::as_of)).into(),
+            || {
+                let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let result = {
+                    let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+                    let outcome = self.write_as_of(
+                        arguments,
+                        ShapedInput {
+                            rows: left,
+                            shape: left_shape,
+                        },
+                        ShapedInput {
+                            rows: right,
+                            shape: right_shape,
+                        },
+                        run.excluded,
+                        &mut out,
+                    );
+                    finish_lazy(out, outcome)?
+                };
+                publish_optional(run, result);
+                Ok(())
+            },
+        )
     }
 
     /// Publish consumed pairs of ordered input rows.
