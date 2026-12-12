@@ -28,8 +28,8 @@ class Contract:
     shape: str
 
 
-def base_specs(root, revision):
-    """Read the base manifest without checking out or executing code from it."""
+def base_scope(root, revision):
+    """Read the base manifest and track production files renamed since that commit."""
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
         cwd=root,
@@ -38,7 +38,32 @@ def base_specs(root, revision):
     manifest = subprocess.check_output(
         ["git", "show", f"{commit}:./tastemaker.toml"], cwd=root
     )
-    return tomllib.loads(manifest.decode("utf-8"))["specs"]
+    previous = tomllib.loads(manifest.decode("utf-8"))["specs"]
+    changes = subprocess.check_output(
+        [
+            "git",
+            "diff",
+            "--relative",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            "--diff-filter=R",
+            commit,
+            "--",
+        ],
+        cwd=root,
+    )
+    fields = iter(os.fsdecode(changes).split("\0")[:-1])
+    renamed = {}
+    for _, old, new in zip(fields, fields, fields, strict=True):
+        original = root / old
+        if original.name in ("item.rs", "adapter.rs") and any(
+            original.parent.parent.match(root / pattern)
+            for spec in contract_specs(previous)
+            for pattern in spec["include"]
+        ):
+            renamed[original] = root / new
+    return previous, renamed
 
 
 def contract_specs(specs):
@@ -54,7 +79,7 @@ def member_files(collection):
         yield from collection.glob(f"*/{role}.rs")
 
 
-def placements(root, directories, specs, previous=()):
+def placements(root, directories, specs, previous=(), renamed=None):
     """Discover the denominator from production paths, independently of Rust tests."""
     owners = {directory / "src": directory for directory in directories}
     required = {}
@@ -102,6 +127,11 @@ def placements(root, directories, specs, previous=()):
         for path in member_files(collection)
         if path not in covered
     }
+    for original, destination in (renamed or {}).items():
+        if destination not in covered:
+            raise ValueError(
+                f"uncovered moved contract: {original.relative_to(root)} -> {destination.relative_to(root)}"
+            )
     if dropped:
         raise ValueError(
             f"removed collection contracts for {sorted(map(str, dropped))}"
@@ -151,11 +181,13 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3] / "projects/ryo"
     specs = tomllib.loads((root / "tastemaker.toml").read_text())["specs"]
-    previous = base_specs(root, args.base or base_revision())
+    previous, renamed = base_scope(root, args.base or base_revision())
     crates = {directory: package for package, directory in packages(root, None)}
     selected = [
         (crates[directory], directory, expected)
-        for directory, expected in placements(root, crates, specs, previous).items()
+        for directory, expected in placements(
+            root, crates, specs, previous, renamed
+        ).items()
         if args.package is None or crates[directory]["name"] == args.package
     ]
     if not selected:

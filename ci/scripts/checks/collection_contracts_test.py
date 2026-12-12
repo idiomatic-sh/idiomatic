@@ -1,8 +1,15 @@
 """Failures that static checker discovery alone cannot catch."""
 
+import subprocess
+
 import pytest
 
-from ci.scripts.checks.collection_contracts import Contract, placements, verify
+from ci.scripts.checks.collection_contracts import (
+    Contract,
+    base_scope,
+    placements,
+    verify,
+)
 
 BASE = "catalog::collections::operators"
 TEST = f"{BASE}::group_min::item_test::shared"
@@ -190,3 +197,41 @@ def test_invalid_shape_or_method_missing_its_owner_fails(tmp_path, shape):
         params["shape"] = shape
     with pytest.raises(ValueError, match="invalid collection contract"):
         placements(tmp_path, [], [dict(SPEC, params=params)])
+
+
+@pytest.mark.parametrize("role", ["item", "adapter"])
+def test_moving_a_production_member_requires_a_covering_scope(tmp_path, role):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    directory = tmp_path / "crates/demo"
+    pattern = "crates/*/src/domain/manifests/collections/manifests"
+    (tmp_path / "tastemaker.toml").write_text(
+        f'[[specs]]\nspec = "{SPEC["spec"]}"\ninclude = ["{pattern}"]\n'
+    )
+    original = directory / "src/domain/manifests/collections/manifests"
+    for member in ("one", "two"):
+        (original / member).mkdir(parents=True)
+        (original / member / f"{role}.rs").write_text(f"pub struct {member.title()};")
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-m",
+        "base",
+    )
+    moved = directory / "src/moved"
+    moved.mkdir()
+    git("mv", str(original / "one"), str(moved / "one"))
+    old, renames = base_scope(tmp_path, "HEAD")
+    current = dict(SPEC, include=[pattern])
+    with pytest.raises(ValueError, match="uncovered moved contract"):
+        placements(tmp_path, [directory], [current], old, renames)
+    covered = dict(SPEC, include=[pattern, "crates/demo/src/moved"])
+    assert (
+        len(placements(tmp_path, [directory], [covered], old, renames)[directory]) == 2
+    )
