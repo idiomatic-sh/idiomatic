@@ -178,6 +178,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
             "ryo_typescript::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";
         PackageDependency, "package_dependency", "workspace",
+            "ryo_typescript::domain::packages::service::PackageAssembler.assembled" as "packages.assemble";
+        PackageDependency, "package_dependency", "workspace",
+            "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved" as "catalogs.resolve";
+        PackageDependency, "package_dependency", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
         SourceDependency, "source_dependency", "workspace",
             "ryo_typescript::domain::links::service::LinkResolver.linked" as "links.resolve";

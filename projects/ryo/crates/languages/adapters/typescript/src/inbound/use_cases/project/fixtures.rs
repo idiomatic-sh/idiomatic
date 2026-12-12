@@ -1,7 +1,9 @@
 //! Test fixtures for the `project` use case.
 
+use crate::domain::catalogs::{interface::Catalogs as _, service::CatalogsService};
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::{Fact, ManifestPath};
+use crate::domain::packages::{interface::Packages as _, service::PackagesService};
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
@@ -60,8 +62,10 @@ pub(crate) fn fake_project(
 ) -> ProjectContract<FakeManifestReaders, NotesFake, crate::fixtures::contract::QuietKit> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
-        LinksService.resolver(crate::fixtures::contract::QuietKit),
         ProjectPorts {
+            packages: PackagesService.assembler(crate::fixtures::contract::QuietKit),
+            catalogs: CatalogsService.resolver(crate::fixtures::contract::QuietKit),
+            links: LinksService.resolver(crate::fixtures::contract::QuietKit),
             readers: FakeManifestReaders { reader },
             notes: NotesFake,
         },

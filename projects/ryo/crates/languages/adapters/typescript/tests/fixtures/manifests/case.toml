@@ -179,6 +179,8 @@ roles = ["expected"]
 sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 
 [components]
+"catalogs.resolve" = "src/domain/catalogs/service.rs"
+"packages.assemble" = "src/domain/packages/service.rs"
 "links.resolve" = "src/domain/links/service.rs"
 "parser.npm.valid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
 "parser.npm.invalid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
@@ -196,6 +198,8 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"catalogs.resolve" = 1
+"packages.assemble" = 1
 "links.resolve" = 1
 "parser.npm.valid" = 1
 "parser.npm.invalid" = 1
@@ -213,6 +217,8 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"catalogs.resolve" = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
+"packages.assemble" = "ryo_typescript::domain::packages::service::PackageAssembler.assembled"
 "links.resolve" = "ryo_typescript::domain::links::service::LinkResolver.linked"
 "parser.npm.valid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
 "parser.npm.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
@@ -314,6 +320,8 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"catalogs.resolve" = ["project-answer"]
+"packages.assemble" = ["project-answer"]
 "links.resolve" = ["project-answer"]
 "parser.npm.valid" = ["project-answer"]
 "parser.npm.invalid" = ["project-answer"]
@@ -333,5 +341,17 @@ counts = {}
 [[points]]
 operation = "links.resolve"
 point = "ryo_typescript::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "packages.assemble"
+point = "ryo_typescript::domain::packages::service::PackageAssembler.assembled"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "catalogs.resolve"
+point = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
 calls = 1
 counts = {}
