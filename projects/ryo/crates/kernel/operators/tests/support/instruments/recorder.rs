@@ -1,9 +1,7 @@
 //! Check the observable points reached by real public worker and binding calls.
 use crate::{builder, operations, tables::TestTable};
-use instrumentation::{Instruments, Off, recording::Recorder};
+use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{self as ops, Compare as _, OperatorCatalog as _};
-use ryo_symbols::Intern as _;
-use ryo_table::{CellKind, Shape, ShapeColumn};
 use std::collections::BTreeSet;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
@@ -109,87 +107,25 @@ pub(crate) fn bindings_observed() {
     assert!(points.values().all(|point| point.calls == 1));
 }
 
-/// Physical Select corresponding to build 139's four Function rows from one source file.
-fn function_file(kit: &impl Instruments) {
-    // build 139's Function fixture records node, name, file and span for all four rows.
-    let shape = Shape::from(
-        [
-            ("id", CellKind::Node),
-            ("name", CellKind::Symbol),
-            ("file", CellKind::File),
-            ("span", CellKind::Span),
-        ]
-        .map(|(name, kind)| ShapeColumn {
-            name: name.to_owned().into(),
-            kind,
-        })
-        .to_vec(),
+/// Both the bench and contract tests must expose the historical profile selector.
+#[test]
+fn function_file_is_registered_and_runs_by_name() {
+    let mut output = Vec::new();
+    let mut suite =
+        ryo_replay::Suite::from_args(["--case", "function-file", "--samples", "1"], &mut output)
+            .unwrap();
+    crate::projection::function_file::register(&mut suite).unwrap();
+    suite
+        .finish()
+        .expect("profile selector must match the registered case");
+    let report = String::from_utf8(output).unwrap();
+    assert_eq!(
+        report
+            .lines()
+            .filter(|line| line.starts_with("REPLAY\tfunction-file\t"))
+            .count(),
+        1
     );
-    let text = include_bytes!("../../fixtures/profile/function-file/files/function/input.rs");
-    let lines = text
-        .split_inclusive(|byte| *byte == b'\n')
-        .collect::<Vec<_>>();
-    let absolute = |line: usize, column: usize| -> u64 {
-        (lines[..line - 1]
-            .iter()
-            .map(|line| line.len())
-            .sum::<usize>()
-            + column
-            - 1)
-        .try_into()
-        .unwrap()
-    };
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let rows = [
-        (1, "outer", 1, 1, 29),
-        (14, "inner", 1, 14, 27),
-        (30, "run", 3, 1, 12),
-        (44, "run", 5, 1, 12),
-    ]
-    .map(|(node, name, line, start, end)| {
-        [
-            node,
-            u64::from(u32::from(symbols.intern(name.as_bytes().into()))),
-            0,
-            (absolute(line, start) << u32::BITS) | absolute(line, end),
-        ]
-    });
-    let source = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 4]>::as_slice));
-    let call = ops::OperatorCall::Select(ops::SelectArguments {
-        sources: vec![ops::SelectSource {
-            step: 0.into(),
-            alias: ops::SourceAlias::Unwritten,
-        }],
-        columns: ops::SelectedColumns::Items(
-            vec![ops::SelectItem {
-                name: "f".to_owned().into(),
-                value: ops::PlanExpression::Column(ops::ExpressionColumn {
-                    column: "file".to_owned().into(),
-                    alias: ops::SourceAlias::Unwritten,
-                }),
-            }]
-            .into(),
-        ),
-        condition: ops::RowCondition::Every,
-        count: ops::CountMark::Unmarked,
-        probe: ops::ProbeMark::Unmarked,
-    });
-    let mut worker = builder::using_dictionary(
-        &[(&call, &[ops::PlanInput::Relation(0.into())])],
-        &[shape],
-        vec![source],
-        kit.clone(),
-        symbols,
-    )
-    .expect("original projection binds");
-    let ops::NodeTable::Materialized(table) =
-        builder::execute(&mut worker).expect("original projection executes")
-    else {
-        panic!("original projection returns one file")
-    };
-    assert!(table.names().eq(["f"]));
-    assert_eq!(table.rows_as_words(), [vec![0]]);
 }
 
 /// Compare the complete request-specific recording, including zero-count stop outcomes.
@@ -211,9 +147,21 @@ fn original_function_file_points() {
             .unwrap(),
         1
     );
-    function_file(&Off);
+    let run = |answer: Result<ops::NodeTable<TestTable>, ops::OperatorFault>| {
+        let ops::NodeTable::Materialized(table) = answer.unwrap() else {
+            panic!("original projection returns one file")
+        };
+        assert!(table.names().eq(["f"]));
+        assert_eq!(table.rows_as_words(), [vec![0]]);
+    };
+    let text = capture.file("files/function/input.rs").unwrap();
+    let facts = || crate::projection::function_file::decode(text).unwrap();
+    run(crate::projection::function_file::execute(facts(), Off));
     let kit = Recorder::default();
-    function_file(&kit);
+    run(crate::projection::function_file::execute(
+        facts(),
+        kit.clone(),
+    ));
     let captured = kit.snapshot().expect("all service spans closed");
     let points = &captured.threads[&std::thread::current().id()].points;
     let names = include_str!("../../fixtures/profile/function-file/points");

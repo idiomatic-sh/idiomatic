@@ -1,4 +1,5 @@
 //! Compose an independently observed caller and a priced scalar in one projection.
+pub(crate) mod function_file;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_replay::{ComponentKit, RecordingKit, ReplayError};
 use std::{

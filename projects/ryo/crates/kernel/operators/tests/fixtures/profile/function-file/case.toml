@@ -29,3 +29,135 @@ sha256 = "d3becf824572121fbaa9119d635dcdbf137417bbab25ee104602ffaaf9162af5"
 path = "stops.json"
 roles = ["expected"]
 sha256 = "83937ac5902b76e78ecb0cda61d7011d2e597a1fef1bab29ccadd964a10d5a59"
+
+[[points]]
+operation = "function-file"
+point = "operators.fill"
+calls = 1
+counts = { rows_out = 4 }
+
+[[points]]
+operation = "function-file"
+point = "operators.kernel.select"
+calls = 1
+counts = { rows_in = 4, rows_out = 1 }
+
+[[points]]
+operation = "function-file"
+point = "operators.prepare"
+calls = 1
+counts = { rows_in = 1, rows_out = 1 }
+
+[[points]]
+operation = "function-file"
+point = "operators.prepare.select"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "function-file"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::compare::concepts::binding::service::bind_select_step"
+calls = 1
+counts = {}
+outcomes = { Done = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+calls = 1
+counts = { columns = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::kernels::concepts::select::service::build_selection"
+calls = 1
+counts = {}
+outcomes = { Admitted = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity"
+calls = 1
+counts = {}
+outcomes = { Distinct = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::operator_catalog::collections::operators::select::item::run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"
+calls = 1
+counts = {}
+outcomes = { All = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::prepare::concepts::demands::service::collect_demands"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata"
+calls = 1
+counts = { rows_in = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs"
+calls = 1
+counts = { rows_in = 1, rows_out = 0 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::run::concepts::writers::service::finish_lazy"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::run::service::install"
+calls = 1
+counts = {}
+outcomes = { FirstWrite = 1 }
