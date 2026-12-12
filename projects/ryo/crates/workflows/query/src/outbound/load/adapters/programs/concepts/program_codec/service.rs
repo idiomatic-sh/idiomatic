@@ -331,9 +331,13 @@ impl<I: instrumentation::Instruments> ProgramEncoder<I> {
         });
     }
 
-    /// Encode [`ProgramsSnapshot`] directly into a compact binary payload buffer.
-    pub(crate) fn encode_programs_payload(&self, snap: &ProgramsSnapshot) -> WireOwnedBytes {
-        self.instruments.measure(
+    /// Encode a refusal-free group and release the snapshot before framing.
+    pub(crate) fn encode_programs_payload(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Option<WireOwnedBytes> {
+        let snap = ryo_programs::snapshot_programs(programs).ok()?;
+        Some(self.instruments.measure(
             concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
             || {
                 let mut writer = self
@@ -386,7 +390,7 @@ impl<I: instrumentation::Instruments> ProgramEncoder<I> {
                 }
                 writer.bytes
             },
-        )
+        ))
     }
 }
 
