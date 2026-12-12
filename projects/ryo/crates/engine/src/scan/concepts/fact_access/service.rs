@@ -1,14 +1,17 @@
 //! Blanket [`FactAccess`] implementation for `ryo_language::FactSource` and [`NoFactSource`].
 
 use super::interface::FactAccess;
-use super::types::NoFactSource;
+use super::types::{NoFactSource, StepRenderer};
+use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, FactAnswer, FactSource, FileCompleteness, FileRows,
     FillCompleteness, NamedRequest, SyntaxCompleteness, WalkError,
 };
-use ryo_operators::{Demand, RenderOutcome, RenderRequest};
+use ryo_operators::{
+    Demand, OperatorFault, RenderOutcome, RenderRefusal, RenderRequest, RenderRows,
+};
 use ryo_relations::Relation;
-use ryo_symbols::Dictionary;
+use ryo_symbols::{Dictionary, Intern as _, Lookup as _};
 use ryo_table::{Count, TableFill};
 use ryo_tree::FileTree;
 
@@ -136,5 +139,45 @@ impl FactAccess for NoFactSource {
         _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
+    }
+}
+
+impl<F: FactAccess> RenderRows for StepRenderer<'_, '_, F> {
+    fn render<'a>(
+        &mut self,
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault> {
+        for request in requests {
+            let (Some(facts_cell), Some(file_words_cell)) = (self.facts, self.file_words) else {
+                return Err(OperatorFault::RenderRefused {
+                    refusal: RenderRefusal::from(NO_NUMBERED_FILE_RENDER.to_owned()),
+                });
+            };
+            let raw_outcome = {
+                let mut facts = facts_cell.borrow_mut();
+                let mut file_words = file_words_cell.borrow_mut();
+                facts.render(request, &mut file_words)
+            };
+            let outcome = match raw_outcome {
+                Ok(RenderOutcome::NotApplicable) => RenderOutcome::NotApplicable,
+                Ok(RenderOutcome::Unsupported(reason)) => RenderOutcome::Unsupported(reason),
+                Ok(RenderOutcome::Rendered(file_id)) => {
+                    let run_id = {
+                        let file_words = file_words_cell.borrow();
+                        let spelling = file_words.text(file_id);
+                        self.run_words.intern(spelling)
+                    };
+                    RenderOutcome::Rendered(run_id)
+                }
+                Err(walk_err) => {
+                    return Err(OperatorFault::RenderRefused {
+                        refusal: RenderRefusal::from(walk_err.to_string()),
+                    });
+                }
+            };
+            each(outcome)?;
+        }
+        Ok(())
     }
 }

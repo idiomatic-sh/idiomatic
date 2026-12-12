@@ -1,19 +1,20 @@
 //! Whole catalog relation filling (`fill_catalog_relation`), `FileFactCache` / `WordSlice`
-//! operations, and `ScreenFile`, `PlanInputs`, `RenderRows`, and `Resources` implementations over
+//! operations, and `ScreenFile`, `PlanInputs`, and `Resources` implementations over
 //! `FileInputs` and `FileResources`.
 
 use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
-    RelationCoverage, RelationSlot, RunWordsView, StepRenderer, WordSlice,
+    RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
 use crate::scan::concepts::demand::service::{
     full_columns, resolve_whole_demand, safe_whole_demand,
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::fact_access::types::StepRenderer;
 use crate::scan::concepts::file_relations::service::validate_and_bind_catalog_fill;
 use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordState};
 use crate::scan::concepts::outcomes::types::PartialRead;
-use crate::scan::constants::{EMPTY_BYTES, NO_NUMBERED_FILE_RENDER};
+use crate::scan::constants::EMPTY_BYTES;
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
 use crate::screen::interface::ScreenFile;
@@ -25,8 +26,7 @@ use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CA
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
-    PlanInputs, RelationInput, RenderOutcome, RenderRefusal, RenderRequest, RenderRows, Resources,
-    RunPhase, TextCarriage,
+    PlanInputs, RelationInput, Resources, RunPhase, TextCarriage,
 };
 use ryo_plan::{BindingNumber, CrossingBound, RuleCut};
 use ryo_programs::InputSource;
@@ -34,7 +34,7 @@ use ryo_relations::{
     AbsenceCause, Expansions, FactForm, Missing, NodeExtent, Relation, RelationName, RowScope,
     TreeReading,
 };
-use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
+use ryo_symbols::{Dictionary, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, RowCount, RowNumber,
     Shape, StoredRead as _, TableColumns as _, TableWrite as _, Tables,
@@ -712,46 +712,6 @@ impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
 
     fn text_kinds(&self) -> &[TextCarriage] {
         self.text_kinds
-    }
-}
-
-impl<F: FactAccess> RenderRows for StepRenderer<'_, '_, F> {
-    fn render<'a>(
-        &mut self,
-        requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for request in requests {
-            let (Some(facts_cell), Some(file_words_cell)) = (self.facts, self.file_words) else {
-                return Err(OperatorFault::RenderRefused {
-                    refusal: RenderRefusal::from(NO_NUMBERED_FILE_RENDER.to_owned()),
-                });
-            };
-            let raw_outcome = {
-                let mut facts = facts_cell.borrow_mut();
-                let mut file_words = file_words_cell.borrow_mut();
-                facts.render(request, &mut file_words)
-            };
-            let outcome = match raw_outcome {
-                Ok(RenderOutcome::NotApplicable) => RenderOutcome::NotApplicable,
-                Ok(RenderOutcome::Unsupported(reason)) => RenderOutcome::Unsupported(reason),
-                Ok(RenderOutcome::Rendered(file_id)) => {
-                    let run_id = {
-                        let file_words = file_words_cell.borrow();
-                        let spelling = file_words.text(file_id);
-                        self.run_words.intern(spelling)
-                    };
-                    RenderOutcome::Rendered(run_id)
-                }
-                Err(walk_err) => {
-                    return Err(OperatorFault::RenderRefused {
-                        refusal: RenderRefusal::from(walk_err.to_string()),
-                    });
-                }
-            };
-            each(outcome)?;
-        }
-        Ok(())
     }
 }
 
