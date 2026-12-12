@@ -128,3 +128,35 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let diffs = crate::outbound::syntax::fixtures::library::oracle()(sample);
     assert_eq!(diffs.len(), 0_usize);
 }
+
+#[test]
+fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
+    use crate::EmbeddedReaders as _;
+    use ryo_language::{ByteSlice, SourcePath};
+    let readers = crate::TypeScriptEmbeddedReaders {
+        vue: crate::vue(RootQuietInstruments),
+        svelte: crate::svelte(RootQuietInstruments),
+    };
+    let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
+    for path in ["view.vue", "view.svelte"] {
+        let claimed = SourcePath::from(path);
+        let valid = readers
+            .stretches(
+                claimed,
+                ByteSlice::from(b"<script>let a;</script>".as_slice()),
+            )
+            .expect("recognized component");
+        assert_eq!(valid.len(), 1);
+        assert_eq!(
+            readers
+                .stretches(claimed, malformed)
+                .map(|blocks| blocks.len()),
+            Some(0)
+        );
+    }
+    assert!(
+        readers
+            .stretches(SourcePath::from("file.ts"), malformed)
+            .is_none()
+    );
+}
