@@ -213,3 +213,32 @@ pub(crate) fn is_normalizable_bare_word(spelling: NameText<'_>) -> NonAsciiBareW
         NonAsciiBareWord::Absent
     }
 }
+
+/// Group admitted file entries by load and language before screening.
+#[derive(Debug)]
+pub(crate) struct FileEntryGrouper<I> {
+    /// Measuring adapter supplied at construction.
+    instruments: I,
+}
+
+impl<I> FileEntryGrouper<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder when the scan service is built.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Group admitted file entries by load and language before screening.
+    pub(crate) fn group<H, P, O>(
+        &self,
+        shared: &FrozenScan<'_, H>,
+        file: &ScanFile<'_, P, O>,
+    ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
+        self.instruments.measure(
+            crate::scan::types::ScanPoint::ScanGroupEntries.into(),
+            || group_entries_for_file(shared, file),
+        )
+    }
+}

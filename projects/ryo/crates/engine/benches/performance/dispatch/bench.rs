@@ -211,3 +211,31 @@ single_dispatch!(
     screen::ScreenReplay,
     "screen.prepare.pattern"
 );
+single_dispatch!(
+    CaptureCatalog,
+    scan::ScanReplay,
+    "engine.scan.share.catalog",
+    "execute.share.catalog",
+    <scan::ScanReplay as ReplayCase<ComponentKit>>::prepare
+);
+single_dispatch!(
+    UpfrontIndex,
+    scan::ScanReplay,
+    "engine.scan.share.upfront",
+    "execute.share.upfront",
+    <scan::ScanReplay as ReplayCase<ComponentKit>>::prepare
+);
+single_dispatch!(
+    RegisterCrossings,
+    scan::ScanReplay,
+    "engine.scan.share.crossings",
+    "execute.share.crossings",
+    <scan::ScanReplay as ReplayCase<ComponentKit>>::prepare
+);
+single_dispatch!(
+    GroupEntries,
+    scan::ScanReplay,
+    "engine.scan.scan.group_entries",
+    "execute.scan.group_entries",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);

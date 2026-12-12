@@ -11,10 +11,11 @@ use super::constants::{
     POINT_EXECUTE_RULE_LOCATE, POINT_EXECUTE_RULE_REACHABLE_PARTIALS, POINT_EXECUTE_SCAN,
     POINT_EXECUTE_SCAN_BIND, POINT_EXECUTE_SCAN_CHECKS, POINT_EXECUTE_SCAN_CLEAR,
     POINT_EXECUTE_SCAN_CONTENTS, POINT_EXECUTE_SCAN_DEMAND, POINT_EXECUTE_SCAN_EVALUATION,
-    POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_NAMED, POINT_EXECUTE_SCAN_NEXT_FILE,
-    POINT_EXECUTE_SCAN_PROJECT_TABLES, POINT_EXECUTE_SCAN_PUBLISH, POINT_EXECUTE_SCAN_READ_PARSE,
-    POINT_EXECUTE_SHARE, WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_PRODUCTIVE,
-    WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_SKIPPED,
+    POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_GROUP_ENTRIES, POINT_EXECUTE_SCAN_NAMED,
+    POINT_EXECUTE_SCAN_NEXT_FILE, POINT_EXECUTE_SCAN_PROJECT_TABLES, POINT_EXECUTE_SCAN_PUBLISH,
+    POINT_EXECUTE_SCAN_READ_PARSE, POINT_EXECUTE_SHARE, POINT_EXECUTE_SHARE_CATALOG,
+    POINT_EXECUTE_SHARE_CROSSINGS, POINT_EXECUTE_SHARE_UPFRONT, WIRE_OUTCOME_CERTIFIED,
+    WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_SKIPPED,
 };
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
 use core::fmt;
@@ -41,6 +42,14 @@ pub(crate) enum ScanPoint {
     OpenTree,
     /// Owner-side shared call preparation.
     Share,
+    /// Group admitted file entries by load and language before screening.
+    ScanGroupEntries,
+    /// Register the shared crossing outputs of a split binding.
+    ShareCrossings,
+    /// Index the relations needed before group screening.
+    ShareUpfront,
+    /// Capture relation metadata once for all workers in a scan.
+    ShareCatalog,
     /// Scanning one file.
     Scan,
     /// Binding programs and screens per compatible load and target.
@@ -94,6 +103,12 @@ impl From<ScanPoint> for PointName {
             ScanPoint::OpenHostTables => const { point_literal(POINT_EXECUTE_OPEN_HOST_TABLES) },
             ScanPoint::OpenSeeded => const { point_literal(POINT_EXECUTE_OPEN_SEEDED) },
             ScanPoint::OpenTree => const { point_literal(POINT_EXECUTE_OPEN_TREE) },
+            ScanPoint::ShareCatalog => const { point_literal(POINT_EXECUTE_SHARE_CATALOG) },
+            ScanPoint::ShareUpfront => const { point_literal(POINT_EXECUTE_SHARE_UPFRONT) },
+            ScanPoint::ShareCrossings => const { point_literal(POINT_EXECUTE_SHARE_CROSSINGS) },
+            ScanPoint::ScanGroupEntries => {
+                const { point_literal(POINT_EXECUTE_SCAN_GROUP_ENTRIES) }
+            }
             ScanPoint::Share => const { point_literal(POINT_EXECUTE_SHARE) },
             ScanPoint::Scan => const { point_literal(POINT_EXECUTE_SCAN) },
             ScanPoint::ScanBind => const { point_literal(POINT_EXECUTE_SCAN_BIND) },

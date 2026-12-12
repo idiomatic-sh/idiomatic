@@ -21,8 +21,8 @@ use crate::scan::concepts::upfront_fill::service::{
 };
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::word_projection::service::{
-    can_find_only, contents_needs_position_words, group_entries_for_file,
-    is_normalizable_bare_word, lend_completeness, refresh_file_fields, surviving_word_demand,
+    FileEntryGrouper, can_find_only, contents_needs_position_words, is_normalizable_bare_word,
+    lend_completeness, refresh_file_fields, surviving_word_demand,
 };
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::Screen;
@@ -182,6 +182,8 @@ pub struct ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
+    /// Partition file work before applying screens.
+    grouper: FileEntryGrouper<E::Instruments>,
     /// Foreign screen service.
     screen: E::Screen,
     /// Language symbol table collaborator.
@@ -198,6 +200,7 @@ where
     #[must_use = "Pass ScreeningPassService into ScanService::new."]
     pub fn new(screen: E::Screen, symbols: E::Symbols, instruments: E::Instruments) -> Self {
         Self {
+            grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
             symbols,
             instruments,
@@ -753,7 +756,7 @@ where
             FileLanguage::Unclaimed => LanguageName::from(String::new()),
         };
 
-        let by_group = group_entries_for_file(shared, file);
+        let by_group = self.grouper.group(shared, file);
         let ctx = GroupScreenContext {
             file,
             source_bytes,

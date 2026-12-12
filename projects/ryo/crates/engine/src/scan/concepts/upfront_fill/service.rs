@@ -540,3 +540,34 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
         worker_group.file_word_cache = word_cache_cell.into_inner();
     }
 }
+
+/// Index the relations needed before group screening.
+#[derive(Debug)]
+pub(crate) struct UpfrontIndexer<I> {
+    /// Measuring adapter supplied at construction.
+    instruments: I,
+}
+
+impl<I> UpfrontIndexer<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder when the scan service is built.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Index the relations needed before group screening.
+    pub(crate) fn build(
+        &self,
+        catalog: &CatalogSnapshot,
+        walk: &LanguageWalkSnapshot,
+        bound: &ryo_programs::BoundPrograms,
+        binding_count: Count,
+    ) -> UpfrontRelationIndex {
+        self.instruments
+            .measure(crate::scan::types::ScanPoint::ShareUpfront.into(), || {
+                build_upfront_relation_index(catalog, walk, bound, binding_count)
+            })
+    }
+}

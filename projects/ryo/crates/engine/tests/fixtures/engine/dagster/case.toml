@@ -49,6 +49,10 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.screen.prepare.bind_clauses" = "src/screen/concepts/exact/service.rs"
 "engine.screen.prepare.compact" = "src/screen/concepts/compact/service.rs"
 "engine.screen.prepare.pattern" = "src/screen/concepts/patterns/service.rs"
+"engine.scan.share.catalog" = "src/scan/concepts/file_relations/service.rs"
+"engine.scan.share.upfront" = "src/scan/concepts/upfront_fill/service.rs"
+"engine.scan.share.crossings" = "src/scan/concepts/crossing_origins/service.rs"
+"engine.scan.scan.group_entries" = "src/scan/concepts/word_projection/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 10
@@ -85,6 +89,10 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.screen.prepare.bind_clauses" = 1
 "engine.screen.prepare.compact" = 1
 "engine.screen.prepare.pattern" = 1
+"engine.scan.share.catalog" = 1
+"engine.scan.share.upfront" = 1
+"engine.scan.share.crossings" = 1
+"engine.scan.scan.group_entries" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -675,6 +683,54 @@ point = "screen.prepare.pattern"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.catalog"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.upfront"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.share.crossings"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "execute.scan.group_entries"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.scan.group_entries"
+point = "execute.scan.group_entries"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.visit_and_publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
@@ -710,3 +766,7 @@ counts = {}
 "engine.screen.prepare.bind_clauses" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.screen.prepare.compact" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.screen.prepare.pattern" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.scan.share.catalog" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.share.upfront" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.share.crossings" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.scan.group_entries" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]

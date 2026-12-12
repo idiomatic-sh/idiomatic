@@ -54,6 +54,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<dispatch::CompactWitness>(&dir)?;
     suite.run_corpus_matrix::<dispatch::CompilePattern>(&dir)?;
     suite.run_corpus_matrix::<dispatch::ScreenOrder>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::CaptureCatalog>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::UpfrontIndex>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::RegisterCrossings>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::GroupEntries>(&dir)?;
     suite.run_corpus_matrix::<dispatch::OpenWorker>(&dir)?;
     suite.run_corpus_matrix::<dispatch::JoinRequests>(&dir)?;
     suite.run_corpus_matrix::<dispatch::JoinHandovers>(&dir)?;

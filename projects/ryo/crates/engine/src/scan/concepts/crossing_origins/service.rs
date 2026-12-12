@@ -421,3 +421,33 @@ where
         ownership: CarryTableOwnership::Owned,
     })
 }
+
+/// Register the shared crossing outputs of a split binding.
+#[derive(Debug)]
+pub(crate) struct CrossingRegistrar<I> {
+    /// Measuring adapter supplied at construction.
+    instruments: I,
+}
+
+impl<I> CrossingRegistrar<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder when the scan service is built.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Register the shared crossing outputs of a split binding.
+    pub(crate) fn register(
+        &self,
+        registry: &mut CrossingRegistry,
+        bound: &BoundPrograms,
+        binding: BindingNumber,
+    ) {
+        self.instruments
+            .measure(crate::scan::types::ScanPoint::ShareCrossings.into(), || {
+                registry.register_binding(bound, binding);
+            });
+    }
+}
