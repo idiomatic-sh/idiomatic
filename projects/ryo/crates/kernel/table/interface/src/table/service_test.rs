@@ -67,3 +67,23 @@ fn invalid_column_name_bytes_are_refused() {
         .expect_err("invalid bytes must not produce a column name");
     assert_eq!(failure.downcast_ref::<&str>(), Some(&"names must be UTF-8"));
 }
+
+#[test]
+fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let translator = table::WordTranslator::new(recorder.clone());
+    let map = table::word_map(
+        WordRenumbering(&[Half::from(7)]),
+        table::reserved_words(99.into()),
+    );
+    assert_eq!(translator.translate(&map, &[]), Vec::<CellWord>::new());
+    assert_eq!(
+        translator.translate(&map, &[0_u64, 1, 0].map(CellWord::from)),
+        [7_u64, 99, 7].map(CellWord::from)
+    );
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["table.word_map.translate"].calls,
+        1
+    );
+}

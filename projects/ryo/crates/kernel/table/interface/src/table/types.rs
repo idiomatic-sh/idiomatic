@@ -385,3 +385,11 @@ pub enum PackedColumn {
     /// Already translated words owned by the packing store, which can compact them or retain their allocation.
     Translated(Vec<CellWord>),
 }
+
+/// Dictionary work measured at column granularity.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum TranslationPoint {
+    /// Translate a column of file-local IDs into run IDs.
+    #[strum(serialize = "table.word_map.translate")]
+    Column,
+}

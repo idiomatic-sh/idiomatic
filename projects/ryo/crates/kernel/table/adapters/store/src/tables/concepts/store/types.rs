@@ -20,7 +20,9 @@ use std::rc::Rc;
 /// Encodes worker tables into immutable sendable `PackedTable` blocks.
 #[derive(Debug)]
 pub(crate) struct PackService<I> {
-    /// Encoder for column slices passed to the packer.
+    /// Translate file-local symbol columns for the packed worker result.
+    pub(super) translator: ryo_table::table::service::WordTranslator<I>,
+    /// Encoder for borrowed columns.
     pub(super) encoder: crate::tables::concepts::packed_words::service::WordEncoder<I>,
     /// Worker room service interning schemas and canonical empty packed blocks.
     pub(super) rooms: Rc<RoomService<I>>,

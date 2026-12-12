@@ -30,6 +30,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<row_lookup::GetReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<row_key::FromCellsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<table::ColumnNumberReplay>(&subject_dir)?;
+    suite.run::<table::TranslateReplay>(&ryo_replay::Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/table/word-translation"),
+    ))?;
     suite.finish()
 }
 

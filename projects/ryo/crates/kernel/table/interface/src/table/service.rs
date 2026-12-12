@@ -280,3 +280,37 @@ impl core::fmt::Debug for ReservedWords {
             .finish()
     }
 }
+
+impl From<super::types::TranslationPoint> for instrumentation::PointName {
+    fn from(value: super::types::TranslationPoint) -> Self {
+        Self::from(<&'static str>::from(value))
+    }
+}
+
+/// Translate a whole file-local symbol column before packing it.
+#[derive(Clone, Copy, Debug)]
+pub struct WordTranslator<I> {
+    /// Measurement capability selected by the worker.
+    instruments: I,
+}
+impl<I: instrumentation::Instruments> WordTranslator<I> {
+    /// Bind the worker’s instrumentation to column translation.
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Return the corresponding run word for every input cell in order.
+    #[must_use = "use the translated words to construct the packed column"]
+    pub fn translate(&self, map: &WordMap, words: &[CellWord]) -> Vec<CellWord> {
+        if words.is_empty() {
+            return Vec::new();
+        }
+        self.instruments
+            .measure(super::types::TranslationPoint::Column.into(), || {
+                words
+                    .iter()
+                    .copied()
+                    .map(|word| run_word(map, word))
+                    .collect()
+            })
+    }
+}

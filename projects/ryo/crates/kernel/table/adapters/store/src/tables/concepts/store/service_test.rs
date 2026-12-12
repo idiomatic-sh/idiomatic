@@ -259,3 +259,37 @@ fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
     );
     assert_eq!(packed.cell(RowNumber::from(0), ColumnNumber::from(1)), key);
 }
+
+#[test]
+fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
+    use instrumentation::recording::Recorder;
+    use ryo_table::{
+        Half, WordRenumbering,
+        table::service::{reserved_words, word_map},
+    };
+    let recorder = Recorder::default();
+    let factory = Stores::new(ColumnPoolService::new(recorder.clone()), recorder.clone());
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&test_shape(&[("word", CellKind::Symbol)]));
+    let mut fill = store.write_filled(&step);
+    fill.column([1_u64, 0, 1, 99].map(CellWord::from).to_vec());
+    let slot = store.filled(fill).expect("valid symbol column");
+    store.bind_words(&slot, || {
+        word_map(
+            WordRenumbering(&[Half::from(27), Half::from(42)]),
+            reserved_words(91.into()),
+        )
+    });
+    let table = store.bound(&slot);
+    let packed = store
+        .pack(&table, 1.into(), [PackedColumn::Original])
+        .expect("bound table");
+    for (row, expected) in (0_u32..).zip([42_u64, 27, 42, 91]) {
+        assert_eq!(packed.cell(row.into(), 0.into()), expected.into());
+    }
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["table.word_map.translate"].calls,
+        1
+    );
+}

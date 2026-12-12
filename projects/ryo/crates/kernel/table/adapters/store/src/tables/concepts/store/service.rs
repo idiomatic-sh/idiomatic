@@ -20,7 +20,7 @@ use crate::tables::concepts::worker_writer::service::WriterService;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
-use ryo_table::table::service::{columns as shape_columns, run_word};
+use ryo_table::table::service::{WordTranslator, columns as shape_columns};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables, PackedColumn, RowCount, Shape,
     TableColumns, TableError,
@@ -34,10 +34,12 @@ impl<I> PackService<I> {
     #[must_use = "discarding the pack service drops its room and population handles"]
     pub(crate) const fn new(
         encoder: words_service::WordEncoder<I>,
+        translator: WordTranslator<I>,
         rooms: Rc<RoomService<I>>,
         population: Rc<PopulationService<I>>,
     ) -> Self {
         Self {
+            translator,
             encoder,
             rooms,
             population,
@@ -58,6 +60,7 @@ impl<P: ColumnPool, I> Store<P, I> {
         let writers = WriterService::new(Rc::clone(&context));
         let packs = PackService::new(
             words_service::WordEncoder::new(context.instruments.clone()),
+            WordTranslator::new(context.instruments.clone()),
             Rc::clone(&context.rooms),
             Rc::clone(&context.population),
         );
@@ -251,12 +254,9 @@ impl<I: Instruments> PackService<I> {
                     }
                     CellKind::Symbol => match filled.word_map.get() {
                         Some(map) => {
-                            let translated: Vec<CellWord> = col
-                                .iter()
-                                .take(row_len)
-                                .copied()
-                                .map(|word| run_word(map, word))
-                                .collect();
+                            let translated = self
+                                .translator
+                                .translate(map, col.get(..row_len).unwrap_or(col));
                             self.store_words(words_service::pack_owned(translated))
                         }
                         None => {

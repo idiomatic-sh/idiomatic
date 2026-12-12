@@ -179,3 +179,84 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         );
     }
 }
+
+/// Original file-to-run translation inputs.
+#[derive(serde::Deserialize)]
+struct WordInputs {
+    /// ID for words that are absent.
+    absent: u64,
+    /// Common prefix.
+    prefix: Vec<u32>,
+    /// Reserved aliases.
+    reserved: Vec<(u64, u64)>,
+    /// Contiguous file-owned suffix.
+    own: Vec<(u64, u64)>,
+    /// The column to translate.
+    words: Vec<u64>,
+}
+
+/// Translate an entire symbol column before it is packed.
+pub(crate) struct TranslateReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for TranslateReplay {
+    const OPERATION: OperationId = OperationId::new("table.word_map.translate");
+    type Prepared = (
+        table::WordTranslator<ryo_replay::ComponentKit>,
+        WordMap,
+        Vec<CellWord>,
+    );
+    type Expected = Vec<u64>;
+    type Output<'a> = Vec<CellWord>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_count(capture, Self::OPERATION, 1)?;
+        let input: WordInputs = serde_json::from_slice(capture.file("input.capture")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let expected = serde_json::from_slice(capture.file("expected.capture")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let mut reserved = table::reserved_words(input.absent.into());
+        for (file, run) in input.reserved {
+            table::reserve(&mut reserved, file.into(), run.into());
+        }
+        let prefix = input.prefix.into_iter().map(Half::from).collect::<Vec<_>>();
+        let mut map = table::word_map(WordRenumbering(&prefix), reserved);
+        for (file, run) in input.own {
+            table::own(&mut map, file.into(), run.into());
+        }
+        Ok(Preparation {
+            prepared: (
+                table::WordTranslator::new(kit.at_point("table.word_map.translate")),
+                map,
+                input.words.into_iter().map(CellWord::from).collect(),
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.translate(&state.1, &state.2)
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "translated-width",
+            (actual.len() == expected.len())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong symbol column length")),
+        );
+        checks.check(
+            "ordered-run-words",
+            actual
+                .into_iter()
+                .map(u64::from)
+                .eq(expected.iter().copied())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong run IDs")),
+        );
+    }
+}
