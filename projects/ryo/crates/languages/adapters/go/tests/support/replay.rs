@@ -39,6 +39,18 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
+    ryo_replay::note_read_case!(
+        suite,
+        root,
+        Provider,
+        "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
+        "static_import/input.go",
+        "note.bin",
+        super::tables_fake::Collect,
+        |out| out.partials.is_empty()
+            && out.rows.len() == 1
+            && out.rows.get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
+    );
     ryo_replay::note_case!(
         suite,
         root,

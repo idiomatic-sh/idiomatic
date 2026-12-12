@@ -455,3 +455,72 @@ macro_rules! note_case {
         $suite.run::<NoteWrite>($root.join("static_import/case.toml"))?;
     }};
 }
+
+/// Resolve one supplied note through the public project reader. Providers use their
+/// normal conformance collectors to check the exact analyzed-source answer.
+#[macro_export]
+macro_rules! note_read_case {
+    ($suite:expr, $root:expr, $provider:ty, $point:literal, $path:literal,
+     $input:literal, $collector:ty, |$out:ident| $analyzed:expr $(, $manifest:literal)? $(,)?) => {{
+        use ryo_language as language;
+        struct NoteRead;
+        impl $crate::ReplayCase<$crate::RecordingKit> for NoteRead {
+            const OPERATION: $crate::OperationId = $crate::OperationId::new("notes.read");
+            type Prepared = (language::LanguageConnection, Vec<u8>, Vec<language::ManifestFile>);
+            type Expected = String;
+            type Output<'a> = Result<String, $crate::ReplayError>;
+
+            fn prepare(
+                capture: &$crate::Capture,
+                kit: $crate::RecordingKit,
+            ) -> Result<$crate::Preparation<Self::Prepared, Self::Expected>, $crate::ReplayError> {
+                let text = |name: &str| String::from_utf8(capture.file(name)?.to_vec())
+                    .map_err(|err| $crate::ReplayError::new(err.to_string()));
+                let manifests = vec![$(language::ManifestFile {
+                    path: language::FilePath::from($manifest.to_owned()),
+                    text: language::ManifestText::from(text("manifest.txt")?),
+                })?];
+                Ok($crate::Preparation {
+                    prepared: (
+                        <$provider as $crate::rows::RowProvider>::open(kit.at_point($point))?,
+                        capture.file($input)?.to_vec(),
+                        manifests,
+                    ),
+                    expected: text("analyzed.txt")?,
+                })
+            }
+
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                let request = language::ProjectRequest {
+                    root: &language::RootPath::from(String::from("fixture")),
+                    repository: language::Repository::Given,
+                    files: &[language::FilePath::from($path.to_owned())],
+                    manifests: &state.2,
+                    notes: &[language::ByteSlice::from(state.1.as_slice())],
+                    wanted: &[language::Relation::AnalyzedSource],
+                    observed_entries: &language::ObservedEntries::default(),
+                    given_inventory: &language::GivenProjectInventory::default(),
+                    search_scope: &language::ProjectSearchScope::default(),
+                };
+                let mut $out = <$collector>::default();
+                match state.0.project().project(&request, &mut language::Symbols::default(), &mut $out) {
+                    Ok(resolved) if resolved.refused.is_empty() && $analyzed => Ok(format!("analyzed {}\n", $path)),
+                    Err(language::ProjectError::Context { reason }) if $analyzed => Ok(format!("context {}\n", reason.as_ref())),
+                    other => Err($crate::ReplayError::new(format!("unexpected analyzed-source result: {other:?}"))),
+                }
+            }
+
+            fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut $crate::OracleChecks)
+            where Self::Prepared: 'a {
+                checks.check("project-answer", actual.and_then(|answer| {
+                    if answer == *expected {
+                        Ok(())
+                    } else {
+                        Err($crate::ReplayError::new(format!("expected {expected:?}, got {answer:?}")))
+                    }
+                }));
+            }
+        }
+        $suite.run::<NoteRead>($root.join("static_import/case.toml"))?;
+    }};
+}
