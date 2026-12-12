@@ -13,7 +13,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, writer};
+use crate::run::concepts::writers::interface::LazyOutput as _;
+use crate::run::concepts::writers::service::{lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
 use instrumentation::Instruments as _;
 use operators::interface::{
@@ -106,7 +107,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                         run.excluded,
                         &mut out,
                     );
-                    finish_lazy(out, outcome)?
+                    self.finish_lazy(out, outcome)?
                 };
                 publish_optional(run, result);
                 Ok(())
@@ -145,7 +146,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                 run.resources.symbols(),
                 &mut out,
             );
-            finish_lazy(out, outcome)?
+            self.finish_lazy(out, outcome)?
         };
         publish_optional(run, result);
         Ok(())
@@ -193,7 +194,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                 ryo_table::RowHit::Miss => self.difference(left, right, order, &mut out),
                 ryo_table::RowHit::Hit => self.intersection(left, right, order, &mut out),
             };
-            finish_lazy(out, outcome)?
+            self.finish_lazy(out, outcome)?
         };
         publish_optional(run, result);
         Ok(())
@@ -299,7 +300,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             },
             &mut out,
         );
-        let result = finish_lazy(out, answer)?;
+        let result = self.finish_lazy(out, answer)?;
         publish_optional(run, result);
         Ok(())
     }

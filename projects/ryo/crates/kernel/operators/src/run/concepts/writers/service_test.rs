@@ -56,3 +56,44 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
         "identical canonical shapes across 32 nodes and sources must prepare only once each"
     );
 }
+
+#[test]
+fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
+    use super::interface::LazyOutput as _;
+    use super::service::{lazy_writer_from, open_lazy};
+    use crate::OperatorFault;
+    use crate::test_tables::{PORTS, PortCall};
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    let mut store = Store::<true>::default();
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    for written in [false, true] {
+        for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
+            let _prior = PORTS.replace(Some(Vec::new()));
+            let mut writer = lazy_writer_from(&mut store, &shape, 1.into());
+            if written {
+                open_lazy(&mut writer).row(&[42.into()]);
+            }
+            let result = kernels.finish_lazy(writer, outcome.clone());
+            let trace = PORTS.take().expect("table release trace");
+            if written && outcome.is_err() {
+                assert!(matches!(trace.as_slice(), [PortCall::Release(_)]));
+            } else {
+                assert_eq!(trace, Vec::<PortCall>::new());
+            }
+            assert_eq!(
+                result.map(|table| table.map(|rows| rows.rows_as_words())),
+                outcome.map(|()| written.then(|| vec![vec![42]]))
+            );
+        }
+    }
+    let snapshot = kit.snapshot().expect("finalized writers closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let measured = &points["ryo_operators::run::concepts::writers::service::finish_lazy"];
+    assert_eq!(measured.calls, 4);
+    assert_eq!(measured.outcomes["Failed"], 2);
+    assert_eq!(measured.outcomes["Succeeded"], 2);
+}

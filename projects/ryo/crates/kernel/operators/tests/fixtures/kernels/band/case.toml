@@ -151,3 +151,10 @@ point = "ryo_operators::run::concepts::inputs::service::resolve_input"
 calls = 2
 counts = {}
 outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "band"
+point = "ryo_operators::run::concepts::writers::service::finish_lazy"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

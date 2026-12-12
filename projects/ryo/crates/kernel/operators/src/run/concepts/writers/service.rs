@@ -219,25 +219,34 @@ where
     lazy.inner.get_or_insert_with(|| store.write(shape, room))
 }
 
-/// Finalize a [`LazyWriter`], releasing any partially written table on error and returning `Ok(None)`
-/// without touching `Tables::write` or `Tables::release` when zero rows were emitted.
-pub(crate) fn finish_lazy<S>(
-    lazy: LazyWriter<'_, S>,
-    outcome: Result<(), OperatorFault>,
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::LazyOutput for Owner
 {
-    use ryo_table::TableWrite as _;
-    match (lazy.inner, outcome) {
-        (Some(writer), Ok(())) => Ok(Some(writer.finish())),
-        (Some(writer), Err(fault)) => {
-            let table = writer.finish();
-            lazy.store.release(table);
-            Err(fault)
-        }
-        (None, Ok(())) => Ok(None),
-        (None, Err(fault)) => Err(fault),
+    fn finish_lazy<S>(
+        &self,
+        lazy: LazyWriter<'_, S>,
+        outcome: Result<(), OperatorFault>,
+    ) -> Result<Option<S::Table>, OperatorFault>
+    where
+        S: Tables,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::finish_lazy)).into(),
+            || {
+                use ryo_table::TableWrite as _;
+                match (lazy.inner, outcome) {
+                    (Some(writer), Ok(())) => Ok(Some(writer.finish())),
+                    (Some(writer), Err(fault)) => {
+                        let table = writer.finish();
+                        lazy.store.release(table);
+                        Err(fault)
+                    }
+                    (None, Ok(())) => Ok(None),
+                    (None, Err(fault)) => Err(fault),
+                }
+            },
+        )
     }
 }
 
