@@ -1,4 +1,4 @@
-//! Replay multi-corpus query execution across all 24 components and measure Divan growth and provider variants.
+//! Replay multi-corpus query execution and measure Divan growth and provider variants.
 
 #![expect(
     clippy::inline_modules,
@@ -117,7 +117,7 @@ use outbound::corpus::ignore::IgnoreReplay;
 use outbound::corpus::memory::MemoryCorpusReplay;
 use outbound::corpus::memory::subject_dir;
 use outbound::load::LoadReplay;
-use outbound::memory::MemoryReplay;
+use outbound::memory::{ExactBudgetReplay, MemoryReplay};
 use outbound::path_globs::PathGlobsReplay;
 use outbound::query_headings::QueryHeadingsReplay;
 use outbound::refusal::RefusalReplay;
@@ -148,7 +148,7 @@ fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
     assert!(measured.is_ok(), "could not measure rows at {size} inputs");
 }
 
-/// Run all 24 component replay cases across the standard four-corpus matrix.
+/// Run the component replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
@@ -168,6 +168,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<RouteReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<LoadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<MemoryReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<ExactBudgetReplay<false>>(&dir)?;
+    suite.run_corpus_matrix::<ExactBudgetReplay<true>>(&dir)?;
     suite.run_corpus_matrix::<PathGlobsReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<QueryHeadingsReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RefusalReplay<RecordingKit>>(&dir)?;

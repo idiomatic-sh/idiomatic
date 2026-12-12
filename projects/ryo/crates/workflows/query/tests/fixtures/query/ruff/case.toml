@@ -9,6 +9,8 @@ source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Replay ruff error and refusal query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.memory.unbounded" = "memory.budget"
+"query.memory.bytes" = "memory.budget"
 "query.load" = "load.groups"
 "query.rows" = "query.rows"
 "query.pipeline" = "query.query"
@@ -20,6 +22,9 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.memory.unbounded" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
+"query.memory.bytes" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
+"query.memory" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.load" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.corpus.ignore" = "src/outbound/corpus/adapters/ignore/adapter.rs"
 "query.corpus.memory" = "src/outbound/corpus/adapters/memory/adapter.rs"
@@ -42,6 +47,8 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+"query.memory.unbounded" = 1
+"query.memory.bytes" = 1
 # Both requests are refused before scan. Neither corpus.read nor query.query.read may run.
 "query.query" = 1
 "query.rows" = 1
@@ -938,3 +945,17 @@ point = "query.budget.check"
 calls = 1
 counts = {}
 outcomes = { exceeds = 1 }
+
+[[points]]
+operation = "query.memory.bytes"
+point = "memory.budget"
+calls = 1
+counts = {}
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "query.memory.unbounded"
+point = "memory.budget"
+calls = 1
+counts = {}
+outcomes = { ok = 1 }

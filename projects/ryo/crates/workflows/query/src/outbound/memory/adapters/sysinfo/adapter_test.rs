@@ -114,3 +114,15 @@ fn budget_policies_and_error_cases() {
         })
     );
 }
+
+#[test]
+fn factory_preserves_explicit_and_unbounded_limits() {
+    let bytes = MemoryBytes::from(443_u64);
+    for (policy, expected) in [
+        (MemoryBudget::Bytes(bytes), bytes),
+        (MemoryBudget::Unbounded, MemoryBytes::from(u64::MAX)),
+    ] {
+        let adapter = sysinfo_factory(policy, NoopInstruments);
+        assert_eq!(adapter.budget(), Ok(expected));
+    }
+}
