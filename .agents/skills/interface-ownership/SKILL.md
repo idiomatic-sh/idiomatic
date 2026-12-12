@@ -25,3 +25,5 @@ Keep logic with the code that needs it, and give shared concepts a small interfa
 - Before adding a method to a provider, name the caller and guarantee it needs; keep single-caller policy with that caller.
 - Whenever you change one instance of a family (adapters, operators, workflows, checks), ask whether it is truly isolated or applies to every instance.
 - If it applies across the family, invest in the owning interface contract first and enforce it dynamically across every registered instance via the contract suite.
+
+For shared behavioral suites, per-instance regressions and replay enforcement, see [Testing contracts](../testing-contracts/SKILL.md).
