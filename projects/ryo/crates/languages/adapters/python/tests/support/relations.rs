@@ -12,10 +12,7 @@ macro_rules! fixture_module {
     };
 }
 
-fixture_module!(
-    semantic_diagnostics,
-    "../fixtures/relations/semantic_diagnostics/expected.rs"
-);
+fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
 fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
 fixture_module!(
     annotation_evaluation,

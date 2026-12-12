@@ -317,16 +317,47 @@ impl RowProvider for Named {
 }
 
 /// Replays parser passes through public relation reads.
-fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        EmbeddedExpression at "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round" => ("ruff.write_round", "embedded_expression", "input.py"),
+fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result<(), ReplayError> {
+    // These four passes share one diagnostic oracle outside the relation catalog.
+    macro_rules! diagnostic {
+        ($case:ident,$operation:literal,$point:literal) => {{
+            struct $case;
+            impl ryo_replay::rows::RowSelection for $case {
+                type Provider = Provider;
+                const OPERATION: OperationId = OperationId::new($operation);
+                const ENTRY_POINT: Option<&'static str> = Some($point);
+                const SELECTION: Relation = Relation::SyntaxError;
+                const INPUT: &'static str = "diagnostics.txt";
+                const SHOWN: &'static str = "semantic_diagnostics/input.py";
+                const GROUPED: bool = true;
+                const EXPECTED_SOURCE: &'static [u8] =
+                    include_bytes!("../fixtures/diagnostics/expected.rs");
+            }
+            suite.run::<ryo_replay::rows::CapturedRows<$case>>(diagnostics.join("case.toml"))?;
+        }};
+    }
+    diagnostic!(
+        FutureErrors,
+        "ruff.directives",
+        "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives"
+    );
+    diagnostic!(
+        ScopesErrors,
+        "ruff.module_scope",
+        "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope"
+    );
+    diagnostic!(
+        DeclarationErrors,
+        "ruff.declarations",
+        "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations"
+    );
+    diagnostic!(
+        AnnotationErrors,
+        "ruff.annotations",
+        "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        // Replay-only diagnostics use a Python path in memory. Reserve input.* for the frozen route corpus.
-        FutureErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives" => ("ruff.directives", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
-        ScopesErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope" => ("ruff.module_scope", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
-        DeclarationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations" => ("ruff.declarations", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
-        AnnotationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations" => ("ruff.annotations", "semantic_diagnostics", "diagnostics.txt", "semantic_diagnostics/input.py"),
+        EmbeddedExpression at "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round" => ("ruff.write_round", "embedded_expression", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete" => ("ruff.lexical", "syntax_error", "input.py"),
@@ -352,7 +383,8 @@ fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
 
 /// Run one selected demand at the actual Python production entry.
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
-    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
+    let fixtures = Path::new(manifest_dir).join("tests/fixtures");
+    let root = fixtures.join("relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Named, Named;
         IndentRegion at "ryo_python::domain::layout_facts::service::LayoutFactsService.indent_regions" => ("layout.indents", "indent_region", "input.py"),
@@ -361,17 +393,15 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         IndentRegion at "ryo_python::domain::indent_region::service::IndentRegionService.fill" => ("named.indent_region", "indent_region", "input.py"),
     );
     register_manifests(&mut suite)?;
-    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
-        Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
-    )?;
+    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
     ryo_replay::recognition_cases!(
         suite,
-        Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
+        fixtures.join("recognition/case.toml"),
         Provider,
         "ryo_python::domain::language::service::LanguageService.recognizes",
     );
     note_cases(&mut suite, &root)?;
-    register_syntax(&mut suite, &root)?;
+    register_syntax(&mut suite, &root, &fixtures.join("diagnostics"))?;
     register_semantics(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
