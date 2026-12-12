@@ -89,6 +89,16 @@ fn isolated(name: &str) -> bool {
     false
 }
 
+/// Runs one unprofiled dry-run check and resets fake sinks so one-time lazy runtime or fake
+/// initialization allocations on macOS occur before DHAT starts measuring per-check heap behavior.
+fn warm_up(harness: &fixtures::AllocationHarness) {
+    let _report = harness
+        .check()
+        .check(fixtures::check_request(Writing::DryRun))
+        .expect("warmup check must succeed");
+    harness.reset_sinks();
+}
+
 /// Measures SARIF 2.1.0 parsing (500 findings across 50 files), BLAKE3 line fingerprinting, and ratchet judgement.
 #[test]
 fn sarif_parse_and_judge() {
@@ -96,6 +106,7 @@ fn sarif_parse_and_judge() {
         return;
     }
     let harness = fixtures::sarif::workload();
+    warm_up(&harness);
     let request = fixtures::check_request(Writing::Write);
 
     let _guard = profile("sarif_parse_and_judge");
@@ -146,6 +157,7 @@ fn junit_xml_parse() {
         return;
     }
     let harness = fixtures::junit::workload();
+    warm_up(&harness);
     let request = fixtures::check_request(Writing::Write);
 
     let _guard = profile("junit_xml_parse");
@@ -193,6 +205,7 @@ fn bmf_parse_and_judge() {
         return;
     }
     let harness = fixtures::bmf::workload();
+    warm_up(&harness);
     let request = fixtures::check_request(Writing::DryRun);
 
     let _guard = profile("bmf_parse_and_judge");
@@ -252,6 +265,16 @@ fn lock_fold_and_reconcile() {
         "setup must prepare exactly 50 serialized operation files",
     );
     let verifier = lock_factory::toml(ProductRoot(fixtures::PRODUCT_ROOT.into()));
+    if let Some((id, text)) = fixture.raw_operations().iter().next() {
+        let _parsed = verifier
+            .parse(id, text)
+            .expect("warmup serialized lock operation must parse and verify");
+    }
+    warm_up(fixture.harness());
+    assert!(
+        fixture.harness().lock().held().is_empty(),
+        "warmup dry-run must leave LockFake empty before profiled lock fold",
+    );
     let request = fixtures::check_request(Writing::Write);
 
     let _guard = profile("lock_fold_and_reconcile");
