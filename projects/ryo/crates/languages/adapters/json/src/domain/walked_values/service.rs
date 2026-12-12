@@ -162,15 +162,14 @@ impl WalkedValues for WalkedValuesService {
     }
 
     fn integer(&self, syntax: &JsonSyntax<'_>, at: Position) -> Integer {
-        Integer::from(if self.value_kind(syntax, at) == Some(ValueKind::Integer) {
-            FileViewService
-                .written(syntax, at)
-                .0
-                .parse::<i64>()
-                .unwrap_or_default()
-        } else {
-            0_i64
-        })
+        // The integer column is zero for non-integers and for magnitudes
+        // outside the column's signed range. The raw number remains available.
+        if self.value_kind(syntax, at) == Some(ValueKind::Integer)
+            && let Ok(value) = FileViewService.written(syntax, at).0.parse::<i64>()
+        {
+            return Integer::from(value);
+        }
+        Integer::from(0_i64)
     }
 
     fn float(&self, syntax: &JsonSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
@@ -208,7 +207,7 @@ impl WalkedValues for WalkedValuesService {
             Kind::Extra(Extra::LineComment) => text.strip_prefix(LINE_COMMENT_OPEN),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => None,
         };
-        FileViewService.word(words, ElementText(inside.unwrap_or_default()))
+        FileViewService.word(words, inside.map_or_else(ElementText::default, ElementText))
     }
 
     fn places(&self, syntax: &JsonSyntax<'_>, model: &mut JsonModel) {
