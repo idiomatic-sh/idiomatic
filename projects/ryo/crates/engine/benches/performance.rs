@@ -57,6 +57,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<dispatch::ProjectFiles>(&dir)?;
     suite.run_corpus_matrix::<dispatch::LastReaders>(&dir)?;
     suite.run_corpus_matrix::<dispatch::SpreadJobs>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::BudgetCheck>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::NumberFiles>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::LocateCandidates>(&dir)?;
     suite.run_corpus_matrix::<dispatch::FrameProgram>(&dir)?;
     suite.run_corpus_matrix::<dispatch::ScreenContents>(&dir)?;
     suite.run_corpus_matrix::<dispatch::ScreenMatch>(&dir)?;

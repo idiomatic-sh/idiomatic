@@ -9,12 +9,12 @@ use crate::cross_file::concepts::joined::types::{
 use crate::cross_file::concepts::source_read::interface::CrossFileSource;
 use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
-use crate::cross_file::types::{PartialPlace, RequestFile};
+use crate::cross_file::types::{CrossFileCount, CrossFilePoint, PartialPlace, RequestFile};
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
-use instrumentation::Off;
+use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, SourcePath};
 use ryo_operators::{OperatorCatalogService, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
@@ -36,6 +36,38 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 type TestStore = Store;
+
+#[derive(Clone, Default)]
+struct LocationRows(Arc<RwLock<Vec<MeasurementCount>>>);
+
+impl LocationRows {
+    fn assert_counts(&self, expected: &[u64]) {
+        let counts = self.0.read().expect("location counts");
+        assert_eq!(counts.len(), expected.len());
+        for (count, rows) in counts.iter().zip(expected) {
+            assert_eq!(count.name, CrossFileCount::RowsIn.into());
+            assert_eq!(count.value, CountAmount::from(*rows));
+        }
+    }
+}
+
+impl Instruments for LocationRows {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if start == CrossFilePoint::Locate.into() {
+            assert_eq!(counts.len(), 1);
+            self.0
+                .write()
+                .expect("location counts")
+                .extend_from_slice(counts);
+        }
+    }
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
 
 struct LazyReadObserver {
     reads: AtomicUsize,
@@ -139,7 +171,8 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         FileSource::OnDisk(SourcePath::from("untouched.py")),
     );
     let observer = LazyReadObserver::new();
-    let mut cache = LocateCache::new(LocateService::new(Off), Off);
+    let kit = LocationRows::default();
+    let mut cache = LocateCache::new(LocateService::new(Off), kit.clone());
 
     // Reversed span (start=4, end=2) is rejected.
     let mut w_rev =
@@ -170,6 +203,9 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     assert_eq!(places[0].line, Line::from(2_u32));
     assert_eq!(places[0].column, LineColumn::from(1_u32));
     assert_eq!(observer.reads.load(Ordering::SeqCst), 0_usize);
+
+    // A rejected candidate closes its clock with zero rows before the successful retry.
+    kit.assert_counts(&[0, 1]);
 
     // OnDisk file is read lazily once and cached across multiple rows; untouched OnDisk files are never read.
     let mut w_lazy =

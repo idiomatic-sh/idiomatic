@@ -575,7 +575,6 @@ where
 
     /// Locates candidate emit rows when the emit node materialized a table.
     fn locate_emit_table<O>(
-        &self,
         buffers: &mut FileBuffers<F::Store>,
         req: &PublishRequest<'_, F::Store>,
         observe: &O,
@@ -590,7 +589,6 @@ where
         else {
             return Ok(None);
         };
-        let loc_start = self.instruments.enter(CrossFilePoint::Locate.into());
         let located = locate_cache.locate_emit_candidates(
             buffers,
             &table,
@@ -598,14 +596,6 @@ where
             req.emit,
             req.file_sources,
             observe,
-        );
-        let rows_len = located.as_ref().map_or(0_usize, Vec::len);
-        self.instruments.leave(
-            loc_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(rows_len).unwrap_or(u64::MAX)),
-            }],
         );
         Ok(Some(LocatedEmit {
             places: located?,
@@ -634,7 +624,7 @@ where
             .instruments
             .enter(CrossFilePoint::EvaluatePublish.into());
         let Some(LocatedEmit { places, table }) =
-            self.locate_emit_table(buffers, req, observe, locate_cache)?
+            Self::locate_emit_table(buffers, req, observe, locate_cache)?
         else {
             self.instruments.leave(
                 publish_start,

@@ -167,3 +167,18 @@ single_dispatch!(
     "execute.rule.locate",
     scan::folded_case
 );
+single_dispatch!(
+    BudgetCheck,
+    cross_file::CrossFileReplay<1>,
+    "cross_file.budget.check"
+);
+single_dispatch!(
+    NumberFiles,
+    cross_file::CrossFileReplay<1>,
+    "cross_file.joined.number"
+);
+single_dispatch!(
+    LocateCandidates,
+    cross_file::CrossFileReplay<1>,
+    "cross_file.locate"
+);
