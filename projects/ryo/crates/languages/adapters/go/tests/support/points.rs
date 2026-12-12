@@ -368,6 +368,7 @@ fn assert_batch_boundaries(events: &[Event], point: &'static str, item: &'static
 /// Runs the `GoPoint` instrumentation check across `.go`, `go.mod`, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_file_demands()?;
+    check_shape_productions()?;
     let log = PointLog::default();
     let linked =
         ryo_go::linked(log.clone()).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
@@ -513,4 +514,52 @@ fn check_literals() -> Result<(), String> {
         [6],
     )?;
     check_batches(b"package p\nvar n=3\n", literals, [0])
+}
+
+/// The three projections run only on their own constructs during discovery.
+fn check_shape_productions() -> Result<(), String> {
+    const PASS: &str = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into";
+    const FUNCTION: &str = "ryo_go::domain::declarations::service::DeclarationsService.function";
+    const INTERFACE: &str = "ryo_go::domain::expressions::service::ExpressionsService.interface";
+    const SWITCH: &str = "ryo_go::domain::statements::service::StatementsService.type_switch";
+    let log = PointLog::default();
+    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+    let mut worker = linked.walk().open();
+    for source in [
+        &b"package p\nvar x = 3\n"[..],
+        &b"package p\ntype I interface{ M() }\nfunc (r T) F(x any){switch t:=x.(type){case int: _=t}}\nfunc G(){}\n"[..]
+    ]{
+        let request=VisitRequest{
+            request:WalkRequest{path:SourcePath::from("shapes.go"),file:FileId::from(0_u32),source:ByteSlice::from(source),fields:FieldRequest::Wanted},
+            naming:LanguageNaming::Detected,notes:NoteRequest::Unwanted,words:WordRequest::Unwanted,
+        };
+        worker.visit(request,&mut FileTree::default(),&mut Symbols::default(),&mut |_,_|{}).map_err(|err|format!("shape walk failed {err:?}"))?;
+    }
+    let events = log
+        .snapshot()?
+        .into_iter()
+        .filter(|event| {
+            let (Event::Enter(name) | Event::Leave(name, _)) = event;
+            matches!(*name, PASS | FUNCTION | INTERFACE | SWITCH)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            Event::Enter(PASS),
+            Event::Leave(PASS, 0),
+            Event::Enter(PASS),
+            Event::Enter(INTERFACE),
+            Event::Leave(INTERFACE, 0),
+            Event::Enter(FUNCTION),
+            Event::Leave(FUNCTION, 0),
+            Event::Enter(SWITCH),
+            Event::Leave(SWITCH, 0),
+            Event::Enter(FUNCTION),
+            Event::Leave(FUNCTION, 0),
+            Event::Leave(PASS, 0),
+        ],
+        "each shape must be projected once per matching construct during discovery"
+    );
+    Ok(())
 }

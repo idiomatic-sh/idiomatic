@@ -211,7 +211,7 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
     Ok(())
 }
 
-/// Time each pass against the same independently specified child edges and fields.
+/// Time syntax passes against independently specified nodes, child edges and definition rows.
 fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxChild at "ryo_go::domain::grammar::service::GrammarAssembler.assemble" => ("syntax.grammar", "syntax_child", "input.go"),
@@ -224,6 +224,15 @@ fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayEr
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxChild at "ryo_go::domain::roles::service::RoleClassifier.classify" => ("fields.classify", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxTree at "ryo_go::domain::declarations::service::DeclarationsService.function" => ("syntax.function", "syntax_tree", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Defines at "ryo_go::domain::expressions::service::ExpressionsService.interface" => ("syntax.interface", "defines", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Defines at "ryo_go::domain::statements::service::StatementsService.type_switch" => ("syntax.type_switch", "defines", "input.go"),
     );
     Ok(())
 }

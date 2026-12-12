@@ -11,9 +11,19 @@ use crate::domain::pieces::service::PiecesService;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
 
-/// Stateless service implementing `Declarations`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DeclarationsService;
+/// Projects declarations within the caller's syntax discovery pass.
+#[derive(Debug)]
+pub(crate) struct DeclarationsService<'i, I> {
+    /// Instruments selected by the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> DeclarationsService<'i, I> {
+    /// Borrow the worker kit for syntax discovery.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Where the function type of the signature at `at` ends: after its results, or its parameters.
 fn signature_end(tree: &Concrete<'_>, at: Index) -> ByteIndex {
@@ -57,8 +67,15 @@ fn is_statement(tree: &Concrete<'_>, at: Index) -> Option<GrammarForm> {
         .filter(|each| matches!(each, GrammarForm::StatementList | GrammarForm::Labeled))
 }
 
-impl Declarations for DeclarationsService {
+impl<I: ryo_language::Instruments> Declarations for DeclarationsService<'_, I> {
     fn function(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DeclarationsService.function)
+            )));
         PiecesService.node(
             pieces,
             Node::FuncDecl,
@@ -72,6 +89,7 @@ impl Declarations for DeclarationsService {
             signature_end(tree, at),
         );
         results(tree, pieces, at);
+        self.instruments.leave(mark, &[]);
     }
 
     fn closure(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {

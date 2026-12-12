@@ -89,30 +89,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
+            let expressions = ExpressionsService::new(&crate::fixtures::contract::QuietKit);
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
                 let kind = GrammarService.form(tree, at);
                 if kind == GrammarForm::Union {
-                    ExpressionsService.union(tree, pieces, at);
+                    expressions.union(tree, pieces, at);
                 } else if kind == GrammarForm::GenericType {
-                    ExpressionsService.generic_type(tree, pieces, at);
+                    expressions.generic_type(tree, pieces, at);
                 } else if kind == GrammarForm::Instantiation {
-                    ExpressionsService.instantiation(tree, pieces, at);
+                    expressions.instantiation(tree, pieces, at);
                 } else if kind == GrammarForm::Call {
-                    ExpressionsService.call(tree, pieces, at, Conversion::Call);
+                    expressions.call(tree, pieces, at, Conversion::Call);
                 } else if kind == GrammarForm::Conversion {
-                    ExpressionsService.call(tree, pieces, at, Conversion::Written);
+                    expressions.call(tree, pieces, at, Conversion::Written);
                 } else if kind == GrammarForm::Unary {
-                    ExpressionsService.unary(tree, pieces, at);
+                    expressions.unary(tree, pieces, at);
                 } else if kind == GrammarForm::Interface {
-                    ExpressionsService.interface(tree, pieces, at);
+                    expressions.interface(tree, pieces, at);
                 } else if kind == GrammarForm::FieldDeclaration {
-                    ExpressionsService.field_declaration(tree, pieces, at);
+                    expressions.field_declaration(tree, pieces, at);
                 } else if kind == GrammarForm::Variadic {
-                    ExpressionsService.variadic_parameter(tree, pieces, at);
+                    expressions.variadic_parameter(tree, pieces, at);
                 } else if kind == GrammarForm::ImplicitArray {
-                    ExpressionsService.implicit_array(tree, pieces, at);
+                    expressions.implicit_array(tree, pieces, at);
                 } else if kind == GrammarForm::Elements {
-                    ExpressionsService.elements(tree, pieces, at);
+                    expressions.elements(tree, pieces, at);
                 } else {
                     // Other forms belong to sibling services.
                 }

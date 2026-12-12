@@ -10,11 +10,21 @@ use crate::domain::pieces::service::PiecesService;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
 
-/// Stateless service implementing `Statements`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StatementsService;
+/// Projects statements within the caller's syntax discovery pass.
+#[derive(Debug)]
+pub(crate) struct StatementsService<'i, I> {
+    /// Instruments selected by the provider.
+    instruments: &'i I,
+}
 
-impl Statements for StatementsService {
+impl<'i, I> StatementsService<'i, I> {
+    /// Borrow the worker kit for syntax discovery.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Statements for StatementsService<'_, I> {
     fn clauses(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, kind: Node, at: Index) {
         let to = GrammarService.ending(tree, at);
         PiecesService.node(pieces, kind, GrammarService.start(tree, at), to);
@@ -29,8 +39,16 @@ impl Statements for StatementsService {
     }
 
     fn type_switch(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StatementsService.type_switch)
+            )));
         self.clauses(tree, pieces, Node::TypeSwitchStmt, at);
         let Some(value) = GrammarService.field(tree, at, Role::Value) else {
+            self.instruments.leave(mark, &[]);
             return;
         };
         let close = GrammarService
@@ -61,6 +79,7 @@ impl Statements for StatementsService {
             GrammarService.start(tree, value),
             close,
         );
+        self.instruments.leave(mark, &[]);
     }
 
     fn repetition(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {

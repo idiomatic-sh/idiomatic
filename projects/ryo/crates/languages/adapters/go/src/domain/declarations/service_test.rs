@@ -88,20 +88,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
+            let declarations = DeclarationsService::new(&crate::fixtures::contract::QuietKit);
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
                 let kind = GrammarService.form(tree, at);
                 if matches!(kind, GrammarForm::Function | GrammarForm::Method) {
-                    DeclarationsService.function(tree, pieces, at);
+                    declarations.function(tree, pieces, at);
                 } else if kind == GrammarForm::Closure {
-                    DeclarationsService.closure(tree, pieces, at);
+                    declarations.closure(tree, pieces, at);
                 } else if kind == GrammarForm::Signature {
-                    DeclarationsService.signature(tree, pieces, at);
+                    declarations.signature(tree, pieces, at);
                 } else if kind == GrammarForm::MethodElement {
-                    DeclarationsService.method_element(tree, pieces, at);
+                    declarations.method_element(tree, pieces, at);
                 } else if matches!(kind, GrammarForm::Declaration | GrammarForm::Import) {
-                    DeclarationsService.declaration(tree, pieces, at);
+                    declarations.declaration(tree, pieces, at);
                 } else if kind == GrammarForm::Parameters {
-                    let _grouping = DeclarationsService.fields(tree, pieces, at);
+                    let _grouping = declarations.fields(tree, pieces, at);
                 } else {
                     // Other forms belong to sibling services.
                 }

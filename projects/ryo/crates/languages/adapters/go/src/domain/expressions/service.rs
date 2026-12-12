@@ -15,9 +15,19 @@ use crate::domain::pieces::service::PiecesService;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
 
-/// Stateless service implementing `Expressions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ExpressionsService;
+/// Projects expressions within the caller's syntax discovery pass.
+#[derive(Debug)]
+pub(crate) struct ExpressionsService<'i, I> {
+    /// Instruments selected by the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> ExpressionsService<'i, I> {
+    /// Borrow the worker kit for syntax discovery.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The `Index` node `go/ast` makes of an operand and the `count` type arguments after it.
 fn instance(count: Count) -> Node {
@@ -33,7 +43,7 @@ fn arguments_in(tree: &Concrete<'_>, arguments: Index) -> Count {
     Count::from(GrammarService.named(tree, arguments).count())
 }
 
-impl Expressions for ExpressionsService {
+impl<I: ryo_language::Instruments> Expressions for ExpressionsService<'_, I> {
     fn union(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
         let (from, to) = (
             GrammarService.start(tree, at),
@@ -128,6 +138,13 @@ impl Expressions for ExpressionsService {
     }
 
     fn interface(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ExpressionsService.interface)
+            )));
         let to = GrammarService.ending(tree, at);
         PiecesService.node(
             pieces,
@@ -143,6 +160,7 @@ impl Expressions for ExpressionsService {
                 to,
             );
         }
+        self.instruments.leave(mark, &[]);
     }
 
     fn field_declaration(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
@@ -170,7 +188,7 @@ impl Expressions for ExpressionsService {
             GrammarService.start(tree, at),
             GrammarService.ending(tree, at),
         );
-        DeclarationsService.variadic(tree, pieces, at);
+        DeclarationsService::new(self.instruments).variadic(tree, pieces, at);
     }
 
     fn implicit_array(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
