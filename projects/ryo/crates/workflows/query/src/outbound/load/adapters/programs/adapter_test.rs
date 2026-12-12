@@ -9,6 +9,7 @@ use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::load::factory::{programs as programs_factory, programs_with_cache};
 use crate::outbound::load::fixtures::contract::check;
 use crate::outbound::load::fixtures::fake::empty_loaded_rules;
+use crate::outbound::load::fixtures::queries;
 use crate::outbound::load::interface::LoadPort as _;
 use crate::outbound::load::types::{
     LoadGroup, LoadGroups, LoadOutcome, LoadPack, LoadPoint, LoadRule, PackBuild,
@@ -327,9 +328,6 @@ fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRu
         tables: &[],
     }]
 }
-
-#[path = "../../../../../tests/support/load/queries.rs"]
-mod queries;
 
 #[test]
 fn project_and_file_inputs_have_distinct_programs() {
