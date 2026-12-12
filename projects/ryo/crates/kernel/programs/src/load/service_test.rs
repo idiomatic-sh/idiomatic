@@ -497,7 +497,9 @@ fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
     let mut calls = 0_usize;
     let mut nodes = 0_u64;
     for ev in events.iter() {
-        if let Event::Leave(_, counts) = ev {
+        if let Event::Leave(point, counts) = ev
+            && *point == instrumentation::point_literal(b"operators.prepare")
+        {
             calls += 1;
             for count in counts {
                 if count.name == count_literal(b"rows_out") {
@@ -507,6 +509,25 @@ fn recorded_prepare_nodes(kit: &EventKit) -> (usize, u64) {
         }
     }
     (calls, nodes)
+}
+
+#[test]
+fn recorded_prepare_nodes_ignores_nested_work_and_counts_repeated_preparation() {
+    let kit = EventKit::default();
+    let rows = |total: u64| MeasurementCount {
+        name: count_literal(b"rows_out"),
+        value: total.into(),
+    };
+    let prepare = instrumentation::point_literal(b"operators.prepare");
+    let outer = kit.enter(prepare);
+    let nested = kit.enter(instrumentation::point_literal(
+        b"ryo_operators::prepare::concepts::prefix::service::compile_program",
+    ));
+    kit.leave(nested, &[rows(20)]);
+    kit.leave(outer, &[rows(5)]);
+    assert_eq!(recorded_prepare_nodes(&kit), (1, 5));
+    kit.leave(kit.enter(prepare), &[rows(7)]);
+    assert_eq!(recorded_prepare_nodes(&kit), (2, 12));
 }
 
 /// Build a `QueryModuleCatalog` from `(name, source)` pairs.
