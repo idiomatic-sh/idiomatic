@@ -109,6 +109,10 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         Arc::new(CatalogService),
         DescriptionService,
         Arc::new(SymbolTableService),
+        ryo_relations::form::service::TypedBatchProjector::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            Off,
+        ),
         Off,
     );
     let progs = programs(
@@ -176,6 +180,10 @@ fn empty_population(
         visit: None,
         catalog,
         symbols: Arc::new(SymbolTableService),
+        projector: ryo_relations::form::service::TypedBatchProjector::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            Off,
+        ),
         instruments: Off,
     }
 }
@@ -665,6 +673,10 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         Arc::new(CatalogService),
         DescriptionService,
         Arc::new(SymbolTableService),
+        ryo_relations::form::service::TypedBatchProjector::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            Off,
+        ),
         Off,
     );
     let files = [FilePath::from("a.py".to_owned())];

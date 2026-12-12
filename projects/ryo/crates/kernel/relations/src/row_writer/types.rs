@@ -51,3 +51,12 @@ pub(super) const fn wrap_row_kind(value: ReportSpelling<'static>) -> RowKind {
 pub(super) const fn wrap_report_text(value: ReportSpelling<'_>) -> ReportText<'_> {
     ReportText(value)
 }
+
+/// Origin of a partial report in a typed batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportScope {
+    /// Applies to the entire project.
+    Project,
+    /// Applies to one file.
+    File(crate::cells::types::FileId),
+}

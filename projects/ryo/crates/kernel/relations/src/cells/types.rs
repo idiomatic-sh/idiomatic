@@ -186,3 +186,11 @@ impl From<WorkerNumber> for u32 {
 pub(super) const fn wrap_worker_number(value: WordHalf) -> WorkerNumber {
     WorkerNumber(value)
 }
+
+/// Conversion of every typed field of a declared row to its stored word.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum EncodingPoint {
+    /// Encode a complete relation row.
+    #[strum(serialize = "relations.cells.encode-row")]
+    Row,
+}

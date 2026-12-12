@@ -40,6 +40,9 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
+use ryo_relations::cells::interface::ProjectRows as _;
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::form::service::TypedBatchProjector;
 use ryo_relations::{
     Catalog, Description, FileId, NameRef, Relation, RelationLookup, RelationNotes, RowScope,
 };
@@ -249,7 +252,7 @@ where
                     )));
                 }
                 let mut collector = ProjectRowCollector::default();
-                staged.drain_into(&mut collector);
+                self.projector.project_rows(&mut staged, &mut collector);
                 let target = VisitDrainTarget {
                     catalog: &self.catalog,
                     symbols: &symbols,
@@ -309,6 +312,8 @@ pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
     symbols: Arc<Sym>,
     /// Relation description metadata (`needs_notes`).
     description: Desc,
+    /// Project typed rows into the existing staging buffers.
+    projector: TypedBatchProjector<RowEncoder<I>, I>,
     /// Measuring adapter.
     instruments: I,
 }
@@ -336,6 +341,7 @@ where
         catalog: Arc<Cat>,
         description: Desc,
         symbols: Arc<Sym>,
+        projector: TypedBatchProjector<RowEncoder<I>, I>,
         instruments: I,
     ) -> Self {
         let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
@@ -346,6 +352,7 @@ where
             writers,
             symbols,
             description,
+            projector,
             instruments,
         }
     }
@@ -379,6 +386,7 @@ where
                 visit: None,
                 catalog: catalog_snapshot,
                 symbols: Arc::clone(&self.symbols),
+                projector: self.projector.clone(),
                 instruments: self.instruments.clone(),
             };
         }
@@ -432,6 +440,7 @@ where
             visit,
             catalog: catalog_snapshot,
             symbols: Arc::clone(&self.symbols),
+            projector: self.projector.clone(),
             instruments: self.instruments.clone(),
         }
     }

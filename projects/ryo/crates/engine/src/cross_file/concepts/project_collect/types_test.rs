@@ -31,3 +31,51 @@ fn project_row_collector_stages_rows_and_partials() {
     assert_eq!(collector.partials[0].file, None);
     assert_eq!(collector.partials[1].file, Some(FileId::from(1_u32)));
 }
+
+#[test]
+fn draining_typed_project_rows_preserves_words_and_partial_scope() {
+    use ryo_language::ProjectFileRows;
+    use ryo_relations::cells::interface::ProjectRows as _;
+    use ryo_relations::cells::service::RowEncoder;
+    use ryo_relations::form::service::TypedBatchProjector;
+    use ryo_relations::source_dependency::SourceDependencyRow;
+    let kit = instrumentation::recording::Recorder::default();
+    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit.clone());
+    let mut staged = ProjectFileRows::new();
+    staged.write(SourceDependencyRow {
+        source: 3_u32.into(),
+        target: 7_u32.into(),
+        span: ryo_table::ByteSpan {
+            start: 2_u32.into(),
+            end: 11_u32.into(),
+        },
+        written: 97_u32.into(),
+    });
+    <ProjectFileRows as ryo_relations::Rows<SourceDependencyRow>>::partial_at(
+        &mut staged,
+        FileId::from(3),
+        "short".into(),
+        Missing::Any,
+    );
+    staged.write(FilesystemFileRow {
+        path: FileId::from(11),
+    });
+    let mut collector = ProjectRowCollector::default();
+    projector.project_rows(&mut staged, &mut collector);
+    staged.drain_into(&mut collector);
+    assert_eq!(collector.words, [3, 7, 8_589_934_603, 97, 11].map(RawWord));
+    assert_eq!(collector.rows.len(), 2);
+    assert_eq!(collector.rows[0].relation, Relation::SourceDependency);
+    assert_eq!(collector.rows[0].width, RowWidth(4));
+    assert_eq!(collector.rows[1].relation, Relation::FilesystemFile);
+    assert_eq!(collector.rows[1].width, RowWidth(1));
+    assert_eq!(collector.partials.len(), 1);
+    assert_eq!(collector.partials[0].relation, Relation::SourceDependency);
+    assert_eq!(collector.partials[0].file, Some(FileId::from(3)));
+    assert_eq!(collector.partials[0].cause.as_ref(), "short");
+    assert_eq!(collector.partials[0].missing, Missing::Any);
+    let snapshot = kit.snapshot().expect("batch completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["relations.cells.encode-row"].calls, 2);
+    assert_eq!(points["relations.form.project"].calls, 1);
+}

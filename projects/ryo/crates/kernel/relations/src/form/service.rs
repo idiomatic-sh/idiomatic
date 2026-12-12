@@ -192,3 +192,83 @@ macro_rules! form_service {
     };
 }
 each_relation!(form_service);
+
+use super::types::ProjectionPoint;
+use crate::cells::interface::EncodeRow;
+use crate::cells::interface::{EncodedRows, ProjectRows, TypedBatch};
+use crate::cells::types::FileId;
+use crate::row_writer::interface::Rows;
+use crate::row_writer::types::ReportScope;
+use crate::row_writer::types::{Missing, ReportText};
+
+impl From<ProjectionPoint> for instrumentation::PointName {
+    fn from(point: ProjectionPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Project typed rows into a worker's existing staging buffers.
+#[derive(Clone, Copy, Debug)]
+pub struct TypedBatchProjector<E, I> {
+    /// Typed row encoder for the admitted catalog.
+    encoder: E,
+    /// Worker measurement capability.
+    instruments: I,
+}
+impl<E: EncodeRow, I: instrumentation::Instruments> TypedBatchProjector<E, I> {
+    /// Bind a row encoder and the worker's instruments.
+    pub const fn new(encoder: E, instruments: I) -> Self {
+        Self {
+            encoder,
+            instruments,
+        }
+    }
+}
+
+impl<E: EncodeRow, I: instrumentation::Instruments> ProjectRows for TypedBatchProjector<E, I> {
+    #[inline]
+    fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
+        self.instruments.measure(ProjectionPoint::Batch.into(), || {
+            batch.drain(&mut Projection {
+                encoder: &self.encoder,
+                out,
+            });
+        });
+    }
+}
+
+/// Borrow the worker's encoder and the destination for a single batch.
+struct Projection<'a, E, W> {
+    /// The selected encoder.
+    encoder: &'a E,
+    /// The existing staging buffers.
+    out: &'a mut W,
+}
+
+/// Route rows and partial reports without a dynamic dispatch per field.
+macro_rules! project_items {
+    ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $(
+            impl<E: EncodeRow, W: EncodedRows> Rows<crate::$module::$row> for Projection<'_, E, W> {
+                #[inline]
+                fn write(&mut self, row: crate::$module::$row) {
+                    let words = self.encoder.encode_row::<crate::$module::$item>(row);
+                    self.out.words(Relation::$item, words.as_ref());
+                }
+                fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+                    self.out.report(Relation::$item, ReportScope::Project, report, missing);
+                }
+                fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+                    self.out.report(Relation::$item, ReportScope::File(file), report, missing);
+                }
+            }
+        )* )*
+    };
+}
+each_relation!(project_items);
+
+impl<C: crate::cells::interface::Cells> ProjectRows for C {
+    fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
+        batch.drain(&mut Projection { encoder: self, out });
+    }
+}

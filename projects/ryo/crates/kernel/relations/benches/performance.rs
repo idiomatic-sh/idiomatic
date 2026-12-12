@@ -103,6 +103,12 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::form::FormReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::row_writer::RowWriterReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::terms::TermsReplay>(&subject_dir)?;
+    let project = ryo_replay::Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/project/typed-dependency"),
+    );
+    suite.run::<suites::form::EncodeReplay>(&project)?;
+    suite.run::<suites::form::ProjectReplay>(&project)?;
     let schemas = ryo_replay::Capture::manifest(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),
     );

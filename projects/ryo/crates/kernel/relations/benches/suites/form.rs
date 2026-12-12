@@ -154,3 +154,209 @@ pub(crate) fn form_covers_own_tree_for(bencher: divan::Bencher<'_, '_>, size: u3
         }
     });
 }
+
+use ryo_relations::cells::interface::{EncodeRow as _, EncodedRows, ProjectRows as _, TypedBatch};
+use ryo_relations::cells::service::RowEncoder;
+use ryo_relations::form::service::TypedBatchProjector;
+use ryo_relations::row_writer::types::ReportScope;
+use ryo_relations::source_dependency::{SourceDependency, SourceDependencyRow};
+use ryo_relations::{FileId, Missing, ReportText, RowWriter, Rows};
+use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_table::{ByteSpan, CellWord};
+
+/// Parse a typed source dependency from its separate file, span and symbol fields.
+fn dependency(capture: &Capture) -> Result<SourceDependencyRow, ReplayError> {
+    let values = lines(capture, "input.capture")?
+        .next()
+        .ok_or_else(|| ReplayError::new("missing source dependency"))?
+        .split_ascii_whitespace()
+        .map(|field| {
+            field
+                .parse::<u32>()
+                .map_err(|error| ReplayError::new(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let &[source, target, start, end, written] = values.as_slice() else {
+        return Err(ReplayError::new("invalid dependency width"));
+    };
+    Ok(SourceDependencyRow {
+        source: source.into(),
+        target: target.into(),
+        span: ByteSpan {
+            start: start.into(),
+            end: end.into(),
+        },
+        written: written.into(),
+    })
+}
+
+/// Project a wire row to its reference text after measurement.
+fn stored(relation: Relation, words: &[CellWord]) -> String {
+    let mut text = format!("{relation:?}");
+    for word in words {
+        text.push(' ');
+        text.push_str(&u64::from(*word).to_string());
+    }
+    text
+}
+
+/// One independently selected row encoding.
+pub(crate) struct EncodeReplay;
+impl ReplayCase<RecordingKit> for EncodeReplay {
+    const OPERATION: OperationId = OperationId::new("relations.cells.encode-row");
+    type Prepared = (RowEncoder<ComponentKit>, SourceDependencyRow);
+    type Expected = String;
+    type Output<'a> = [CellWord; 4];
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_length(capture, Self::OPERATION, 1)?;
+        let expected = lines(capture, "expected.capture")?
+            .next()
+            .ok_or_else(|| ReplayError::new("missing encoded row"))?
+            .to_owned();
+        Ok(Preparation {
+            prepared: (
+                RowEncoder::new(kit.at_point("relations.cells.encode-row")),
+                dependency(capture)?,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.encode_row::<SourceDependency>(state.1)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verdict(
+            checks,
+            "encoded-dependency",
+            stored(Relation::SourceDependency, &actual) == *expected,
+        );
+    }
+}
+
+/// One typed row and the file-qualified report emitted after it.
+pub(crate) struct Batch {
+    /// Buffered row to drain.
+    row: Option<SourceDependencyRow>,
+    /// Partial scope.
+    file: FileId,
+    /// Original diagnostic.
+    report: String,
+}
+impl TypedBatch for Batch {
+    fn drain(&mut self, out: &mut impl RowWriter) {
+        if let Some(row) = self.row.take() {
+            out.write(row);
+            Rows::<SourceDependencyRow>::partial_at(
+                out,
+                self.file,
+                self.report.as_str().into(),
+                Missing::Any,
+            );
+        }
+    }
+}
+
+/// One observation in emission order.
+pub(crate) enum Event {
+    /// Four stored words or a malformed width.
+    Row(Relation, [CellWord; 4]),
+    /// An unexpected width can never match the captured row.
+    WrongWidth,
+    /// The relation, scope and report that followed it.
+    Partial(Relation, ReportScope, String, Missing),
+}
+/// Preserve duplicates and emission order for comparison.
+pub(crate) struct Sink(Vec<Event>);
+impl EncodedRows for Sink {
+    fn words(&mut self, relation: Relation, words: &[CellWord]) {
+        self.0.push(match words.try_into() {
+            Ok(row) => Event::Row(relation, row),
+            Err(_) => Event::WrongWidth,
+        });
+    }
+    fn report(
+        &mut self,
+        relation: Relation,
+        scope: ReportScope,
+        report: ReportText<'_>,
+        missing: Missing,
+    ) {
+        self.0.push(Event::Partial(
+            relation,
+            scope,
+            <&str>::from(report).to_owned(),
+            missing,
+        ));
+    }
+}
+
+/// Drain the dependency batch through the same projection as live project reads.
+pub(crate) struct ProjectReplay;
+impl ReplayCase<RecordingKit> for ProjectReplay {
+    const OPERATION: OperationId = OperationId::new("relations.form.project");
+    type Prepared = (
+        TypedBatchProjector<RowEncoder<ComponentKit>, ComponentKit>,
+        Batch,
+        Sink,
+    );
+    type Expected = Vec<String>;
+    type Output<'a> = &'a [Event];
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_length(capture, Self::OPERATION, 1)?;
+        let (file, report) = lines(capture, "input.capture")?
+            .nth(1)
+            .and_then(|row| row.split_once(' '))
+            .ok_or_else(|| ReplayError::new("missing partial"))?;
+        let file = file
+            .parse::<u32>()
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let batch = Batch {
+            row: Some(dependency(capture)?),
+            file: file.into(),
+            report: report.to_owned(),
+        };
+        let kit = kit.at_point("relations.form.project");
+        let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit);
+        let expected = lines(capture, "expected.capture")?
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if expected.len() != 2 {
+            return Err(ReplayError::new("expected one row and one report"));
+        }
+        Ok(Preparation {
+            prepared: (projector, batch, Sink(Vec::with_capacity(2))),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.project_rows(&mut state.1, &mut state.2);
+        &state.2.0
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let matched = match actual {
+            [
+                Event::Row(relation, words),
+                Event::Partial(source, ReportScope::File(file), report, missing),
+            ] => {
+                [
+                    stored(*relation, words),
+                    format!("{source:?} {} {report} {missing:?}", u32::from(*file)),
+                ] == expected.as_slice()
+            }
+            _ => false,
+        };
+        verdict(checks, "ordered-row-and-partial", matched);
+    }
+}

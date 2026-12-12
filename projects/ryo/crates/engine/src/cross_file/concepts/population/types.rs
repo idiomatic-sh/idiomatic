@@ -292,6 +292,11 @@ where
     pub(crate) catalog: PopulationCatalog,
     /// Shared language symbol table reader retained for in-visit project reads.
     pub(crate) symbols: Arc<Sym>,
+    /// Encoder bound once for all live typed batches on this population.
+    pub(crate) projector: ryo_relations::form::service::TypedBatchProjector<
+        ryo_relations::cells::service::RowEncoder<I>,
+        I,
+    >,
     /// Measuring adapter retained for `ProjectTables::file_tables`.
     pub(crate) instruments: I,
 }

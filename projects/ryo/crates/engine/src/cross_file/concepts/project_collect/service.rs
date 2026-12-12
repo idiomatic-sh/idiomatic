@@ -32,7 +32,8 @@ use ryo_language::{
     Symbols,
 };
 use ryo_relations::{
-    Catalog, FileId, Missing, NO_FILE, NO_SYMBOL, Relation, RelationsItem, ReportText, Rows, Symbol,
+    Catalog, FileId, Missing, NO_FILE, NO_SYMBOL, Relation, RelationsItem as _, ReportText, Rows,
+    Symbol,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
@@ -140,47 +141,33 @@ impl DigestState {
     }
 }
 
-impl ProjectRowCollector {
-    /// Records one typed relation row via its [`RelationsItem`] trait methods.
-    fn record_row<R>(&mut self, row: R::Row)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
-        let relation = R::relation();
-        let raw = R::words(row);
-        let slice = raw.as_ref();
+use ryo_relations::cells::interface::EncodedRows;
+use ryo_relations::row_writer::types::ReportScope;
+
+impl EncodedRows for ProjectRowCollector {
+    #[inline]
+    fn words(&mut self, relation: Relation, words: &[CellWord]) {
         self.words
-            .extend(slice.iter().map(|&word| RawWord(u64::from(word))));
+            .extend(words.iter().map(|&word| RawWord(u64::from(word))));
         self.rows.push(StagedRowSpan {
             relation,
-            width: RowWidth(slice.len()),
+            width: RowWidth(words.len()),
         });
     }
 
-    /// Records a repository-scoped partial report.
-    fn record_partial<R>(&mut self, report: ReportText<'_>, missing: Missing)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
+    fn report(
+        &mut self,
+        relation: Relation,
+        scope: ReportScope,
+        report: ReportText<'_>,
+        missing: Missing,
+    ) {
         self.partials.push(StagedPartial {
-            relation: R::relation(),
-            file: None,
-            cause: PartialCause::from(<&str>::from(report).to_owned()),
-            missing,
-        });
-    }
-
-    /// Records a file-scoped partial report.
-    fn record_partial_at<R>(&mut self, file: FileId, report: ReportText<'_>, missing: Missing)
-    where
-        R: RelationsItem,
-        ryo_relations::CatalogMembership: From<[R; 0]>,
-    {
-        self.partials.push(StagedPartial {
-            relation: R::relation(),
-            file: Some(file),
+            relation,
+            file: match scope {
+                ReportScope::Project => None,
+                ReportScope::File(file) => Some(file),
+            },
             cause: PartialCause::from(<&str>::from(report).to_owned()),
             missing,
         });
@@ -193,15 +180,16 @@ macro_rules! impl_collector_rows {
         $( $(
             impl Rows<::ryo_relations::$module::$row> for ProjectRowCollector {
                 fn write(&mut self, row: ::ryo_relations::$module::$row) {
-                    self.record_row::<::ryo_relations::$module::$item>(row);
+                    let words = ::ryo_relations::$module::$item::words(row);
+                    self.words(Relation::$item, words.as_ref());
                 }
 
                 fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-                    self.record_partial::<::ryo_relations::$module::$item>(report, missing);
+                    self.report(Relation::$item, ReportScope::Project, report, missing);
                 }
 
                 fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-                    self.record_partial_at::<::ryo_relations::$module::$item>(file, report, missing);
+                    self.report(Relation::$item, ReportScope::File(file), report, missing);
                 }
             }
         )* )*

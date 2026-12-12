@@ -149,3 +149,47 @@ impl core::fmt::Display for Flag {
         core::fmt::Display::fmt(&matches!(self, Self::Raised), f)
     }
 }
+
+use super::types::EncodingPoint;
+impl From<EncodingPoint> for instrumentation::PointName {
+    fn from(point: EncodingPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Encode all cells of each typed relation row on the selected worker.
+#[derive(Debug, Clone, Copy)]
+pub struct RowEncoder<I> {
+    /// Worker measurement capability.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> RowEncoder<I> {
+    /// Bind the worker's instruments once for its rows.
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: instrumentation::Instruments> super::interface::EncodeRow for RowEncoder<I> {
+    #[inline]
+    fn encode_row<R>(&self, row: R::Row) -> R::Words
+    where
+        R: crate::catalog::collections::relations::interface::RelationsItem,
+        crate::catalog::collections::relations::interface::CatalogMembership: From<[R; 0]>,
+    {
+        self.instruments
+            .measure(EncodingPoint::Row.into(), || R::words(row))
+    }
+}
+
+impl<C: Cells> super::interface::EncodeRow for C {
+    #[inline]
+    fn encode_row<R>(&self, row: R::Row) -> R::Words
+    where
+        R: crate::catalog::collections::relations::interface::RelationsItem,
+        crate::catalog::collections::relations::interface::CatalogMembership: From<[R; 0]>,
+    {
+        R::words(row)
+    }
+}

@@ -345,6 +345,10 @@ where
             Arc::clone(&catalog),
             parts.description,
             Arc::clone(&symbols),
+            ryo_relations::form::service::TypedBatchProjector::new(
+                ryo_relations::cells::service::RowEncoder::new(parts.instruments.clone()),
+                parts.instruments.clone(),
+            ),
             parts.instruments.clone(),
         );
         let project_collect = ProjectCollectService::new(

@@ -64,3 +64,76 @@ fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
             .expect_err("must reject a different cell sequence");
     }
 }
+
+use super::service::TypedBatchProjector;
+use crate::cells::interface::{EncodedRows, ProjectRows as _, TypedBatch};
+use crate::cells::service::RowEncoder;
+use crate::filesystem_line_count::FilesystemLineCountRow;
+use crate::row_writer::types::ReportScope;
+use crate::{CellsService, FileId, Missing, ReportText, RowWriter, Rows};
+struct Batch;
+impl TypedBatch for Batch {
+    fn drain(&mut self, out: &mut impl RowWriter) {
+        Rows::<FilesystemLineCountRow>::partial(out, "missing".into(), Missing::Any);
+        out.write(FilesystemLineCountRow {
+            path: 4_u32.into(),
+            lines: 19_i64.into(),
+        });
+        Rows::<FilesystemLineCountRow>::partial_at(
+            out,
+            FileId::from(4),
+            "short".into(),
+            Missing::Any,
+        );
+        out.write(FilesystemLineCountRow {
+            path: 8_u32.into(),
+            lines: 9_i64.into(),
+        });
+    }
+}
+#[derive(Default)]
+struct Sink(Vec<String>);
+impl EncodedRows for Sink {
+    fn words(&mut self, relation: Relation, words: &[ryo_table::CellWord]) {
+        assert_eq!(relation, Relation::FilesystemLineCount);
+        self.0.push(format!(
+            "{:?}",
+            words.iter().copied().map(u64::from).collect::<Vec<_>>()
+        ));
+    }
+    fn report(
+        &mut self,
+        relation: Relation,
+        scope: ReportScope,
+        report: ReportText<'_>,
+        missing: Missing,
+    ) {
+        assert_eq!(relation, Relation::FilesystemLineCount);
+        assert_eq!(missing, Missing::Any);
+        let file = match scope {
+            ReportScope::Project => None,
+            ReportScope::File(id) => Some(u32::from(id)),
+        };
+        self.0.push(format!("{file:?} {}", <&str>::from(report)));
+    }
+}
+
+#[test]
+fn typed_batches_preserve_partial_scope_and_row_order() {
+    let kit = instrumentation::recording::Recorder::default();
+    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit.clone());
+    let mut sink = Sink::default();
+    projector.project_rows(&mut Batch, &mut sink);
+    assert_eq!(
+        sink.0,
+        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
+    );
+    let mut direct = Sink::default();
+    CellsService.project_rows(&mut Batch, &mut direct);
+    assert_eq!(direct.0, sink.0);
+    let snapshot = kit.snapshot().expect("batch completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 2);
+    assert_eq!(points["relations.cells.encode-row"].calls, 2);
+    assert_eq!(points["relations.form.project"].calls, 1);
+}

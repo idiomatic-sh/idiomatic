@@ -109,3 +109,31 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
         Locatedness::Absent
     );
 }
+
+#[test]
+fn row_encoding_preserves_both_span_halves_and_the_symbol() {
+    use super::interface::EncodeRow as _;
+    use super::service::RowEncoder;
+    use crate::source_dependency::{SourceDependency, SourceDependencyRow};
+    let kit = instrumentation::recording::Recorder::default();
+    let encoder = RowEncoder::new(kit.clone());
+    let dependency = SourceDependencyRow {
+        source: 3_u32.into(),
+        target: 7_u32.into(),
+        span: ByteSpan {
+            start: 2_u32.into(),
+            end: 11_u32.into(),
+        },
+        written: 97_u32.into(),
+    };
+    for words in [
+        CellsService.encode_row::<SourceDependency>(dependency),
+        encoder.encode_row::<SourceDependency>(dependency),
+    ] {
+        assert_eq!(words.map(u64::from), [3, 7, 8_589_934_603, 97]);
+    }
+    let snapshot = kit.snapshot().expect("encoding completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["relations.cells.encode-row"].calls, 1);
+}

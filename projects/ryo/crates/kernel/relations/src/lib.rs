@@ -7,7 +7,7 @@ mod cases;
 pub mod catalog;
 pub mod cells;
 pub mod description;
-mod form;
+pub mod form;
 pub mod row_writer;
 pub mod terms;
 pub use catalog::collections::relations::analyzed_source::item as analyzed_source;

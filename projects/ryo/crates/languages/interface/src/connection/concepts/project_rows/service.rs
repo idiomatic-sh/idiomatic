@@ -102,3 +102,10 @@ impl ProjectFileRows {
         }
     }
 }
+
+impl ryo_relations::cells::interface::TypedBatch for ProjectFileRows {
+    #[inline]
+    fn drain(&mut self, out: &mut impl RowWriter) {
+        self.drain_into_writer(out);
+    }
+}

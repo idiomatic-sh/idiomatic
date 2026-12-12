@@ -106,6 +106,10 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
     let mut reach = FxHashMap::default();
     let _prev = reach.insert(RuleOrdinal::from(1_u32), ProjectReach::PerFile);
     let pop = ProjectPopulation::<StorePacked, Off, SymbolTableService> {
+        projector: ryo_relations::form::service::TypedBatchProjector::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            Off,
+        ),
         reach,
         parts: FxHashMap::default(),
         words: FrozenDictionary::default(),
