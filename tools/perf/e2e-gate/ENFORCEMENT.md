@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through `41d293cea`. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #373. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -13,15 +13,14 @@ This is the enforcement review for the open stack through `41d293cea`. The [plan
 | Outbound ports (#353–355, #367–370) | The audit found a fake-only shared check in Python notes, nine indirect calls and three Python grammar implementations outside the standard layout. All 37 outbound ports now use the same convention across 51 adapters. | TM starts from modules and sources, requires the interface, factory, shared contract and adapter implementation, and checks a direct call in the owning test. The [compiled gate](../../../ci/scripts/checks/port_contracts.py) requires a passing Rust test reporting the matching checker and concrete adapter. No per-adapter enrollment list. |
 | Expected answers and owner regressions (#298, #332–340, #354) | A missing projection column, wrong byte offset or incomplete output set can fail even when totals look plausible. | TM checks declarations. The runner requires pinned artifacts and every named comparison. The PR comparison detects lost expectations for existing workloads. Owner tests reproduce specific defects. Review must still establish that each expected value is independent and meaningful. |
 | Timing and allocation (#229, #317–318) | Matched workloads expose CPU, wall and allocation regressions at a smaller scope. | The timing gate pairs five runs per arm. An increase above both 25% and 2 microseconds in four pairs triggers a confirmation window with reversed order. A repeated violation fails. New or changed work can lack a comparable baseline. Allocation suites apply only to their measured workloads. |
-| Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The workflow retains the failed lint result. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
+| Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## How to verify a change
 
 Run the same commands as the product checks from the repository root. Use the actual PR base for comparisons.
 
 ```sh
-asymptote check --root projects/ryo --groups lint,pr-clippy
-asymptote check --root projects/ryo --groups pr-test --diff "origin/$BASE_REF"
+asymptote check --format github --root projects/ryo --groups pr --diff "origin/$BASE_REF"
 ```
 
 During iteration, run `python3 ci/scripts/checks/port_contracts.py --package "$PACKAGE"` for an outbound owner or `python3 ci/scripts/checks/component_replays.py --package "$PACKAGE" --case "$OPERATION"` for a single captured path. The unfiltered commands cover their full inventories. For timings use `python3 ci/scripts/checks/component_timings.py --base "origin/$BASE_REF"`. The complete workload command is in the [gate guide](README.md).
