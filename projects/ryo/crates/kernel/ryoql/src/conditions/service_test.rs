@@ -3,10 +3,12 @@ use crate::{
     Attribution, Check as _,
     cases::{catalog, checker, request},
 };
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
 #[test]
 fn root_locations_require_exactly_one_matching_comparison() {
-    let check = checker(Off);
+    let kit = Recorder::default();
+    let check = checker(kit.clone());
+    let owner = super::service::ConditionSites::new(&instrumentation::Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),
@@ -18,11 +20,9 @@ fn root_locations_require_exactly_one_matching_comparison() {
         let query = check
             .check(request(&root, &catalog(&[])))
             .expect("valid root");
-        assert_eq!(
-            super::service::located(&query.linked, "node".into()),
-            check.locate(&query, "node".into())
-        );
-        match check.locate(&query, "node".into()) {
+        let direct = owner.located(&query.linked, "node".into());
+        assert_eq!(direct, check.locate(&query, "node".into()));
+        match direct {
             Attribution::Located(origin) => {
                 assert!(found);
                 assert_eq!(origin.source_id.to_string(), "<query>");
@@ -36,4 +36,32 @@ fn root_locations_require_exactly_one_matching_comparison() {
             Attribution::Unlocated => assert!(!found),
         }
     }
+    let snapshot = kit
+        .snapshot()
+        .expect("balanced for absent, unique and ambiguous words");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryoql.check.locate"].calls, 3);
+}
+
+#[test]
+fn checker_accepts_its_collaborators_in_a_const_constructor() {
+    use crate::{CheckService, SyntaxService, cases::Environment};
+    use instrumentation::Off;
+    use ryo_operators::operator_catalog::service::OperatorCatalogService;
+    const fn bind(operators: OperatorCatalogService<Off>) -> CheckService<Environment<Off>> {
+        CheckService::new(
+            SyntaxService::new(Off),
+            ryo_relations::CatalogService,
+            operators,
+            Off,
+        )
+    }
+    let check = bind(OperatorCatalogService::new(Off));
+    let query = check
+        .check(request(crate::cases::ROOT, &catalog(&[])))
+        .expect("plain root");
+    assert_eq!(
+        check.locate(&query, "missing".into()),
+        Attribution::Unlocated
+    );
 }

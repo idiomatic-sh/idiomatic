@@ -11,7 +11,11 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with its 5 tra
 request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940f9"
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
+[components]
+"ryoql.locate" = "src/conditions/service.rs"
+
 [operations]
+"ryoql.locate" = 1
 "ryoql.query_tokens" = 2
 "ryoql.query_syntax" = 2
 "ryoql.program" = 2
@@ -30,6 +34,11 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.check" = 2
 "ryoql.parse.modules" = 2
 "ryoql.syntax.root" = 2
+
+[[files]]
+path = "controls/locate.word"
+roles = ["input"]
+sha256 = "59b6b9ab8418bc639a3c27157a93a5f8554100cafd34532beea2b027f475acf6"
 
 [[files]]
 path = "controls/eslint.no-debugger.ryoql"
@@ -84,7 +93,7 @@ sha256 = "b7f739eaba09b54315637e7168061ffa417d8a93b8fc66696917e69cdda1d2f0"
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "9cb4e3a80ae9c56ebc26bc197d66e2f40e1a9f21d8af73d82b962647e101b64d"
+sha256 = "c809f69d74ea0b06211f7120bdefb19e90b65522108a6ed61669c430f68b386b"
 
 [[files]]
 path = "roots.list"
@@ -874,7 +883,14 @@ point = "ryoql.syntax.read"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.locate"
+point = "ryoql.check.locate"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.locate" = ["comparison-location"]
 "ryoql.query_tokens" = ["written-call-argument-labels"]
 "ryoql.query_syntax" = ["root-select-and-call-expressions"]
 "ryoql.program" = ["fragment-identity-boundaries"]

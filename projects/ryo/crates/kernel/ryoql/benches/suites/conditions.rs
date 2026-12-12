@@ -80,3 +80,69 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
         );
     }
 }
+
+/// A single location request over the first linked document in the capture.
+pub(crate) struct LocationInput<I: Instruments> {
+    /// Checker retaining the recorder selected by the replay runner.
+    checker: ryo_ryoql::CheckService<super::check::Environment<I>>,
+    /// Linking and admission finish before the location clock starts.
+    query: ryo_ryoql::CheckedQuery,
+    /// The captured comparison spelling.
+    word: String,
+}
+
+/// Measure a unique kind comparison's source attribution.
+pub(crate) struct LocationReplay<I>(PhantomData<I>);
+impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
+    const OPERATION: OperationId = OperationId::new("ryoql.locate");
+    type Prepared = LocationInput<I>;
+    type Output<'a> = Attribution;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = restore(capture, kit, "locate")?;
+        let request = data
+            .prepared
+            .requests
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing query for source attribution"))?;
+        let checker = data.prepared.checker;
+        let query = checker
+            .check(request)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let word = crate::fixtures::text(capture, "controls/locate.word")?
+            .trim()
+            .to_owned();
+        Ok(Preparation {
+            prepared: LocationInput {
+                checker,
+                query,
+                word,
+            },
+            expected: data.expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .checker
+            .locate(&state.query, state.word.as_str().into())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let row = match actual {
+            Attribution::Located(origin) => format!(
+                "locate\t{}\t{}\t{}",
+                origin.source_id,
+                usize::from(origin.span.start),
+                usize::from(origin.span.end)
+            ),
+            Attribution::Unlocated => String::from("locate\tunlocated"),
+        };
+        super::check::matches_rows(checks, "comparison-location", expected, &[row]);
+    }
+}

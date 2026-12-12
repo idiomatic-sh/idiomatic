@@ -9,7 +9,11 @@ source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0
 workload = "Django Ruff gate (413 rules, Python 3.10). LOG009 and 12 imported sources plus E902 were observed at the original root/fragment reader in the checked image. The build-139 public Rust compiler separately recorded step ranges, fragment signatures, admission and ordered summary on those exact bytes."
 request_sha256 = "919b6bfc8ebd409a0bb1b451e87bb6d56195c38920289aaf0e6d60739489d3ef"
 findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
+[components]
+"ryoql.locate" = "src/conditions/service.rs"
+
 [operations]
+"ryoql.locate" = 1
 "ryoql.query_tokens" = 2
 "ryoql.query_syntax" = 2
 "ryoql.program" = 2
@@ -38,6 +42,11 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 # link-observer.rs.in 09d6c5c1dd694f8861204850d42b1e541a1b7a4d39e65a4be3dfaf20c8a071c5
 # operations.rs.in ef79588d50a97ad36d0fb13cadd11c0c4f0d6f7adc096405b4678c17ce8f3514
 # phases.rs.in 09df06b9a11c1d0b70beb90d7fb12acf225c43592f8981e30258ee79784f1a77
+[[files]]
+path = "controls/locate.word"
+roles = ["input"]
+sha256 = "ba5af93e304eafe09c14120d809004171052cbfa25421d44fa44f04ad3c04a65"
+
 [[files]]
 path = "controls/front-refusals.capture"
 roles = ["expected"]
@@ -211,7 +220,7 @@ counts = {}
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "07394b38273f329abe128da322f96cd60d53bf5a5ca0895b2c6c025fde171ae0"
+sha256 = "3b02086e0874c0ed91a0bec0c5f22eb8da5e36b0d32998053f66751b401c90d9"
 
 [[points]]
 operation = "ryoql.binding"
@@ -901,7 +910,14 @@ point = "ryoql.syntax.fragment"
 calls = 12
 counts = {}
 
+[[points]]
+operation = "ryoql.locate"
+point = "ryoql.check.locate"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.locate" = ["comparison-location"]
 "ryoql.query_tokens" = ["written-call-argument-labels"]
 "ryoql.query_syntax" = ["root-select-and-call-expressions"]
 "ryoql.program" = ["fragment-identity-boundaries"]

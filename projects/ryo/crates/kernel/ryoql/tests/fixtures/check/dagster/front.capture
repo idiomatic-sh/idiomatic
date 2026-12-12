@@ -832,3 +832,4 @@ operation_shapes	RUF200	select
 observation_inputs	RUF200	invalid observation inputs: observation input `function` repeats or shadows an existing source
 validation	RUF200	no relation named `unregistered-capture-source` (from `RUF200` at byte 0)
 program_text	RUF200	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
+locate	python/ruff/noqa-line-map	118	140

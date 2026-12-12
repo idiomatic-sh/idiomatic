@@ -11,6 +11,7 @@ use crate::binding::service::bind_arguments;
 use crate::binding::types::BoundArguments;
 use crate::checking::service::fragments_checked;
 use crate::checking::types::{FragmentChecks, ImportIndex};
+use crate::conditions::service::ConditionSites;
 use crate::expanding::service::{
     ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, contract, identities,
     prepare_root_link,
@@ -738,10 +739,7 @@ impl<E: CheckEnv> Check for CheckService<E> {
     }
 
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution {
-        let start = self.instruments.enter(PointName::from(RyoqlPoint::Locate));
-        let attribution = crate::conditions::service::located(&query.linked, word);
-        self.instruments.leave(start, &[]);
-        attribution
+        ConditionSites::new(&self.instruments).located(&query.linked, word)
     }
 
     fn summary(&self, query: &CheckedQuery) -> QuerySummary {
