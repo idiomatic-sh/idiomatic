@@ -584,7 +584,12 @@ fn prepare_scan(
 }
 
 /// The unique id allows the helper to disappear. Columns must name the base and share one alias.
-fn verify_scan(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+fn verify_scan(
+    prefix: &str,
+    expected: &[String],
+    steps: &[ryo_operators::OperatorCall],
+    checks: &mut OracleChecks,
+) {
     use ryo_operators::compare::service::expression;
     use ryo_operators::operator_catalog::service::items;
     use ryo_operators::{
@@ -592,8 +597,7 @@ fn verify_scan(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
         SourceAlias,
     };
     let mut found = Vec::new();
-    if let [rule] = actual.rules.as_slice()
-        && let [OperatorCall::Base(_), OperatorCall::Select(scan)] = rule.steps.as_slice()
+    if let [OperatorCall::Base(_), OperatorCall::Select(scan)] = steps
         && let [source] = scan.sources.as_slice()
         && let SourceAlias::Written(alias) = &source.alias
         && let SelectedColumns::Items(selected) = &scan.columns
@@ -616,7 +620,7 @@ fn verify_scan(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
             .collect::<Vec<_>>();
         if names.len() == items(selected).len() {
             found.push(format!(
-                "SCAN\tsource={}\talias={}\tcolumns={}\t{}={}",
+                "{prefix}\tsource={}\talias={}\tcolumns={}\t{}={}",
                 usize::from(source.step),
                 alias.as_ref(),
                 names.join(","),
@@ -652,7 +656,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseProjectionsReplay {
     where
         Self::Prepared: 'a,
     {
-        verify_scan(expected, &actual, checks);
+        let steps = match actual.rules.as_slice() {
+            [rule] => rule.steps.as_slice(),
+            _ => &[],
+        };
+        verify_scan("SCAN", expected, steps, checks);
     }
 }
 
@@ -712,5 +720,45 @@ impl ReplayCase<ryo_replay::RecordingKit> for StepInternerReplay {
             found.push(format!("SHARED\tcolumns={names}\tpredicate=shared"));
         }
         matches_rows(checks, "shared-payloads", expected, &found);
+    }
+}
+
+/// The unique native id makes the helper projection safe to remove.
+pub(crate) struct BaseKeysReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for BaseKeysReplay {
+    const OPERATION: OperationId = OperationId::new("plan.base-keys");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: LowerInput {
+                inputs: crate::suites::kind_check::control_inputs(
+                    capture,
+                    "controls/native-key.ryoql",
+                )?,
+                service: service(
+                    kit.at_point("ryo_plan::lower::concepts::bases::service::collect_unique_keys"),
+                ),
+            },
+            expected: expected_lines(capture, "KEY-SCAN\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let steps = match actual.rules.as_slice() {
+            [rule] => rule.steps.get(..2).unwrap_or_default(),
+            _ => &[],
+        };
+        verify_scan("KEY-SCAN", expected, steps, checks);
     }
 }

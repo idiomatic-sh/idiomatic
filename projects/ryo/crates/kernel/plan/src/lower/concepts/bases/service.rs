@@ -6,12 +6,13 @@ use crate::lower::concepts::bases::types::{
 };
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
 use crate::lower::types::{Plan, RelationSource, WorkerRule};
+use instrumentation::Instruments;
 use ryo_operators::prepare::types::LogicalCapacity;
 use ryo_operators::{
     BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, OperatorCall,
     PlanInput, PlanInputList, RelationInput, TreeForm, TreeInput,
 };
-use ryo_relations::{NameRef, Relation, TreeReading};
+use ryo_relations::{Catalog, NameRef, Relation, TreeReading};
 use ryo_table::{ColumnNumber, Count, NameText, Shape};
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
@@ -230,4 +231,86 @@ pub(crate) fn assemble_logical_program<'a>(
         );
     }
     program
+}
+
+/// Resolve native relation keys and inputs using the injected catalog.
+#[derive(Debug)]
+pub(crate) struct BaseInputs<C, I> {
+    /// Catalog describing the physical representation of relations.
+    catalog: C,
+    /// Shared with the lowering service.
+    instruments: I,
+}
+
+impl<C: Catalog, I: Instruments> BaseInputs<C, I> {
+    /// Bind the catalog and its measuring adapter once.
+    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+
+    /// Look up native unique key column names for each relation in `relations`.
+    pub(crate) fn collect_unique_keys(
+        &self,
+        relations: &[crate::lower::types::PlanRelation],
+    ) -> Vec<Option<NameText<'static>>> {
+        let point = concat!(module_path!(), stringify!(::collect_unique_keys)).into();
+        self.instruments.measure(point, || {
+            relations
+                .iter()
+                .map(|relation| match relation.source {
+                    RelationSource::Catalog(rel) => match self.catalog.tree_reading(rel) {
+                        TreeReading::Nodes => self.catalog.columns(rel).first().map(|&col| {
+                            let col_name: &'static str = self.catalog.column_name(col).into();
+                            NameText::from(col_name)
+                        }),
+                        TreeReading::Edges => EDGES_COLUMNS.get(1_usize).copied(),
+                        TreeReading::Places => PLACES_COLUMNS.first().copied(),
+                        TreeReading::TokenLinks | TreeReading::Filled => None,
+                    },
+                    RelationSource::Declared
+                    | RelationSource::Hosted(_)
+                    | RelationSource::Observation(_) => None,
+                })
+                .collect()
+        })
+    }
+
+    /// Look up catalog base metadata for one built-in relation.
+    fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
+        let reading = self.catalog.tree_reading(relation);
+        let node_columns = if reading == TreeReading::Nodes {
+            self.catalog
+                .columns(relation)
+                .iter()
+                .map(|&col| self.catalog.column_name(col))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        CatalogBaseInfo {
+            slot: self.catalog.number_of(relation),
+            reading,
+            node_columns,
+        }
+    }
+
+    /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
+    pub(crate) fn resolve_worker_base(
+        &self,
+        plan: &Plan,
+        worker_rule: &WorkerRule,
+        rel_input: RelationInput,
+    ) -> ResolvedWorkerBase {
+        match resolve_non_catalog_base(plan, worker_rule, rel_input) {
+            WorkerBaseLookup::Resolved(resolved) => resolved,
+            WorkerBaseLookup::Catalog { relation, shape } => {
+                let info = self.catalog_base_info(relation);
+                let owned = catalog_owned_input(rel_input, relation, &shape, &info);
+                ResolvedWorkerBase { owned, shape }
+            }
+        }
+    }
 }

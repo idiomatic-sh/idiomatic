@@ -1,8 +1,11 @@
 //! Unit tests for worker base resolution and logical program assembly.
 
-use crate::cases::{ALPHA_ROOT_QUERY, lower_service, sample_kinds, single_pack, worker_rule};
+use crate::cases::{
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, sample_kinds,
+    single_pack, worker_rule,
+};
 use crate::lower::concepts::bases::service::{
-    borrow_input, catalog_owned_input, resolve_non_catalog_base,
+    BaseInputs, borrow_input, catalog_owned_input, resolve_non_catalog_base,
 };
 use crate::lower::concepts::bases::types::{CatalogBaseInfo, OwnedInput, WorkerBaseLookup};
 use crate::lower::interface::Lower as _;
@@ -19,6 +22,16 @@ fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
         declared: &[],
         kinds: &sample_kinds(),
     });
+    let log = TestEventLog::default();
+    let owner = BaseInputs::new(CatalogService, log.clone());
+    let point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    assert_eq!(
+        owner.collect_unique_keys(&plan.relations),
+        [Some(ryo_table::NameText::from("id"))]
+    );
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     let rel = RelationInput::from(0_u32);
     let WorkerBaseLookup::Catalog { relation, shape } =
         resolve_non_catalog_base(&plan, &worker_rule(0, 0, None, BindingSlice::Ordinary), rel)

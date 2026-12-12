@@ -12,6 +12,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.base-keys" = "src/lower/concepts/bases/service.rs"
 "plan.intern" = "src/lower/concepts/intern/service.rs"
 "plan.unfold" = "src/lower/concepts/unfold/service.rs"
 "plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
@@ -39,6 +40,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.base-keys" = 1
 "plan.intern" = 1
 "plan.unfold" = 1
 "plan.class-escaped" = 1
@@ -107,6 +109,12 @@ path = "controls/direct.ryoql"
 roles = ["input"]
 sha256 = "b5c3dc0d60b9cd07143b73030d811148b07eac1953a286d628e48dc95f65d7c7"
 
+# Only id survives the first scan. Look up the file and span after filtering.
+[[files]]
+path = "controls/native-key.ryoql"
+roles = ["input"]
+sha256 = "2d9aa86c0803a06602a94a9a5991a439027d4cd9d03816416b577703b5ccda77"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -126,7 +134,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "31b7633002fddc7c819b5525145bd3f8d4900c2ae4407061942e30d99cc049c4"
+sha256 = "5536302829f933ef8f16089df0a029a6043fc6666f6587385154e995cfd775b8"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -830,7 +838,32 @@ point = "ryo_plan::lower::concepts::intern::service::intern_steps"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.base-keys"
+point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.base-keys" = ["normalized-scan"]
 "plan.intern" = ["shared-payloads"]
 "plan.unfold" = ["normalized-scan"]
 "plan.class-escaped" = ["class-confinement"]

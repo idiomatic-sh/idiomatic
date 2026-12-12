@@ -5,12 +5,8 @@ use crate::expansion::service::calls;
 use crate::expansion::types::{ExpandedPack, Steps, StepsInner};
 use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::bases::service::{
-    assemble_logical_program, borrow_input, catalog_owned_input, resolve_non_catalog_base,
-};
-use crate::lower::concepts::bases::types::{
-    CatalogBaseInfo, OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
-};
+use crate::lower::concepts::bases::service::{BaseInputs, assemble_logical_program, borrow_input};
+use crate::lower::concepts::bases::types::{OwnedDeclaration, OwnedInput, ResolvedWorkerBase};
 use crate::lower::concepts::cse::service::{build_widen_plan, build_wrapper_projection};
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
@@ -31,13 +27,12 @@ use crate::lower::concepts::split::service::{
 };
 use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::concepts::unfold::service::BaseProjections;
-use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS};
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower;
 use crate::lower::types::{
-    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RelationSource,
-    RuleEmit, RuleRole, StepNodes, StepNodesData, UnplannedRule, WorkerRule,
+    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
+    StepNodes, StepNodesData, UnplannedRule, WorkerRule,
 };
 use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::interface::Partition;
@@ -50,7 +45,7 @@ use ryo_operators::{
     LogicalProgram, OperatorCall, OperatorCatalog, PlanInput, PlanNodeId, RelationInput,
     RuleOrdinal, StepNumber, StepScope,
 };
-use ryo_relations::{Catalog, KindVocabularies, Relation, TreeReading};
+use ryo_relations::{Catalog, KindVocabularies};
 use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::{Count, NameText};
 use std::collections::{BTreeMap, HashMap};
@@ -114,8 +109,8 @@ struct PackFinishInput<'a> {
 /// Concrete [`Lower`] service holding its eight injected collaborators.
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
-    /// Relations' catalog.
-    catalog: E::Catalog,
+    /// Native base resolution and key discovery.
+    bases: BaseInputs<E::Catalog, E::Instruments>,
     /// Operators' catalog.
     operators: E::Operators,
     /// Pack expansion seam.
@@ -158,7 +153,7 @@ impl<E: LowerEnv> LowerService<E> {
         }: LowerParts<E>,
     ) -> Self {
         Self {
-            catalog,
+            bases: BaseInputs::new(catalog, instruments.clone()),
             operators,
             expand,
             kind_check,
@@ -292,66 +287,6 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
-    /// Look up native unique key column names for each relation in `relations`.
-    fn collect_unique_keys(
-        &self,
-        relations: &[crate::lower::types::PlanRelation],
-    ) -> Vec<Option<NameText<'static>>> {
-        relations
-            .iter()
-            .map(|relation| match relation.source {
-                RelationSource::Catalog(rel) => match self.catalog.tree_reading(rel) {
-                    TreeReading::Nodes => self.catalog.columns(rel).first().map(|&col| {
-                        let col_name: &'static str = self.catalog.column_name(col).into();
-                        NameText::from(col_name)
-                    }),
-                    TreeReading::Edges => EDGES_COLUMNS.get(1_usize).copied(),
-                    TreeReading::Places => PLACES_COLUMNS.first().copied(),
-                    TreeReading::TokenLinks | TreeReading::Filled => None,
-                },
-                RelationSource::Declared
-                | RelationSource::Hosted(_)
-                | RelationSource::Observation(_) => None,
-            })
-            .collect()
-    }
-
-    /// Look up catalog base metadata for one built-in relation.
-    fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
-        let reading = self.catalog.tree_reading(relation);
-        let node_columns = if reading == TreeReading::Nodes {
-            self.catalog
-                .columns(relation)
-                .iter()
-                .map(|&col| self.catalog.column_name(col))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        CatalogBaseInfo {
-            slot: self.catalog.number_of(relation),
-            reading,
-            node_columns,
-        }
-    }
-
-    /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
-    fn resolve_worker_base(
-        &self,
-        plan: &Plan,
-        worker_rule: &WorkerRule,
-        rel_input: RelationInput,
-    ) -> ResolvedWorkerBase {
-        match resolve_non_catalog_base(plan, worker_rule, rel_input) {
-            WorkerBaseLookup::Resolved(resolved) => resolved,
-            WorkerBaseLookup::Catalog { relation, shape } => {
-                let info = self.catalog_base_info(relation);
-                let owned = catalog_owned_input(rel_input, relation, &shape, &info);
-                ResolvedWorkerBase { owned, shape }
-            }
-        }
-    }
-
     /// Collect per-rule consumer lists and resolved base inputs for cross-rule projection widening.
     fn collect_widened_rule_metas(
         &self,
@@ -373,7 +308,9 @@ impl<E: LowerEnv> LowerService<E> {
             for (step_pos, step_call) in planned.steps.iter().enumerate() {
                 let step_num = StepNumber::from(step_pos);
                 if let OperatorCall::Base(rel_input) = step_call {
-                    let resolved = self.resolve_worker_base(plan, worker_rule, *rel_input);
+                    let resolved = self
+                        .bases
+                        .resolve_worker_base(plan, worker_rule, *rel_input);
                     let _prev = bases.insert(step_num, resolved);
                     continue;
                 }
@@ -498,7 +435,10 @@ impl<E: LowerEnv> LowerService<E> {
                 let resolved = resolved_bases
                     .as_deref_mut()
                     .and_then(|bases| bases.remove(&StepNumber::from(step_idx)))
-                    .unwrap_or_else(|| self.resolve_worker_base(plan, worker_rule, *rel_input));
+                    .unwrap_or_else(|| {
+                        self.bases
+                            .resolve_worker_base(plan, worker_rule, *rel_input)
+                    });
                 if builder.declared_set.insert(resolved.owned.clone()) {
                     builder.declarations.push(OwnedDeclaration {
                         input: resolved.owned.clone(),
@@ -605,7 +545,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             });
             remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
             self.passes.mark(&mut expanded.steps);
-            let unique_keys = self.collect_unique_keys(&plan.relations);
+            let unique_keys = self.bases.collect_unique_keys(&plan.relations);
             self.normalize_steps(&mut expanded.steps, &plan, &unique_keys, &mut shared_data);
             {
                 let inner = expanded.steps.as_mut();
