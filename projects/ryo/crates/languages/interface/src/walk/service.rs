@@ -27,11 +27,15 @@ macro_rules! fills {
             type Relation = $relation;
 
             fn fill(
+                instruments: &impl $crate::Instruments,
                 $file: &mut <$walk as $crate::Fillers>::File<'_>,
                 $words: &mut $crate::Dictionary,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                $($body)*
+                instruments.measure(
+                    ::core::concat!(::core::module_path!(), "::", ::core::stringify!($item), ".fill").into(),
+                    || { $($body)* },
+                )
             }
         }
 
@@ -70,6 +74,7 @@ macro_rules! fills {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 
             fn fill_key(
+                instruments: &impl $crate::Instruments,
                 file: &mut <$walk as $crate::Fillers>::File<'_>,
                 words: &mut $crate::Dictionary,
                 column: $crate::Column,
@@ -79,8 +84,10 @@ macro_rules! fills {
                 $(
                     if column == $column {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        $($body)*
-                        return;
+                        return instruments.measure(
+                            ::core::concat!(::core::module_path!(), "::", ::core::stringify!($item), ".fill_key").into(),
+                            || { $($body)* },
+                        );
                     }
                 )+
             }
@@ -117,6 +124,7 @@ macro_rules! filler_method {
     ) => {
         /// Writes every row (or one declared key's rows) of this relation for the open file.
         fn $module(
+            _instruments: &impl $crate::Instruments,
             file: &mut Self::File<'_>,
             words: &mut $crate::Dictionary,
             demand: &$crate::Demand,
@@ -138,6 +146,7 @@ macro_rules! no_fillers {
     (@entry semantic_child $row:ident) => {};
     (@entry $module:ident $row:ident) => {
         fn $module(
+            _instruments: &impl $crate::Instruments,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,
@@ -163,6 +172,7 @@ macro_rules! no_filler {
         form Filled $key:tt, size $size:ident, keys $keys:tt, columns $columns:tt
     ) => {
         fn $module(
+            _instruments: &impl $crate::Instruments,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary,
             _demand: &$crate::Demand,

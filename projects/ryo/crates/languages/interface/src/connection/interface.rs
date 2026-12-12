@@ -42,6 +42,7 @@ pub trait Connection {
     /// Runs an unkeyed `FillItem` whole, reporting `Asked` or `Whole` per `demand`.
     fn filled<I>(
         &self,
+        instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
@@ -54,6 +55,7 @@ pub trait Connection {
     /// Runs a `KeyedFillItem`, dispatching to `fill_key` when `demand` names a declared key.
     fn filled_keyed<I>(
         &self,
+        instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
@@ -199,6 +201,7 @@ where
 
     /// Writes every row of `Self::Relation` for the open file.
     fn fill(
+        instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
@@ -215,6 +218,7 @@ where
 
     /// Writes only the rows whose `column` equals `key`.
     fn fill_key(
+        instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         column: Column,

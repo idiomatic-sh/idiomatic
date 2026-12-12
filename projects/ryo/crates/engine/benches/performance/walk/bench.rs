@@ -150,7 +150,12 @@ struct FunctionFill;
 impl FillItem for FunctionFill {
     type Walk = ScanWalk;
     type Relation = Function;
-    fn fill(file: &mut WalkFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<FunctionRow>) {
+    fn fill(
+        _instruments: &impl ryo_language::Instruments,
+        file: &mut WalkFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FunctionRow>,
+    ) {
         let Some(tree) = file.2 else {
             return;
         };
@@ -181,7 +186,12 @@ struct TokenLinkFill;
 impl FillItem for TokenLinkFill {
     type Walk = ScanWalk;
     type Relation = TokenLink;
-    fn fill(file: &mut WalkFile<'_>, _: &mut Dictionary, rows: &mut impl Rows<TokenLinkRow>) {
+    fn fill(
+        _instruments: &impl ryo_language::Instruments,
+        file: &mut WalkFile<'_>,
+        _: &mut Dictionary,
+        rows: &mut impl Rows<TokenLinkRow>,
+    ) {
         for &(src, dst) in file.1 {
             let (source, target) = (
                 CellsService.node_id(file.0, Position::from(src)),
@@ -262,20 +272,22 @@ impl Fillers for ScanWalk {
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
+        instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionFill>(file, words, demand, rows)
+        ConnectionService.filled::<FunctionFill>(instruments, file, words, demand, rows)
     }
     fn token_link(
+        instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<TokenLinkFill>(file, words, demand, rows)
+        ConnectionService.filled::<TokenLinkFill>(instruments, file, words, demand, rows)
     }
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

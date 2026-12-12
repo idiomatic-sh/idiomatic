@@ -993,12 +993,13 @@ impl Fillers for MiniWalk {
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem>(file, words, demand, rows)
+        ConnectionService.filled::<MiniFunctionItem>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

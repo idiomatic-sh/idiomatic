@@ -55,12 +55,13 @@ impl Fillers for CompleteLanguage {
     ryo_language::each_relation!(all_but_function);
 
     fn function(
+        instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionItem>(file, words, demand, rows)
+        ConnectionService.filled::<FunctionItem>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {

@@ -127,6 +127,7 @@ impl Connection for ConnectionService {
 
     fn filled<I>(
         &self,
+        instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
@@ -136,7 +137,7 @@ impl Connection for ConnectionService {
         I: FillItem,
         CatalogMembership: From<[I::Relation; 0]>,
     {
-        I::fill(file, words, rows);
+        I::fill(instruments, file, words, rows);
         Fill::Written(match demand {
             Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
             Demand::Key { .. } => FillExtent::Whole,
@@ -145,6 +146,7 @@ impl Connection for ConnectionService {
 
     fn filled_keyed<I>(
         &self,
+        instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
@@ -165,15 +167,15 @@ impl Connection for ConnectionService {
                     Err(_) => None,
                 };
                 if let Some(col) = matched {
-                    I::fill_key(file, words, col, *key, rows);
+                    I::fill_key(instruments, file, words, col, *key, rows);
                     Fill::Written(FillExtent::Asked)
                 } else {
-                    I::fill(file, words, rows);
+                    I::fill(instruments, file, words, rows);
                     Fill::Written(FillExtent::Whole)
                 }
             }
             Demand::Columns(_) | Demand::Exists => {
-                I::fill(file, words, rows);
+                I::fill(instruments, file, words, rows);
                 Fill::Written(FillExtent::Asked)
             }
         }
@@ -195,13 +197,13 @@ where
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
 macro_rules! fill_arm {
     (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
+        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
         columns $columns:tt
     ) => {};
     (
-        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident
+        $module:ident, $walk:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
         size $size:ident, keys $keys:tt,
@@ -210,24 +212,26 @@ macro_rules! fill_arm {
         if $relation == Relation::$item {
             type Item = crate::$item;
             const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
-            struct Arm<'a, 'f, W: Fillers> {
+            struct Arm<'a, 'f, W: Fillers, I: Instruments> {
+                instruments: &'a I,
                 file: &'a mut W::File<'f>,
                 words: &'a mut Dictionary,
                 demand: &'a Demand,
             }
-            impl<W: Fillers> crate::connection::concepts::filler_writer::service::FillRunner<Item>
-                for Arm<'_, '_, W>
+            impl<W: Fillers, I: Instruments> crate::connection::concepts::filler_writer::service::FillRunner<Item>
+                for Arm<'_, '_, W, I>
             {
                 #[inline]
                 fn call(
                     self,
                     rows: &mut impl ryo_relations::Rows<<Item as ryo_relations::RelationsItem>::Row>,
                 ) -> Fill {
-                    W::$module(self.file, self.words, self.demand, rows)
+                    W::$module(self.instruments, self.file, self.words, self.demand, rows)
                 }
             }
             return crate::connection::concepts::filler_writer::service::ColumnFill::new($out)
-                .run::<Item, WIDTH>(Arm::<$walk> {
+                .run::<Item, WIDTH>(Arm::<$walk, _> {
+                    instruments: $instruments,
                     file: $file,
                     words: $words,
                     demand: $demand,
@@ -253,7 +257,8 @@ macro_rules! file_source_answers {
                 out: &mut (impl TableFill + ?Sized),
             ) -> FillResult {
                 let file = &mut *self.file;
-                $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out); )* )*
+                let instruments = self.instruments;
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, file, relation, demand, words, out, instruments); )* )*
                 FillResult {
                     answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
                     rows: CountAmount::from(0_u64),

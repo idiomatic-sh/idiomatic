@@ -23,12 +23,13 @@ macro_rules! written {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
+                instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                ConnectionService.filled::<$item>(file, words, demand, rows)
+                ConnectionService.filled::<$item>(instruments, file, words, demand, rows)
             }
         )*
     };
@@ -39,6 +40,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
+                _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,
