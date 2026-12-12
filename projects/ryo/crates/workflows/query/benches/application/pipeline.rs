@@ -173,12 +173,13 @@ where
             SourceLanguage::Recognized,
         )?;
         let results = service.execute(vec![req]);
-        let report = results
-            .into_iter()
-            .next()
-            .ok_or_else(|| ReplayError::new("missing pipeline result"))?
+        let [result] = results.as_slice() else {
+            return Err(ReplayError::new("expected one pipeline result"));
+        };
+        let report = result
+            .as_ref()
             .map_err(|err| ReplayError::new(err.to_string()))?;
-        Ok(vec![format_report("query.pipeline", "ok", &report)])
+        Ok(vec![format_report("query.pipeline", "ok", report)?])
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

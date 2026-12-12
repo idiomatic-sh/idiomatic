@@ -9,6 +9,8 @@ source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.p
 workload = "Replay dagster warm-cache query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.rows" = "query.rows"
+"query.pipeline" = "query.query"
 "query.spread" = "query.spread.cross_file"
 "query.session_report.check_session_line" = "session_report.round"
 "query.refusal" = "refusal.explain"
@@ -16,6 +18,9 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.query" = "src/inbound/use_cases/query/use_case.rs"
+"query.rows" = "src/inbound/use_cases/rows/use_case.rs"
+"query.pipeline" = "src/application/pipeline/service.rs"
 "query.spread" = "src/application/spread/service.rs"
 "query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
 "query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
@@ -32,6 +37,7 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+# Cold reads each of three files once. The stat-validated warm hit reads none.
 "query.query" = 1
 "query.rows" = 1
 "query.budget" = 1
@@ -74,7 +80,7 @@ sha256 = "0ce7e438061a9427031290dad4eb399906fbd0d46b769a1e677a35fc3deb484a"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "dacd398c1a3476e6e63b47f1ab469b7cb5e4fabf52870795228c71f54a7600b2"
+sha256 = "76290b33a86ad1aec1427c3f606b04686f596143b22e8f1fe61ef3a2e569bcb7"
 
 [[points]]
 operation = "query.budget"
@@ -538,9 +544,9 @@ outcomes = { file = 6 }
 [[points]]
 operation = "query.query"
 point = "corpus.read"
-calls = 6
+calls = 3
 counts = {}
-outcomes = { read = 6 }
+outcomes = { read = 3 }
 
 [[points]]
 operation = "query.query"
@@ -636,7 +642,7 @@ counts = { rows_out = 1 }
 [[points]]
 operation = "query.query"
 point = "query.query.read"
-calls = 6
+calls = 3
 counts = {}
 
 [[points]]

@@ -264,14 +264,39 @@ pub(crate) fn build_request(
 }
 
 /// Formats one `QueryReport` into deterministic oracle lines prefixed by `tag`.
-pub(crate) fn format_report(op: &str, tag: &str, report: &QueryReport) -> String {
-    let mut rows: Vec<String> = report
-        .rows
-        .iter()
-        .map(|row| format!("{}:{:?}:{}", row.rule, row.subject, row.columns.len()))
-        .collect();
+pub(crate) fn format_report(
+    op: &str,
+    tag: &str,
+    report: &QueryReport,
+) -> Result<String, ReplayError> {
+    if !report.unread.is_empty() || !report.unknowns.is_empty() || !report.skipped.is_empty() {
+        return Err(ReplayError::new(format!(
+            "unexpected partial {tag} report: {report:?}"
+        )));
+    }
+    // These captures emit one column named lines as both the subject and the key.
+    // The replay scan and the closed worker both supply location (1, 1).
+    let mut rows = Vec::with_capacity(report.rows.len());
+    for row in &report.rows {
+        let valid = matches!(row.columns.as_slice(), [col] if col.name.as_ref() == "lines" && col.value == row.subject)
+            && row.key.0.as_slice() == std::slice::from_ref(&row.subject)
+            && matches!(row.place, ryo_tree::Place::At { line, column } if u32::from(line) == 1 && u32::from(column) == 1);
+        if !valid {
+            return Err(ReplayError::new(format!("unexpected {tag} row: {row:?}")));
+        }
+        rows.push(format!(
+            "{}:{:?}:{}",
+            row.rule,
+            row.subject,
+            row.columns.len()
+        ));
+    }
     rows.sort();
-    format!("{op}\t{tag}\trows={}\titems={}", rows.len(), rows.join(","))
+    Ok(format!(
+        "{op}\t{tag}\trows={}\titems={}",
+        rows.len(),
+        rows.join(",")
+    ))
 }
 
 /// Prepared state for [`MemoryCorpusReplay`].

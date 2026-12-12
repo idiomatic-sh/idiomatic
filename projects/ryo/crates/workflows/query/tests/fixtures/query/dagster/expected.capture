@@ -2,7 +2,7 @@ query.query	cold	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagst
 query.query	cold_scans=3
 query.query	warm	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagster_lines:Value(Number(CellNumber(4))):1,dagster_lines:Value(Number(CellNumber(5))):1
 query.query	warm_scans=0
-query.rows	rows=2	columns=2
+query.rows	columns=["line", "column"]	total=3	shown=2	unread=0	cells=[Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]|[Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]
 query.budget	bytes=443	within_ok=true	exceeded_err=true
 query.pipeline	ok	rows=3	items=dagster_lines:Value(Number(CellNumber(3))):1,dagster_lines:Value(Number(CellNumber(4))):1,dagster_lines:Value(Number(CellNumber(5))):1
 query.spread	files=3	answers=2	order=0:0,1:1

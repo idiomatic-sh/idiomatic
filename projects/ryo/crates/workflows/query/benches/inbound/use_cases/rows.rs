@@ -186,10 +186,22 @@ where
                 limit: RowLimit::from(2_usize),
             })
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        let columns = report
+            .columns
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>();
+        let cells = report
+            .rows
+            .iter()
+            .map(|row| format!("{:?}", row.cells))
+            .collect::<Vec<_>>();
         Ok(vec![format!(
-            "query.rows\trows={}\tcolumns={}",
-            report.rows.len(),
-            report.columns.len()
+            "query.rows\tcolumns={columns:?}\ttotal={}\tshown={}\tunread={}\tcells={}",
+            usize::from(report.total),
+            usize::from(report.shown),
+            report.unread.len(),
+            cells.join("|")
         )])
     }
 

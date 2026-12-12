@@ -1001,6 +1001,74 @@ fn full_disk_query_request(
     }
 }
 
+#[test]
+fn refused_disk_requests_do_not_read_or_scan_listed_sources() {
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
+    use ryo_language::RootPath;
+
+    let directory = tempfile::tempdir().expect("repository");
+    let root = directory.path();
+    std::fs::write(root.join("source.txt"), "unused").expect("write source");
+    let kit = Recorder::default();
+    let scan = RichScan::new();
+    let scans = Arc::clone(&scan.scans);
+    let uc = QueryUseCaseImpl::<RealEnv<_, _, _>>::new(
+        QueryPorts {
+            scan,
+            cross_file: FakeCrossFile::default(),
+            language: FakeLanguage,
+            load: CountingKernelLoad::new(),
+            corpus: ignore_corpus(
+                RootPath::from(root.to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        kit.clone(),
+    );
+    let broken = full_disk_query_request(root, "broken", broken_query());
+    let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
+    unknown.source_language = SourceLanguage::Named(LanguageName::from("unknown".to_owned()));
+    let answers = uc.query(vec![broken, unknown]);
+    assert!(
+        matches!(
+            answers.as_slice(),
+            [
+                Err(QueryError::Unrunnable { .. }),
+                Err(QueryError::SourceLanguage { .. })
+            ]
+        ),
+        "{answers:?}"
+    );
+    assert_eq!(scans.load(Ordering::SeqCst), 0_usize);
+    let snapshot = kit.snapshot().expect("balanced point scopes");
+    for name in ["corpus.inventory", "corpus.read", "query.query.read"] {
+        let calls = snapshot
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(name))
+            .map(|point| point.calls)
+            .sum::<u64>();
+        assert_eq!(
+            calls,
+            if name == "corpus.inventory" {
+                2_u64
+            } else {
+                0_u64
+            },
+            "{name}"
+        );
+    }
+}
+
 fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryError> {
     use crate::domain::route::concepts::engine_plan::service_test as full_stack;
     use crate::outbound::corpus::factory::ignore as ignore_corpus;
