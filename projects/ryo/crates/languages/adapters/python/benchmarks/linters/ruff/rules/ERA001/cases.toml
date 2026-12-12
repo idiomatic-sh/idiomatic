@@ -75,3 +75,39 @@ name = "statement-without-code-indicator"
 comparison = "full"
 files = { "case.py" = "# assert condition\n" }
 expected = []
+
+[[cases]]
+name = "incomplete-function-header"
+comparison = "full"
+files = { "case.py" = "# def fn(arg):\n" }
+expected = []
+
+[[cases]]
+name = "incomplete-annotated-assignment"
+comparison = "full"
+files = { "case.py" = "# value: str = Factory(\n" }
+expected = []
+
+[[cases]]
+name = "unpacking-multiline-assignment"
+comparison = "full"
+files = { "case.py" = "# (left, right) = factory(\n" }
+expected = [{ "file" = "case.py", "start" = 0, "end" = 26, "rule" = "ERA001" }]
+
+[[cases]]
+name = "exception-suite-fragment"
+comparison = "full"
+files = { "case.py" = "# except Error as error:\n" }
+expected = [{ "file" = "case.py", "start" = 0, "end" = 24, "rule" = "ERA001" }]
+
+[[cases]]
+name = "ordinary-prose-with-url"
+comparison = "full"
+files = { "case.py" = "# except library (see https://example.com/doc)\n" }
+expected = []
+
+[[cases]]
+name = "nonword-mapping-key"
+comparison = "full"
+files = { "case.py" = "# \"app.setting\": 1,\n" }
+expected = []
