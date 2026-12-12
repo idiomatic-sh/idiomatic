@@ -126,7 +126,7 @@ fn an_index_is_built_once_per_column_and_kept() {
     let _third_col = store.read(&bound).column(ColumnNumber::from(0));
     assert_eq!(kit.enters(StorePoint::ReaderTranslate), 1);
 
-    // First full population read materializes once and second reuses it; unprobed sendable forms build no postings.
+    // Population column() and cell() decode in place without materializing; whole-table rows_of() materializes once and reuses it.
     let packed = match store.pack(&bound, CellWord::from(2_u64), [PackedColumn::Original]) {
         Ok(block) => block,
         Err(error) => panic!("pack failed: {error:?}"),
@@ -137,7 +137,13 @@ fn an_index_is_built_once_per_column_and_kept() {
     };
     assert_eq!(kit.enters(StorePoint::PopulationFull), 0);
     let _c1 = store.read(&pop).column(ColumnNumber::from(0));
+    assert_eq!(kit.enters(StorePoint::PopulationFull), 0);
+    let _r1 = store
+        .read(&pop)
+        .rows_of(ColumnNumber::from(0), test_node(2, 0));
     assert_eq!(kit.enters(StorePoint::PopulationFull), 1);
-    let _c2 = store.read(&pop).column(ColumnNumber::from(0));
+    let _r2 = store
+        .read(&pop)
+        .rows_of(ColumnNumber::from(0), test_node(2, 1));
     assert_eq!(kit.enters(StorePoint::PopulationFull), 1);
 }

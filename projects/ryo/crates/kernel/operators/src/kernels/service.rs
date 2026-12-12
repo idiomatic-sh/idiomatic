@@ -33,7 +33,7 @@ use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::concepts::select_execution::service::{
-    next_candidate, open_candidates,
+    next_candidate, open_candidates_with_reach,
 };
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
@@ -244,6 +244,37 @@ struct SelectSpec<'a> {
     bucketed: [Option<ryo_table::ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
     phase: crate::kernels::concepts::band::schema::PairPhase,
+    /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
+    reaches: [ryo_table::KeyReach; 2],
+}
+
+/// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
+fn select_candidate_reaches<Store>(
+    store: &Store,
+    candidates: &operators::select::types::Candidates,
+    tables: &[Option<&Store::Table>; 2],
+) -> [ryo_table::KeyReach; 2]
+where
+    Store: Tables,
+{
+    match candidates {
+        operators::select::types::Candidates::Literal { column, .. }
+        | operators::select::types::Candidates::Member { column, .. } => [
+            tables[0].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+                store.reach(tbl, *column)
+            }),
+            ryo_table::KeyReach::EveryPiece,
+        ],
+        operators::select::types::Candidates::Pair { left, right } => [
+            tables[0].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+                store.reach(tbl, *left)
+            }),
+            tables[1].map_or(ryo_table::KeyReach::EveryPiece, |tbl| {
+                store.reach(tbl, *right)
+            }),
+        ],
+        operators::select::types::Candidates::All => [ryo_table::KeyReach::EveryPiece; 2],
+    }
 }
 
 /// Prepared candidate scan choice and residual compiled checks for a non-band select.
@@ -630,6 +661,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             columns: &columns,
             bucketed: spec.bucketed,
             phase: spec.phase,
+            reaches: spec.reaches,
         };
         let outcome = crate::kernels::concepts::band::service::run_pair(
             select,
@@ -735,6 +767,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             columns: &columns,
             bucketed: spec.bucketed,
             phase: spec.phase,
+            reaches: spec.reaches,
         };
         let outcome = crate::kernels::concepts::band::service::run_pair(
             select,
@@ -772,6 +805,23 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             }
         }
         outcome
+    }
+
+    /// Return single-source distinct columns when `select` does not need multi-source deduplication.
+    fn unique_columns_for_select<'a, S>(
+        select: &Selection,
+        inputs: &'a [S],
+        phase: crate::kernels::concepts::band::schema::PairPhase,
+    ) -> Result<Option<Vec<S::Cursor<'a>>>, OperatorFault>
+    where
+        S: TableRead,
+    {
+        if inputs.len() > 1
+            && select.multiplicity == operators::select::types::Multiplicity::Distinct
+        {
+            return Ok(None);
+        }
+        select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(phase))
     }
 
     /// Map a pair execution phase to its single-file elision domain.
@@ -868,18 +918,19 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
-        let unique = (!multi_distinct)
-            .then(|| {
-                select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(spec.phase))
-            })
-            .transpose()?
-            .flatten();
+        let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
         let width = select.values.len();
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
         let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
-        let mut scan = open_candidates(plan.candidates, &spec.args.probe, inputs)?;
+        let mut scan = open_candidates_with_reach(
+            plan.candidates,
+            &spec.args.probe,
+            inputs,
+            spec.reaches,
+            spec.phase,
+        )?;
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             self.evaluate_row(term, &columns, rows, scratch.answers, resources)
         };
@@ -1032,6 +1083,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                             args: selection_key.arguments,
                             bucketed: [None, None],
                             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
+                            reaches: [ryo_table::KeyReach::EveryPiece; 2],
                         },
                         &next_readers,
                         run.resources,
@@ -1055,6 +1107,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         args: &SelectArguments,
         sources: &[Store::Reader<'_>],
         bucketed: [Option<ryo_table::ColumnNumber>; 2],
+        reaches: [ryo_table::KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault>
     where
         Store: Tables,
@@ -1096,6 +1149,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     args,
                     bucketed,
                     phase,
+                    reaches,
                 },
                 sources,
                 run.resources,
@@ -1449,6 +1503,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 args: frame.args,
                 bucketed: [None, None],
                 phase,
+                reaches: [ryo_table::KeyReach::EveryPiece; 2],
             };
             if let Some(other_owned) = current.as_ref() {
                 let other_read = run.buffers.as_ref().store.read(other_owned);
@@ -1579,6 +1634,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             args: entry.entry_args,
             bucketed: [None, None],
             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
+            reaches: [ryo_table::KeyReach::EveryPiece; 2],
         };
         if entry.entry_node.producers.len() == 2 {
             let other_source = select_order::kept_ordinal(entry.keyed_source);
@@ -2085,7 +2141,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let sources = select_order::order_pair_readers(partner, kept, matched);
         let bucketed =
             select_order::order_pair_readers(partner, state.primary_bucket, partner_bucket);
-        self.finish_select_readers(run, select, args, &sources, bucketed)
+        let reaches = if matches!(
+            run.inputs.phase(),
+            crate::run::types::RunPhase::AfterLastFile(_)
+        ) {
+            let source_tables = select_order::order_pair_readers(
+                partner,
+                run.frame_slots[0].get(),
+                run.frame_slots[1].get(),
+            );
+            select_candidate_reaches(
+                &run.buffers.as_ref().store,
+                &select.candidates,
+                &source_tables,
+            )
+        } else {
+            [ryo_table::KeyReach::EveryPiece; 2]
+        };
+        self.finish_select_readers(run, select, args, &sources, bucketed, reaches)
     }
 
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
@@ -2160,7 +2233,26 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            return self.finish_select_readers(run, select, args, &[source], [bucket_col, None]);
+            let reaches = if matches!(
+                run.inputs.phase(),
+                crate::run::types::RunPhase::AfterLastFile(_)
+            ) {
+                select_candidate_reaches(
+                    &run.buffers.as_ref().store,
+                    &select.candidates,
+                    &[slot.get(), None],
+                )
+            } else {
+                [ryo_table::KeyReach::EveryPiece; 2]
+            };
+            return self.finish_select_readers(
+                run,
+                select,
+                args,
+                &[source],
+                [bucket_col, None],
+                reaches,
+            );
         }
         let count = node.source_shapes.len();
         if let Some(id) =
@@ -2172,7 +2264,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .take(count)
             .collect::<Vec<_>>();
         let sources = self.pull_all(run, owner, &handles)?;
-        self.finish_select_readers(run, select, args, &sources, [None, None])
+        self.finish_select_readers(
+            run,
+            select,
+            args,
+            &sources,
+            [None, None],
+            [ryo_table::KeyReach::EveryPiece; 2],
+        )
     }
 
     /// Execute one probe step of `step_antijoin`, returning `Some(NeedNode)` if suspended.
@@ -2352,7 +2451,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     let right = self.pull_ready(run, owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = execute::take_primary(run)?;
-                    sets::finish_antijoin(run, node, args, &left, &right)?;
+                    sets::finish_antijoin(run, node, args, &left, &right, slot.get())?;
                     return Ok(KernelProgress::Done);
                 }
                 None => return Err(OperatorFault::NotRun),

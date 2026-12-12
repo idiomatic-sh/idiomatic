@@ -120,7 +120,10 @@ where
     let numbers = &mut buffers.as_mut().numbers;
     numbers.clear();
     for key in keys {
-        numbers.extend_from_slice(read.rows_of(column, key).0);
+        let _hit = read.find(column, key, |row| {
+            numbers.push(row);
+            ryo_table::RowHit::Miss
+        });
     }
     let columns = (0..usize::from(read.width()))
         .map(|index| u32::try_from(index).map(ryo_table::ColumnNumber::from))
@@ -152,7 +155,10 @@ where
         if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
             continue;
         }
-        numbers.extend_from_slice(read.rows_of(column, key).0);
+        let _hit = read.find(column, key, |row| {
+            numbers.push(row);
+            ryo_table::RowHit::Miss
+        });
     }
     if numbers.len() > 1 {
         numbers.sort_unstable();

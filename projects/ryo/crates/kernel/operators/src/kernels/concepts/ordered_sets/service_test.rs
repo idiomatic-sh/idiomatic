@@ -53,7 +53,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
               args,
               left: &crate::test_tables::TestReader<'_>,
               right: &crate::test_tables::TestReader<'_>| {
-                finish_antijoin(run, node, args, left, right)
+                finish_antijoin(run, node, args, left, right, None)
             }
         ),
         ""

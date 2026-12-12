@@ -440,8 +440,14 @@ where
                 (*parent, *child)
             };
             let endpoint = source.column(value);
-            for &row in source.rows_of(key, u64::from(node).into()).0 {
-                visit(NodeId::from(u64::from(endpoint.at(row))))?;
+            let hit = source.find(key, u64::from(node).into(), |row| {
+                match visit(NodeId::from(u64::from(endpoint.at(row)))) {
+                    ControlFlow::Continue(()) => ryo_table::RowHit::Miss,
+                    ControlFlow::Break(()) => ryo_table::RowHit::Hit,
+                }
+            });
+            if hit == ryo_table::RowHit::Hit {
+                return ControlFlow::Break(());
             }
         }
         Links::Tree(inputs, limit) => {
@@ -578,20 +584,35 @@ where
     let domain_rows = usize::from(domain.rows());
     if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
         let cursor = domain.column(domain_id);
-        if let ryo_table::DirectSlice::Contiguous(slice) = cursor.direct_slice() {
-            let ids = slice.get(..domain_rows).unwrap_or(slice);
-            return axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-                ids.contains(&CellWord::from(u64::from(node)))
-                    .then_some(node)
-            });
-        }
+        return match cursor.direct_slice() {
+            ryo_table::DirectSlice::Contiguous(slice) => {
+                let ids = slice.get(..domain_rows).unwrap_or(slice);
+                axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
+                    ids.contains(&CellWord::from(u64::from(node)))
+                        .then_some(node)
+                })
+            }
+            ryo_table::DirectSlice::Translated => {
+                let mut ids = [CellWord::from(u64::MAX); SMALL_DOMAIN_SCAN_LIMIT];
+                for (idx, slot) in ids.iter_mut().take(domain_rows).enumerate() {
+                    if let Ok(row_u32) = u32::try_from(idx) {
+                        *slot = cursor.at(ryo_table::RowNumber::from(row_u32));
+                    }
+                }
+                let slice = ids.get(..domain_rows).unwrap_or(&ids);
+                axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
+                    slice
+                        .contains(&CellWord::from(u64::from(node)))
+                        .then_some(node)
+                })
+            }
+        };
     }
     axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-        domain
-            .rows_of(domain_id, u64::from(node).into())
-            .0
-            .first()
-            .map(|_| node)
+        (domain.find(domain_id, u64::from(node).into(), |_| {
+            ryo_table::RowHit::Hit
+        }) == ryo_table::RowHit::Hit)
+            .then_some(node)
     })
 }
 

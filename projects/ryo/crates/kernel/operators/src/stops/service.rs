@@ -306,7 +306,10 @@ impl<I: Instruments> StopsService<I> {
             },
             &slot,
         ) {
-            Ok(Some(reader)) if reader.rows_of(probe.column, probe.word).0.is_empty() => {
+            Ok(Some(reader))
+                if reader.find(probe.column, probe.word, |_| ryo_table::RowHit::Hit)
+                    != ryo_table::RowHit::Hit =>
+            {
                 StopAnswer::Empty
             }
             Ok(Some(_) | None) | Err(_) => StopAnswer::Proceed,
@@ -368,7 +371,9 @@ impl<I: Instruments> StopsService<I> {
             return StopAnswer::Proceed;
         };
         for &word in set.words.iter() {
-            if !reader.rows_of(probe.column, word.0.into()).0.is_empty() {
+            if reader.find(probe.column, word.0.into(), |_| ryo_table::RowHit::Hit)
+                == ryo_table::RowHit::Hit
+            {
                 return StopAnswer::Proceed;
             }
         }
@@ -442,7 +447,8 @@ impl<I: Instruments> StopsService<I> {
         };
         for item in items {
             if let Scalar::Value(Symbol, word) = item
-                && !reader.rows_of(probe.column, *word).0.is_empty()
+                && reader.find(probe.column, *word, |_| ryo_table::RowHit::Hit)
+                    == ryo_table::RowHit::Hit
             {
                 return StopAnswer::Proceed;
             }

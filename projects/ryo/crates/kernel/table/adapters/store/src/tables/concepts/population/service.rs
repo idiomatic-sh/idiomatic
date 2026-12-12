@@ -361,7 +361,7 @@ fn same_piece(left: &PieceBlock, right: &PieceBlock) -> PieceMatch {
 }
 
 /// Computes or returns cached starting global row offsets for each piece.
-fn piece_offsets(pop: &Population) -> &[RowNumber] {
+pub(crate) fn piece_offsets(pop: &Population) -> &[RowNumber] {
     pop.offsets.get_or_init(|| {
         let mut cursor = 0_u32;
         pop.pieces

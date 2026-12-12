@@ -187,7 +187,7 @@ impl<P: ColumnPool, I: Instruments> TableColumns for WorkerReader<'_, P, I> {
                 .columns
                 .get(col_idx)
                 .map_or(column_service::wrap(ColumnCursor::Empty), |stored| {
-                    column_service::wrap(ColumnCursor::Packed(&stored.words))
+                    column_service::wrap(ColumnCursor::Packed(&stored.words, block.rows))
                 }),
             ReaderSource::Table(inner) => inner.column_at(column),
         }

@@ -423,3 +423,249 @@ fn single_file_equijoin_skips_file_postings_index() {
         "single-file join must not build a postings index on CellKind::File"
     );
 }
+
+/// Borrowed non-contiguous column cursor used to verify cross-file zero-`rows_of` execution.
+#[derive(Clone, Copy)]
+struct TranslatedSliceCol<'a>(&'a [u64]);
+
+impl ryo_table::ColumnRead for TranslatedSliceCol<'_> {
+    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(self.0[usize::try_from(u32::from(row)).expect("row fits usize")])
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
+}
+
+/// Test table that panics on `rows_of` (and optionally on `matching`/`find`) to prove B2/B3 routing.
+struct NoRowsOfTable<'a> {
+    cols: Vec<&'a [u64]>,
+    kinds: Vec<CellKind>,
+    rows: usize,
+    allow_matching: bool,
+}
+
+impl ryo_table::StoredRead for NoRowsOfTable<'_> {
+    fn width(&self) -> ryo_table::Count {
+        self.cols.len().into()
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        self.rows.into()
+    }
+    fn kind(&self, column: ryo_table::ColumnNumber) -> CellKind {
+        self.kinds[usize::try_from(u32::from(column)).expect("col fits usize")]
+    }
+    fn cell(
+        &self,
+        row: ryo_table::RowNumber,
+        column: ryo_table::ColumnNumber,
+    ) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(
+            self.cols[usize::try_from(u32::from(column)).expect("col fits usize")]
+                [usize::try_from(u32::from(row)).expect("row fits usize")],
+        )
+    }
+}
+
+impl ryo_table::TableColumns for NoRowsOfTable<'_> {
+    type Cursor<'a>
+        = TranslatedSliceCol<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+        TranslatedSliceCol(self.cols[usize::try_from(u32::from(column)).expect("col fits usize")])
+    }
+}
+
+impl ryo_table::TableRead for NoRowsOfTable<'_> {
+    fn matching(
+        &self,
+        column: ryo_table::ColumnNumber,
+        key: ryo_table::CellWord,
+        into: &mut Vec<ryo_table::RowNumber>,
+    ) {
+        assert!(
+            self.allow_matching,
+            "asymmetric EveryPiece ScanPartner must not invoke matching()"
+        );
+        into.clear();
+        let target = u64::from(key);
+        let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
+        for (idx, &word) in col.iter().enumerate() {
+            if word == target {
+                into.push(ryo_table::RowNumber::from(
+                    u32::try_from(idx).expect("idx fits u32"),
+                ));
+            }
+        }
+    }
+    fn rows_of(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _key: ryo_table::CellWord,
+    ) -> ryo_table::MatchedRows<'_> {
+        panic!("cross-file FilePieces / asymmetric EveryPiece partner must never call rows_of");
+    }
+    fn find(
+        &self,
+        column: ryo_table::ColumnNumber,
+        key: ryo_table::CellWord,
+        mut hit: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> ryo_table::RowHit {
+        assert!(
+            self.allow_matching,
+            "asymmetric EveryPiece ScanPartner must not invoke find()"
+        );
+        let target = u64::from(key);
+        let col = self.cols[usize::try_from(u32::from(column)).expect("col fits usize")];
+        for (idx, &word) in col.iter().enumerate() {
+            if word == target
+                && hit(ryo_table::RowNumber::from(
+                    u32::try_from(idx).expect("idx fits u32"),
+                )) == ryo_table::RowHit::Hit
+            {
+                return ryo_table::RowHit::Hit;
+            }
+        }
+        ryo_table::RowHit::Miss
+    }
+}
+
+/// Runs `run_pair_pushed` for a single-key equijoin over two `NoRowsOfTable` inputs.
+fn run_no_rows_of_join(
+    lhs: &NoRowsOfTable<'_>,
+    rhs: &NoRowsOfTable<'_>,
+    probe: &ProbeMark,
+    reaches: [ryo_table::KeyReach; 2],
+) -> Vec<(u32, u32)> {
+    use super::schema::{PairContext, PairPhase};
+    use super::service::run_pair_pushed;
+    use crate::compare::schema::ScalarCell;
+    use crate::compare::types::Scalar;
+    use crate::operator_catalog::collections::operators::select::types::{
+        Candidates, Multiplicity, Selection,
+    };
+    use ryo_table::{RowNumber, TableColumns as _};
+
+    let select = Selection {
+        admission: None,
+        candidates: Candidates::Pair {
+            left: 0.into(),
+            right: 0.into(),
+        },
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+        ),
+        values: vec![
+            Scalar::Column(0.into(), 1.into(), CellKind::Number),
+            Scalar::Column(1.into(), 1.into(), CellKind::Number),
+        ],
+    };
+    let columns = vec![
+        vec![lhs.column(0.into()), lhs.column(1.into())],
+        vec![rhs.column(0.into()), rhs.column(1.into())],
+    ];
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches,
+    };
+    let mut eval =
+        |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
+            panic!("exact single-column equijoin requires no residual eval")
+        };
+    let mut pairs = Vec::new();
+    run_pair_pushed(&select, probe, lhs, rhs, ctx, &mut eval, &mut |pair, _| {
+        pairs.push((u32::from(pair[0]), u32::from(pair[1])));
+        Ok(())
+    })
+    .expect("cross-file equijoin succeeds");
+    pairs
+}
+
+#[test]
+fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of() {
+    use ryo_table::KeyReach;
+
+    let driver_keys = [42_u64, u64::MAX, 7, 42, 999, 100];
+    let driver_tags = [10_u64, 20, 30, 40, 50, 60];
+    let mut partner_keys = vec![1_000_000_u64; 5_000];
+    let partner_vals: Vec<u64> = (0_u64..5_000).collect();
+    partner_keys[50] = 100_u64;
+    partner_keys[100] = u64::MAX;
+    partner_keys[200] = 42_u64;
+    partner_keys[300] = 7_u64;
+    partner_keys[400] = 42_u64;
+    partner_keys[4_500] = 100_u64;
+
+    let lhs = NoRowsOfTable {
+        cols: vec![&driver_keys, &driver_tags],
+        kinds: vec![CellKind::Number, CellKind::Number],
+        rows: driver_keys.len(),
+        allow_matching: false,
+    };
+    let rhs = NoRowsOfTable {
+        cols: vec![&partner_keys, &partner_vals],
+        kinds: vec![CellKind::Number, CellKind::Number],
+        rows: partner_keys.len(),
+        allow_matching: false,
+    };
+    let rhs_pieces = NoRowsOfTable {
+        cols: vec![&partner_keys, &partner_vals],
+        kinds: vec![CellKind::Number, CellKind::Number],
+        rows: partner_keys.len(),
+        allow_matching: true,
+    };
+
+    let want_exhaustive = vec![
+        (0, 200),
+        (0, 400),
+        (2, 300),
+        (3, 200),
+        (3, 400),
+        (5, 50),
+        (5, 4_500),
+    ];
+    let want_semi = vec![(0, 200), (2, 300), (3, 200), (5, 50)];
+
+    assert_eq!(
+        run_no_rows_of_join(
+            &lhs,
+            &rhs,
+            &ProbeMark::Unmarked,
+            [KeyReach::EveryPiece, KeyReach::EveryPiece],
+        ),
+        want_exhaustive
+    );
+    assert_eq!(
+        run_no_rows_of_join(
+            &lhs,
+            &rhs,
+            &ProbeMark::Probed(1.into()),
+            [KeyReach::EveryPiece, KeyReach::EveryPiece],
+        ),
+        want_semi
+    );
+    assert_eq!(
+        run_no_rows_of_join(
+            &lhs,
+            &rhs_pieces,
+            &ProbeMark::Unmarked,
+            [KeyReach::EveryPiece, KeyReach::FilePieces],
+        ),
+        want_exhaustive
+    );
+    assert_eq!(
+        run_no_rows_of_join(
+            &lhs,
+            &rhs_pieces,
+            &ProbeMark::Probed(1.into()),
+            [KeyReach::EveryPiece, KeyReach::FilePieces],
+        ),
+        want_semi
+    );
+}

@@ -427,7 +427,12 @@ where
     let outcome = {
         let right = run.buffers.as_ref().store.read(&owned);
         crate::kernels::concepts::ordered_sets::service::finish_antijoin(
-            run, node, args, left, &right,
+            run,
+            node,
+            args,
+            left,
+            &right,
+            Some(&owned),
         )
     };
     run.buffers.as_mut().store.release(owned);

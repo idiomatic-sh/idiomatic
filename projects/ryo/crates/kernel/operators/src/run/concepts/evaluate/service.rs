@@ -161,11 +161,23 @@ where
     Ok(())
 }
 
-/// Release materialized file-local input tables whose sole consumer is `node` (and which are not
-/// protected or cross-file constants) once `node` has completed and dropped its frame readers.
+/// Maximum cell count (`rows * width.max(1)`) retained until `request_ended` for cross-file
+/// single-consumer intermediates so caller-side small-node reuse memos can still inspect them.
+const CROSS_FILE_RELEASE_MIN_CELLS: usize = 128;
+
+/// Release materialized single-consumer intermediate tables whose sole consumer is `node` (and
+/// which are not protected) once `node` has completed and dropped its frame readers.
+///
+/// In `RunPhase::File(_)` only file-local intermediates (`StepScope::PerFile`) are released from
+/// `state.frame`; request-wide constants stay alive across files. In `RunPhase::AfterLastFile(_)`
+/// all evaluated nodes reside in `state.constants`, so unprotected owned single-consumer
+/// intermediates larger than `CROSS_FILE_RELEASE_MIN_CELLS` are released promptly instead of
+/// accumulating until `request_ended`, while tiny tables (`<= 128` cells) remain available for
+/// request-end reuse memoization.
 fn release_single_consumers<S>(
     program: &PreparedProgram,
     node: PlanNodeId,
+    phase: &RunPhase<'_>,
     buffers: &mut FileBuffers<S>,
 ) where
     S: Tables,
@@ -176,16 +188,37 @@ fn release_single_consumers<S>(
     let Ok(bound) = bound_node(program, node) else {
         return;
     };
+    let cross_file = matches!(phase, RunPhase::AfterLastFile(_));
     let state = buffers.as_mut();
     for &input in &bound.inputs {
+        if input == node || state.protected.contains(&input) {
+            continue;
+        }
         let ordinal = crate::prepare::concepts::demands::service::plan_index(input).0;
         let Some(producer) = program.as_ref().nodes.get(ordinal) else {
             continue;
         };
-        if producer.consumers != crate::prepare::types::Consumers::Single
-            || producer.lifetime != StepScope::PerFile
-            || state.protected.contains(&input)
-        {
+        if producer.consumers != crate::prepare::types::Consumers::Single {
+            continue;
+        }
+        if cross_file {
+            let should_release = match state.constants.get(&input) {
+                Some(NodeTable::Materialized(TableHandle::Owned(table))) => {
+                    let reader = state.store.read(table);
+                    usize::from(reader.rows()).saturating_mul(usize::from(reader.width()).max(1))
+                        > CROSS_FILE_RELEASE_MIN_CELLS
+                }
+                _ => false,
+            };
+            if should_release
+                && let Some(NodeTable::Materialized(TableHandle::Owned(table))) =
+                    state.constants.remove(&input)
+            {
+                state.store.release(table);
+            }
+            continue;
+        }
+        if producer.lifetime != StepScope::PerFile {
             continue;
         }
         let slot_idx = usize::try_from(
@@ -350,7 +383,8 @@ macro_rules! evaluate_demanded {
         })();
         release_temporaries($buffers, mark);
         if evaluated && excluded.is_none() && outcome.is_ok() {
-            release_single_consumers($program, $node, $buffers);
+            let phase = $inputs.phase();
+            release_single_consumers($program, $node, &phase, $buffers);
         }
         let count = published_rows($buffers, $node, &outcome);
         instruments_of($self).leave(start, &rows_out_count(count));

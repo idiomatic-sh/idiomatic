@@ -1,0 +1,122 @@
+//! Internal data types and execution context for the antijoin operator.
+use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operator_catalog::concepts::arguments::types::FileDomain;
+use ryo_table::{CellKind, ColumnNumber, KeyReach, RowNumber};
+
+/// Precomputed composite Fx hash over all antijoin key columns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct KeyHash(pub u64);
+
+/// Distinct left-hand key group ordinal assigned in encounter order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct KeyGroup(pub u32);
+
+/// Whether two composite keys match cell-for-cell across all key columns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyEquality {
+    /// Every key column holds the same cell word.
+    Same,
+    /// At least one key column differs.
+    Different,
+}
+
+/// One representative right-hand row stored in a composite-key antijoin hash table.
+#[derive(Clone, Copy)]
+pub(super) struct RightKeyEntry {
+    /// Precomputed composite hash over all right key columns.
+    pub hash: KeyHash,
+    /// Representative right-hand row supplying the composite key cells.
+    pub row: RowNumber,
+}
+
+/// One distinct left-hand key group stored when indexing the smaller left side.
+#[derive(Clone, Copy)]
+pub(super) struct LeftKeyEntry {
+    /// Precomputed composite hash over all left key columns.
+    pub hash: KeyHash,
+    /// Representative left-hand row supplying the composite key cells.
+    pub row: RowNumber,
+    /// Distinct group ordinal assigned to all left rows sharing this key.
+    pub group: KeyGroup,
+}
+
+/// Whether a distinct left-hand key group has been matched by at least one right-hand row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyMatch {
+    /// No right-hand row has matched this key group yet.
+    Unmatched,
+    /// At least one right-hand row has matched this key group.
+    Matched,
+}
+
+/// Classification of one `(left, right)` key column pair for elision and selectivity ordering.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PairKind {
+    /// Both key columns have `CellKind::File` (safe to elide under `SingleFileClean`).
+    FilePair,
+    /// Both key columns share the same non-`File` `CellKind`.
+    Same(CellKind),
+    /// Left and right key columns have distinct `CellKind`s (must never be elided as `File`).
+    Mismatched,
+}
+
+/// Execution phase and per-key `KeyReach` metadata for antijoin strategy selection.
+#[derive(Clone, Copy)]
+pub(crate) struct AntijoinContext<'a> {
+    /// Single-file vs general file-domain elision guarantee.
+    pub file_domain: FileDomain,
+    /// Single-file vs cross-file execution phase.
+    pub phase: PairPhase,
+    /// Per-key-column `KeyReach` aligned with `arguments.right_on` (empty defaults to `EveryPiece`).
+    pub right_reaches: &'a [KeyReach],
+}
+
+/// One aligned `(left, right)` antijoin key column pair with its kind and right-hand reach.
+#[derive(Clone, Copy)]
+pub(super) struct KeyPair {
+    /// Left key column ordinal.
+    pub left: ColumnNumber,
+    /// Right key column ordinal.
+    pub right: ColumnNumber,
+    /// Kind classification of the aligned column pair.
+    pub kind: PairKind,
+    /// Piece-routing reach of `right` on this column.
+    pub reach: KeyReach,
+}
+
+/// Selectivity tier for choosing the primary `right.find` probe column (lower is more selective).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SelectivityRank {
+    /// Highest-selectivity node identifier.
+    Node,
+    /// Cross-file `CellKind::File` key enabling `KeyReach` piece-pruning.
+    CrossFile,
+    /// High-selectivity span identifier.
+    Span,
+    /// Medium-cardinality symbol or numeric values.
+    Medium,
+    /// Mismatched left/right cell kinds.
+    Mismatched,
+    /// Low-cardinality boolean flags or single-file identifiers.
+    Low,
+}
+
+/// Execution phase and primary-column metadata passed into single- and multi-key probe helpers.
+#[derive(Clone, Copy)]
+pub(super) struct ProbePolicy {
+    /// Primary column kind classification (for multi-key low-cardinality detection).
+    pub kind: PairKind,
+    /// Piece-routing reach of `right` on the primary probe column.
+    pub reach: KeyReach,
+    /// Single-file vs cross-file execution phase.
+    pub phase: PairPhase,
+}
+
+/// Whether an asymmetric cross-file `EveryPiece` antijoin should index `left` and scan `right`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScanDecision {
+    /// Index the smaller `left` side and stream-scan `right` sequentially.
+    BuildLeftScanRight,
+    /// Probe `right` via postings (`find`) or composite fallback.
+    ProbeRight,
+}

@@ -2,6 +2,7 @@
 
 use super::types::{ColumnCache, ColumnCursor, ReadAsks, WorkerColumn};
 use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{
     CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
 };
@@ -12,6 +13,7 @@ use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, WordMap,
 };
 use std::cell::{Cell, OnceCell};
+use std::rc::Rc;
 
 impl<'c> WorkerColumn<'c> {
     /// Wraps an internal `ColumnCursor` as a public `WorkerColumn`.
@@ -60,6 +62,35 @@ pub(crate) const fn wrap(cursor: ColumnCursor<'_>) -> WorkerColumn<'_> {
     WorkerColumn::from_cursor(cursor)
 }
 
+/// Decodes one cell at global ordinal `row` from a multi-piece population without materializing.
+#[inline]
+#[must_use = "discarding the read cell drops the lookup result"]
+pub(crate) fn population_at(
+    pieces: &[Rc<PieceBlock>],
+    offsets: &[RowNumber],
+    column: ColumnNumber,
+    row: RowNumber,
+) -> CellWord {
+    let after = offsets.partition_point(|&start| start <= row);
+    let Some(piece_idx) = after.checked_sub(1) else {
+        return NULL_WORD;
+    };
+    let (Some(piece), Some(&base)) = (pieces.get(piece_idx), offsets.get(piece_idx)) else {
+        return NULL_WORD;
+    };
+    let Some(local) = u32::from(row).checked_sub(u32::from(base)) else {
+        return NULL_WORD;
+    };
+    if usize::try_from(local).is_ok_and(|idx| idx < usize::from(piece.rows)) {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        piece.columns.get(col_idx).map_or(NULL_WORD, |stored| {
+            words_service::at(&stored.words, RowNumber::from(local))
+        })
+    } else {
+        NULL_WORD
+    }
+}
+
 /// Reads the word at `row` from a `ColumnCursor`.
 #[inline]
 #[must_use = "discarding the read cell drops the lookup result"]
@@ -77,7 +108,18 @@ pub(crate) fn cursor_at(cursor: ColumnCursor<'_>, row: RowNumber) -> CellWord {
             .get(row_idx)
             .copied()
             .map_or(NULL_WORD, |word| run_word(map, word)),
-        ColumnCursor::Packed(packed) => words_service::at(packed, row),
+        ColumnCursor::Packed(packed, rows) => {
+            if row_idx < usize::from(rows) {
+                words_service::at(packed, row)
+            } else {
+                NULL_WORD
+            }
+        }
+        ColumnCursor::Population {
+            pieces,
+            offsets,
+            column,
+        } => population_at(pieces, offsets, column, row),
         ColumnCursor::Empty => NULL_WORD,
     }
 }
@@ -119,7 +161,28 @@ impl<I: Instruments> ColumnService<I> {
             ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
                 translated.extend_from_slice(slice.get(..row_len).unwrap_or(slice));
             }
-            ColumnCursor::Packed(words) => words_service::append(words, rows, &mut translated),
+            ColumnCursor::Packed(words, piece_rows) => {
+                words_service::append(
+                    words,
+                    RowCount::from(row_len.min(usize::from(piece_rows))),
+                    &mut translated,
+                );
+            }
+            ColumnCursor::Population { pieces, column, .. } => {
+                let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                for piece in pieces {
+                    let remaining = row_len.saturating_sub(translated.len());
+                    if remaining == 0 {
+                        break;
+                    }
+                    let take = usize::from(piece.rows).min(remaining);
+                    if let Some(stored) = piece.columns.get(col_idx) {
+                        words_service::append(&stored.words, RowCount::from(take), &mut translated);
+                    } else {
+                        translated.resize(translated.len() + take, NULL_WORD);
+                    }
+                }
+            }
             ColumnCursor::Empty => {}
         }
         self.instruments.leave(
@@ -169,21 +232,7 @@ impl<I: Instruments> ColumnService<I> {
                 return cached.get(row_idx).copied().unwrap_or(NULL_WORD);
             }
         }
-        match cursor {
-            ColumnCursor::Numbers(cells) | ColumnCursor::Owned(cells) => {
-                cells.get(row_idx).copied().unwrap_or(NULL_WORD)
-            }
-            ColumnCursor::Nodes(cells) => cells
-                .get(row_idx)
-                .copied()
-                .map_or(NULL_WORD, translate_node),
-            ColumnCursor::Words(cells, map) => cells
-                .get(row_idx)
-                .copied()
-                .map_or(NULL_WORD, |word| run_word(map, word)),
-            ColumnCursor::Packed(packed) => words_service::at(packed, row),
-            ColumnCursor::Empty => NULL_WORD,
-        }
+        cursor_at(cursor, row)
     }
 
     /// Opens a cursor on a lent column, installing a full translation once `asked * 4 >= rows`.
@@ -253,7 +302,8 @@ impl ColumnRead for WorkerColumn<'_> {
             }
             ColumnCursor::Nodes(_)
             | ColumnCursor::Words(_, _)
-            | ColumnCursor::Packed(_)
+            | ColumnCursor::Packed(_, _)
+            | ColumnCursor::Population { .. }
             | ColumnCursor::Empty => ryo_table::DirectSlice::Translated,
         }
     }

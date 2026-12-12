@@ -6,7 +6,8 @@ use super::types::{
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::service::{IndexService, rows_for};
-use crate::tables::concepts::population::service::PopulationService;
+use crate::tables::concepts::packed_words::service as words_service;
+use crate::tables::concepts::population::service::{PopulationService, piece_offsets};
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::service::{self as column_service, ColumnService};
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
@@ -229,12 +230,29 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
                 )
             }
             TableStorage::Population(pop) => {
-                let full = self.context.population.materialize(pop);
-                full.columns
-                    .get(col_idx)
-                    .and_then(|col| col.get(row_idx))
-                    .copied()
-                    .unwrap_or(NULL_WORD)
+                if let Some(full) = pop.materialized.get() {
+                    return full
+                        .columns
+                        .get(col_idx)
+                        .and_then(|col| col.get(row_idx))
+                        .copied()
+                        .unwrap_or(NULL_WORD);
+                }
+                match pop.pieces.as_slice() {
+                    [] => NULL_WORD,
+                    [only] => {
+                        if row_idx < usize::from(only.rows) {
+                            only.columns
+                                .get(col_idx)
+                                .map_or(NULL_WORD, |stored| words_service::at(&stored.words, row))
+                        } else {
+                            NULL_WORD
+                        }
+                    }
+                    pieces => {
+                        column_service::population_at(pieces, piece_offsets(pop), column, row)
+                    }
+                }
             }
         }
     }
@@ -265,12 +283,31 @@ impl<P: ColumnPool, I: Instruments> WorkerTableInner<P, I> {
                 )
             }
             TableStorage::Population(pop) => {
-                let full = self.context.population.materialize(pop);
-                full.columns
-                    .get(col_idx)
-                    .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
-                        column_service::wrap(ColumnCursor::Owned(col.as_slice()))
-                    })
+                if let Some(full) = pop.materialized.get() {
+                    return full
+                        .columns
+                        .get(col_idx)
+                        .map_or(column_service::wrap(ColumnCursor::Empty), |col| {
+                            column_service::wrap(ColumnCursor::Owned(col.as_slice()))
+                        });
+                }
+                if col_idx >= shape_columns(&pop.shape).len() {
+                    return column_service::wrap(ColumnCursor::Empty);
+                }
+                match pop.pieces.as_slice() {
+                    [] => column_service::wrap(ColumnCursor::Empty),
+                    [only] => only.columns.get(col_idx).map_or(
+                        column_service::wrap(ColumnCursor::Empty),
+                        |stored| {
+                            column_service::wrap(ColumnCursor::Packed(&stored.words, only.rows))
+                        },
+                    ),
+                    pieces => column_service::wrap(ColumnCursor::Population {
+                        pieces,
+                        offsets: piece_offsets(pop),
+                        column,
+                    }),
+                }
             }
         }
     }

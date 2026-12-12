@@ -1,8 +1,10 @@
 //! `Copy` column cursors (`WorkerColumn`) and shared lent-column translation caches.
 
 use crate::tables::concepts::packed_words::types::Words;
-use ryo_table::{CellWord, WordMap};
+use crate::tables::concepts::worker_room::types::PieceBlock;
+use ryo_table::{CellWord, ColumnNumber, RowCount, RowNumber, WordMap};
 use std::cell::{Cell, OnceCell};
+use std::rc::Rc;
 
 /// Count of lent reads against one column used to trigger full-column translation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,8 +21,17 @@ pub(crate) enum ColumnCursor<'c> {
     Nodes(&'c [CellWord]),
     /// Lent symbol provider column slice (translates through the installed `WordMap`).
     Words(&'c [CellWord], &'c WordMap),
-    /// Packed piece column decoded in place.
-    Packed(&'c Words),
+    /// Packed piece column decoded in place within its piece row bound.
+    Packed(&'c Words, RowCount),
+    /// Multi-piece population column decoded in place via piece offsets without materializing.
+    Population {
+        /// Ordered non-empty piece blocks backing this population.
+        pieces: &'c [Rc<PieceBlock>],
+        /// Starting global row offset for each piece (strictly ascending, same length as `pieces`).
+        offsets: &'c [RowNumber],
+        /// Column ordinal decoded within each piece block.
+        column: ColumnNumber,
+    },
     /// Empty column with zero rows.
     Empty,
 }

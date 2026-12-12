@@ -276,7 +276,8 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             other @ (ColumnCursor::Owned(_)
             | ColumnCursor::Nodes(_)
             | ColumnCursor::Words(..)
-            | ColumnCursor::Packed(_)
+            | ColumnCursor::Packed(..)
+            | ColumnCursor::Population { .. }
             | ColumnCursor::Empty) => {
                 panic!("expected lent Numbers cursor borrowing submitted buffer, got {other:?}");
             }
@@ -324,7 +325,8 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         other @ (ColumnCursor::Numbers(_)
         | ColumnCursor::Nodes(_)
         | ColumnCursor::Words(..)
-        | ColumnCursor::Packed(_)
+        | ColumnCursor::Packed(..)
+        | ColumnCursor::Population { .. }
         | ColumnCursor::Empty) => {
             panic!("expected Owned cursor, got {other:?}");
         }
