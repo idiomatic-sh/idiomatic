@@ -404,3 +404,32 @@ impl ReplayCase<ryo_replay::RecordingKit> for KeyedDemandReplay {
         verify_demand(expected, &actual, checks);
     }
 }
+
+/// Trace the file-local source of a projected node identifier.
+pub(crate) struct NodeOriginReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for NodeOriginReplay {
+    const OPERATION: OperationId = OperationId::new("plan.node-origin");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_demand(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::origin::service::node_origin"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_demand(expected, &actual, checks);
+    }
+}

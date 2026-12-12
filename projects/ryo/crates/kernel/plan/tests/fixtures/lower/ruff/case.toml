@@ -12,6 +12,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.node-origin" = "src/partition/concepts/origin/service.rs"
 "plan.keyed-demand" = "src/partition/concepts/demand/service.rs"
 "plan.project-crossing" = "src/partition/concepts/filters/service.rs"
 "plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
@@ -30,6 +31,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.node-origin" = 1
 "plan.keyed-demand" = 1
 "plan.project-crossing" = 1
 "plan.dependency-cut" = 1
@@ -588,8 +590,15 @@ point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.node-origin"
+point = "ryo_plan::partition::concepts::origin::service::node_origin"
+calls = 1
+counts = {}
+
 # The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.node-origin" = ["parent-column-demand"]
 "plan.keyed-demand" = ["parent-column-demand"]
 "plan.project-crossing" = ["dependency-crossing"]
 "plan.dependency-cut" = ["dependency-crossing"]

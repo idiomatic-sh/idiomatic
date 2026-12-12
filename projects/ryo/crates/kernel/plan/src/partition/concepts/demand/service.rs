@@ -10,7 +10,7 @@ use crate::partition::concepts::columns::service::{
 use crate::partition::concepts::columns::types::{EqualityPair, Locality, StepReach};
 use crate::partition::concepts::demand::types::{DemandTotality, KeyedDemand};
 use crate::partition::concepts::origin::service::{
-    ORIGIN_DEPTH, axis_orientation, native_child_extent, node_origin, union_demands,
+    NodeOrigins, axis_orientation, native_child_extent, union_demands,
 };
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::constants::ID_COLUMN;
@@ -29,14 +29,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Infer how a crossing can restrict the set of requested nodes.
 #[derive(Debug)]
 pub(crate) struct CrossingDemand<I> {
+    /// Trace a proof to its file-local source.
+    origins: NodeOrigins<I>,
     /// Shared with the rule cut owner.
     instruments: I,
 }
 
 impl<I: Instruments> CrossingDemand<I> {
     /// Bind the measurement adapter before traversing rules.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            origins: NodeOrigins::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
@@ -67,10 +72,11 @@ impl<I: Instruments> CrossingDemand<I> {
                             && locality_at(local, reader) != Locality::Local
                     })
                     .all(|reader| {
-                        let demand =
-                            join_reader_demand(steps, local, source, reader).or_else(|| {
+                        let demand = self
+                            .join_reader_demand(steps, local, source, reader)
+                            .or_else(|| {
                                 let ext = extent?;
-                                axis_reader_demand(steps, local, source, reader, ext)
+                                self.axis_reader_demand(steps, local, source, reader, ext)
                             });
                         let Some(demand) = demand else {
                             return false;
@@ -91,84 +97,160 @@ impl<I: Instruments> CrossingDemand<I> {
             found
         })
     }
-}
-
-/// Prove one 2-way total cross-file select reader's keyed node demand on `source`.
-fn join_reader_demand(
-    steps: &Steps,
-    local: &[Locality],
-    source: StepNumber,
-    reader: StepNumber,
-) -> Option<KeyedDemand> {
-    let OperatorCall::Select(select) = calls(steps).get(usize::from(reader))? else {
-        return None;
-    };
-    let [first_src, second_src] = select.sources.as_slice() else {
-        return None;
-    };
-    if first_src.step == second_src.step || select_is_total(select) != DemandTotality::Total {
-        return None;
-    }
-    let (side_count, other_step) = if second_src.step == source {
-        (Count::from(1_usize), first_src.step)
-    } else {
-        (Count::from(0_usize), second_src.step)
-    };
-    let terms = flattened_condition(&select.condition);
-    terms.iter().find_map(|term| {
-        let EqualityPair { left, right } = equality_columns(steps, select, term)?;
-        if left.kind != CellKind::Node
-            || right.kind != CellKind::Node
-            || left.source == right.source
-        {
+    /// Prove one 2-way total cross-file select reader's keyed node demand on `source`.
+    fn join_reader_demand(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        source: StepNumber,
+        reader: StepNumber,
+    ) -> Option<KeyedDemand> {
+        let OperatorCall::Select(select) = calls(steps).get(usize::from(reader))? else {
+            return None;
+        };
+        let [first_src, second_src] = select.sources.as_slice() else {
+            return None;
+        };
+        if first_src.step == second_src.step || select_is_total(select) != DemandTotality::Total {
             return None;
         }
-        let (col, driver_col) = if left.source == side_count {
-            (left.column, right.column)
+        let (side_count, other_step) = if second_src.step == source {
+            (Count::from(1_usize), first_src.step)
         } else {
-            (right.column, left.column)
+            (Count::from(0_usize), second_src.step)
         };
-        let nodes = node_origin(steps, local, other_step, driver_col, ORIGIN_DEPTH)?;
-        Some(KeyedDemand { column: col, nodes })
-    })
-}
-
-/// Prove one cross-file hierarchy axis reader's keyed node demand on a native `(parent, child)` table.
-fn axis_reader_demand(
-    steps: &Steps,
-    local: &[Locality],
-    source: StepNumber,
-    reader: StepNumber,
-    extent: NodeExtent,
-) -> Option<KeyedDemand> {
-    let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
-        return None;
-    };
-    if axis.relation != source || axis.from == source || axis.domain == source {
-        return None;
+        let terms = flattened_condition(&select.condition);
+        terms.iter().find_map(|term| {
+            let EqualityPair { left, right } = equality_columns(steps, select, term)?;
+            if left.kind != CellKind::Node
+                || right.kind != CellKind::Node
+                || left.source == right.source
+            {
+                return None;
+            }
+            let (col, driver_col) = if left.source == side_count {
+                (left.column, right.column)
+            } else {
+                (right.column, left.column)
+            };
+            let nodes = self
+                .origins
+                .node_origin(steps, local, other_step, driver_col)?;
+            Some(KeyedDemand { column: col, nodes })
+        })
     }
-    let id_col = find_column_index(shape(steps, axis.from), ID_COLUMN)?;
-    let start = node_origin(steps, local, axis.from, id_col, ORIGIN_DEPTH)?;
-    let (column, nodes) = match axis.direction {
-        Direction::Child => (ColumnNumber::from(0_u32), start),
-        Direction::Descendant => (
-            ColumnNumber::from(0_u32),
-            union_demands(vec![
-                start.clone(),
-                NodeDemand::Below(Box::new(start), extent),
-            ]),
-        ),
-        Direction::Parent => (ColumnNumber::from(1_u32), start),
-        Direction::Ancestor | Direction::NearestAncestor => (
-            ColumnNumber::from(1_u32),
-            union_demands(vec![
-                start.clone(),
-                NodeDemand::Above(Box::new(start), extent),
-            ]),
-        ),
-        Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => return None,
-    };
-    Some(KeyedDemand { column, nodes })
+
+    /// Prove one cross-file hierarchy axis reader's keyed node demand on a native `(parent, child)` table.
+    fn axis_reader_demand(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        source: StepNumber,
+        reader: StepNumber,
+        extent: NodeExtent,
+    ) -> Option<KeyedDemand> {
+        let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+            return None;
+        };
+        if axis.relation != source || axis.from == source || axis.domain == source {
+            return None;
+        }
+        let id_col = find_column_index(shape(steps, axis.from), ID_COLUMN)?;
+        let start = self.origins.node_origin(steps, local, axis.from, id_col)?;
+        let (column, nodes) = match axis.direction {
+            Direction::Child => (ColumnNumber::from(0_u32), start),
+            Direction::Descendant => (
+                ColumnNumber::from(0_u32),
+                union_demands(vec![
+                    start.clone(),
+                    NodeDemand::Below(Box::new(start), extent),
+                ]),
+            ),
+            Direction::Parent => (ColumnNumber::from(1_u32), start),
+            Direction::Ancestor | Direction::NearestAncestor => (
+                ColumnNumber::from(1_u32),
+                union_demands(vec![
+                    start.clone(),
+                    NodeDemand::Above(Box::new(start), extent),
+                ]),
+            ),
+            Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => return None,
+        };
+        Some(KeyedDemand { column, nodes })
+    }
+
+    /// Prove `Reachable` node bounds for sources read only as `from` or `domain` of native hierarchy axes.
+    pub(crate) fn collect_reach_domains(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        local: &[Locality],
+        reached: &[StepReach],
+        inputs: &BTreeSet<StepNumber>,
+    ) -> BTreeMap<StepNumber, NodeDemand> {
+        let mut found = BTreeMap::new();
+        for &source in inputs {
+            if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
+                continue;
+            }
+            let mut parts = Vec::new();
+            let bounded = readers(steps, source)
+                .iter()
+                .copied()
+                .filter(|&reader| {
+                    reach_at(reached, reader) == StepReach::Reached
+                        && locality_at(local, reader) != Locality::Local
+                })
+                .all(|reader| {
+                    let Some(demand) = self.reach_reader_demand(steps, local, source, reader)
+                    else {
+                        return false;
+                    };
+                    parts.push(demand);
+                    true
+                });
+            if bounded && !parts.is_empty() {
+                drop(found.insert(source, union_demands(parts)));
+            }
+        }
+        found
+    }
+
+    /// Prove one cross-file axis reader's reach demand on `source`.
+    fn reach_reader_demand(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        source: StepNumber,
+        reader: StepNumber,
+    ) -> Option<NodeDemand> {
+        let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+            return None;
+        };
+        let count_in_axis = usize::from(axis.from == source)
+            + usize::from(axis.domain == source)
+            + usize::from(axis.relation == source);
+        if count_in_axis != 1 {
+            return None;
+        }
+        let orientation = axis_orientation(axis.direction)?;
+        let extent = native_child_extent(steps, axis.relation)?;
+        if axis.from != source && axis.domain != source {
+            return None;
+        }
+        let is_start = axis.from == source;
+        let other = if is_start { axis.domain } else { axis.from };
+        let id_col = find_column_index(shape(steps, other), ID_COLUMN)?;
+        let base = self.origins.node_origin(steps, local, other, id_col)?;
+        Some(match (is_start, orientation) {
+            (true, AxisOrientation::Ancestor) | (false, AxisOrientation::Descendant) => {
+                NodeDemand::Below(Box::new(base), extent)
+            }
+            (true, AxisOrientation::Descendant) | (false, AxisOrientation::Ancestor) => {
+                NodeDemand::Above(Box::new(base), extent)
+            }
+        })
+    }
 }
 
 /// Prove `BelowAncestorDomain` for native child edges read only by ancestor axes sharing one local domain.
@@ -215,76 +297,6 @@ pub(crate) fn collect_ancestor_domains(
         }
     }
     domains
-}
-
-/// Prove `Reachable` node bounds for sources read only as `from` or `domain` of native hierarchy axes.
-pub(crate) fn collect_reach_domains(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    local: &[Locality],
-    reached: &[StepReach],
-    inputs: &BTreeSet<StepNumber>,
-) -> BTreeMap<StepNumber, NodeDemand> {
-    let mut found = BTreeMap::new();
-    for &source in inputs {
-        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
-            continue;
-        }
-        let mut parts = Vec::new();
-        let bounded = readers(steps, source)
-            .iter()
-            .copied()
-            .filter(|&reader| {
-                reach_at(reached, reader) == StepReach::Reached
-                    && locality_at(local, reader) != Locality::Local
-            })
-            .all(|reader| {
-                let Some(demand) = reach_reader_demand(steps, local, source, reader) else {
-                    return false;
-                };
-                parts.push(demand);
-                true
-            });
-        if bounded && !parts.is_empty() {
-            drop(found.insert(source, union_demands(parts)));
-        }
-    }
-    found
-}
-
-/// Prove one cross-file axis reader's reach demand on `source`.
-fn reach_reader_demand(
-    steps: &Steps,
-    local: &[Locality],
-    source: StepNumber,
-    reader: StepNumber,
-) -> Option<NodeDemand> {
-    let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
-        return None;
-    };
-    let count_in_axis = usize::from(axis.from == source)
-        + usize::from(axis.domain == source)
-        + usize::from(axis.relation == source);
-    if count_in_axis != 1 {
-        return None;
-    }
-    let orientation = axis_orientation(axis.direction)?;
-    let extent = native_child_extent(steps, axis.relation)?;
-    if axis.from != source && axis.domain != source {
-        return None;
-    }
-    let is_start = axis.from == source;
-    let other = if is_start { axis.domain } else { axis.from };
-    let id_col = find_column_index(shape(steps, other), ID_COLUMN)?;
-    let base = node_origin(steps, local, other, id_col, ORIGIN_DEPTH)?;
-    Some(match (is_start, orientation) {
-        (true, AxisOrientation::Ancestor) | (false, AxisOrientation::Descendant) => {
-            NodeDemand::Below(Box::new(base), extent)
-        }
-        (true, AxisOrientation::Descendant) | (false, AxisOrientation::Ancestor) => {
-            NodeDemand::Above(Box::new(base), extent)
-        }
-    })
 }
 
 /// Report whether all condition and projection expressions of `select` are total (cannot fail on rows).
