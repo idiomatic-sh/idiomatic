@@ -377,3 +377,60 @@ impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T>
         crate::suites::verify(expected, actual, checks);
     }
 }
+
+/// Verify dependency propagation on the captured three-node filter, join and antijoin.
+pub(crate) struct StopMetadataReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for StopMetadataReplay {
+    const OPERATION: OperationId = OperationId::new("prepare.stop-metadata");
+    type Prepared = (crate::kernels::SelectGraph, ryo_replay::ComponentKit);
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<
+        (
+            ops::PreparedSnapshot,
+            ops::NodeTable<crate::tables::TestTable>,
+        ),
+        ops::OperatorFault,
+    >;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (graph, expected) = crate::kernels::SelectGraph::decode(capture, Self::OPERATION)?;
+        Ok(Preparation {
+            prepared: (
+                graph,
+                kit.at_point(
+                    "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",
+                ),
+            ),
+            expected,
+        })
+    }
+    fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut work = graph.bind(kit.clone())?;
+        let snapshot = ops::snapshot_prepared(&work.plan);
+        crate::builder::execute(&mut work).map(|table| (snapshot, table))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ops::StopDepsSnapshot::{None, One};
+        let (snapshot, table) = match actual {
+            Ok(answer) => answer,
+            Err(fault) => return crate::suites::verify(expected, Err(fault), checks),
+        };
+        let dependencies = snapshot.nodes.into_iter().map(|node| node.node_stop_deps);
+        checks.check(
+            "stop-dependencies",
+            if dependencies.eq([None, One(0.into()), None]) {
+                Ok(())
+            } else {
+                Err(crate::suites::err(
+                    "only the join stops on the empty filter",
+                ))
+            },
+        );
+        crate::suites::verify(expected, Ok(table), checks);
+    }
+}

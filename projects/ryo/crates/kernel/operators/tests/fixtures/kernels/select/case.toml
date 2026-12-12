@@ -15,7 +15,11 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "daf32b8a3e2536cd6184820158d075ad1d85950e8801d4f1b571268747a8c549"
 
+[components]
+"prepare.stop-metadata" = "src/prepare/concepts/stop_meta/service.rs"
+
 [operations]
+"prepare.stop-metadata" = 1
 select = 1
 
 [[points]]
@@ -76,3 +80,9 @@ point = "ryo_operators::run::concepts::writers::service::finish_lazy"
 calls = 2
 counts = {}
 outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "prepare.stop-metadata"
+point = "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata"
+calls = 1
+counts = { rows_in = 3 }

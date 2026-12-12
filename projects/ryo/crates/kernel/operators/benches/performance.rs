@@ -45,9 +45,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
     suite.run_corpus_matrix::<run::BoundItemReplay<true>>(&run_dir)?;
     suite.run_corpus_matrix::<run::BoundItemReplay<false>>(&run_dir)?;
-    suite.run::<kernels::SelectReplay>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("select"),
-    ))?;
+    let select = ryo_replay::Capture::manifest(&kernels_dir.join("select"));
+    suite.run::<kernels::SelectReplay>(&select)?;
+    suite.run::<prepare::StopMetadataReplay>(&select)?;
     let band = ryo_replay::Capture::manifest(&kernels_dir.join("band"));
     suite.run::<prepare::BindingReplay<prepare::Expressions>>(&band)?;
     suite.run::<prepare::BindingReplay<prepare::Selection>>(&band)?;
