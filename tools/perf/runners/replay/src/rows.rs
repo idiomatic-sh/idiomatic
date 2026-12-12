@@ -281,3 +281,76 @@ where
         )))
     }
 }
+
+/// A provider operation that classifies one repository-relative path.
+pub trait PathQuery {
+    /// The ordinary provider composition used for the query.
+    type Provider: RowProvider;
+    /// Selectable operation.
+    const OPERATION: OperationId;
+    /// Production entry measured independently of provider construction.
+    const POINT: &'static str;
+    /// File containing the expected classification.
+    const REFERENCE: &'static str;
+    /// Read the actual verdict through the provider's production port.
+    fn classify(port: &<Self::Provider as RowProvider>::Port, path: &str) -> &'static str;
+}
+
+/// Verify one path classification using digest-checked input and reference files.
+#[derive(Debug)]
+pub struct CapturedPath<Q>(PhantomData<Q>);
+
+impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
+    const OPERATION: OperationId = Q::OPERATION;
+    type Prepared = (<Q::Provider as RowProvider>::Port, String);
+    type Expected = String;
+    type Output<'a>
+        = &'static str
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let line = |file: &str| {
+            let bytes = capture.file(file)?;
+            let text =
+                std::str::from_utf8(bytes).map_err(|err| ReplayError::new(err.to_string()))?;
+            let value = text.strip_suffix('\n').unwrap_or(text);
+            if value.is_empty() || value.contains(['\n', '\r']) {
+                return Err(ReplayError::new(format!(
+                    "{file}: expected one nonempty line"
+                )));
+            }
+            Ok(value.to_owned())
+        };
+        Ok(Preparation {
+            prepared: (
+                Q::Provider::open(kit.at_point(Q::POINT))?,
+                line("input.txt")?,
+            ),
+            expected: line(Q::REFERENCE)?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        Q::classify(&state.0, &state.1)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "path-classification",
+            if expected == actual {
+                Ok(())
+            } else {
+                Err(ReplayError::new(format!(
+                    "expected {expected}, got {actual}"
+                )))
+            },
+        );
+    }
+}

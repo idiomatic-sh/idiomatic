@@ -28,8 +28,8 @@ where
 }
 
 /// Builds the concrete HTML project reader.
-const fn build_project() -> ProjectContract {
-    ProjectContract::new()
+const fn build_project<I>(instruments: I) -> ProjectContract<I> {
+    ProjectContract::new(instruments)
 }
 
 /// The HTML language, composed over its syntax port: what an edge links to read HTML.
@@ -42,7 +42,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -62,7 +62,7 @@ where
     R: LanguageRegistration,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

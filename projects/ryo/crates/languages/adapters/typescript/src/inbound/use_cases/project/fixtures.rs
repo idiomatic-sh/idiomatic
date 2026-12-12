@@ -56,11 +56,14 @@ impl ManifestReaders for FakeManifestReaders {
 #[must_use = "constructs a fake-backed project use case for unit tests"]
 pub(crate) fn fake_project(
     reader: ManifestReadingFake,
-) -> ProjectContract<FakeManifestReaders, NotesFake> {
-    ProjectContract::new(ProjectPorts {
-        readers: FakeManifestReaders { reader },
-        notes: NotesFake,
-    })
+) -> ProjectContract<FakeManifestReaders, NotesFake, crate::fixtures::contract::QuietKit> {
+    ProjectContract::new(
+        crate::fixtures::contract::QuietKit,
+        ProjectPorts {
+            readers: FakeManifestReaders { reader },
+            notes: NotesFake,
+        },
+    )
 }
 
 /// Runs `ProjectContract::resolve` over `request` and returns the count of packages and refusals.

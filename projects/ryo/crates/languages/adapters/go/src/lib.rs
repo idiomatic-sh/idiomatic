@@ -61,11 +61,17 @@ where
 }
 
 /// Builds the concrete Go project reader wired with its manifest reader and notes codec.
-fn build_project() -> ProjectContract<impl ProjectPorts> {
-    ProjectContract::new(GoProjectPorts {
-        manifest: gomod(),
-        notes: postcard(),
-    })
+fn build_project<I>(instruments: I) -> ProjectContract<impl ProjectPorts, I>
+where
+    I: Instruments,
+{
+    ProjectContract::new(
+        instruments,
+        GoProjectPorts {
+            manifest: gomod(),
+            notes: postcard(),
+        },
+    )
 }
 
 /// The Go language, composed over its ports: what an edge links to read Go.
@@ -78,7 +84,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -98,7 +104,7 @@ where
     R: LanguageRegistration,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

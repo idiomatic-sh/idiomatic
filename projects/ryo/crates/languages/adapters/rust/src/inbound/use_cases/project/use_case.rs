@@ -446,7 +446,14 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.env.instruments().measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContract.primary_role)
+            )),
+            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
     }
 
     fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}

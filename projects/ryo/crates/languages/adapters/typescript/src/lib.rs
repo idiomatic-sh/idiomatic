@@ -170,12 +170,19 @@ where
 }
 
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
-fn build_project()
--> ProjectContract<TypeScriptManifestReaders, impl outbound::notes::interface::NotesPort> {
-    ProjectContract::new(ProjectPorts {
-        readers: TypeScriptManifestReaders,
-        notes: postcard(),
-    })
+fn build_project<I>(
+    instruments: I,
+) -> ProjectContract<TypeScriptManifestReaders, impl outbound::notes::interface::NotesPort, I>
+where
+    I: Instruments,
+{
+    ProjectContract::new(
+        instruments,
+        ProjectPorts {
+            readers: TypeScriptManifestReaders,
+            notes: postcard(),
+        },
+    )
 }
 
 /// The TypeScript language, composed over its ports: what an edge links to read TypeScript and JavaScript.
@@ -188,7 +195,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         NAME,
         walk: walk,
@@ -208,7 +215,7 @@ where
     R: LanguageRegistration,
 {
     let walk = build_walk(instruments.clone());
-    let project = build_project();
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         NAME,
         walk: walk,

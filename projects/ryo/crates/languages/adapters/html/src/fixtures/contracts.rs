@@ -20,6 +20,6 @@ pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
 
 /// The `project` use case for HTML.
 #[must_use = "returns the HTML project contract instance"]
-pub(crate) const fn project() -> ProjectContract {
-    ProjectContract::new()
+pub(crate) const fn project() -> ProjectContract<QuietKit> {
+    ProjectContract::new(QuietKit)
 }

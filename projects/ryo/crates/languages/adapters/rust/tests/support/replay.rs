@@ -35,6 +35,9 @@ impl RowProvider for Provider {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
+        Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
+    )?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_rust::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.rs"),
     );
@@ -68,4 +71,23 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Visibility => ("fill.visibility", "visibility", "input.rs"),
     );
     suite.finish()
+}
+
+/// The project reader decides whether an explicit path is source or configuration.
+struct ProjectRole;
+impl ryo_replay::rows::PathQuery for ProjectRole {
+    type Provider = Provider;
+    const OPERATION: ryo_replay::OperationId = ryo_replay::OperationId::new("project.primary_role");
+    const POINT: &'static str =
+        "ryo_rust::inbound::use_cases::project::use_case::ProjectContract.primary_role";
+    const REFERENCE: &'static str = "primary.txt";
+    fn classify(port: &LanguageConnection, path: &str) -> &'static str {
+        match port
+            .project()
+            .primary_role(ryo_language::SourcePath::from(path))
+        {
+            ryo_language::PrimaryFileRole::Configuration => "configuration",
+            ryo_language::PrimaryFileRole::Source => "source",
+        }
+    }
 }

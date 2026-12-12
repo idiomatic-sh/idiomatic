@@ -1,0 +1,28 @@
+corpus_revision = "5190a27fe636bcd8463bba44e7de8cd9a4ddaa87"
+engine_revision = "5190a27fe636bcd8463bba44e7de8cd9a4ddaa87"
+producer = "Provider project routing contract for a repository-relative primary path."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "29da642b60810afc6e4bf3449bb79e9d7eefb1bdb064ff96869661fbb8c93f2c"
+
+[[files]]
+path = "primary.txt"
+roles = ["expected"]
+sha256 = "97c92cd09223501dccb6832ba25b8f73ed643e218d10eceebaa756a2f661be44"
+
+[components]
+"project.primary_role" = "src/inbound/use_cases/project/use_case.rs"
+
+[operations]
+"project.primary_role" = 1
+
+[entry_clocks]
+"project.primary_role" = "ryo_go::inbound::use_cases::project::use_case::ProjectContract.primary_role"
+
+[[points]]
+operation = "project.primary_role"
+point = "ryo_go::inbound::use_cases::project::use_case::ProjectContract.primary_role"
+calls = 1
+counts = {}
