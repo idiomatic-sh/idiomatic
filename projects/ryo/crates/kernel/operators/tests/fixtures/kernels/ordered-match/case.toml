@@ -16,10 +16,12 @@ roles = ["expected"]
 sha256 = "0abc3ea787b001eebcef082b86e957fee83d05bb30cfc6e4f2734c17d29997cf"
 
 [components]
+"kernel.merge-keys" = "src/operator_catalog/concepts/ordered_match_keys/service.rs"
 "kernel.ordered-groups" = "src/operator_catalog/concepts/ordered_match_groups/service.rs"
 "item.ordered-match" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
 
 [operations]
+"kernel.merge-keys" = 1
 "kernel.ordered-groups" = 1
 "item.ordered-match" = 1
 
@@ -39,6 +41,20 @@ outcomes = { Succeeded = 1 }
 [[points]]
 operation = "item.ordered-match"
 point = "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.merge-keys"
+point = "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.ordered-match"
+point = "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
