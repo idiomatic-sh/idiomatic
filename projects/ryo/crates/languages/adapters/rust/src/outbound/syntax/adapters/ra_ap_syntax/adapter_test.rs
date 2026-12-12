@@ -11,10 +11,11 @@ use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
-    ExpansionMarks as _, ExpansionMarksService, KindBits, NameText, Offset, Position, PropertyId,
-    ReportText, Symbols, TOKEN, TableBuilder,
+    ExpansionMarks as _, ExpansionMarksService, Instruments, KindBits, MeasurementCount, NameText,
+    Offset, OutcomeName, PointName, Position, PropertyId, ReportText, Symbols, TOKEN, TableBuilder,
 };
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Minimal `Output` adapter feeding directly into a `TableBuilder` for adapter tests.
 struct TableOutput<'a, 'b> {
@@ -73,9 +74,35 @@ impl Output for TableOutput<'_, '_> {
     }
 }
 
+/// Completed production passes, in completion order.
+#[derive(Clone, Debug, Default)]
+struct RustPassLog(Arc<Mutex<Vec<PointName>>>);
+
+impl Instruments for RustPassLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(start);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+impl RustPassLog {
+    fn completed(&self) -> Vec<PointName> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// Scenarios exercised by the `ra_ap_syntax` adapter tests.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Only nonopaque macro calls start the expansion pass, once per file.
+    StreamPasses,
     /// Compares every pinned `.rast` tree under `tests/fixtures/standard/` against our walk.
     Pinned,
     /// Negative control: comparing a source against a different standard dump reports a difference.
@@ -93,6 +120,12 @@ type Value = &'static str;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("stream_once_and_expand_nested_macro_arguments_as_a_single_batch"),
+        word: Word::Succeeds,
+        input: || Scenario::StreamPasses,
+        expect: Expect::Value("ok"),
+    },
     Case {
         name: CaseName("every_pinned_standard_tree_matches_our_walk"),
         word: Word::Succeeds,
@@ -115,11 +148,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Walks `source` with `SyntaxRaApSyntaxAdapter` into `Elements`.
 fn own_tree(source: &str) -> Elements {
+    recorded_tree(source, crate::fixtures::contract::QuietKit)
+}
+
+/// Feed the real streamed adapter with the kit selected by the test.
+fn recorded_tree(source: &str, kit: impl Instruments) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let adapter = SyntaxRaApSyntaxAdapter::new(
-        OpaqueMacros(&OPAQUE_MACROS),
-        crate::fixtures::contract::QuietKit,
-    );
+    let adapter = SyntaxRaApSyntaxAdapter::new(OpaqueMacros(&OPAQUE_MACROS), kit);
     {
         let mut builder = BuildersService.table_builder(
             &mut elements,
@@ -265,6 +300,36 @@ fn check_pinned_standard() -> String {
 /// Executes one adapter test scenario.
 fn subject(scenario: Scenario) -> &'static str {
     match scenario {
+        Scenario::StreamPasses => {
+            let log = RustPassLog::default();
+            let stream = PointName::from(
+                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file",
+            );
+            let expand = PointName::from(
+                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments",
+            );
+            let read = PointName::from(
+                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
+            );
+            for source in ["fn run() {}", "stringify!(a);"] {
+                let _tree = recorded_tree(source, log.clone());
+                assert_eq!(log.completed(), [stream, read]);
+            }
+            let tree = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
+            // Source hosts m and n precede generated nodes. FIFO expansion writes the nested
+            // host inner, then b from the second source host, and only then inner's argument a.
+            let references: Vec<_> = (0..u32::from(ElementReadsService.end_of(&tree)))
+                .map(Position::from)
+                .filter(|&at| {
+                    <&str>::from(kind_name(kind_of(ElementReadsService.kind_at(&tree, at))))
+                        == "name-ref"
+                })
+                .map(|at| u32::from(ElementReadsService.start_at(&tree, at)))
+                .collect();
+            assert_eq!(references, [0, 15, 3, 18, 10]);
+            assert_eq!(log.completed(), [stream, expand, read]);
+            "ok"
+        }
         Scenario::Pinned => {
             let diff = check_pinned_standard();
             Box::leak(diff.into_boxed_str())

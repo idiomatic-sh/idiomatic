@@ -1,9 +1,13 @@
 //! The adapter's writing of the parser's steps into an [`Output`] sink: a node entered and left,
 //! a token with the value it stands for, and what the parser could not read.
 
+use super::super::arguments::service::{ArgumentStep, called, index, offset};
 use super::super::constants::{CRLF, LF};
-use super::super::schemas::kind_of;
-use super::super::types::{Cursor, RustText, Step, StringLiteral};
+use super::super::schemas::{kind_of, step_of};
+use super::super::types::{
+    Cursor, Expansion, HeldMacro, MacroName, Open, RustPasses, RustText, Step, StringLiteral,
+    Walker,
+};
 use crate::domain::numeric_literals::constants::{
     FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE,
 };
@@ -14,10 +18,11 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::LexemeText;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::types::TapeTexts;
-use ra_ap_syntax::SyntaxKind;
+use ra_ap_parser::{LexedStr, TopEntryPoint};
+use ra_ap_syntax::{Edition, SyntaxKind};
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
-    Decoded as _, DecodedService, Flag, FloatBuffer, KindBits, NameText, Offset, Position,
+    Count, Decoded as _, DecodedService, Flag, FloatBuffer, KindBits, NameText, Offset, Position,
     ReportText,
 };
 
@@ -151,5 +156,177 @@ pub(in super::super) fn emit(
         Step::Error(message, at) => {
             builder.diagnostic(ReportText::from(message.0.as_ref()), *at, *at);
         }
+    }
+}
+
+impl ArgumentStep for Walker {
+    fn feed(
+        &mut self,
+        builder: &mut impl Output,
+        text: RustText<'_>,
+        step: &Step,
+        cursor: &mut Cursor,
+    ) {
+        if let Some(each) = self.held.as_mut() {
+            let from = cursor.position;
+            emit(builder, text, step, cursor);
+            match *step {
+                Step::Token(kind, _) if usize::from(each.depth) == 1 => {
+                    if from == each.start {
+                        each.opening = Some(kind);
+                    }
+                    each.closing = Some(kind);
+                }
+                Step::Token(..) | Step::Error(..) => {}
+                Step::Enter(_) => {
+                    each.depth = Count::from(usize::from(each.depth).saturating_add(1));
+                    each.closing = None;
+                }
+                Step::Exit => {
+                    each.depth = Count::from(usize::from(each.depth).saturating_sub(1));
+                }
+            }
+            if usize::from(each.depth) == 0
+                && let Some(done) = self.held.take()
+            {
+                self.open.truncate(self.open.len().saturating_sub(1));
+                if let Some(arguments) = called(&done, self, text, cursor.position)
+                    && !arguments.is_empty()
+                {
+                    self.found.push(Expansion {
+                        host: done.host,
+                        arguments,
+                    });
+                }
+            }
+            return;
+        }
+        match step {
+            Step::Token(SyntaxKind::IDENT, length) => {
+                self.name_from = cursor.position;
+                self.name_to = offset(Count::from(
+                    usize::from(index(cursor.position)).saturating_add(usize::from(*length)),
+                ));
+                self.armed = Flag::Lowered;
+            }
+            Step::Token(SyntaxKind::BANG, _) => {
+                let call = self
+                    .open
+                    .last()
+                    .is_some_and(|each| each.kind == SyntaxKind::MACRO_CALL);
+                self.armed = if call { Flag::Raised } else { Flag::Lowered };
+            }
+            Step::Token(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT, _) | Step::Exit => {}
+            Step::Enter(SyntaxKind::TOKEN_TREE) if self.armed == Flag::Raised => {
+                self.armed = Flag::Lowered;
+                let name = text
+                    .0
+                    .get(usize::from(index(self.name_from))..usize::from(index(self.name_to)));
+                self.held = Some(HeldMacro {
+                    // A missing spelling still permits the generic argument grammar,
+                    // but cannot select a named built-in such as vec! or matches!.
+                    name: match name {
+                        Some(spelling) => MacroName(spelling.into()),
+                        None => MacroName::default(),
+                    },
+                    host: self
+                        .open
+                        .last()
+                        .map_or(Position::from(0_u32), |each| each.at),
+                    start: cursor.position,
+                    depth: Count::from(1_usize),
+                    opening: None,
+                    closing: None,
+                });
+                self.open.push(Open {
+                    at: cursor.next,
+                    kind: SyntaxKind::TOKEN_TREE,
+                });
+                emit(builder, text, step, cursor);
+                return;
+            }
+            Step::Enter(_) | Step::Token(..) | Step::Error(..) => self.armed = Flag::Lowered,
+        }
+        match step {
+            Step::Enter(kind) => self.open.push(Open {
+                at: cursor.next,
+                kind: *kind,
+            }),
+            Step::Exit => self.open.truncate(self.open.len().saturating_sub(1)),
+            Step::Token(..) | Step::Error(..) => {}
+        }
+        emit(builder, text, step, cursor);
+    }
+}
+
+/// Stream source-file steps, diagnostics and trivia directly into the output.
+pub(in super::super) trait SourceStream {
+    /// Stream source-file steps, diagnostics and trivia directly into the output.
+    fn stream_file(
+        &self,
+        whole: RustText<'_>,
+        builder: &mut impl Output,
+        walker: &mut Walker,
+        cursor: &mut Cursor,
+    );
+}
+
+impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
+    fn stream_file(
+        &self,
+        whole: RustText<'_>,
+        builder: &mut impl Output,
+        walker: &mut Walker,
+        cursor: &mut Cursor,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustPasses.stream_file)
+            )));
+        let (bom_len, lex_source) = whole
+            .0
+            .strip_prefix('\u{FEFF}')
+            .map_or((0_usize, whole.0), |rest| ('\u{FEFF}'.len_utf8(), rest));
+        {
+            let lexed = LexedStr::new(Edition::CURRENT, lex_source);
+            let output = {
+                let input = lexed.to_input(Edition::CURRENT);
+                TopEntryPoint::SourceFile.parse(&input)
+            };
+            for (error, message) in lexed.errors() {
+                let range = lexed.text_range(error);
+                builder.diagnostic(
+                    ReportText::from(message),
+                    offset(Count::from(range.start.saturating_add(bom_len))),
+                    offset(Count::from(range.end.saturating_add(bom_len))),
+                );
+            }
+            let mut pending_bom = bom_len;
+            let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
+                let shifted = match step_of(step) {
+                    Step::Error(msg, pos) if bom_len > 0 => Step::Error(
+                        msg,
+                        Offset::from(
+                            u32::from(pos)
+                                .saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
+                        ),
+                    ),
+                    other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => {
+                        other
+                    }
+                };
+                walker.feed(builder, whole, &shifted, cursor);
+                if pending_bom > 0 && matches!(shifted, Step::Enter(SyntaxKind::SOURCE_FILE)) {
+                    let bom_step = Step::Token(SyntaxKind::WHITESPACE, Count::from(pending_bom));
+                    pending_bom = 0;
+                    walker.feed(builder, whole, &bom_step, cursor);
+                }
+            });
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

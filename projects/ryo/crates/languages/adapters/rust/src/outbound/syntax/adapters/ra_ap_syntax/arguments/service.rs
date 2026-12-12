@@ -4,13 +4,14 @@
 use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
 use super::super::schemas::step_of;
 use super::super::types::{
-    ArgumentGrammar, ArgumentList, HeldMacro, MacroArgument, MacroName, NodeChildren, RustText,
-    Step, Walker,
+    ArgumentGrammar, ArgumentList, Cursor, HeldMacro, MacroArgument, MacroName, NodeChildren,
+    RustPasses, RustText, Step, Walker,
 };
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use ryo_language::{Count, Offset};
+use ryo_language::{Count, Flag, Offset};
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
 pub(in super::super) fn called(
@@ -204,9 +205,9 @@ fn matched(text: RustText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
 fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
     read_fragment(text, entry, |step| {
         if matches!(step, Step::Error(..) | Step::Enter(SyntaxKind::ERROR)) {
-            ryo_language::Flag::Raised
+            Flag::Raised
         } else {
-            ryo_language::Flag::Lowered
+            Flag::Lowered
         }
     })
 }
@@ -215,7 +216,7 @@ fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
 pub(in super::super) fn read_fragment(
     text: RustText<'_>,
     entry: &TopEntryPoint,
-    invalid: impl Fn(&Step) -> ryo_language::Flag,
+    invalid: impl Fn(&Step) -> Flag,
 ) -> Option<Vec<Step>> {
     let lexed = LexedStr::new(Edition::CURRENT, text.0);
     if lexed.errors().next().is_some() {
@@ -227,9 +228,7 @@ pub(in super::super) fn read_fragment(
     };
     let mut steps = Vec::new();
     let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(step_of(step)));
-    let clean = !steps
-        .iter()
-        .any(|step| invalid(step) == ryo_language::Flag::Raised);
+    let clean = !steps.iter().any(|step| invalid(step) == Flag::Raised);
     (clean && whole).then_some(steps)
 }
 
@@ -241,4 +240,62 @@ pub(in super::super) fn index(offset_val: Offset) -> Count {
 /// The offset a text index stands for.
 pub(in super::super) fn offset(index_val: Count) -> Offset {
     Offset::from(u32::try_from(usize::from(index_val)).unwrap_or(u32::MAX))
+}
+
+/// Advance the parser walker through a source step or a reparsed argument step.
+pub(in super::super) trait ArgumentStep {
+    /// Write the step and queue any nested expansions discovered at this cursor.
+    fn feed(
+        &mut self,
+        builder: &mut impl Output,
+        text: RustText<'_>,
+        step: &Step,
+        cursor: &mut Cursor,
+    );
+}
+
+/// Publish all queued macro arguments and nested expansions in FIFO order.
+pub(in super::super) trait ArgumentExpansion {
+    /// Publish all queued macro arguments and nested expansions in FIFO order.
+    fn expand_arguments(
+        &self,
+        whole: RustText<'_>,
+        builder: &mut impl Output,
+        walker: &mut Walker,
+        cursor: &mut Cursor,
+    );
+}
+
+impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
+    fn expand_arguments(
+        &self,
+        whole: RustText<'_>,
+        builder: &mut impl Output,
+        walker: &mut Walker,
+        cursor: &mut Cursor,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustPasses.expand_arguments)
+            )));
+        let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
+        while let Some(expansion) = pending.pop_front() {
+            builder.adopt(expansion.host);
+            for argument in expansion.arguments {
+                cursor.position = argument.from;
+                walker.open.clear();
+                walker.armed = Flag::Lowered;
+                walker.held = None;
+                for step in argument.steps {
+                    walker.feed(builder, whole, &step, cursor);
+                }
+            }
+            builder.release();
+            pending.extend(walker.found.drain(..));
+        }
+        self.instruments.leave(mark, &[]);
+    }
 }
