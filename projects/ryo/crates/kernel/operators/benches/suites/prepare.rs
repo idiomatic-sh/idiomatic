@@ -502,16 +502,7 @@ fn prefix_work(
         tables::{Store, TestTable},
     };
     use ops::prepare::service as plan;
-    use ryo_symbols::Intern as _;
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let mut intern =
-        |name: &String| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))).into();
-    let grammar_kinds = TestTable::vocabulary(input.kinds.iter().map(&mut intern));
-    let grammar_fields = match &input.query {
-        SyntaxQuery::Single { .. } => TestTable::vocabulary([]),
-        SyntaxQuery::Union { fields, .. } => TestTable::vocabulary(fields.iter().map(intern)),
-    };
+    let (mut dictionary, grammar_kinds, grammar_fields) = input.grammar();
     let columns = [0.into(), 1.into(), 2.into(), 3.into(), 4.into()];
     let source = ops::PlanInput::Tree(ops::TreeInput {
         relation: 0.into(),
@@ -531,7 +522,10 @@ fn prefix_work(
     let steps = prefix_steps(&input.query, source, edges);
     let mut logical = plan::logical_program();
     plan::input(&mut logical, source, shape.clone());
-    if matches!(input.query, SyntaxQuery::Union { .. }) {
+    if matches!(
+        input.query,
+        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. }
+    ) {
         plan::input(&mut logical, edges, prefix_shape(ops::TreeForm::Edges));
     }
     let node = steps
@@ -610,7 +604,7 @@ fn prefix_fixture(
     let input: PrefixInput = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
     let dimensions = match input.query {
         SyntaxQuery::Single { .. } => (4, 3),
-        SyntaxQuery::Union { .. } => (7, 2),
+        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. } => (7, 2),
     };
     if (input.kinds.len(), input.tokens.len()) != dimensions {
         return Err(err("captured grammar or token count differs"));
@@ -700,6 +694,14 @@ pub(crate) fn syntax_replays(
     }
     let aliases = Capture::manifest(&directory.join("prefix-aliases"));
     let union = Capture::manifest(&directory.join("prefix-union"));
+    let edge = Capture::manifest(&directory.join("prefix-edge"));
+    register!(
+        PrefixReplay,
+        JoinPrefix,
+        edge,
+        "prepare.join-prefix",
+        "ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"
+    );
     register!(
         PrefixReplay,
         CompilePrefix,
