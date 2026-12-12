@@ -449,3 +449,28 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
         Some(RuleRefusal::Module(frag)) if frag.id == unread.id
     ));
 }
+
+#[test]
+fn parse_packs_counts_blank_rules_only_as_inputs() {
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = super::service::CatalogParser::new(MockParse::new(), kit.clone());
+    let catalog = empty_catalog();
+    let id = rule_id("blank");
+    let rules = [rule_src(&id, &RuleText::Missing, RuleOrdinal::from(0_u32))];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = owner.parse_packs(&LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    });
+    assert_eq!(parsed.order.len(), 1);
+    assert_eq!(parsed.pre_refused.len(), 1);
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["programs.load.parse"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["rows_in"], 1);
+    assert_eq!(point.counts["rows_out"], 0);
+}

@@ -38,6 +38,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::load::LoadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::bind::BindReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::load::SnapshotReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::ParsePacks>>(
+        &subject_dir,
+    )?;
     suite.finish()
 }
 
