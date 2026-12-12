@@ -4,6 +4,7 @@ use crate::expansion::concepts::state::service::parameter_name;
 use crate::expansion::concepts::state::types::{AliasText, ColumnText};
 use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use instrumentation::Instruments;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     Function, FunctionCall, LiteralText, ParameterName, PlanConstant, PlanExpression, PlanNumber,
@@ -60,31 +61,49 @@ pub(crate) fn lower_selected_columns(
     }
 }
 
-/// Lower a `select`'s join keys and `where` filters into a single [`RowCondition`].
-pub(crate) fn lower_select_condition(
-    select: &Select,
-    parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
-) -> Result<RowCondition, PlanLoweringError> {
-    let keys = match &select.join {
-        Joining::Alone => None,
-        Joining::Joined(join) => fold_expressions(
-            join.on.iter().map(|key| {
-                PlanExpression::Compare(RowComparison {
-                    comparator: Comparator::Equal,
-                    left: Box::new(lower_column_ref(&key.left)),
-                    right: Box::new(lower_column_ref(&key.right)),
-                })
-            }),
-            PlanExpression::And,
-        ),
-    };
-    let filters = lower_conjunction(&select.filters, parameters)?;
-    Ok(
-        match fold_expressions(keys.into_iter().chain(filters), PlanExpression::And) {
-            None => RowCondition::Every,
-            Some(cond) => RowCondition::Tested(cond.into()),
-        },
-    )
+/// Lower join keys and scalar filters into a single row condition.
+#[derive(Debug)]
+pub(crate) struct SelectConditions<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+
+impl<I: Instruments> SelectConditions<I> {
+    /// Bind this operation to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Lower a `select`'s join keys and `where` filters into a single [`RowCondition`].
+    pub(crate) fn lower_select_condition(
+        &self,
+        select: &Select,
+        parameters: &hashbrown::HashMap<ParameterName, PlanConstant>,
+    ) -> Result<RowCondition, PlanLoweringError> {
+        let point = concat!(module_path!(), stringify!(::lower_select_condition)).into();
+        self.instruments.measure(point, || {
+            let keys = match &select.join {
+                Joining::Alone => None,
+                Joining::Joined(join) => fold_expressions(
+                    join.on.iter().map(|key| {
+                        PlanExpression::Compare(RowComparison {
+                            comparator: Comparator::Equal,
+                            left: Box::new(lower_column_ref(&key.left)),
+                            right: Box::new(lower_column_ref(&key.right)),
+                        })
+                    }),
+                    PlanExpression::And,
+                ),
+            };
+            let filters = lower_conjunction(&select.filters, parameters)?;
+            Ok(
+                match fold_expressions(keys.into_iter().chain(filters), PlanExpression::And) {
+                    None => RowCondition::Every,
+                    Some(cond) => RowCondition::Tested(cond.into()),
+                },
+            )
+        })
+    }
 }
 
 /// Fold a slice of expressions left-to-right using `combine`.

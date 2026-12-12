@@ -299,6 +299,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     assert_eq!(calls(&expanded.steps).len(), 2);
     let scope = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope";
     let relation = "ryo_plan::expansion::concepts::relations::service::resolve_relation";
+    let condition = "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
     let outputs = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
     assert_eq!(
         log.events(),
@@ -312,6 +313,11 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
             LogEvent::Enter(relation.to_owned()),
             LogEvent::Leave {
                 point: relation.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Enter(condition.to_owned()),
+            LogEvent::Leave {
+                point: condition.to_owned(),
                 counts: Vec::new()
             },
             LogEvent::Enter(outputs.to_owned()),

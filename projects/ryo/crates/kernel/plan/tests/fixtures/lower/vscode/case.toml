@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
 "plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
 "plan.expansion.operator-call" = "src/expansion/concepts/operators/service.rs"
@@ -54,6 +55,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
 "plan.expansion.call-arguments" = 1
 "plan.expansion.operator-call" = 1
@@ -1270,7 +1272,51 @@ point = "ryo_plan::expansion::concepts::relations::service::resolve_relation"
 calls = 46
 counts = {}
 
+[[points]]
+# Each written select lowers its condition before equal steps are interned.
+operation = "plan.expansion.select-condition"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 125
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 125
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 125
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 250
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 125
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition"
+calls = 125
+counts = {}
+
 [expected_outputs]
+"plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]
 "plan.expansion.call-arguments" = ["ordered-projection"]
 "plan.expansion.operator-call" = ["ordered-projection"]

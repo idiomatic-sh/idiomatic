@@ -2,7 +2,7 @@
 
 use crate::expansion::concepts::arguments::service::CallArguments;
 use crate::expansion::concepts::filters::service::{
-    lower_constant, lower_select_condition, lower_selected_columns,
+    SelectConditions, lower_constant, lower_selected_columns,
 };
 use crate::expansion::concepts::join::service::lower_join_select;
 use crate::expansion::concepts::operators::service::OperatorCalls;
@@ -152,6 +152,8 @@ pub struct ExpansionService<C, O, I> {
     operators: O,
     /// Resolve observations and written output columns.
     outputs: PackOutputs<I>,
+    /// Lower join keys and scalar filters into a single row condition.
+    conditions: SelectConditions<I>,
     /// Bind imported modules and rule parameters.
     scopes: RuleScopes<I>,
     /// Build typed invocations after resolving inputs.
@@ -176,6 +178,7 @@ where
             arguments: CallArguments::new(instruments.clone()),
             calls: OperatorCalls::new(instruments.clone()),
             scopes: RuleScopes::new(instruments.clone()),
+            conditions: SelectConditions::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
             operators,
             instruments,
@@ -479,8 +482,10 @@ where
         if let Joining::Joined(join) = &select.join {
             sources.push(self.lower_source(expander, scope, context, &join.source, origin)?);
         }
-        let condition =
-            lower_select_condition(select, &scope.parameters).map_err(ExpandedFailure::Lowering)?;
+        let condition = self
+            .conditions
+            .lower_select_condition(select, &scope.parameters)
+            .map_err(ExpandedFailure::Lowering)?;
         let call = OperatorCall::Select(SelectArguments {
             sources,
             columns,

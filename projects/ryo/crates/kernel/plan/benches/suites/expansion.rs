@@ -470,3 +470,37 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
         matches_rows(checks, "catalog-shape", expected, &found);
     }
 }
+
+/// Lower join keys and scalar filters into a single row condition.
+pub(crate) struct SelectConditionsReplay;
+
+impl ReplayCase<RecordingKit> for SelectConditionsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.select-condition");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/direct.ryoql",
+            "DIRECT-INPUT\t",
+            kit.at_point("ryo_plan::expansion::concepts::filters::service::lower_select_condition"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
+            ([_], []) => ryo_plan::expansion::service::calls(&actual.steps),
+            _ => &[],
+        };
+        verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
+    }
+}

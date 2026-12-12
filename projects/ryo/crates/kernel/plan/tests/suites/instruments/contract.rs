@@ -64,6 +64,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.lower",
         "plan.lower.pack",
         "plan.expansion",
+        "ryo_plan::expansion::concepts::filters::service::lower_select_condition",
         "ryo_plan::expansion::concepts::relations::service::resolve_relation",
         "ryo_plan::expansion::concepts::arguments::service::deduplicate_args",
         "ryo_plan::expansion::concepts::operators::service::build_operator_call",
