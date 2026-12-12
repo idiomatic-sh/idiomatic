@@ -330,8 +330,20 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
     ))])));
-    let w1 = intern_word_clause(&raw_word, &mut dict, &mut word_clauses, &mut word_dedup);
-    let w2 = intern_word_clause(&raw_word, &mut dict, &mut word_clauses, &mut word_dedup);
+    let w1 = intern_word_clause(
+        &raw_word,
+        super::types::WordClauseOrigin::SourceText,
+        &mut dict,
+        &mut word_clauses,
+        &mut word_dedup,
+    );
+    let w2 = intern_word_clause(
+        &raw_word,
+        super::types::WordClauseOrigin::SourceText,
+        &mut dict,
+        &mut word_clauses,
+        &mut word_dedup,
+    );
     assert_eq!(
         w1, w2,
         "identical word clauses must share one deduplicated ClauseId"
@@ -518,6 +530,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "target",
         ))]))),
+        super::types::WordClauseOrigin::SourceText,
         &mut dict,
         &mut table.word_clauses,
         &mut word_dedup,
@@ -540,6 +553,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         clauses: table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let word_zero = CellWord::from(10_u64);
@@ -612,6 +626,7 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
         clauses: table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let arena = Bump::new();
@@ -688,6 +703,7 @@ fn cut_bindings_are_never_skipped_by_contents() {
         clauses: cut_table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let file = counting_file(
@@ -761,6 +777,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
                 unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
                 shape: ClauseList::default(),
                 words: ClauseList::default(),
+                word_origin: super::types::WordClauseOrigin::SourceText,
             }),
         }],
         insertions: Count::from(0_usize),
@@ -782,6 +799,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         clauses: prepared.table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let whole_file = counting_file(
@@ -854,6 +872,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
                 unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
                 shape: ClauseList::default(),
                 words: ClauseList::default(),
+                word_origin: super::types::WordClauseOrigin::SourceText,
             }),
         }],
         insertions: Count::from(0_usize),
@@ -880,6 +899,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         clauses: prepared.table,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let whole_file = counting_file(
@@ -906,4 +926,115 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         [Verdict::Skip],
         "hosted-only FileLocal binding must retire to Skip in contents on Whole parse"
     );
+}
+
+#[test]
+fn either_preserves_shared_clauses_and_disjoins_differing_pair() {
+    use super::types::ClauseList;
+
+    let make = |items: &[&str]| {
+        let mut set = BTreeSet::new();
+        for &item in items {
+            let _inserted = set.insert(ClauseSpelling(Box::from(item)));
+        }
+        RawClause(Arc::new(set))
+    };
+
+    let mut left = ClauseList::default();
+    left.include(&ClauseList::singleton(make(&["shared"])));
+    left.include(&ClauseList::singleton(make(&["alpha"])));
+
+    let mut right = ClauseList::default();
+    right.include(&ClauseList::singleton(make(&["shared"])));
+    right.include(&ClauseList::singleton(make(&["beta"])));
+
+    let merged = left.either(&right);
+    let rendered: Vec<Vec<String>> = merged
+        .items
+        .iter()
+        .map(|clause| clause.0.iter().map(|word| word.0.to_string()).collect())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            vec!["shared".to_owned()],
+            vec!["alpha".to_owned(), "beta".to_owned()],
+        ],
+        "either must keep every shared clause and disjoin the smallest differing pair"
+    );
+}
+
+#[test]
+fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
+    use super::types::{BoundWordClause, WordClauseOrigin};
+    use crate::screen::types::NonAsciiBareWord;
+
+    let binding = BindingNumber(Count::from(0_usize));
+    let mut table = ClauseTable::default();
+    let word_id = TextId::from(7_u32);
+    let fact_clause_id = super::types::ClauseId(0);
+    table.word_clauses.push(BoundWordClause {
+        id: fact_clause_id,
+        words: Box::new([word_id]),
+        has_unknown: Presence::Absent,
+        origin: WordClauseOrigin::FactColumn,
+    });
+    let _old = table.by_binding.insert(
+        binding,
+        BindingClausePlan {
+            unsatisfiable: UnsatisfiableFlag::Satisfiable,
+            cut: CutStatus::FileLocal,
+            early_retire: EarlyRetireEligibility::Eligible,
+            has_late_reads: Presence::Absent,
+            shape_clauses: Box::new([]),
+            word_clauses: Box::new([fact_clause_id]),
+            filled_reads: Box::new([]),
+        },
+    );
+    let screens = Screens {
+        program: WitnessProgram::empty(),
+        clauses: table,
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let file = counting_file(
+        build_tree(&[1_u16], &[0_u16]),
+        Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        &[],
+    );
+    let service = ClausesService::new(Off);
+
+    // Pure ASCII file: FactColumn word clause excludes the binding.
+    let mut ascii_scratch = ScreenScratch::default();
+    let mut ascii_verdicts = [Verdict::Run];
+    service.contents(
+        &screens,
+        &[binding],
+        &file,
+        &mut ascii_scratch,
+        &mut ascii_verdicts,
+    );
+    assert_eq!(ascii_verdicts, [Verdict::Skip]);
+
+    // File with a non-ASCII bare identifier token (e.g. NFKC-normalized fullwidth `ｅｖａｌ`):
+    // FactColumn word clause must conservatively NOT exclude the binding.
+    let mut non_ascii_scratch = ScreenScratch {
+        non_ascii_bare_word: NonAsciiBareWord::Present,
+        ..ScreenScratch::default()
+    };
+    let mut non_ascii_verdicts = [Verdict::Run];
+    service.contents(
+        &screens,
+        &[binding],
+        &file,
+        &mut non_ascii_scratch,
+        &mut non_ascii_verdicts,
+    );
+    assert_eq!(non_ascii_verdicts, [Verdict::Run]);
 }

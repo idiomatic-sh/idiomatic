@@ -1,5 +1,38 @@
 //! The text the `oxc_parser` adapter reads with.
 
+use ryo_language::{DeclaredColumn, Spelling, name_ref_literal};
+
+/// Catalog columns whose identifier spellings come strictly from `Node::Identifier` tokens and
+/// therefore appear verbatim in TypeScript's raw token words (aside from `\u{...}` unicode-escape
+/// identifiers, which the engine's generic `FactColumn` escape-hatch bypasses).
+///
+/// Columns that can also emit `PrivateIdentifier` (`#name` -> `"name"`) or `Literal` (`"name"` ->
+/// `"name"`) — namely `defines.name`, `function.name`, `static-call.target`, `reference.target`,
+/// `decorates.target`, `inherits.target`, `string-literal.value`, and `static-import.target` —
+/// are intentionally excluded because `FileTree` preserves raw source text on token spans.
+pub(super) const TYPESCRIPT_SOURCE_WORD_COLUMNS: &[DeclaredColumn] = &[
+    DeclaredColumn {
+        relation: name_ref_literal(b"parameter"),
+        column: name_ref_literal(b"name"),
+        spelling: Spelling::Whole,
+    },
+    DeclaredColumn {
+        relation: name_ref_literal(b"binding-read"),
+        column: name_ref_literal(b"name"),
+        spelling: Spelling::Whole,
+    },
+    DeclaredColumn {
+        relation: name_ref_literal(b"resolves"),
+        column: name_ref_literal(b"name"),
+        spelling: Spelling::Whole,
+    },
+    DeclaredColumn {
+        relation: name_ref_literal(b"static-import"),
+        column: name_ref_literal(b"binding"),
+        spelling: Spelling::Whole,
+    },
+];
+
 /// What the adapter says of bytes that are not UTF-8.
 pub(super) const NOT_UTF8: &str =
     "invalid UTF-8: the language reads a file as UTF-8 text, and the parser reads it no further";

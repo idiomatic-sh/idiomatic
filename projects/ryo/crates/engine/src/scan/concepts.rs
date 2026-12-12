@@ -15,3 +15,4 @@ pub(crate) mod rule_dispatch;
 pub(crate) mod rule_eval;
 pub mod screening_pass;
 pub(crate) mod upfront_fill;
+pub(crate) mod word_projection;

@@ -7,6 +7,7 @@ use super::super::constants::NO_INDEX;
 use super::super::types::{
     DraftStep, FlatArena, FlowDraft, PieceHandle, PieceRef, WrittenNodePosition,
 };
+use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::SiblingHandle;
 use oxc_ast::AstKind;
@@ -18,8 +19,8 @@ use oxc_cfg::{
 };
 use oxc_semantic::{AstNodes, Semantic};
 use ryo_language::{
-    BlockNumber, EdgeOrdinal, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowStepFact,
-    FlowStepKind, Position, StepOrdinal,
+    BlockNumber, EdgeOrdinal, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
+    FlowStepFact, FlowStepKind, Position, StepOrdinal,
 };
 
 /// Drafts the graphs of the file the semantic pass read: every block with its marks, every edge, every step with a node, and every
@@ -270,4 +271,62 @@ pub(in super::super) fn assign_flow_positions(
         }
     }
     sibling_buf.truncate(base);
+}
+
+/// Remaps drafted CFG and semantic facts from parser `NodeId`s onto finalized `FileTree` positions.
+pub(in super::super) fn remap_flow_and_semantics(
+    positions: &[WrittenNodePosition],
+    draft: &FlowDraft,
+    out: &mut FlowFacts,
+    semantics_target: Option<&mut SemanticFacts>,
+) {
+    out.blocks.extend_from_slice(&draft.cfg_blocks);
+    out.edges.extend_from_slice(&draft.cfg_edges);
+    for drafted in &draft.cfg_steps {
+        if let Some(&pos) = positions.get(drafted.node.index())
+            && pos.0 != NO_INDEX
+        {
+            out.steps.push(FlowStepFact {
+                node: Position::from(pos.0),
+                ..drafted.step
+            });
+        }
+    }
+    for (&pos, block) in positions.iter().zip(&draft.node_blocks) {
+        if pos.0 != NO_INDEX {
+            out.members.push(FlowMemberFact {
+                node: Position::from(pos.0),
+                block: *block,
+            });
+        }
+    }
+    if let Some(sem_out) = semantics_target {
+        sem_out.references.reserve(draft.references.len());
+        for drafted in &draft.references {
+            if let Some(&pos) = positions.get(drafted.node.index())
+                && pos.0 != NO_INDEX
+            {
+                sem_out.references.push(ReferenceFact {
+                    at: Position::from(pos.0),
+                    declaration: drafted.declaration,
+                    flags: drafted.flags,
+                });
+            }
+        }
+        sem_out.redeclarations.reserve(draft.redeclarations.len());
+        for drafted in &draft.redeclarations {
+            if let Some(&pos) = positions.get(drafted.node.index())
+                && pos.0 != NO_INDEX
+            {
+                sem_out.redeclarations.push(RedeclarationFact {
+                    at: Position::from(pos.0),
+                    first: drafted.first,
+                });
+            }
+        }
+        sem_out.references.sort_unstable_by_key(|entry| entry.at);
+        sem_out
+            .redeclarations
+            .sort_unstable_by_key(|entry| entry.at);
+    }
 }

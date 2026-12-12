@@ -11,6 +11,7 @@ use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
+use ryo_plan::BindingNumber;
 use ryo_relations::{FileId, LanguageName, Symbol};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
@@ -89,6 +90,26 @@ impl<F> fmt::Debug for FileLend<'_, '_, F> {
             Self::NotLent => f.write_str(stringify!(NotLent)),
         }
     }
+}
+
+/// Whether per-position word projection looks up existing dictionary entries only or interns unseen tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WordProjectionMode {
+    /// Lookup-only (`dict.find`): maps unseen tokens to `TextId(0)` without growing `Dictionary`.
+    FindOnly,
+    /// Interns unseen tokens into `Dictionary` for pattern predicates (`TextMatching`/`SyntaxMatches`).
+    Intern,
+}
+
+/// Current projection state of `core.position_words` for the active group on this file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WordProjectionState {
+    /// Position words have not been projected for this group yet.
+    NotProjected,
+    /// Projected in lookup-only (`dict.find`) mode.
+    FindOnly,
+    /// Projected with full `dict.intern`.
+    Interned,
 }
 
 /// Whether the active language uses static fixed field words or per-file field words.
@@ -170,4 +191,31 @@ pub(crate) struct GroupProjectionBuffers<'a> {
     pub file_field_words: &'a mut crate::scan::concepts::file_inputs::types::WordSlice,
     /// Per-file token position word projection buffer.
     pub position_words: &'a mut Vec<TextId>,
+}
+
+/// Source bytes and projection mode requested for pre-fill position word projection.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WordProjectionRequest<'a> {
+    /// Raw source bytes of the current file.
+    pub source_bytes: FileBytes<'a>,
+    /// Whether unseen tokens are lookup-only or interned.
+    pub mode: WordProjectionMode,
+}
+
+/// Vocabulary and word projection state prepared for one group's screening pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GroupProjectionState {
+    /// Whether grammar field codes are fixed or per-file.
+    pub vocab: FieldVocabulary,
+    /// Current projection state of per-position token words.
+    pub word_state: WordProjectionState,
+}
+
+/// Prepared binding list and projection state returned by the pre-fill contents phase.
+#[derive(Debug)]
+pub(crate) struct ContentsPhaseState {
+    /// Active binding numbers screened in this group.
+    pub binding_nums: Vec<BindingNumber>,
+    /// Vocabulary and word projection state prepared for the group.
+    pub projection: GroupProjectionState,
 }

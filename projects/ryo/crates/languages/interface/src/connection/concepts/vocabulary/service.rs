@@ -1,10 +1,18 @@
 //! Literal constructors for static vocabulary and parser configuration identities.
 
-use super::constants::EMPTY_STR;
-use super::types::{ParseConfigurationIdentity, SkippedDirectory};
+use super::constants::{COLON_SEPARATOR, DOT_SEPARATOR, EMPTY_STR};
+use super::types::{ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory};
 
 /// Static byte array passed to `const fn literal` constructors.
 type StaticBytes<const N: usize> = &'static [u8; N];
+
+impl SegmentSeparator {
+    /// Dot separator (`'.'`) for dot-delimited qualified spellings.
+    pub const DOT: Self = Self(DOT_SEPARATOR);
+
+    /// Colon separator (`':'`) for colon-delimited qualified spellings.
+    pub const COLON: Self = Self(COLON_SEPARATOR);
+}
 
 impl SkippedDirectory {
     /// Constructs a `SkippedDirectory` from a static UTF-8 byte literal.

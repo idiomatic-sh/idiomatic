@@ -1,6 +1,6 @@
 //! Unit tests for `SkippedDirectory::literal` and `ParseConfigurationIdentity::literal`.
 
-use super::types::{ParseConfigurationIdentity, SkippedDirectory};
+use super::types::{ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory};
 
 #[test]
 fn literal_constructors_preserve_valid_utf8() {
@@ -15,6 +15,16 @@ fn literal_constructors_preserve_valid_utf8() {
         <&str>::from(cfg),
         "edition=2024",
         "ParseConfigurationIdentity literal preserves UTF-8"
+    );
+    assert_eq!(
+        char::from(SegmentSeparator::DOT),
+        '.',
+        "SegmentSeparator::DOT preserves dot char"
+    );
+    assert_eq!(
+        char::from(SegmentSeparator::COLON),
+        ':',
+        "SegmentSeparator::COLON preserves colon char"
     );
 }
 

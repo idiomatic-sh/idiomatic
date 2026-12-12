@@ -3,35 +3,38 @@
 
 use super::interface::ScreeningPass;
 use super::types::{
-    FieldVocabulary, FileLend, GroupProjectionBuffers, GroupScreenContext, GroupViewInputs,
-    LazyScreenHandles, LendState, LentWalk, ScreenedFile, ScreenedRule,
+    ContentsPhaseState, FieldVocabulary, FileLend, GroupProjectionBuffers, GroupProjectionState,
+    GroupScreenContext, GroupViewInputs, LazyScreenHandles, LentWalk, ScreenedFile, ScreenedRule,
+    WordProjectionMode, WordProjectionRequest, WordProjectionState,
 };
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::types::{
-    FileFactCache, FileInputs, LentProvider, RunWordsView, WordSlice,
+    FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
-    FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
+    GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
 use crate::scan::concepts::upfront_fill::service::{
     fill_group_upfront, fill_surviving_tail_engine_and_project, sync_group_fact_cache,
 };
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
+use crate::scan::concepts::word_projection::service::{
+    can_find_only, contents_needs_position_words, group_entries_for_file,
+    is_normalizable_bare_word, lend_completeness, refresh_file_fields, surviving_word_demand,
+};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::Screen;
-use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage, Verdict};
+use crate::screen::types::{NonAsciiBareWord, ParseRecovery, Verdict};
 use instrumentation::Instruments;
 use ryo_language::{
     ByteSlice, FactSource, FileProject, NumberedFile, SymbolTable, SymbolText, Symbols,
-    SyntaxCompleteness,
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
-use ryo_programs::TreeNeed;
 use ryo_relations::{LanguageName, NO_SYMBOL};
-use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};
 use std::cell::RefCell;
@@ -93,76 +96,9 @@ fn build_fill_ctx<'a, P, O>(
     }
 }
 
-/// Computes [`LendState`] from a borrowed [`FileLend`].
-#[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
-pub(crate) fn lend_completeness<F>(lend: &FileLend<'_, '_, F>) -> LendState
-where
-    F: FactAccess,
-{
-    match lend {
-        FileLend::Lent(file) => {
-            let syntax_ok = file.completeness.syntax == SyntaxCompleteness::Complete;
-            let lexical_ok = file.completeness.lexical == SyntaxCompleteness::Complete;
-            let parse = if syntax_ok {
-                ParseRecovery::Whole
-            } else {
-                ParseRecovery::Recovered
-            };
-            let cov = |ok| {
-                if ok {
-                    ProjectionCoverage::Complete
-                } else {
-                    ProjectionCoverage::Partial
-                }
-            };
-            LendState {
-                parse,
-                completeness: Completeness {
-                    kinds: cov(syntax_ok),
-                    fields: cov(syntax_ok),
-                    words: cov(lexical_ok),
-                },
-            }
-        }
-        FileLend::NotLent => LendState {
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-        },
-    }
-}
-
-/// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
-pub(crate) fn refresh_file_fields<F>(
-    lend: &FileLend<'_, '_, F>,
-    vocab: FieldVocabulary,
-    dict: &mut Dictionary,
-    buf: &mut WordSlice,
-) where
-    F: FactAccess,
-{
-    if vocab == FieldVocabulary::Fixed {
-        return;
-    }
-    if let FileLend::Lent(num_file) = lend {
-        let ids: Vec<_> = num_file
-            .fields
-            .0
-            .iter()
-            .map(|name| dict.intern(TextBytes::from(<&str>::from(*name).as_bytes())))
-            .collect();
-        *buf = WordSlice::from_ids(ids);
-    } else {
-        *buf = WordSlice::default();
-    }
-}
-
 /// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
 #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
-fn make_screen_view<'a, 'f, S, F>(
+pub(super) fn make_screen_view<'a, 'f, S, F>(
     inputs: &'a GroupViewInputs<'a, S>,
     tree: &'a FileTree,
     cache: &'a FileFactCache<S>,
@@ -208,37 +144,6 @@ where
         file_language: inputs.file_language,
         demanded_catalog: RefCell::new(Vec::new()),
     }
-}
-
-/// Groups active non-refused enabled bindings of `file` by `(load, language)`.
-#[must_use = "Iterate the grouped bindings to screen each target group."]
-pub(crate) fn group_entries_for_file<H, P, O>(
-    shared: &FrozenScan<'_, H>,
-    file: &ScanFile<'_, P, O>,
-) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
-    let mut by_group: BTreeMap<GroupKey, Vec<GroupRuleEntry>> = BTreeMap::new();
-    for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
-        let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
-            continue;
-        };
-        let key = GroupKey {
-            load: spec.load,
-            language: file.language,
-        };
-        let Some(group) = shared.state().groups.get(&key) else {
-            continue;
-        };
-        if !group.refusals.contains_key(&enabled.binding)
-            && let Some(&binding) = group.place_to_binding.get(&enabled.binding)
-        {
-            by_group.entry(key).or_default().push(GroupRuleEntry {
-                rule_index: Count::from(rule_idx),
-                binding,
-                layout: spec.layout,
-            });
-        }
-    }
-    by_group
 }
 
 /// Returns the lent syntax tree when lent, or `empty_tree` on the no-lend path.
@@ -299,69 +204,90 @@ where
         }
     }
 
-    /// Projects per-element language `Symbol` words into run dictionary `TextId`s for contents screening.
+    /// Projects per-element language `Symbol` words into run dictionary `TextId`s using a dense
+    /// per-file `Symbol -> TextId` cache (`cache`) and either read-only lookup (`FindOnly`) or
+    /// full interning (`Intern`). Returns `NonAsciiBareWord::Present` if any distinct token is a
+    /// bare non-ASCII identifier-like word whose Unicode normalization could differ from raw bytes.
     pub(crate) fn project_position_words<F>(
         &self,
         lend: &FileLend<'_, '_, F>,
         source: FileBytes<'_>,
         dict: &mut Dictionary,
+        mode: WordProjectionMode,
+        cache: &mut Vec<TextId>,
         out: &mut Vec<TextId>,
-    ) where
+    ) -> NonAsciiBareWord
+    where
         F: FactAccess,
     {
+        /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
+        const MAX_CACHED_SYMBOL: usize = 65_536;
+
         out.clear();
         let FileLend::Lent(walk) = lend else {
-            return;
+            return NonAsciiBareWord::Absent;
         };
         if walk.words.is_empty() {
-            return;
+            return NonAsciiBareWord::Absent;
         }
+        cache.clear();
+        let unmapped = TextId::from(u32::MAX);
         let slice = ByteSlice::from(<&[u8]>::from(source));
+        let zero = TextId::from(0_u32);
+        let mut has_non_ascii_bare = NonAsciiBareWord::Absent;
         out.reserve(walk.words.len());
         for &sym in walk.words {
             if sym == NO_SYMBOL {
-                out.push(TextId::from(0_u32));
+                out.push(zero);
+                continue;
+            }
+            let sym_idx = usize::try_from(u32::from(sym)).unwrap_or(usize::MAX);
+            if sym_idx < MAX_CACHED_SYMBOL
+                && let Some(&cached) = cache.get(sym_idx)
+                && cached != unmapped
+            {
+                out.push(cached);
                 continue;
             }
             let id = match self.symbols.text_of(walk.symbols, slice, sym) {
                 SymbolText::Text(name) => {
-                    dict.intern(TextBytes::from(<&str>::from(name).as_bytes()))
+                    if is_normalizable_bare_word(name) == NonAsciiBareWord::Present {
+                        has_non_ascii_bare = NonAsciiBareWord::Present;
+                    }
+                    let bytes = TextBytes::from(<&str>::from(name).as_bytes());
+                    match mode {
+                        WordProjectionMode::FindOnly => match dict.find(bytes) {
+                            TextLookup::Found(found) => found,
+                            TextLookup::Missing => zero,
+                        },
+                        WordProjectionMode::Intern => dict.intern(bytes),
+                    }
                 }
-                SymbolText::NoBytes | SymbolText::NotUtf8 => TextId::from(0_u32),
+                SymbolText::NoBytes | SymbolText::NotUtf8 => zero,
             };
+            if sym_idx < MAX_CACHED_SYMBOL && id != unmapped {
+                if sym_idx >= cache.len() {
+                    cache.resize(sym_idx.saturating_add(1_usize), unmapped);
+                }
+                if let Some(slot) = cache.get_mut(sym_idx) {
+                    *slot = id;
+                }
+            }
             out.push(id);
         }
+        has_non_ascii_bare
     }
 
-    /// Reports whether any active binding in `group` requires projected position words on its
-    /// gate-required path or compiled screen clauses/proofs.
-    fn group_needs_position_words(group: &PreparedGroup, entries: &[GroupRuleEntry]) -> Presence {
-        let needed = entries.iter().any(|entry| {
-            let gate_needs_words = ryo_programs::gate_reads(&group.bound, entry.binding)
-                .is_ok_and(|gate| gate.gate_tree.contains(&TreeNeed::Words));
-            gate_needs_words
-                || group
-                    .screens
-                    .tree_needs(entry.binding)
-                    .contains(&TreeNeed::Words)
-        });
-        if needed {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
-
-    /// Resets the per-group fact cache and refreshes per-file field and position word projections.
+    /// Resets the per-group fact cache and refreshes per-file field and optional pre-fill word projections.
     fn prepare_group_projections<S, F>(
         &self,
         catalog_len: Count,
         group: &PreparedGroup,
-        words_source: Option<FileBytes<'_>>,
+        contents_words: Option<WordProjectionRequest<'_>>,
         worker_group: &mut GroupWorkerState<S>,
         lend: &FileLend<'_, '_, F>,
         proj_bufs: &mut GroupProjectionBuffers<'_>,
-    ) -> FieldVocabulary
+    ) -> GroupProjectionState
     where
         S: Tables,
         F: FactAccess,
@@ -381,17 +307,25 @@ where
             &mut worker_group.dictionary,
             proj_bufs.file_field_words,
         );
-        if let Some(source_bytes) = words_source {
-            self.project_position_words(
+        let word_state = if let Some(request) = contents_words {
+            worker_group.screen_scratch.non_ascii_bare_word = self.project_position_words(
                 lend,
-                source_bytes,
+                request.source_bytes,
                 &mut worker_group.dictionary,
+                request.mode,
+                &mut worker_group.screen_scratch.symbol_word_cache,
                 proj_bufs.position_words,
             );
+            match request.mode {
+                WordProjectionMode::FindOnly => WordProjectionState::FindOnly,
+                WordProjectionMode::Intern => WordProjectionState::Interned,
+            }
         } else {
+            worker_group.screen_scratch.non_ascii_bare_word = NonAsciiBareWord::Absent;
             proj_bufs.position_words.clear();
-        }
-        vocab
+            WordProjectionState::NotProjected
+        };
+        GroupProjectionState { vocab, word_state }
     }
 
     /// Runs the pre-fill contents pass for one group, bypassing contents exclusion on cut bindings.
@@ -541,63 +475,22 @@ where
         let Some(group) = core.shared.state().groups.get(&key) else {
             return;
         };
-        let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
-        let mut verdicts = vec![Verdict::Run; binding_nums.len()];
-        let words_source = (Self::group_needs_position_words(group, entries) == Presence::Present)
-            .then_some(ctx.source_bytes);
-        let vocab = {
-            let Some(worker_group) = core.groups.get_mut(&key) else {
-                return;
-            };
-            self.prepare_group_projections::<S, F>(
-                Count::from(catalog.all.len()),
-                group,
-                words_source,
-                worker_group,
-                lend,
-                &mut GroupProjectionBuffers {
-                    file_field_words: &mut core.file_field_words,
-                    position_words: &mut core.position_words,
-                },
-            )
+        let mut verdicts = vec![Verdict::Run; entries.len()];
+        let Some(phase) = self.run_contents_phase(key, entries, ctx, lend, core, &mut verdicts)
+        else {
+            return;
         };
-        let field_words = match vocab {
-            FieldVocabulary::Fixed => group.fixed_field_words.as_slice(),
-            FieldVocabulary::PerFile => core.file_field_words.as_slice(),
-        };
-        let pos_words = (!core.position_words.is_empty()).then_some(core.position_words.as_slice());
-
-        let view_inputs = GroupViewInputs {
-            file_id: ctx.file.file,
-            path: ctx.file.path,
-            source: ctx.source_bytes,
-            lend_state: ctx.lend_state,
-            position_words: pos_words,
-            group,
-            catalog,
-            field_words,
-            vocab,
-            reader_store: &core.reader_store,
-            hosted: core
-                .group_host_tables
-                .get(&key)
-                .unwrap_or(&core.empty_hosts),
-            file_language: key.language,
-        };
-        if let Some(worker_group) = core.groups.get_mut(&key) {
-            self.run_group_contents::<S, P, O, F>(
-                ctx.file,
-                &binding_nums,
-                &view_inputs,
-                lend_tree(lend, &core.empty_tree),
-                worker_group,
-                &mut verdicts,
-            );
-        }
+        let binding_nums = phase.binding_nums;
+        let vocab = phase.projection.vocab;
+        let word_state = phase.projection.word_state;
 
         // Reuse any relations already filled by an earlier load group on this (file, language).
         sync_group_fact_cache(key, core.shared, &core.reader_store, &mut core.groups);
 
+        let hosted = core
+            .group_host_tables
+            .get(&key)
+            .unwrap_or(&core.empty_hosts);
         let Some(worker_group) = core.groups.get_mut(&key) else {
             return;
         };
@@ -610,16 +503,51 @@ where
         fill_group_upfront(&fill_ctx, lent_file, worker_group);
         self.instruments.leave(fill_start, &[]);
 
+        if ctx.lend_state.parse == ParseRecovery::Whole
+            && let Some(needed_mode) = surviving_word_demand(group, entries, &verdicts)
+            && matches!(
+                (word_state, needed_mode),
+                (WordProjectionState::NotProjected, _)
+                    | (WordProjectionState::FindOnly, WordProjectionMode::Intern)
+            )
+        {
+            let _non_ascii = self.project_position_words(
+                lend,
+                ctx.source_bytes,
+                &mut worker_group.dictionary,
+                needed_mode,
+                &mut worker_group.screen_scratch.symbol_word_cache,
+                &mut core.position_words,
+            );
+        }
+        let checks_view = build_group_view_inputs(
+            key,
+            ctx,
+            group,
+            catalog,
+            vocab,
+            hosted,
+            &ViewStorage {
+                file_field_words: core.file_field_words.as_slice(),
+                position_words: core.position_words.as_slice(),
+                reader_store: &core.reader_store,
+            },
+        );
         let counts = self.run_group_checks::<S, P, O, F>(
             &binding_nums,
-            &view_inputs,
+            &checks_view,
             ctx,
             lend,
             worker_group,
             &mut verdicts,
         );
-        let post_fill_ctx = build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx);
-        fill_surviving_tail_engine_and_project(&post_fill_ctx, worker_group);
+        finish_group_screen(
+            &build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx),
+            worker_group,
+            entries,
+            &verdicts,
+            results,
+        );
         core.last_distinct_pairs = Count::from(
             usize::from(core.last_distinct_pairs)
                 .saturating_add(usize::from(counts.distinct_pairs)),
@@ -628,72 +556,147 @@ where
             usize::from(core.last_literal_positions)
                 .saturating_add(usize::from(counts.literal_positions)),
         );
-        for (entry, verdict) in entries.iter().zip(verdicts) {
-            if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
-                slot.verdict = verdict;
-            }
+    }
+
+    /// Prepares per-group projections and executes the pre-fill `contents` screening pass.
+    fn run_contents_phase<S, L, H, P, O, F>(
+        &self,
+        key: GroupKey,
+        entries: &[GroupRuleEntry],
+        ctx: &GroupScreenContext<'_, P, O>,
+        lend: &FileLend<'_, '_, F>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
+        verdicts: &mut [Verdict],
+    ) -> Option<ContentsPhaseState>
+    where
+        S: Tables,
+        P: ProjectTables,
+        F: FactAccess,
+    {
+        let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
+        let catalog = &core.shared.state().catalog;
+        let group = core.shared.state().groups.get(&key)?;
+        let contents_mode = if can_find_only(group) == Presence::Present {
+            WordProjectionMode::FindOnly
+        } else {
+            WordProjectionMode::Intern
+        };
+        let contents_words = (contents_needs_position_words(group, entries) == Presence::Present)
+            .then_some(WordProjectionRequest {
+                source_bytes: ctx.source_bytes,
+                mode: contents_mode,
+            });
+        let projection = {
+            let worker_group = core.groups.get_mut(&key)?;
+            self.prepare_group_projections::<S, F>(
+                Count::from(catalog.all.len()),
+                group,
+                contents_words,
+                worker_group,
+                lend,
+                &mut GroupProjectionBuffers {
+                    file_field_words: &mut core.file_field_words,
+                    position_words: &mut core.position_words,
+                },
+            )
+        };
+        let hosted = core
+            .group_host_tables
+            .get(&key)
+            .unwrap_or(&core.empty_hosts);
+        let contents_view = build_group_view_inputs(
+            key,
+            ctx,
+            group,
+            catalog,
+            projection.vocab,
+            hosted,
+            &ViewStorage {
+                file_field_words: core.file_field_words.as_slice(),
+                position_words: core.position_words.as_slice(),
+                reader_store: &core.reader_store,
+            },
+        );
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            self.run_group_contents::<S, P, O, F>(
+                ctx.file,
+                &binding_nums,
+                &contents_view,
+                lend_tree(lend, &core.empty_tree),
+                worker_group,
+                verdicts,
+            );
+        }
+        Some(ContentsPhaseState {
+            binding_nums,
+            projection,
+        })
+    }
+}
+
+/// Completes post-checks tail fills and writes group screening verdicts.
+fn finish_group_screen<S, P, O>(
+    post_fill_ctx: &UpfrontFillContext<'_, P, O>,
+    worker_group: &mut GroupWorkerState<S>,
+    entries: &[GroupRuleEntry],
+    verdicts: &[Verdict],
+    results: &mut [ScreenedRule],
+) where
+    S: Tables,
+    P: ProjectTables,
+{
+    fill_surviving_tail_engine_and_project(post_fill_ctx, worker_group);
+    for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
+        if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
+            slot.verdict = verdict;
         }
     }
 }
 
-/// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
-#[cfg(test)]
-pub(super) fn with_checks_view_for_test<S, F, R>(
-    view_inputs: &GroupViewInputs<'_, S>,
-    language_name: &LanguageName,
-    empty_tree: &FileTree,
-    lend: &mut FileLend<'_, '_, F>,
-    worker_group: &mut GroupWorkerState<S>,
-    visit: impl FnOnce(&FileInputs<'_, '_, S, F>, &mut crate::screen::types::ScreenScratch) -> R,
-) -> R
+/// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
+struct ViewStorage<'a, S> {
+    /// Per-file field words buffer.
+    file_field_words: &'a [ryo_table::CellWord],
+    /// Per-file projected position words buffer.
+    position_words: &'a [TextId],
+    /// Lightweight store handle.
+    reader_store: &'a S,
+}
+
+/// Builds a [`GroupViewInputs`] view over the current file's projected field and word buffers.
+fn build_group_view_inputs<'a, S, P, O>(
+    key: GroupKey,
+    ctx: &'a GroupScreenContext<'a, P, O>,
+    group: &'a PreparedGroup,
+    catalog: &'a crate::scan::concepts::file_relations::types::CatalogSnapshot,
+    vocab: FieldVocabulary,
+    hosted: &'a BTreeMap<
+        crate::scan::types::HostSource,
+        Result<S::Table, crate::scan::errors::FileRefusal>,
+    >,
+    storage: &ViewStorage<'a, S>,
+) -> GroupViewInputs<'a, S>
 where
     S: Tables,
-    F: FactAccess,
 {
-    match lend {
-        FileLend::Lent(num_file) => {
-            let bounds = ExtentBounds {
-                home: view_inputs.file_id,
-                elements: Count::from(usize::from(num_file.tree.element_count())),
-                bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
-            };
-            let facts_cell = RefCell::new(&mut *num_file.facts);
-            let file_words_cell = RefCell::new(&mut *num_file.fact_words);
-            let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
-            let buffers_cell = RefCell::new(&mut worker_group.buffers);
-            let run_words_cell = RefCell::new(&mut worker_group.dictionary);
-            let lazy = LazyScreenHandles {
-                provider: LentProvider {
-                    facts: &facts_cell,
-                    file_words: &file_words_cell,
-                    language: language_name,
-                    bounds,
-                    reserved: &worker_group.reserved,
-                    word_cache: &word_cache_cell,
-                },
-                buffers: &buffers_cell,
-            };
-            let view = make_screen_view::<S, F>(
-                view_inputs,
-                num_file.tree,
-                &worker_group.fact_cache,
-                RunWordsView::Lazy(&run_words_cell),
-                Some(lazy),
-            );
-            let out = visit(&view, &mut worker_group.screen_scratch);
-            worker_group.file_word_cache = word_cache_cell.into_inner();
-            out
-        }
-        FileLend::NotLent => {
-            let view = make_screen_view::<S, F>(
-                view_inputs,
-                empty_tree,
-                &worker_group.fact_cache,
-                RunWordsView::Borrowed(&worker_group.dictionary),
-                None,
-            );
-            visit(&view, &mut worker_group.screen_scratch)
-        }
+    let field_words = match vocab {
+        FieldVocabulary::Fixed => group.fixed_field_words.as_slice(),
+        FieldVocabulary::PerFile => storage.file_field_words,
+    };
+    let pos_words = (!storage.position_words.is_empty()).then_some(storage.position_words);
+    GroupViewInputs {
+        file_id: ctx.file.file,
+        path: ctx.file.path,
+        source: ctx.source_bytes,
+        lend_state: ctx.lend_state,
+        position_words: pos_words,
+        group,
+        catalog,
+        field_words,
+        vocab,
+        reader_store: storage.reader_store,
+        hosted,
+        file_language: key.language,
     }
 }
 

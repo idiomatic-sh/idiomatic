@@ -15,7 +15,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourceWords};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
@@ -361,8 +361,22 @@ pub struct Screens {
     pub(crate) asked_first: Box<[Relation]>,
     /// Union of binding and clause tree projection needs, keyed by `BindingNumber`.
     pub(crate) tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>>,
+    /// Bindings whose witness program evaluates pattern predicates (`TextMatching`/`SyntaxMatches`)
+    /// over arbitrary unseen position words and therefore require interning file words into `Dictionary`.
+    pub(crate) word_intern_bindings: FxHashSet<BindingNumber>,
     /// Number of first requirement insertions performed during this preparation.
     pub(crate) requirement_programs: Count,
+}
+
+/// Whether the current file carries a bare non-ASCII identifier-like token whose Unicode
+/// normalization could produce an identifier spelling absent from raw source tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NonAsciiBareWord {
+    /// No bare non-ASCII identifier-like token was seen in this file.
+    #[default]
+    Absent,
+    /// At least one bare non-ASCII identifier-like token was seen; bypass `FactColumn` word skips.
+    Present,
 }
 
 /// One worker's mutable state for screening files: shared between `contents` and `checks`.
@@ -376,4 +390,8 @@ pub struct ScreenScratch {
     pub(crate) absent: FxHashMap<BindingNumber, Vec<Presence>>,
     /// Per-binding certified exact node sets for `Verdict::ExactCandidate`.
     pub(crate) exact: FxHashMap<BindingNumber, Vec<WitnessBitMask>>,
+    /// Reusable per-file `Symbol -> TextId` cache for `project_position_words` (`TextId(u32::MAX)` = unmapped).
+    pub(crate) symbol_word_cache: Vec<TextId>,
+    /// Whether this file contains a bare non-ASCII identifier-like token.
+    pub(crate) non_ascii_bare_word: NonAsciiBareWord,
 }

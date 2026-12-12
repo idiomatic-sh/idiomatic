@@ -3,7 +3,7 @@
 
 use super::super::projection::service::declaration_start;
 use super::super::schemas::{parse_options, source_type_of};
-use super::super::types::IdentPlace;
+use super::super::types::{DraftRedeclaration, DraftReference, FlowDraft, IdentPlace};
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
 use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
@@ -101,8 +101,69 @@ impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
     }
 }
 
+/// Drafts `SemanticFacts` diagnostics immediately and records `IdentifierReference` and
+/// `BindingIdentifier` entries by parser `NodeId` in a single flat pass over `semantic.nodes()`,
+/// avoiding recursive AST traversal and `sorted_idents` binary searches.
+pub(in super::super) fn draft_semantics_from_nodes(
+    readable: NameText<'_>,
+    semantic: &SemanticBuilderReturn<'_>,
+    draft: &mut FlowDraft,
+    out: &mut SemanticFacts,
+) {
+    out.references.clear();
+    out.redeclarations.clear();
+    out.diagnostics.clear();
+    let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+    for diagnostic in &semantic.diagnostics {
+        let span = diagnostic
+            .labels
+            .as_slice()
+            .first()
+            .map_or(Span::new(0_u32, readable_bytes), |label| {
+                Span::new(label.offset(), label.offset().saturating_add(label.len()))
+            });
+        out.diagnostics.push(SemanticDiagnostic {
+            span: ByteSpan {
+                start: Offset::from(span.start),
+                end: Offset::from(span.end),
+            },
+            message: DiagnosticMessage(diagnostic.to_string()),
+        });
+    }
+    let scoping = semantic.semantic.scoping();
+    for node in semantic.semantic.nodes() {
+        if let AstKind::IdentifierReference(identifier_ref) = node.kind() {
+            if let Some(id) = identifier_ref.reference_id.get() {
+                let reference = scoping.get_reference(id);
+                let flags = NameText::from(match (reference.is_read(), reference.is_write()) {
+                    (true, true) => READ_WRITE,
+                    (false, true) => WRITE,
+                    (true, false) => VALUE,
+                    (false, false) => TYPE,
+                });
+                draft.references.push(DraftReference {
+                    node: node.id(),
+                    declaration: declaration_start(scoping, id),
+                    flags,
+                });
+            }
+        } else if let AstKind::BindingIdentifier(binding) = node.kind() {
+            if let Some(symbol) = binding.symbol_id.get()
+                && scoping.symbol_span(symbol) != binding.span
+            {
+                draft.redeclarations.push(DraftRedeclaration {
+                    node: node.id(),
+                    first: Offset::from(scoping.symbol_span(symbol).start),
+                });
+            }
+        } else {
+            // Other AST kinds carry neither reference nor redeclaration facts.
+        }
+    }
+}
+
 /// Extracts `SemanticFacts` from an already-computed `SemanticBuilderReturn`, reusing `sorted_idents`.
-pub(in super::super) fn populate_semantics_from_return(
+fn populate_semantics_from_return(
     readable: NameText<'_>,
     program: &Program<'_>,
     semantic: &SemanticBuilderReturn<'_>,

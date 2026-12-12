@@ -1,26 +1,29 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
 
 use super::interface::ScreeningPass as _;
-use super::service::{
-    ScreeningPassEnv, ScreeningPassService, lend_completeness, refresh_file_fields,
-    with_checks_view_for_test,
+use super::service::{ScreeningPassEnv, ScreeningPassService, make_screen_view};
+use super::types::{
+    FieldVocabulary, FileLend, GroupViewInputs, LazyScreenHandles, LentWalk, WordProjectionMode,
 };
-use super::types::{FieldVocabulary, FileLend, GroupViewInputs, LentWalk};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::crossing_origins::types::{
     FileTablesRequest, ProjectFileRead, WitnessAvailability,
 };
+use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::fact_access::types::NoFactSource;
-use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
+use crate::scan::concepts::file_inputs::types::{
+    FileFactCache, FileInputs, LentProvider, RunWordsView, WordSlice,
+};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
+    CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup, ScanScratch};
 use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::concepts::word_projection::service::lend_completeness;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -30,8 +33,7 @@ use crate::scan::types::{
 };
 use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{
-    Facts, ParseRecovery, ProjectionCoverage, ScreenRequirements, ScreenScratch, ScreenTarget,
-    Screens, Verdict,
+    Facts, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -259,31 +261,6 @@ impl FactSource for LazyCheckFacts {
     }
 }
 
-#[test]
-fn not_lent_produces_complete_lend_state_and_empty_projections() {
-    let lend = FileLend::<NoFactSource>::NotLent;
-    let state = lend_completeness(&lend);
-    assert_eq!(state.parse, ParseRecovery::Whole);
-    assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
-
-    let pass = ScreeningPassService::<TestPassEnv>::new(
-        RecordingScreen {
-            contents_calls: AtomicUsize::new(0_usize),
-            checks_calls: AtomicUsize::new(0_usize),
-        },
-        SymbolTableService,
-        Off,
-    );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut words = Vec::new();
-    pass.project_position_words(&lend, FileBytes::from(&b"abc"[..]), &mut dict, &mut words);
-    assert_eq!(words.len(), 0_usize);
-
-    let mut fields = WordSlice::default();
-    refresh_file_fields(&lend, FieldVocabulary::PerFile, &mut dict, &mut fields);
-    assert_eq!(fields.as_slice(), []);
-}
-
 fn make_lazy_check_group_and_worker(
     rel: Relation,
     factory: &Store,
@@ -504,4 +481,219 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
     let screened_fail = pass.pass::<_, NoFactSource>(&fail_file, FileLend::NotLent, &mut scratch);
     // Failed read bypasses contents exclusion, so verdict stays Run.
     assert_eq!(screened_fail.rules()[0].verdict, Verdict::Run);
+}
+
+/// Test-only helper invoking `visit` with a checks-phase `FileInputs` view (wiring lazy fills when lent).
+fn with_checks_view_for_test<S, F, R>(
+    view_inputs: &GroupViewInputs<'_, S>,
+    language_name: &LanguageName,
+    empty_tree: &FileTree,
+    lend: &mut FileLend<'_, '_, F>,
+    worker_group: &mut GroupWorkerState<S>,
+    visit: impl FnOnce(&FileInputs<'_, '_, S, F>, &mut ScreenScratch) -> R,
+) -> R
+where
+    S: ryo_table::Tables,
+    F: FactAccess,
+{
+    use ryo_tree::TreeRead as _;
+    use std::cell::RefCell;
+
+    match lend {
+        FileLend::Lent(num_file) => {
+            let bounds = ExtentBounds {
+                home: view_inputs.file_id,
+                elements: Count::from(usize::from(num_file.tree.element_count())),
+                bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
+            };
+            let facts_cell = RefCell::new(&mut *num_file.facts);
+            let file_words_cell = RefCell::new(&mut *num_file.fact_words);
+            let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
+            let buffers_cell = RefCell::new(&mut worker_group.buffers);
+            let run_words_cell = RefCell::new(&mut worker_group.dictionary);
+            let lazy = LazyScreenHandles {
+                provider: LentProvider {
+                    facts: &facts_cell,
+                    file_words: &file_words_cell,
+                    language: language_name,
+                    bounds,
+                    reserved: &worker_group.reserved,
+                    word_cache: &word_cache_cell,
+                },
+                buffers: &buffers_cell,
+            };
+            let view = make_screen_view::<S, F>(
+                view_inputs,
+                num_file.tree,
+                &worker_group.fact_cache,
+                RunWordsView::Lazy(&run_words_cell),
+                Some(lazy),
+            );
+            let out = visit(&view, &mut worker_group.screen_scratch);
+            worker_group.file_word_cache = word_cache_cell.into_inner();
+            out
+        }
+        FileLend::NotLent => {
+            let view = make_screen_view::<S, F>(
+                view_inputs,
+                empty_tree,
+                &worker_group.fact_cache,
+                RunWordsView::Borrowed(&worker_group.dictionary),
+                None,
+            );
+            visit(&view, &mut worker_group.screen_scratch)
+        }
+    }
+}
+
+fn run_word_projection(
+    tokens: &[Option<&str>],
+    mode: WordProjectionMode,
+    dict: &mut Dictionary,
+) -> (
+    crate::screen::types::NonAsciiBareWord,
+    Vec<ryo_symbols::TextId>,
+) {
+    use ryo_language::{FieldNames, NO_SYMBOL, NameText, SymbolTable as _};
+
+    let pass = ScreeningPassService::<TestPassEnv>::new(
+        RecordingScreen {
+            contents_calls: AtomicUsize::new(0_usize),
+            checks_calls: AtomicUsize::new(0_usize),
+        },
+        SymbolTableService,
+        Off,
+    );
+    let source = b"";
+    let mut syms = Symbols::default();
+    let word_syms: Vec<_> = tokens
+        .iter()
+        .map(|entry| match entry {
+            Some(text) => SymbolTableService.intern_derived(
+                &mut syms,
+                ByteSlice::from(source.as_slice()),
+                NameText::from(*text),
+            ),
+            None => NO_SYMBOL,
+        })
+        .collect();
+    let tree = FileTree::default();
+    let mut fact_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let fields = FieldNames(Vec::new());
+    let notes = Bytes::default();
+    let mut facts = NoFactSource;
+    let mut cache = Vec::new();
+    let mut out = Vec::new();
+    let lend = FileLend::Lent(LentWalk {
+        tree: &tree,
+        words: &word_syms,
+        fact_words: &mut fact_words,
+        named_words: &mut named_words,
+        fields: &fields,
+        completeness: FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        },
+        notes: &notes,
+        facts: &mut facts,
+        symbols: &mut syms,
+    });
+    let flag = pass.project_position_words(
+        &lend,
+        FileBytes::from(source.as_slice()),
+        dict,
+        mode,
+        &mut cache,
+        &mut out,
+    );
+    (flag, out)
+}
+
+#[test]
+fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_words() {
+    use crate::screen::types::NonAsciiBareWord;
+    use ryo_symbols::{Lookup as _, TextId};
+
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _absent = dict.reserve(TextBytes::from(&b""[..]));
+    let known = dict.intern(TextBytes::from(&b"eval"[..]));
+    let count_before = dict.count();
+
+    let (flag, out) = run_word_projection(
+        &[
+            None,
+            Some("eval"),
+            Some("unseen"),
+            Some("eval"),
+            Some("# \u{00e9}tude"),
+            Some("\"\u{00e9}tude\""),
+        ],
+        WordProjectionMode::FindOnly,
+        &mut dict,
+    );
+    assert_eq!(
+        flag,
+        NonAsciiBareWord::Absent,
+        "UTF-8 comments and quoted strings must not trigger NonAsciiBareWord"
+    );
+    assert_eq!(
+        dict.count(),
+        count_before,
+        "FindOnly mode must never intern unseen tokens into Dictionary"
+    );
+    assert_eq!(
+        out,
+        vec![
+            TextId::from(0_u32),
+            known,
+            TextId::from(0_u32),
+            known,
+            TextId::from(0_u32),
+            TextId::from(0_u32),
+        ]
+    );
+
+    let (flag_nfkc, _) = run_word_projection(
+        &[Some("\u{ff45}\u{ff56}\u{ff41}\u{ff4c}")],
+        WordProjectionMode::FindOnly,
+        &mut dict,
+    );
+    assert_eq!(
+        flag_nfkc,
+        NonAsciiBareWord::Present,
+        "bare non-ASCII NFKC identifier must raise NonAsciiBareWord"
+    );
+
+    let (flag_escaped, _) = run_word_projection(
+        &[Some("\\u0066oo")],
+        WordProjectionMode::FindOnly,
+        &mut dict,
+    );
+    assert_eq!(
+        flag_escaped,
+        NonAsciiBareWord::Present,
+        "backslash-escaped identifier must raise NonAsciiBareWord"
+    );
+
+    let (flag_mixed, _) = run_word_projection(
+        &[Some("\u{00e4}\\u0062")],
+        WordProjectionMode::FindOnly,
+        &mut dict,
+    );
+    assert_eq!(
+        flag_mixed,
+        NonAsciiBareWord::Present,
+        "non-ASCII-prefixed backslash-escaped identifier must raise NonAsciiBareWord"
+    );
+
+    drop(run_word_projection(
+        &[Some("\\u0066oo")],
+        WordProjectionMode::Intern,
+        &mut dict,
+    ));
+    assert!(
+        dict.count() > count_before,
+        "Intern mode must intern unseen tokens for pattern predicates"
+    );
 }

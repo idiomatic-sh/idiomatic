@@ -1,5 +1,6 @@
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::language::service::reads;
@@ -348,7 +349,7 @@ where
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
             identifier: &PythonIdentifierTest,
-            columns: &[],
+            columns: PYTHON_SOURCE_WORD_COLUMNS,
         }
     }
 

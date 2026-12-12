@@ -351,6 +351,7 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let file = BlankFile {
@@ -498,6 +499,7 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
         clauses,
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let file = RecoveredBlankFile {
@@ -1457,6 +1459,9 @@ fn answered_rows_equal_evaluated_rows() {
 
 #[test]
 fn text_literal_witness_activates_literal_positions_index() {
+    use crate::screen::concepts::compile::types::{DomainId, NeedId, ScreenNeed, SyntaxOnlyFlag};
+    use crate::screen::concepts::patterns::types::PatternText;
+
     let (service, programs, _bound, screens, _kind_words) = build_parity_suite();
     let file = ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]);
     let binding = BindingNumber(Count::from(3_usize));
@@ -1465,9 +1470,60 @@ fn text_literal_witness_activates_literal_positions_index() {
     service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
     assert_eq!(verdicts[0], Verdict::Run);
     service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    assert_eq!(
+        verdicts[0],
+        Verdict::ExactCandidate,
+        "Kind + Text witness intersection must still certify exact match"
+    );
+    assert_eq!(
+        usize::from(scratch.literal_positions()),
+        0_usize,
+        "Both(Kind, Text) fast path must intersect Kind mask directly without scanning LiteralPosIndex"
+    );
+
+    // Standalone ScreenDomain::Text (without a Kind mask) still indexes lazily via LiteralPosIndex.
+    let mut standalone = WitnessProgram::empty();
+    let text_dom = DomainId(standalone.domains.len());
+    standalone
+        .domains
+        .push(ScreenDomain::Text(PatternText(Box::from("target_fn"))));
+    standalone.edges.push(None);
+    standalone.syntax_only.push(SyntaxOnlyFlag::SyntaxOnly);
+    let need = NeedId(standalone.needs.len());
+    standalone.needs.push(ScreenNeed::Some(text_dom));
+    let root = RootIndex(standalone.roots.len());
+    standalone.roots.push(need);
+    let _old = standalone.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: Box::new([root]),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    let standalone_screens = Screens {
+        program: standalone,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let mut standalone_scratch = ScreenScratch::default();
+    let mut standalone_verdicts = [Verdict::Run];
+    service.checks(
+        &standalone_screens,
+        &[binding],
+        &file,
+        &mut standalone_scratch,
+        &mut standalone_verdicts,
+    );
     assert!(
-        usize::from(scratch.literal_positions()) > 0_usize,
-        "exact literal text witness must index positions via LiteralPositions"
+        usize::from(standalone_scratch.literal_positions()) > 0_usize,
+        "standalone literal text witness must index positions via LiteralPosIndex"
     );
 }
 
