@@ -76,8 +76,6 @@ impl Output for TableOutput<'_, '_> {
 /// Scenarios exercised by the `ra_ap_syntax` adapter tests.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Runs the syntax port contract against `SyntaxRaApSyntaxAdapter`.
-    Contract,
     /// Compares every pinned `.rast` tree under `tests/fixtures/standard/` against our walk.
     Pinned,
     /// Negative control: comparing a source against a different standard dump reports a difference.
@@ -95,12 +93,6 @@ type Value = &'static str;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("the_adapter_fulfils_the_syntax_port_contract"),
-        word: Word::Succeeds,
-        input: || Scenario::Contract,
-        expect: Expect::Value("ok"),
-    },
     Case {
         name: CaseName("every_pinned_standard_tree_matches_our_walk"),
         word: Word::Succeeds,
@@ -273,12 +265,6 @@ fn check_pinned_standard() -> String {
 /// Executes one adapter test scenario.
 fn subject(scenario: Scenario) -> &'static str {
     match scenario {
-        Scenario::Contract => {
-            check(|opaque| {
-                SyntaxRaApSyntaxAdapter::new(opaque, crate::fixtures::contract::QuietKit)
-            });
-            "ok"
-        }
         Scenario::Pinned => {
             let diff = check_pinned_standard();
             Box::leak(diff.into_boxed_str())
@@ -318,5 +304,6 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
+    check(|opaque| SyntaxRaApSyntaxAdapter::new(opaque, crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

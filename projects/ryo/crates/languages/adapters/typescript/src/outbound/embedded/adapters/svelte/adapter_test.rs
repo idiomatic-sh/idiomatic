@@ -13,8 +13,6 @@ enum Ask {
     Found(&'static str),
     /// Whether each block's text is the text of the file at its start.
     Aligned(&'static str),
-    /// The embedded port's contract, which every adapter holds.
-    Contract,
 }
 
 type Input = Ask;
@@ -76,12 +74,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Ask::Found("<script src=\"a.js\" />"),
         expect: Expect::Value(""),
     },
-    Case {
-        name: CaseName("the_adapter_holds_the_embedded_contract"),
-        word: Word::Succeeds,
-        input: || Ask::Contract,
-        expect: Expect::Value("held"),
-    },
 ];
 
 fn subject(ask: Input) -> Value {
@@ -107,10 +99,6 @@ fn subject(ask: Input) -> Value {
                 .join("|")
                 .into_boxed_str(),
         ),
-        Ask::Contract => {
-            check(&EmbeddedSvelteAdapter, ".svelte");
-            "held"
-        }
         Ask::Aligned(text) => {
             if EmbeddedSvelteAdapter
                 .blocks(Markup(text))
@@ -131,5 +119,6 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&EmbeddedSvelteAdapter, ".svelte");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

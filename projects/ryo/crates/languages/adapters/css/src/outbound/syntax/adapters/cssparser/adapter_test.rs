@@ -181,9 +181,6 @@ fn agrees(text: &str, print: &str) -> bool {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxCssparserAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            });
             let shown = elements_of(
                 &SyntaxCssparserAdapter {
                     instruments: crate::fixtures::contract::QuietKit,
@@ -238,5 +235,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    check(&SyntaxCssparserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }

@@ -62,7 +62,6 @@ fn subject(ask: Input) -> Value {
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::EmptyRoot => {
-            check(&adapter);
             let elements = elements_of(&adapter, "");
             let first = elements
                 .first()
@@ -102,6 +101,8 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
+    check(&adapter);
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
         ruff_python_ast::PythonVersion::PY315,

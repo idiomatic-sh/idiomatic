@@ -67,9 +67,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
         Given::Empty => {
-            check(&SyntaxSwcHtmlParserAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            });
             let shown = elements_of(
                 &SyntaxSwcHtmlParserAdapter {
                     instruments: crate::fixtures::contract::QuietKit,
@@ -87,9 +84,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
             )
         }
         Given::Text => {
-            check(&SyntaxSwcHtmlParserAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            });
             let shown = elements_of(
                 &SyntaxSwcHtmlParserAdapter {
                     instruments: crate::fixtures::contract::QuietKit,
@@ -118,6 +112,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    check(&SyntaxSwcHtmlParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }
 

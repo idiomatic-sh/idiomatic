@@ -320,9 +320,6 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxTomlParserAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            });
             let shown = elements_of(
                 &SyntaxTomlParserAdapter {
                     instruments: crate::fixtures::contract::QuietKit,
@@ -369,5 +366,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    check(&SyntaxTomlParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }
