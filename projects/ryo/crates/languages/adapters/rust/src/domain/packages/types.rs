@@ -161,3 +161,10 @@ pub(crate) enum Analysis {
     /// A workspace that was read holds it.
     Analyzed,
 }
+
+/// Reads packages once per round of workspace discovery.
+#[derive(Debug)]
+pub(crate) struct PackageReader<I> {
+    /// Kit selected at provider construction.
+    pub(crate) instruments: I,
+}

@@ -17,6 +17,9 @@ use crate::domain::links::{interface::Links as _, service::LinksService, types::
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
+use crate::domain::packages::{
+    interface::Packages as _, service::PackagesService, types::PackageReader,
+};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -45,6 +48,8 @@ use ryo_language::{
 struct RustProjectPorts<M, P, S, C, N, I> {
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<I>,
+    /// Reads packages once per workspace discovery round.
+    package_reader: PackageReader<I>,
     /// Serial project link merger.
     merger: LinkMerger<I>,
     /// Cargo manifest parser.
@@ -76,6 +81,7 @@ where
     type Conditions = C;
     type Notes = N;
     type Indexer = PackageIndexBuilder<I>;
+    type PackageReader = PackageReader<I>;
     type Merger = LinkMerger<I>;
     type Kit = I;
 
@@ -101,6 +107,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn package_reader(&self) -> &Self::PackageReader {
+        &self.package_reader
     }
 
     fn indexer(&self) -> &Self::Indexer {
@@ -142,6 +152,7 @@ where
 {
     ProjectContract::new(RustProjectPorts {
         indexer: PackageIndexService.builder(instruments.clone()),
+        package_reader: PackagesService.reader(instruments.clone()),
         merger: LinksService.merger(instruments.clone()),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),

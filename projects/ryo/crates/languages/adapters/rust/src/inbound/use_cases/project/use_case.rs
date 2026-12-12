@@ -22,7 +22,7 @@ use crate::domain::package_index::constants::MANIFEST;
 use crate::domain::package_index::interface::BuildIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
-use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::interface::{Packages as _, ReadPackages};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{PackageRefusal, Packages};
 use crate::domain::paths::interface::Paths as _;
@@ -92,6 +92,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
     type Notes: NotesPort;
     /// Builds the file and package ownership index before linking.
     type Indexer: BuildIndex;
+    /// Reads each round of Cargo package discovery.
+    type PackageReader: ReadPackages;
     /// Merges per-file examination results into project links.
     type Merger: MergeLinks;
     /// Measuring kit injected at link time.
@@ -117,6 +119,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
     /// Borrows the package index builder.
     fn indexer(&self) -> &Self::Indexer;
+    /// Borrows the reader for each round of the workspace search.
+    fn package_reader(&self) -> &Self::PackageReader;
 
     /// Borrows the merger for the serial end of the project run.
     fn merger(&self) -> &Self::Merger;
@@ -261,7 +265,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             refused: Vec::new(),
         };
         loop {
-            let mut packages = PackagesService.read(&paths, &mut looking);
+            let mut packages = self.env.package_reader().read(&paths, &mut looking);
             if WorkspacesService.settled(&looking) == Settlement::Settled {
                 if !configurations.refused.is_empty() {
                     packages.refused.extend(configurations.refused);
