@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #373. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #465. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -14,6 +14,12 @@ This is the enforcement review for the open stack through #373. The [plan](PLAN.
 | Expected answers and owner regressions (#298, #332–340, #354) | A missing projection column, wrong byte offset or incomplete output set can fail even when totals look plausible. | TM checks declarations. The runner requires pinned artifacts and every named comparison. The PR comparison detects lost expectations for existing workloads. Owner tests reproduce specific defects. Review must still establish that each expected value is independent and meaningful. |
 | Timing and allocation (#229, #317–318) | Matched workloads expose CPU, wall and allocation regressions at a smaller scope. | The timing gate pairs five runs per arm. An increase above both 25% and 2 microseconds in four pairs triggers a confirmation window with reversed order. A repeated violation fails. New or changed work can lack a comparable baseline. Allocation suites apply only to their measured workloads. |
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
+
+## What the later replay checks proved
+
+The #465 scan found declarations for 492 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. After #464 the runner verified 578 component selectors and 61 workflows locally.
+
+The store pack tests rejected a substituted file value on all four corpora with the dispatch count unchanged. The planner tests distinguish early exits from paths that must reach the later stages. The #416 receipt test exercises shared contract reporting with and without collection enabled. The #417 runner fix restored test discovery for all nine provider conformance suites. These checks protect specific paths. The remaining placement and behavioral coverage gaps are separate entries in the plan.
 
 ## How to verify a change
 
