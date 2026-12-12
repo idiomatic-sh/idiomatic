@@ -107,6 +107,7 @@ pub(crate) fn walk() -> PythonWalk<
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
     ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(QuietKit),
+        merging: crate::domain::merging::service::MergingService::new(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: AllReaders,
         module_context: filesystem(QuietKit),

@@ -66,6 +66,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
     );
     let contract = ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(QuietKit),
+        merging: crate::domain::merging::service::MergingService::new(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),

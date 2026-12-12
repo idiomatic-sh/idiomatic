@@ -1,5 +1,4 @@
-//! The `merging` service: free functions named by verb that make the packages of a repository from what each manifest declared, with no IO
-//! and no ports.
+//! Combines manifest declarations into packages grouped by directory.
 
 use super::interface::Merging;
 use crate::domain::packages::interface::Packages as _;
@@ -54,11 +53,29 @@ where
 }
 
 /// The `merging` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MergingService;
+#[derive(Debug)]
+pub(crate) struct MergingService<I> {
+    /// The provider's measuring kit.
+    instruments: I,
+}
 
-impl Merging for MergingService {
+impl<I> MergingService<I> {
+    /// Binds the kit once when linking the provider.
+    #[must_use = "returns the package merger"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Merging for MergingService<I> {
     fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(MergingService.merged)
+            )));
         found.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         let mut groups: Vec<Vec<Package>> = Vec::new();
         for package in found {
@@ -83,6 +100,7 @@ impl Merging for MergingService {
                     .any(|requirement| requirement.kind != ryo_language::DependencyKind::Build)
         });
         packages.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        self.instruments.leave(mark, &[]);
         packages
     }
 }

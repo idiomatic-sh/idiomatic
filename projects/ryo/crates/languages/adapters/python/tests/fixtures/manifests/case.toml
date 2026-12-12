@@ -185,6 +185,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
 [components]
 "links.resolve" = "src/domain/links/service.rs"
+"packages.merge" = "src/domain/merging/service.rs"
 "project.module_context" = "src/outbound/module_context/adapters/filesystem/adapter.rs"
 "parser.pep621.valid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
 "parser.pep621.invalid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
@@ -207,6 +208,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
 [operations]
 "links.resolve" = 1
+"packages.merge" = 1
 "project.module_context" = 1
 "parser.pep621.valid" = 1
 "parser.pep621.invalid" = 1
@@ -229,6 +231,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
 [entry_clocks]
 "links.resolve" = "ryo_python::domain::links::service::LinkResolver.linked"
+"packages.merge" = "ryo_python::domain::merging::service::MergingService.merged"
 "project.module_context" = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
 "parser.pep621.valid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
 "parser.pep621.invalid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
@@ -365,6 +368,7 @@ counts = {}
 
 [expected_outputs]
 "links.resolve" = ["project-answer"]
+"packages.merge" = ["project-answer"]
 "parser.pep621.valid" = ["project-answer"]
 "parser.pep621.invalid" = ["project-answer"]
 "parser.poetry.valid" = ["project-answer"]
@@ -388,5 +392,11 @@ counts = {}
 [[points]]
 operation = "links.resolve"
 point = "ryo_python::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "packages.merge"
+point = "ryo_python::domain::merging::service::MergingService.merged"
 calls = 1
 counts = {}

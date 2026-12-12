@@ -1,12 +1,9 @@
 //! Pure manifest-reading orchestration helpers and injected port types for `ProjectContract`.
 
-use crate::domain::links::types::Linked;
-use crate::domain::merging::interface::Merging as _;
-use crate::domain::merging::service::MergingService;
 use crate::domain::packages::types::{FileValidation, ManifestValidations, MetadataDemand};
 
 use crate::domain::packages::types::{
-    ManifestPath, Package, PackageSet, PythonManifestRefusal, Reason as Said,
+    ManifestPath, Package, PythonManifestRefusal, Reason as Said,
 };
 use crate::outbound::manifest_reading::types::ManifestRead;
 use ryo_language::{FileId, FilePath, ManifestFile, ManifestName, Relation};
@@ -29,6 +26,8 @@ pub(crate) trait ReaderFactory: Send + Sync {
 pub(crate) struct ProjectPorts<R, C, N, I> {
     /// Project link resolution over decoded notes.
     pub(crate) links: crate::domain::links::types::LinkResolver<I>,
+    /// Groups declarations by manifest directory.
+    pub(crate) merging: crate::domain::merging::service::MergingService<I>,
     /// File classification, bound at provider construction.
     pub(crate) language: crate::domain::language::service::LanguageService<I>,
     /// Request-scoped manifest reader factory.
@@ -149,23 +148,5 @@ pub(crate) fn check_missing_pyprojects(files: &[FilePath], validation: &mut Mani
                 .into(),
             ));
         }
-    }
-}
-
-/// Merges packages and sorts refusals into the initial `Linked` result.
-#[must_use = "returns the merged packages and manifest validations"]
-pub(crate) fn finalize_packages(
-    found: Vec<Package>,
-    mut refused: Vec<PythonManifestRefusal>,
-    validation: ManifestValidations,
-) -> Linked {
-    refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-    Linked {
-        packages: PackageSet {
-            packages: MergingService.merged(found),
-            refused,
-        },
-        manifest_validation: validation,
-        ..Linked::default()
     }
 }

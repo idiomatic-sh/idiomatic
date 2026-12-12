@@ -442,6 +442,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         ModuleIdentity, "module_identity", "workspace",
             "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read";
         PackageDependency, "package_dependency", "workspace",
+            "ryo_python::domain::merging::service::MergingService.merged" as "packages.merge";
+        PackageDependency, "package_dependency", "workspace",
             "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
         ProjectNamespaceMembership, "project_namespace_membership", "workspace",
             "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read";

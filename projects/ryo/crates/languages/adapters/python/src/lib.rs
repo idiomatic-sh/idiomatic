@@ -137,6 +137,7 @@ where
     };
     let project = ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(instruments.clone()),
+        merging: domain::merging::service::MergingService::new(instruments.clone()),
         language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
@@ -201,6 +202,7 @@ where
     };
     let project = ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(instruments.clone()),
+        merging: domain::merging::service::MergingService::new(instruments.clone()),
         language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),

@@ -1,8 +1,7 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
 use super::service::{
-    ProjectPorts, ReaderFactory, check_missing_pyprojects, classify_demand, finalize_packages,
-    record_reading,
+    ProjectPorts, ReaderFactory, check_missing_pyprojects, classify_demand, record_reading,
 };
 use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
@@ -21,7 +20,8 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::packages::types::{ManifestValidations, MetadataDemand};
+use crate::domain::merging::interface::Merging as _;
+use crate::domain::packages::types::{ManifestValidations, MetadataDemand, PackageSet};
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, MembershipState,
 };
@@ -120,8 +120,16 @@ where
                 value: read_count.into(),
             }],
         );
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         ReadPackages {
-            linked: finalize_packages(found, refused, validation),
+            linked: Linked {
+                packages: PackageSet {
+                    packages: self.ports.merging.merged(found),
+                    refused,
+                },
+                manifest_validation: validation,
+                ..Linked::default()
+            },
             consulted,
         }
     }

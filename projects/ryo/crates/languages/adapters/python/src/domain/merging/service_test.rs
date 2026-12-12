@@ -78,7 +78,7 @@ fn subject(manifests: Input) -> Value {
             },
         })
         .collect();
-    let lines: Vec<String> = MergingService
+    let lines: Vec<String> = MergingService::new(crate::fixtures::contract::QuietKit)
         .merged(found)
         .iter()
         .map(|package| {
