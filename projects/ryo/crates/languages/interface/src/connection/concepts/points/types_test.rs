@@ -110,6 +110,10 @@ fn project_points_map_to_stable_names() {
             point_literal(b"language.project.append"),
         ),
         (
+            LanguagePoint::ManifestDemand,
+            point_literal(b"language.project.manifest_demand"),
+        ),
+        (
             LanguagePoint::ProjectCandidates,
             point_literal(b"language.project.candidates"),
         ),

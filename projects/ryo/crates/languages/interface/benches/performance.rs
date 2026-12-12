@@ -115,7 +115,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::DeliveryReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::AppendReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<project::CandidateReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::CandidateReplay<true>>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::CandidateReplay<false>>(&subject_dir)?;
     suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
     suite.finish()
 }

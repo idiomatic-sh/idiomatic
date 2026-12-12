@@ -10,6 +10,15 @@ use core::fmt;
 use core::marker::PhantomData;
 use ryo_relations::{AbsenceCause, CatalogMembership, Relation, RelationsItem, Rows};
 
+/// Whether a project request's `wanted` relations intersect this language's supported relations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WantedMatch {
+    /// At least one wanted relation is answered by this language.
+    Matched,
+    /// No wanted relation is answered by this language.
+    Unmatched,
+}
+
 /// Owned text of a repository manifest file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ManifestText(String);

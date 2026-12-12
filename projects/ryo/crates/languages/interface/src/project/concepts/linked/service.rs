@@ -9,8 +9,10 @@ use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::connection::concepts::manifest::service::ManifestDemand;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
+    WantedMatch,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
@@ -71,15 +73,6 @@ macro_rules! manifest_readings {
 }
 
 ryo_relations::each_relation!(manifest_readings);
-
-/// Whether a project request's `wanted` relations intersect this language's supported relations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WantedMatch {
-    /// At least one wanted relation is answered by this language.
-    Matched,
-    /// No wanted relation is answered by this language.
-    Unmatched,
-}
 
 /// Reports whether `wanted` intersects the relations this language resolves per-file.
 fn wants_per_file<P>(wanted: &[Relation]) -> WantedMatch
@@ -165,14 +158,8 @@ where
 {
     /// Skip manifest resolution when no requested relation is supported by this project.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
-        if wanted
-            .iter()
-            .any(|&relation| self.coverage(relation) == Coverage::Answers)
-        {
-            WantedMatch::Matched
-        } else {
-            WantedMatch::Unmatched
-        }
+        ManifestDemand::new(&self.dispatcher.instruments)
+            .select(wanted.iter().map(|&relation| self.coverage(relation)))
     }
 
     /// Bind the concrete project and its chosen manifest plan to the root kit.

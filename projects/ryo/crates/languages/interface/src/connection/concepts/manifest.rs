@@ -1,7 +1,7 @@
 //! Shared project and manifest request, reader, resolution types, and `ProjectEngine`.
 
 pub mod interface;
-mod service;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

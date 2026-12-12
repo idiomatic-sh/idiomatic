@@ -7,11 +7,12 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FileId, FilePath, GivenProjectInventory, LinkedProject,
-    ManifestDispatcher, ManifestFile, ManifestInput, ManifestItem as _, ManifestRoute,
-    ManifestText, ObservedEntries, ProjectEngine as _, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, Resolved, RootPath,
-    Rows as _, Symbols, WorkspaceMemberRow,
+    AbsenceCause, Bytes, Coverage, FileId, FilePath, GivenProjectInventory, LanguagePort as _,
+    LanguagePortService, Languages, LinkedProject, ManifestDispatcher, ManifestFile, ManifestInput,
+    ManifestItem as _, ManifestRoute, ManifestText, ObservedEntries, ProjectEngine as _,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope,
+    ProjectToRead, Relation, Repository, Resolved, RootPath, Rows as _, Symbols,
+    WorkspaceMemberRow,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -496,8 +497,6 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
     }
 }
 
-use ryo_language::{LanguagePort as _, LanguagePortService, Languages, ProjectToRead};
-
 /// Exercise entry collection on unsorted input with a nonadjacent duplicate.
 pub(crate) struct EntriesReplay;
 /// The linked reader, repository request and backing note slots.
@@ -536,21 +535,8 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
     }
 }
 
-/// Read the pinned lexical inventory independently of the decoded request.
-fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, ReplayError> {
-    let expected = str::from_utf8(capture.file("project-entries.capture")?)
-        .map_err(|error| ReplayError::new(error.to_string()))?
-        .lines()
-        .map(|line| FilePath::from(line.to_owned()))
-        .collect::<Vec<_>>();
-    if expected.is_empty() {
-        return Err(ReplayError::new("missing project entries"));
-    }
-    Ok(expected)
-}
-
 impl EntryInput {
-    /// Select the port or candidate inventory within the same request.
+    /// Select the port, demand lookup or candidate inventory within the same request.
     fn prepare(
         operation: OperationId,
         capture: &Capture,
@@ -574,7 +560,7 @@ impl EntryInput {
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
-        let expected = expected_entries(capture)?;
+        let expected = crate::file_roles::expected_entries(capture)?;
         let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
         Ok(Preparation {
             prepared: EntryInput {
@@ -710,10 +696,14 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
     }
 }
 
-/// Isolate normalization of the candidate paths requested by the linked project.
-pub(crate) struct CandidateReplay;
-impl ReplayCase<RecordingKit> for CandidateReplay {
-    const OPERATION: OperationId = OperationId::new("language.project.candidates");
+/// Select one nested step of the same registered project entry request.
+pub(crate) struct CandidateReplay<const DEMAND: bool>;
+impl<const DEMAND: bool> ReplayCase<RecordingKit> for CandidateReplay<DEMAND> {
+    const OPERATION: OperationId = OperationId::new(if DEMAND {
+        "language.project.manifest_demand"
+    } else {
+        "language.project.candidates"
+    });
     type Prepared = EntryInput;
     type Expected = Vec<FilePath>;
     type Output<'a> = ProjectEntries;
@@ -761,7 +751,7 @@ impl ReplayCase<RecordingKit> for AppendReplay {
             .manifests
             .sort_by(|left, right| right.path.cmp(&left.path));
         request.repeat_first_manifest()?;
-        let mut expected = expected_entries(capture)?;
+        let mut expected = crate::file_roles::expected_entries(capture)?;
         expected.reverse();
         expected.extend_from_within(..1);
         expected.insert(0, FilePath::from("kept".to_owned()));

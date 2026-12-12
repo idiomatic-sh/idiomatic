@@ -1,8 +1,8 @@
-//! Compare complete basenames with otherwise identical suffixes.
+//! Captured primary file roles and project entry inventories.
 
 use crate::language_capture::check_operation_count;
 use crate::linked_fake::MANIFEST_NAMES;
-use ryo_language::{Files as _, FilesService, PrimaryFileRole, SourcePath};
+use ryo_language::{FilePath, Files as _, FilesService, PrimaryFileRole, SourcePath};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -59,4 +59,17 @@ impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST>
             }),
         );
     }
+}
+
+/// Read the pinned lexical inventory independently of the decoded request.
+pub(crate) fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, ReplayError> {
+    let expected = str::from_utf8(capture.file("project-entries.capture")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .lines()
+        .map(|line| FilePath::from(line.to_owned()))
+        .collect::<Vec<_>>();
+    if expected.is_empty() {
+        return Err(ReplayError::new("missing project entries"));
+    }
+    Ok(expected)
 }

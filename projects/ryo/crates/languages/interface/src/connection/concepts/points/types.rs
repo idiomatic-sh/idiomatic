@@ -78,6 +78,8 @@ pub(crate) enum LanguagePoint {
     Project,
     /// Collecting project entry candidates across linked languages.
     ProjectEntries,
+    /// Selecting requested manifest relations this project supports.
+    ManifestDemand,
     /// Sorting and deduplicating candidate paths before observation.
     ProjectCandidates,
     /// Appending observation paths from a single selected provider.
@@ -171,6 +173,9 @@ impl From<LanguagePoint> for PointName {
             }
             LanguagePoint::ProjectAppend => {
                 const { point_literal(constants::POINT_PROJECT_APPEND) }
+            }
+            LanguagePoint::ManifestDemand => {
+                const { point_literal(constants::POINT_MANIFEST_DEMAND) }
             }
             LanguagePoint::ProjectCandidates => {
                 const { point_literal(constants::POINT_PROJECT_CANDIDATES) }
