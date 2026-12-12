@@ -6,6 +6,13 @@ use std::collections::HashMap;
 
 /// Operations hashing decoded key text and updating key-to-child mappings.
 pub(crate) trait KeySlots {
+    /// The file-wide operation bound to a worker.
+    type Reset<'i, I: ryo_language::Instruments + 'i>: ClearSlots;
+    /// Borrow the requesting worker's kit for one document.
+    fn reset<'i, I>(&self, instruments: &'i I) -> Self::Reset<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// The hash of a key's text, as `how` hashes it.
     fn hashed(&self, how: KeyDigestKind, text: KeyText<'_>) -> KeyId;
 
@@ -17,4 +24,10 @@ pub(crate) trait KeySlots {
         part: Position,
         child: Child,
     );
+}
+
+/// Release the bindings of one completed document.
+pub(crate) trait ClearSlots {
+    /// Drop each key while retaining the allocated table.
+    fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>);
 }

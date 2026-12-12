@@ -173,6 +173,7 @@ fn check_value_writers() -> Result<(), String> {
         "the key has no value TOML reads: it is missing, or the library reads it only as a string it refuses",
     );
     let cases = [
+        ("", 0, 0, 0, complete.clone(), complete.clone()),
         (
             "title = 'one'\narray = [1, 'two']\n",
             2,
@@ -259,6 +260,7 @@ fn check_value_writers() -> Result<(), String> {
 /// The syntax-only writer precedes one model build shared by all modelled batches.
 fn assert_value_order(events: &[Event], source: &str) {
     const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
+    const RESET: &str = "ryo_toml::domain::key_slots::service::SlotReset.clear";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
     const STRING: &str =
         "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows";
@@ -269,15 +271,17 @@ fn assert_value_order(events: &[Event], source: &str) {
     let measured: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD, VISIT].contains(name) => {
+            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD, VISIT, RESET].contains(name) => {
                 Some(*name)
             }
             Event::Enter(_) | Event::Leave(..) => None,
         })
         .collect();
-    assert_eq!(
-        measured,
-        [STRING, STRING, BUILD, VISIT, ENTRY, ENTRY, ELEMENT, ELEMENT],
-        "batch order for {source}"
-    );
+    let order = [STRING, STRING, BUILD, VISIT, ENTRY, ENTRY, ELEMENT, ELEMENT];
+    if source.is_empty() {
+        assert_eq!(measured, order, "no populated key table to clear");
+    } else {
+        let expected: Vec<_> = order.into_iter().chain([RESET]).collect();
+        assert_eq!(measured, expected, "batch order for {source}");
+    }
 }

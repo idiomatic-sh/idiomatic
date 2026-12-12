@@ -3,6 +3,10 @@
 use super::constants::{NONEMPTY_TABLES, USED_TABLES};
 use super::interface::Model;
 use super::types::TomlModel;
+use crate::domain::key_slots::{
+    interface::{ClearSlots as _, KeySlots as _},
+    service::KeySlotsService,
+};
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName};
 
 /// Resets the model without releasing reusable capacity.
@@ -34,7 +38,9 @@ impl<I: Instruments> Model for ModelService<I> {
         model.mappings.clear();
         model.entries.clear();
         model.elements.clear();
-        model.children.clear();
+        KeySlotsService
+            .reset(&self.instruments)
+            .clear(&mut model.children);
         model.counts.clear();
         let remaining = used_tables(model, CountName::from(NONEMPTY_TABLES));
         self.instruments.leave(start, &[used, remaining]);

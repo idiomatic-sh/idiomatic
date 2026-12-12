@@ -1,6 +1,6 @@
 //! Unit cases for `KeySlotsService`.
 
-use super::interface::KeySlots as _;
+use super::interface::{ClearSlots as _, KeySlots as _};
 use super::service::KeySlotsService;
 use super::types::{Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -14,6 +14,8 @@ enum Scenario {
     DeterministicHash,
     /// Updating an existing slot preserves the original first-seen position.
     PreservesFirstPosition,
+    /// A populated index is reset for reuse.
+    ClearsSlots,
 }
 
 /// Case input type.
@@ -25,6 +27,12 @@ type Failure = ();
 
 /// Table of `key_slots` service cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("clears_all_keys_without_releasing_capacity"),
+        word: Word::Succeeds,
+        input: || Scenario::ClearsSlots,
+        expect: Expect::Value(true),
+    },
     Case {
         name: CaseName("same_key_text_hashes_deterministically"),
         word: Word::Succeeds,
@@ -42,6 +50,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `key_slots` scenario.
 fn subject(scenario: Input) -> Value {
     match scenario {
+        Scenario::ClearsSlots => {
+            let mut map = HashMap::new();
+            for index in 1_u32..=3 {
+                let part = Position::from(index);
+                let key = ChildKey {
+                    owner: part,
+                    key: KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("child")),
+                    probe: KeyProbe(0),
+                };
+                KeySlotsService.put(&mut map, KeySlot { key, child: None }, part, Child::Value);
+            }
+            assert_eq!(map.len(), 3);
+            let before = map.capacity();
+            KeySlotsService
+                .reset(&crate::fixtures::contract::QuietKit)
+                .clear(&mut map);
+            map.is_empty() && map.capacity() == before
+        }
         Scenario::DeterministicHash => {
             let first = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));
             let second = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));

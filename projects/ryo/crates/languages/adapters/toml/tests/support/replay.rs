@@ -81,6 +81,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Entry at "ryo_toml::domain::documents::service::DocumentReader.visit_document" => ("document.visit", "entry", "input.toml"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Mapping at "ryo_toml::domain::key_slots::service::SlotReset.clear" => ("key_slots.clear", "mapping", "input.toml"),
+    );
     suite.finish()
 }
 
