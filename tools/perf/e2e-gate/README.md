@@ -30,6 +30,21 @@ cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --fe
 python3 tools/perf/e2e-gate/e2e-gate.py --binary path/to/e2e-shootout --evidence-root path/to/build
 ```
 
+## Python benchmark coverage
+
+The Python corpus runs select every Ruff query in the pack for cold, warm and
+incremental measurements. The corpus request supplies the files, parser target
+and project configuration. The checked-out pack supplies the rule selection,
+query modules, applicability and observation producers (including those used by
+RUF100).
+
+Install the native Ruff executable pinned in the pack's `benchmark.toml` on
+`PATH`. After timing, the gate runs it on the same files with the archived
+selection and with the full selection. It applies the difference in findings
+(rule, file and UTF-8 byte range) to the original adjudicated oracle. Both the
+archived and expanded counts are pinned. A mismatch fails the gate, including
+when all worker counts produce the same incorrect findings.
+
 ## Budgets
 
 All parity targets, wall-time ceilings (seconds), and Peak RSS ceilings (MB, `1 MB = 1024 KiB`) live in [`budgets.toml`](budgets.toml). Exits `0` on full pass and `1` on any parity, determinism, health, wall-time, or Peak RSS regression.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Automated E2E parity, determinism, wall-time, and Peak RSS gate for Ryo.
 
-Default (`--fast`) mode runs `fastapi` (Python, 413 Ruff rules), `ripgrep`
+Default (`--fast`) mode runs `fastapi` (Python, 418 Ruff rules), `ripgrep`
 (Rust, 70 Clippy rules), `vite` (TypeScript, 96 oxlint rules), and
 `tastemaker-on-ryo` (9-language relational, 366 rules) on 10 workers (cold +
 warm cache). Pass `--full` to run the symmetric giant multi-language matrix
@@ -259,6 +259,7 @@ def build_base_args(
     py_pack: Path,
     rs_pack: Path,
     ts_pack: Path,
+    work_dir: Path,
 ) -> tuple[list[str], Path | None]:
     repo_path = resolve_repo_path(cfg, evidence_root, targets_cache)
     if not repo_path.is_dir():
@@ -276,6 +277,17 @@ def build_base_args(
         req_path = evidence_root / cfg["request_rel"]
         if not req_path.is_file():
             raise FileNotFoundError(f"request json missing: {req_path}")
+        if cfg["mode"] == "python":
+            # The archived corpus request selects the historical default profile.
+            # Keep the corpus parser, files and project settings. Use the current
+            # pack for queries, modules, applicability and observation producers.
+            request = json.loads(req_path.read_bytes())
+            for field in ("selected_rules", "query_modules", "rule_observations"):
+                request.pop(field, None)
+            with (py_pack / "benchmark.toml").open("rb") as manifest:
+                request["rule_applicability"] = tomllib.load(manifest)["rule-applicability"]
+            req_path = work_dir / req_path.name
+            req_path.write_text(json.dumps(request), encoding="utf-8")
         args += ["--request-json", str(req_path)]
     if cfg.get("use_python_pack"):
         args += ["--python-pack", str(py_pack), "--include-ruf100"]
@@ -316,7 +328,7 @@ def evaluate_target(
     work_dir: Path,
 ) -> tuple[list[dict], list[str]]:
     base_args, oracle_path = build_base_args(
-        binary, cfg, evidence_root, targets_cache, py_pack, rs_pack, ts_pack
+        binary, cfg, evidence_root, targets_cache, py_pack, rs_pack, ts_pack, work_dir
     )
     repo_path = resolve_repo_path(cfg, evidence_root, targets_cache)
     failures: list[str] = []
@@ -365,39 +377,6 @@ def evaluate_target(
                 f"{name}: rules_loaded={p_cold.get('rules_loaded')} (expected {expected_rules})"
             )
 
-        # Oracle parity check.
-        parity_str = "n/a"
-        if oracle_path is not None:
-            cmp_res = compare_oracle(
-                dump_10w, oracle_path, dedup=bool(cfg.get("dedup_compare", False))
-            )
-            parity_str = f"{cmp_res['actual_count']}/{cmp_res['oracle_count']}"
-            expected_findings = cfg.get("expected_findings")
-            if (
-                expected_findings is not None
-                and cmp_res["oracle_count"] != expected_findings
-            ):
-                failures.append(
-                    f"{name}: pinned oracle count {cmp_res['oracle_count']} != expected {expected_findings}"
-                )
-            if cfg.get("require_exact_oracle", True):
-                if not cmp_res["exact_match"]:
-                    failures.append(
-                        f"{name}: oracle mismatch actual={cmp_res['actual_count']} "
-                        f"oracle={cmp_res['oracle_count']} missing={cmp_res['missing']} "
-                        f"({cmp_res['missing_top']}) extra={cmp_res['extra']} ({cmp_res['extra_top']})"
-                    )
-            else:
-                max_missing = cfg.get("max_oracle_missing", 0)
-                max_extra = cfg.get("max_oracle_extra", 0)
-                if cmp_res["missing"] > max_missing or cmp_res["extra"] > max_extra:
-                    failures.append(
-                        f"{name}: oracle drift missing={cmp_res['missing']} (max {max_missing}) "
-                        f"extra={cmp_res['extra']} (max {max_extra})"
-                    )
-        else:
-            parity_str = f"{p_cold['rows_emitted']} rows"
-
         # Cold budget checks.
         cold_wall_budget = float(cfg["max_cold_10w_wall_s"])
         cold_rss_budget = float(cfg["max_cold_10w_rss_mb"])
@@ -419,7 +398,7 @@ def evaluate_target(
                 "pass": f"cold {workers}w",
                 "files": p_cold["files_listed"],
                 "rules": p_cold["rules_loaded"],
-                "parity": parity_str,
+                "parity": "pending",
                 "wall_s": cold_wall_s,
                 "wall_budget_s": cold_wall_budget,
                 "cpu_s": cold_cpu_s,
@@ -443,7 +422,8 @@ def evaluate_target(
         warm_cpu_s = p_warm["cpu_ms"] / 1000.0
         warm_rss_mb = r_warm["peak_rss_mb"]
         warm_det = (
-            p_warm["rows_emitted"] == p_cold["rows_emitted"]
+            p_warm["rules_loaded"] == p_cold["rules_loaded"]
+            and p_warm["rows_emitted"] == p_cold["rows_emitted"]
             and p_warm["sha256_all"] == p_cold["sha256_all"]
             and p_warm.get("unknowns", 0) == p_cold.get("unknowns", 0)
             and p_warm.get("unknowns", 0) <= max_unknowns
@@ -543,6 +523,9 @@ def evaluate_target(
             )
 
             inc_ok = True
+            if p_inc["rules_loaded"] != p_cold["rules_loaded"]:
+                inc_ok = False
+                failures.append(f"{name} inc: rules_loaded={p_inc['rules_loaded']} expected {p_cold['rules_loaded']}")
             if not edited_file:
                 inc_ok = False
                 failures.append(f"{name} inc {incremental_scope}: missing edited_file in summary")
@@ -715,7 +698,8 @@ def evaluate_target(
             w1_cpu_s = p_1w["cpu_ms"] / 1000.0
             w1_rss_mb = r_1w["peak_rss_mb"]
             det_1w = (
-                p_1w["rows_emitted"] == p_cold["rows_emitted"]
+                p_1w["rules_loaded"] == p_cold["rules_loaded"]
+                and p_1w["rows_emitted"] == p_cold["rows_emitted"]
                 and p_1w["sha256_all"] == p_cold["sha256_all"]
                 and p_1w.get("unknowns", 0) == p_cold.get("unknowns", 0)
                 and p_1w.get("unknowns", 0) <= max_unknowns
@@ -758,6 +742,61 @@ def evaluate_target(
                     "ok": w1_ok,
                 }
             )
+        # Oracle parity check.
+        before_parity = len(failures)
+        if oracle_path is not None:
+            if cfg["mode"] == "python":
+                expanded = work_dir / f"{name}-full-oracle.jsonl"
+                reference = subprocess.run(
+                    [sys.executable, str(GATE_DIR / "ruff_oracle.py"), str(py_pack),
+                     str(evidence_root / cfg["request_rel"]), str(repo_path),
+                     str(evidence_root / cfg["files_rel"]), str(oracle_path), str(expanded),
+                     "dedup" if cfg.get("dedup_compare") else "all"],
+                    capture_output=True, text=True,
+                )
+                if reference.returncode != 0:
+                    failures.append(f"{name}: full Ruff oracle failed: {reference.stderr.strip()}")
+                    rows[0].update(parity="no oracle", ok=False)
+                    return rows, failures
+                archived_count = int(reference.stdout.strip())
+                if archived_count != cfg["archived_findings"]:
+                    failures.append(
+                        f"{name}: archived oracle count {archived_count} != expected {cfg['archived_findings']}"
+                    )
+                oracle_path = expanded
+            cmp_res = compare_oracle(
+                dump_10w, oracle_path, dedup=bool(cfg.get("dedup_compare", False))
+            )
+            parity_str = f"{cmp_res['actual_count']}/{cmp_res['oracle_count']}"
+            expected_findings = cfg.get("expected_findings")
+            pinned_count = cmp_res["oracle_count"]
+            if (
+                expected_findings is not None
+                and pinned_count != expected_findings
+            ):
+                failures.append(
+                    f"{name}: pinned oracle count {pinned_count} != expected {expected_findings}"
+                )
+            if cfg.get("require_exact_oracle", True):
+                if not cmp_res["exact_match"]:
+                    failures.append(
+                        f"{name}: oracle mismatch actual={cmp_res['actual_count']} "
+                        f"oracle={cmp_res['oracle_count']} missing={cmp_res['missing']} "
+                        f"({cmp_res['missing_top']}) extra={cmp_res['extra']} ({cmp_res['extra_top']})"
+                    )
+            else:
+                max_missing = cfg.get("max_oracle_missing", 0)
+                max_extra = cfg.get("max_oracle_extra", 0)
+                if cmp_res["missing"] > max_missing or cmp_res["extra"] > max_extra:
+                    failures.append(
+                        f"{name}: oracle drift missing={cmp_res['missing']} (max {max_missing}) "
+                        f"extra={cmp_res['extra']} (max {max_extra}) "
+                        f"missing rules={cmp_res['missing_top']} extra rules={cmp_res['extra_top']}"
+                    )
+        else:
+            parity_str = f"{p_cold['rows_emitted']} rows"
+
+        rows[0].update(parity=parity_str, ok=rows[0]["ok"] and len(failures) == before_parity)
     finally:
         shutil.rmtree(cache_dir, ignore_errors=True)
     return rows, failures
