@@ -14,9 +14,9 @@ use super::constants::{
     POINT_EXECUTE_SCAN_NAMED, POINT_EXECUTE_SCAN_NEXT_FILE, POINT_EXECUTE_SCAN_PROJECT_TABLES,
     POINT_EXECUTE_SCAN_PUBLISH, POINT_EXECUTE_SCAN_READ_PARSE, POINT_EXECUTE_SCAN_RESET_FACTS,
     POINT_EXECUTE_SHARE, POINT_EXECUTE_SHARE_CATALOG, POINT_EXECUTE_SHARE_CROSSINGS,
-    POINT_EXECUTE_SHARE_UPFRONT, WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_COMPLETE, WIRE_OUTCOME_EMPTY,
-    WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED,
-    WIRE_OUTCOME_SKIPPED,
+    POINT_EXECUTE_SHARE_UPFRONT, WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_COMPLETE,
+    WIRE_OUTCOME_COMPUTED, WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL,
+    WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
 };
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
 use core::fmt;
@@ -167,6 +167,10 @@ pub(crate) enum ScanOutcome {
     Empty,
     /// No materialized emit table was available for row location.
     NoTable,
+    /// Worker computed a new selection demand.
+    Computed,
+    /// Worker borrowed the interned selection demand.
+    Reused,
     /// Carrying finished without partial reads.
     Complete,
     /// Carrying finished with partial reads.
@@ -182,6 +186,8 @@ impl From<ScanOutcome> for OutcomeName {
             ScanOutcome::Certified => const { outcome_literal(WIRE_OUTCOME_CERTIFIED) },
             ScanOutcome::Productive => const { outcome_literal(WIRE_OUTCOME_PRODUCTIVE) },
             ScanOutcome::Empty => const { outcome_literal(WIRE_OUTCOME_EMPTY) },
+            ScanOutcome::Computed => const { outcome_literal(WIRE_OUTCOME_COMPUTED) },
+            ScanOutcome::Reused => const { outcome_literal(WIRE_OUTCOME_REUSED) },
             ScanOutcome::NoTable => const { outcome_literal(WIRE_OUTCOME_NO_TABLE) },
             ScanOutcome::Complete => const { outcome_literal(WIRE_OUTCOME_COMPLETE) },
             ScanOutcome::Partial => const { outcome_literal(WIRE_OUTCOME_PARTIAL) },

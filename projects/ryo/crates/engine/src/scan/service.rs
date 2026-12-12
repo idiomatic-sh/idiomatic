@@ -2,11 +2,12 @@
 
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
+use super::concepts::demand::service::FileDemandService;
 use super::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker as _};
 use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
-use super::concepts::file_visit::service::{FileVisitService, resolve_file_demand};
+use super::concepts::file_visit::service::FileVisitService;
 use super::concepts::file_visit::types::{ScanScratch, SharedScan};
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
@@ -137,6 +138,8 @@ pub struct ScanService<E>
 where
     E: ScanEnv,
 {
+    /// Resolve per-file plans against the worker selection cache.
+    demand: FileDemandService<E::Instruments>,
     /// Owner-side preparation and worker-open sub-service.
     visit: EnvFileVisitService<E>,
     /// Per-file reader delivery and evaluation sub-service.
@@ -190,6 +193,7 @@ where
         );
         let lend = FileLendService::new(pass, run, operators, symbols, instruments.clone());
         Self {
+            demand: FileDemandService::new(instruments.clone()),
             visit,
             lend,
             openers,
@@ -300,18 +304,20 @@ where
         let rules_in = Count::from(file.rules.rules.len());
         let before_findings = findings.rules.len();
 
-        let demand_start = self.instruments.enter(ScanPoint::ScanDemand.into());
         let split = scratch.split_mut();
         let Some(core_ref) = split.core.as_ref() else {
-            self.instruments.leave(demand_start, &[]);
             self.instruments.leave(scan_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
                 status: Ok(()),
             };
         };
-        let demand = resolve_file_demand(split.common_demands, core_ref, file.language, file.rules);
-        self.instruments.leave(demand_start, &[]);
+        let demand = self.demand.resolve_file_demand(
+            split.common_demands,
+            core_ref,
+            file.language,
+            file.rules,
+        );
 
         if demand.has_plan == Presence::Absent && file.project == ProjectNotes::Unwanted {
             let mut counters = ScanCounters::default();

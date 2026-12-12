@@ -196,3 +196,8 @@ pub(crate) const WIRE_OUTCOME_NO_TABLE: &[u8] = b"no_table";
 
 /// Release the preceding file tables and reset lazy fill state for this group.
 pub(crate) const POINT_EXECUTE_SCAN_RESET_FACTS: &[u8] = b"execute.scan.reset_facts";
+
+/// First use of a worker selection.
+pub(crate) const WIRE_OUTCOME_COMPUTED: &[u8] = b"computed";
+/// Selection already interned by this worker.
+pub(crate) const WIRE_OUTCOME_REUSED: &[u8] = b"reused";
