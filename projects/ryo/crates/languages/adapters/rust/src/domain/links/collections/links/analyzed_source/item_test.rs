@@ -1,41 +1,37 @@
-//! Unit tests for the `analyzed_source` manifest item.
+//! The `analyzed_source` reader's decoded rows and partial reports.
 
 use super::item::AnalyzedSourceItem;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{ManifestItem, Relation, RelationsItem};
+use crate::fixtures::contract::{Reading, want_file};
+use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
 
-/// Test scenario for `AnalyzedSourceItem`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Checks that the item targets `Relation::AnalyzedSource`.
-    RelationKind,
-}
+type Input = RepositoryCase;
+type Value = Wrote;
+type Failure = ryo_language::ProjectError;
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = Relation;
-/// Case failure type.
-type Failure = ();
-
-/// Case table for `analyzed_source`.
+/// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("binds_analyzed_source_relation"),
+    name: CaseName("reports_all_reachable_files"),
     word: Word::Succeeds,
-    input: || Scenario::RelationKind,
-    expect: Expect::Value(Relation::AnalyzedSource),
+    input: || RepositoryCase::Linked,
+    expect: Expect::Value(Wrote {
+        relation: ryo_language::Relation::AnalyzedSource,
+        reading: Reading {
+            rows: &[
+                &[want_file("a/src/b.rs")],
+                &[want_file("a/src/c.rs")],
+                &[want_file("a/src/lib.rs")],
+            ],
+            causes: &[],
+        },
+    }),
 }];
 
-/// Runs one `analyzed_source` test scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::RelationKind => {
-            <<AnalyzedSourceItem as ManifestItem>::Relation as RelationsItem>::relation()
-        }
-    }
+fn subject(input: Input) -> Result<Value, Failure> {
+    read_item::<AnalyzedSourceItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, subject);
 }
