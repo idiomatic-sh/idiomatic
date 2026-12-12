@@ -1,10 +1,10 @@
 //! Intermediate assembly payload handed to [`crate::load::service::programs`].
 
 use crate::load::types::{
-    AdmittedRecord, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
+    AdmittedRecord, CompactCatalog, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
 };
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, Plan, PlanEmit, StepNodes, WorkerRule};
+use ryo_plan::{BindingSlice, PlanEmit, StepNodes, WorkerRule};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
 use std::sync::Arc;
@@ -77,8 +77,8 @@ pub(crate) struct AssembledLoad {
     pub symbols: FrozenDictionary,
     /// Reserved empty-spelling NULL identity.
     pub absent: TextId,
-    /// Lowered catalog plans.
-    pub catalogs: Vec<Plan>,
+    /// Compacted catalog plans with deduplicated operator call pools.
+    pub catalogs: Vec<CompactCatalog>,
     /// Ordered load entries for reported rules.
     pub entries: Vec<AssembledEntry>,
     /// Ordered refusals for reported rules.

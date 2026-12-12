@@ -4,9 +4,9 @@ use super::types::{CatalogFacts, FilledCandidate};
 use crate::bind::concepts::merge::service::{engine_supply, relation_index};
 use crate::bind::concepts::merge::types::EngineSupply;
 use crate::bind::types::{BindLanguage, InputSource, TreeNeed};
-use crate::load::types::{RuleRefusal, Supply};
+use crate::load::types::{CompactCatalog, RuleRefusal, Supply};
 use ryo_operators::{HostedNumber, RelationInput};
-use ryo_plan::{Plan, RelationSource, WorkerRule};
+use ryo_plan::{RelationSource, WorkerRule};
 use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
 
 /// Whether one tree capability is required by a binding's file steps.
@@ -131,7 +131,7 @@ pub(crate) fn classify_catalog_base(
 
 /// Handle non-catalog base sources (hosted, given, observation, declared) or request catalog lookup.
 pub(crate) fn scan_non_catalog_base_step(
-    plan: &Plan,
+    plan: &CompactCatalog,
     worker: &WorkerRule,
     input: RelationInput,
     inputs: &mut [InputSource],

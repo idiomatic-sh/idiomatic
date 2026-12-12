@@ -1,8 +1,9 @@
 //! Intermediate records produced while classifying selected file-phase inputs.
 
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
+use crate::load::types::CompactCatalog;
 use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal};
-use ryo_plan::{BindingNumber, Plan, PlanEmit, RuleCut};
+use ryo_plan::{BindingNumber, PlanEmit, RuleCut};
 use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
 
 /// Catalog metadata queried for one base relation during binding classification.
@@ -47,8 +48,8 @@ pub(crate) struct PreparedAttempt {
 
 /// Mutable state accumulated across bindings during one `Bind::bind` call.
 pub(crate) struct BindAccum<'a> {
-    /// Active lowered plan for the bindings.
-    pub merge_plan: Option<&'a Plan>,
+    /// Active compacted catalog plan for the bindings.
+    pub merge_plan: Option<&'a CompactCatalog>,
     /// Classified ordinary inputs indexed by relation input.
     pub inputs: Vec<InputSource>,
 }

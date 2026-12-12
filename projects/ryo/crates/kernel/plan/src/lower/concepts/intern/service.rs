@@ -1,6 +1,7 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
+use crate::lower::concepts::canonical::service::canonicalize_select_in_place;
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
@@ -30,6 +31,7 @@ pub(crate) fn intern_steps(shared: &mut SharedPlanData, steps: &mut [OperatorCal
             }
             OperatorCall::Rows(rows) => intern_set(&mut shared.rows, rows),
             OperatorCall::Select(select) => {
+                canonicalize_select_in_place(select);
                 if let RowCondition::Tested(cond) = &mut select.condition {
                     intern_set(&mut shared.conditions, cond);
                 }

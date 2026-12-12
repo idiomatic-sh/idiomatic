@@ -112,7 +112,10 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
 }
 
 /// Verify all five admission flag rows for the synthetic admission matrix plan.
-fn assert_admission_matrix(plan_data: &ryo_plan::Plan, hosted_decls: &[HostedRelation]) {
+fn assert_admission_matrix(
+    plan_data: &crate::load::types::CompactCatalog,
+    hosted_decls: &[HostedRelation],
+) {
     let h0 = [HostedNumber::from(0_u32)];
     let expected_flags = [
         (
@@ -195,7 +198,7 @@ fn admission_flags_as_build_139() {
     };
     let mut proj_local = simple_rule(ord3, 0, RuleCut::ProjectOnly);
     proj_local.scopes = vec![StepScope::PerFile];
-    let plan_data = make_plan(
+    let plan_data = crate::load::concepts::assembly::service::compact_plan(make_plan(
         vec![
             plan_rel(
                 "keyed-host",
@@ -213,7 +216,7 @@ fn admission_flags_as_build_139() {
             simple_rule(ord4, 0, RuleCut::ProjectOnly),
         ],
         Vec::new(),
-    );
+    ));
     assert_admission_matrix(&plan_data, &hosted_decls);
     let ord_cov = compute_coverage(
         &plan_data,

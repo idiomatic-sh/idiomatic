@@ -74,10 +74,18 @@ pub(crate) struct OwnedDeclaration {
     pub shape: Shape,
 }
 
+/// Borrowed rule step call or synthesized canonical/widened call owned inside `PreparedLogical`.
+pub(crate) enum NodeCall<'p> {
+    /// Borrowed directly from one of the selected rules.
+    Borrowed(&'p OperatorCall),
+    /// Synthesized canonical or widened call owned by `PreparedLogical` (boxed so `MergedNode` stays compact).
+    Owned(Box<OperatorCall>),
+}
+
 /// One merged logical node before assembling [`ryo_operators::LogicalProgram`].
 pub(crate) struct MergedNode<'p> {
-    /// Borrowed operator call from one of the selected rules.
-    pub call: &'p OperatorCall,
+    /// Operator call from one of the selected rules or synthesized by cross-rule CSE.
+    pub call: NodeCall<'p>,
     /// Resolved input list.
     pub inputs: Vec<OwnedInput>,
     /// Merged execution scope (`PerFile` wins over `CrossFile`).
@@ -103,6 +111,7 @@ pub(crate) struct LogicalSubjectRecord {
 }
 
 /// Resolved external base input paired with its admitted [`Shape`].
+#[derive(Clone, Debug)]
 pub(crate) struct ResolvedWorkerBase {
     /// Input key for declaration and node references.
     pub owned: OwnedInput,

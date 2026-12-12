@@ -1,14 +1,16 @@
 //! Pure helpers for worker logical program merging, node interning, and frontier/emit recording.
 
-use crate::expansion::concepts::state::service::remap_call;
 use crate::lower::concepts::bases::types::{
-    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration, OwnedInput,
+    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
+};
+use crate::lower::concepts::canonical::service::{
+    canonicalize_call_for_key, canonicalize_stored_call,
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey, PreparedLogical};
 use crate::lower::types::{BindingSlice, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::{RuleCut, RuleSlice};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{InputNumber, OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
+use ryo_operators::{InputNumber, OperatorCall, PlanNodeId, RuleOrdinal, StepScope};
 use std::collections::BTreeMap;
 
 /// Construct an empty [`LogicalBuilder`].
@@ -36,7 +38,7 @@ pub(crate) fn worker_rule_scopes<'a>(
     }
 }
 
-/// Intern one merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
+/// Intern one borrowed merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
 pub(crate) fn intern_merged_node<'p>(
     builder: &mut LogicalBuilder<'p>,
     call: &'p OperatorCall,
@@ -44,8 +46,8 @@ pub(crate) fn intern_merged_node<'p>(
     scope: StepScope,
 ) -> PlanNodeId {
     let key = MergedNodeKey {
-        call: remap_call(call, |_| StepNumber::from(0_usize)),
-        inputs: inputs.clone(),
+        call: canonicalize_call_for_key(call),
+        inputs,
     };
     if let Some(&existing) = builder.node_index.get(&key) {
         let existing_idx = usize::try_from(u32::from(existing)).unwrap_or(0);
@@ -57,9 +59,46 @@ pub(crate) fn intern_merged_node<'p>(
         existing
     } else {
         let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+        let stored_inputs = key.inputs.clone();
+        let stored_call = canonicalize_stored_call(call)
+            .map_or(NodeCall::Borrowed(call), |owned| {
+                NodeCall::Owned(Box::new(owned))
+            });
         builder.nodes.push(MergedNode {
-            call,
-            inputs,
+            call: stored_call,
+            inputs: stored_inputs,
+            scope,
+        });
+        let _prev = builder.node_index.insert(key, id);
+        id
+    }
+}
+
+/// Intern one synthesized owned merged node into `builder`, upgrading its scope to `PerFile` if needed.
+pub(crate) fn intern_merged_node_owned(
+    builder: &mut LogicalBuilder<'_>,
+    call: OperatorCall,
+    inputs: Vec<OwnedInput>,
+    scope: StepScope,
+) -> PlanNodeId {
+    let key = MergedNodeKey {
+        call: canonicalize_call_for_key(&call),
+        inputs,
+    };
+    if let Some(&existing) = builder.node_index.get(&key) {
+        let existing_idx = usize::try_from(u32::from(existing)).unwrap_or(0);
+        if scope == StepScope::PerFile
+            && let Some(slot) = builder.nodes.get_mut(existing_idx)
+        {
+            slot.scope = StepScope::PerFile;
+        }
+        existing
+    } else {
+        let id = PlanNodeId::from(u32::try_from(builder.nodes.len()).unwrap_or(u32::MAX));
+        let stored_inputs = key.inputs.clone();
+        builder.nodes.push(MergedNode {
+            call: NodeCall::Owned(Box::new(call)),
+            inputs: stored_inputs,
             scope,
         });
         let _prev = builder.node_index.insert(key, id);

@@ -107,7 +107,10 @@ pub(crate) fn collect_demands(
                 }
             }
         }
+        wanted.shrink_to_fit();
     }
+    graph.demands.shrink_to_fit();
+    graph.refused.shrink_to_fit();
     Ok(())
 }
 
@@ -700,4 +703,39 @@ pub(crate) fn describe(
             .collect(),
         tests: predicates.into(),
     }
+}
+
+/// Deduplicate an owned `Shape` against `interned` so identical shapes share one `Arc`.
+pub(in crate::prepare) fn intern_shape(
+    interned: &mut crate::prepare::types::InternedShapes,
+    shape: ryo_table::Shape,
+) -> ryo_table::Shape {
+    use std::hash::{Hash as _, Hasher as _};
+    let cols = columns(&shape);
+    let mut hasher = rustc_hash::FxHasher::default();
+    cols.hash(&mut hasher);
+    let key = crate::prepare::types::InternedShapeHash(hasher.finish());
+    if let Some(bucket) = interned.buckets.get(&key) {
+        for idx in std::iter::once(bucket.first).chain(bucket.extra.iter().copied()) {
+            if let Some(existing) = interned.shapes.get(idx.0)
+                && columns(existing) == cols
+            {
+                return existing.clone();
+            }
+        }
+    }
+    let idx = crate::prepare::types::InternedShapeIndex(interned.shapes.len());
+    interned.shapes.push(shape.clone());
+    match interned.buckets.entry(key) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            let _bucket = slot.insert(crate::prepare::types::InternedShapeBucket {
+                first: idx,
+                extra: Vec::new(),
+            });
+        }
+        std::collections::hash_map::Entry::Occupied(mut slot) => {
+            slot.get_mut().extra.push(idx);
+        }
+    }
+    shape
 }

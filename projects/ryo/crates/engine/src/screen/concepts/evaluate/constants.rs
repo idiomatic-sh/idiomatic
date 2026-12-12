@@ -47,3 +47,6 @@ pub(crate) const SOFT_CAP_CLAUSE_SCRATCH: usize = 256_usize;
 
 /// Soft capacity retained in `ScreenScratch::{absent, exact}` maps between files.
 pub(crate) const SOFT_CAP_VERDICT_MAPS: usize = 64_usize;
+
+/// Safe upper bound for dense `TextId` deduplication bitsets in `LazyFactWordCache` (128 KiB cap).
+pub(crate) const MAX_FACT_WORD_BITSET_ID: u32 = 1_048_576_u32;

@@ -1,17 +1,18 @@
 //! Base resolution, native column projection, and logical program assembly helpers.
 
 use crate::lower::concepts::bases::types::{
-    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
-    OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
+    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall,
+    OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
 };
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
 use crate::lower::types::{Plan, RelationSource, WorkerRule};
+use ryo_operators::prepare::types::LogicalCapacity;
 use ryo_operators::{
-    BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, PlanInput,
-    PlanInputList, RelationInput, TreeForm, TreeInput,
+    BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, OperatorCall,
+    PlanInput, PlanInputList, RelationInput, TreeForm, TreeInput,
 };
 use ryo_relations::{NameRef, Relation, TreeReading};
-use ryo_table::{ColumnNumber, NameText, Shape};
+use ryo_table::{ColumnNumber, Count, NameText, Shape};
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
 pub(crate) fn catalog_owned_input(
@@ -171,15 +172,31 @@ pub(crate) fn borrow_input(owned: &OwnedInput) -> PlanInput<'_> {
     }
 }
 
+/// Borrow the underlying [`OperatorCall`] from a [`NodeCall`].
+pub(crate) fn node_call_ref<'a>(call: &'a NodeCall<'_>) -> &'a OperatorCall {
+    match call {
+        NodeCall::Borrowed(borrowed) => borrowed,
+        NodeCall::Owned(owned) => owned,
+    }
+}
+
 /// Materialize a borrowed [`LogicalProgram`] from prepared logical slices.
-pub(crate) fn assemble_logical_program<'p>(
-    declarations: &'p [OwnedDeclaration],
-    nodes: &[MergedNode<'p>],
-    borrowed_lists: &'p [Vec<PlanInput<'p>>],
+pub(crate) fn assemble_logical_program<'a>(
+    declarations: &'a [OwnedDeclaration],
+    nodes: &'a [MergedNode<'_>],
+    borrowed_lists: &'a [Vec<PlanInput<'a>>],
     subjects: &[LogicalSubjectRecord],
     emits: &[LogicalEmitRecord],
-) -> LogicalProgram<'p> {
+) -> LogicalProgram<'a> {
     let mut program = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::reserve_logical(
+        &mut program,
+        LogicalCapacity {
+            sources: Count::from(declarations.len()),
+            nodes: Count::from(nodes.len()),
+            emits: Count::from(emits.len()),
+        },
+    );
     for decl in declarations {
         ryo_operators::prepare::service::input(
             &mut program,
@@ -191,7 +208,7 @@ pub(crate) fn assemble_logical_program<'p>(
         let _id = ryo_operators::prepare::service::node(
             &mut program,
             LogicalNode {
-                call: merged.call,
+                call: node_call_ref(&merged.call),
                 inputs: PlanInputList(inputs.as_slice()),
                 scope: merged.scope,
             },

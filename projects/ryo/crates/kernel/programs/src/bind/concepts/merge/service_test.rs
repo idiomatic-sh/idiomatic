@@ -257,6 +257,51 @@ fn a_failed_prepare_refuses_the_binding() {
 }
 
 #[test]
+fn compact_planned_rule_slice_phases() {
+    let ord = RuleOrdinal::from(0_u32);
+    let split_cut = single_crossing_cut(
+        0,
+        vec![CrossingKey {
+            column: ColumnNumber::from(0_u32),
+            text: KeyBytes::from(TextBytes::from(&b"k"[..])),
+        }],
+    );
+    let compact_planned = crate::load::types::CompactPlannedRule {
+        rule: ord,
+        step_indices: Box::new([0_u32, 1_u32].map(crate::load::types::PoolStepIndex)),
+        emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
+        cut: split_cut.clone(),
+        slice: RuleSlice::Sliced(FileSlice {
+            relations: vec![Relation::PackageDependency],
+            steps: vec![StepScope::PerFile, StepScope::PerFile],
+        }),
+        scopes: vec![StepScope::PerFile, StepScope::CrossFile],
+    };
+    assert!(matches!(
+        effective_cut(&compact_planned, BindingSlice::FileSlice),
+        RuleCut::FileLocal
+    ));
+    assert_eq!(
+        step_phase(
+            &compact_planned,
+            &split_cut,
+            BindingSlice::Ordinary,
+            Count::from(1_usize),
+        ),
+        StepPhase::Closed
+    );
+    assert_eq!(
+        step_phase(
+            &compact_planned,
+            &RuleCut::FileLocal,
+            BindingSlice::FileSlice,
+            Count::from(1_usize),
+        ),
+        StepPhase::File
+    );
+}
+
+#[test]
 fn bound_plan_shares_equal_steps() {
     let ord = RuleOrdinal::from(0_u32);
     let split_cut = single_crossing_cut(
@@ -277,28 +322,6 @@ fn bound_plan_shares_equal_steps() {
         }),
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
-    assert!(matches!(
-        effective_cut(&planned, BindingSlice::FileSlice),
-        RuleCut::FileLocal
-    ));
-    assert_eq!(
-        step_phase(
-            &planned,
-            &split_cut,
-            BindingSlice::Ordinary,
-            Count::from(1_usize)
-        ),
-        StepPhase::Closed
-    );
-    assert_eq!(
-        step_phase(
-            &planned,
-            &RuleCut::FileLocal,
-            BindingSlice::FileSlice,
-            Count::from(1_usize)
-        ),
-        StepPhase::File
-    );
     let loaded = build_programs(
         vec![
             catalog_rel(Relation::Function),

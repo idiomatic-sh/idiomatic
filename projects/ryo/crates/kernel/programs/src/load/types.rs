@@ -2,12 +2,12 @@
 
 pub use crate::load::errors::RuleRefusal;
 use ryo_operators::{
-    HostedNumber, ParameterName, PlanConstant, PlanNodeId, PreparedProgram, RelationInput,
-    RuleOrdinal, StepNumber, StepScope,
+    HostedNumber, OperatorCall, ParameterName, PlanConstant, PlanNodeId, PreparedProgram,
+    RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit,
-    RuleCut, RuleId, RuleRole, StepNodes,
+    BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, PlanEmit,
+    PlanRelation, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
 };
 use ryo_relations::{HostedRelation, KindVocabulary, Relation, RelationName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
@@ -270,6 +270,43 @@ pub(crate) struct SharedLoadedPlan {
     pub rule_bindings: HashMap<RuleOrdinal, LoadedRuleBinding>,
 }
 
+/// Compact index into [`CompactCatalog::step_pool`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PoolStepIndex(pub u32);
+
+/// Compact planned rule storing indices into [`CompactCatalog::step_pool`] instead of cloning
+/// every shared [`OperatorCall`] across rules.
+#[derive(Debug)]
+pub(crate) struct CompactPlannedRule {
+    /// Original load rule ordinal.
+    pub rule: RuleOrdinal,
+    /// Indices into [`CompactCatalog::step_pool`] in local step order.
+    pub step_indices: Box<[PoolStepIndex]>,
+    /// Rule emit descriptor.
+    pub emit: RuleEmit,
+    /// Rule cut descriptor.
+    pub cut: RuleCut,
+    /// Optional per-file slice descriptor.
+    pub slice: RuleSlice,
+    /// Ordinary per-step execution scopes.
+    pub scopes: Vec<StepScope>,
+}
+
+/// Deduplicated lowered catalog plan stored inside [`ProgramsState`].
+#[derive(Debug)]
+pub(crate) struct CompactCatalog {
+    /// Relation declarations indexed by `RelationInput`.
+    pub relations: Vec<PlanRelation>,
+    /// Deduplicated operator call pool shared across all rules in this catalog.
+    pub step_pool: Vec<OperatorCall>,
+    /// Compact planned rules indexing into `step_pool`.
+    pub rules: Vec<CompactPlannedRule>,
+    /// Rules that failed lowering.
+    pub unplanned: Vec<UnplannedRule>,
+    /// Mapping from original rule ordinal to index in `rules`.
+    pub indices: HashMap<RuleOrdinal, Count>,
+}
+
 /// Private backing storage shared across clones of [`Programs`].
 #[derive(Debug)]
 pub(crate) struct ProgramsState {
@@ -277,8 +314,8 @@ pub(crate) struct ProgramsState {
     pub symbols: FrozenDictionary,
     /// Reserved empty-spelling NULL identity preserved in every worker seed.
     pub absent: TextId,
-    /// Owned lowered catalog plans.
-    pub catalogs: Vec<Plan>,
+    /// Owned compacted catalog plans with deduplicated operator call pools.
+    pub catalogs: Vec<CompactCatalog>,
     /// Refusals retained by original load ordinal.
     pub refusals: BTreeMap<RuleOrdinal, RuleRefusal>,
     /// Original load ordinal to admitted rule position in `admitted`.

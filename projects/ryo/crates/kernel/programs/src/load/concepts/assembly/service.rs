@@ -5,11 +5,14 @@ use super::types::{
     SliceRuleCoverage,
 };
 use crate::load::concepts::admission::service::{
-    compute_admission, compute_coverage, relation_index,
+    compute_admission, compute_coverage, relation_index, step_call,
 };
-use crate::load::concepts::catalog_parse::types::ParsedLoad;
+use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
-use crate::load::types::{AdmittedRecord, LayoutUse, ProgramBase, RuleRefusal};
+use crate::load::types::{
+    AdmittedRecord, CompactCatalog, CompactPlannedRule, LayoutUse, PoolStepIndex, ProgramBase,
+    RuleRefusal,
+};
 use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RuleOrdinal, StepNumber,
 };
@@ -88,11 +91,92 @@ fn remap_cut(cut: &RuleCut, nodes: &StepNodes, binding: BindingNumber) -> RuleCu
     }
 }
 
+/// Deduplicate all per-rule `OperatorCall` vectors in `plan` into a shared pool, freeing duplicate
+/// call storage while keeping lossless on-demand reconstruction for fallback `Bind::bind` calls.
+pub(crate) fn compact_plan(plan: Plan) -> CompactCatalog {
+    let mut step_pool: Vec<OperatorCall> = Vec::new();
+    let mut pool_index: HashMap<OperatorCall, PoolStepIndex> = HashMap::new();
+    let mut compact_rules = Vec::with_capacity(plan.rules.len());
+    for planned in plan.rules {
+        let mut indices = Vec::with_capacity(planned.steps.len());
+        for call in planned.steps {
+            let id = if let Some(&existing) = pool_index.get(&call) {
+                existing
+            } else {
+                let next_id = PoolStepIndex(u32::try_from(step_pool.len()).unwrap_or(u32::MAX));
+                let _prev = pool_index.insert(call.clone(), next_id);
+                step_pool.push(call);
+                next_id
+            };
+            indices.push(id);
+        }
+        compact_rules.push(CompactPlannedRule {
+            rule: planned.rule,
+            step_indices: indices.into_boxed_slice(),
+            emit: planned.emit,
+            cut: planned.cut,
+            slice: planned.slice,
+            scopes: planned.scopes,
+        });
+    }
+    step_pool.shrink_to_fit();
+    CompactCatalog {
+        relations: plan.relations,
+        step_pool,
+        rules: compact_rules,
+        unplanned: plan.unplanned,
+        indices: plan.indices,
+    }
+}
+
+/// Reconstruct a temporary [`Plan`] containing only the rules referenced by `workers` so fallback
+/// `Lower::logical` calls run without keeping all rule steps expanded in memory.
+pub(crate) fn materialize_plan_for_workers(
+    catalog: &CompactCatalog,
+    workers: &[WorkerRule],
+) -> Plan {
+    let mut rules = Vec::with_capacity(workers.len());
+    let mut indices = HashMap::with_capacity(workers.len());
+    for worker in workers {
+        if indices.contains_key(&worker.rule) {
+            continue;
+        }
+        let Some(&plan_pos) = catalog.indices.get(&worker.rule) else {
+            continue;
+        };
+        let Some(compact_rule) = catalog.rules.get(usize::from(plan_pos)) else {
+            continue;
+        };
+        let mut steps = Vec::with_capacity(compact_rule.step_indices.len());
+        for &pool_idx in &compact_rule.step_indices {
+            if let Some(call) = step_call(catalog, pool_idx) {
+                steps.push(call.clone());
+            }
+        }
+        let next_pos = Count::from(rules.len());
+        let _prev = indices.insert(compact_rule.rule, next_pos);
+        rules.push(PlannedRule {
+            rule: compact_rule.rule,
+            steps,
+            emit: compact_rule.emit.clone(),
+            cut: compact_rule.cut.clone(),
+            slice: compact_rule.slice.clone(),
+            scopes: compact_rule.scopes.clone(),
+        });
+    }
+    Plan {
+        relations: catalog.relations.clone(),
+        rules,
+        unplanned: catalog.unplanned.clone(),
+        indices,
+    }
+}
+
 /// Derive per-rule bases, hosted declarations, admission, coverage, remapped emit, and remapped
 /// cut for one rule sharing `shared_plan`.
 pub(crate) fn admit_shared_rule(
-    plan: &Plan,
-    planned: &PlannedRule,
+    catalog: &CompactCatalog,
+    planned: &CompactPlannedRule,
     emit_info: &PlanEmit,
     hosted_declarations: &[HostedRelation],
     shared_plan: &Arc<PreparedProgram>,
@@ -101,9 +185,9 @@ pub(crate) fn admit_shared_rule(
 ) -> PreparedRuleAdmission {
     let mut rule_bases = Vec::new();
     let mut rule_hosted = Vec::new();
-    for (step_index, call) in planned.steps.iter().enumerate() {
-        if let OperatorCall::Base(input) = call
-            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+    for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
         {
             let node = ryo_plan::lower::service::node(nodes, binding, StepNumber::from(step_index));
             rule_bases.push(ProgramBase {
@@ -119,17 +203,17 @@ pub(crate) fn admit_shared_rule(
         }
     }
 
-    let rule_admission = compute_admission(plan, planned, &rule_hosted, hosted_declarations);
+    let rule_admission = compute_admission(catalog, planned, &rule_hosted, hosted_declarations);
     let mut coverages = vec![SliceRuleCoverage {
         slice: BindingSlice::Ordinary,
-        coverage: compute_coverage(plan, planned, emit_info, &planned.scopes),
+        coverage: compute_coverage(catalog, planned, emit_info, &planned.scopes),
     }];
     if rule_admission.layout == LayoutUse::Proved
         && let RuleSlice::Sliced(slice) = &planned.slice
     {
         coverages.push(SliceRuleCoverage {
             slice: BindingSlice::FileSlice,
-            coverage: compute_coverage(plan, planned, emit_info, &slice.steps),
+            coverage: compute_coverage(catalog, planned, emit_info, &slice.steps),
         });
     }
 
@@ -158,16 +242,17 @@ pub(crate) fn admit_shared_rule(
 /// Partition non-observed rules in request order into pre-refused slots and shared-plan workers.
 pub(crate) fn classify_load_candidates(
     plan: &Plan,
-    parsed: &ParsedLoad,
+    order: &[RuleOrderEntry],
+    pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
     unplanned_by_rule: &HashMap<RuleOrdinal, PlanError>,
 ) -> ClassifiedCandidates {
-    let mut slots = Vec::with_capacity(parsed.order.len());
+    let mut slots = Vec::with_capacity(order.len());
     let mut workers = Vec::new();
-    for item in &parsed.order {
+    for item in order {
         if item.role == RuleRole::Observed {
             continue;
         }
-        if let Some(pre) = parsed.pre_refused.get(&item.ordinal) {
+        if let Some(pre) = pre_refused.get(&item.ordinal) {
             slots.push(CandidateSlot::Refused {
                 rule: item.ordinal,
                 refusal: pre.clone(),
@@ -207,7 +292,7 @@ pub(crate) fn classify_load_candidates(
 
 /// Resolve one classified [`CandidateSlot`] against the shared prepared graph and partial faults.
 pub(crate) fn resolve_candidate_slot(
-    plan: &Plan,
+    catalog: &CompactCatalog,
     hosted_declarations: &[HostedRelation],
     shared_build: Option<&SharedPlanBuild>,
     refused_by_dense: &HashMap<RuleOrdinal, OperatorFault>,
@@ -223,7 +308,7 @@ pub(crate) fn resolve_candidate_slot(
             plan_pos,
             dense,
         } => {
-            let result = match (shared_build, plan.rules.get(usize::from(plan_pos))) {
+            let result = match (shared_build, catalog.rules.get(usize::from(plan_pos))) {
                 (Some(build), Some(planned)) => match (&build.prepared, &planned.emit) {
                     (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
                     (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
@@ -234,7 +319,7 @@ pub(crate) fn resolve_candidate_slot(
                             Err(RuleRefusal::Operator(fault.clone()))
                         } else {
                             Ok(admit_shared_rule(
-                                plan,
+                                catalog,
                                 planned,
                                 emit_info,
                                 hosted_declarations,

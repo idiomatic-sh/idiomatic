@@ -11,6 +11,10 @@ use crate::lower::concepts::bases::service::{
 use crate::lower::concepts::bases::types::{
     CatalogBaseInfo, OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
 };
+use crate::lower::concepts::cse::service::{build_widen_plan, build_wrapper_projection};
+use crate::lower::concepts::cse::types::{
+    RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
+};
 use crate::lower::concepts::intern::service::{
     failure_to_plan_error, intern_steps, record_observing_pack_refusal, remap_pack_relations,
 };
@@ -18,18 +22,20 @@ use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::build_judge_pack;
 use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::concepts::merge::service::{
-    finish_logical_builder, finish_worker_rule, intern_merged_node, new_logical_builder,
-    worker_rule_scopes,
+    finish_logical_builder, finish_worker_rule, intern_merged_node, intern_merged_node_owned,
+    new_logical_builder, worker_rule_scopes,
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, PreparedLogical};
 use crate::lower::concepts::split::service::{count_reachable_steps, split_rule_steps};
 use crate::lower::concepts::split::types::SplitRuleSteps;
+use crate::lower::concepts::unfold::service::unfold_base_projections;
+use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS};
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower;
 use crate::lower::types::{
-    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
-    StepNodes, StepNodesData, UnplannedRule, WorkerRule,
+    BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RelationSource,
+    RuleEmit, RuleRole, StepNodes, StepNodesData, UnplannedRule, WorkerRule,
 };
 use crate::partition::interface::Partition;
 use crate::partition::types::PartitionedRuleData;
@@ -43,7 +49,7 @@ use ryo_operators::{
 };
 use ryo_relations::{Catalog, KindVocabularies, Relation, TreeReading};
 use ryo_ryoql::{CheckError, CheckedQuery};
-use ryo_table::Count;
+use ryo_table::{Count, NameText};
 use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct [`LowerService`].
@@ -170,6 +176,8 @@ impl<E: LowerEnv> LowerService<E> {
             .iter()
             .filter(|rule| rule.role == RuleRole::Emits)
             .count();
+        plan.rules.reserve(emitting_count);
+        plan.indices.reserve(emitting_count);
         let single_rule_pack = emitting_count == 1;
 
         for rule in &expanded.rules {
@@ -218,6 +226,30 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
+    /// Look up native unique key column names for each relation in `relations`.
+    fn collect_unique_keys(
+        &self,
+        relations: &[crate::lower::types::PlanRelation],
+    ) -> Vec<Option<NameText<'static>>> {
+        relations
+            .iter()
+            .map(|relation| match relation.source {
+                RelationSource::Catalog(rel) => match self.catalog.tree_reading(rel) {
+                    TreeReading::Nodes => self.catalog.columns(rel).first().map(|&col| {
+                        let col_name: &'static str = self.catalog.column_name(col).into();
+                        NameText::from(col_name)
+                    }),
+                    TreeReading::Edges => EDGES_COLUMNS.get(1_usize).copied(),
+                    TreeReading::Places => PLACES_COLUMNS.first().copied(),
+                    TreeReading::TokenLinks | TreeReading::Filled => None,
+                },
+                RelationSource::Declared
+                | RelationSource::Hosted(_)
+                | RelationSource::Observation(_) => None,
+            })
+            .collect()
+    }
+
     /// Look up catalog base metadata for one built-in relation.
     fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
         let reading = self.catalog.tree_reading(relation);
@@ -254,12 +286,85 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
+    /// Collect per-rule consumer lists and resolved base inputs for cross-rule projection widening.
+    fn collect_widened_rule_metas(
+        &self,
+        plan: &Plan,
+        rules: &[WorkerRule],
+    ) -> Vec<WidenedRuleMeta> {
+        let mut rule_metas = Vec::with_capacity(rules.len());
+        for worker_rule in rules {
+            let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
+                rule_metas.push(WidenedRuleMeta::default());
+                continue;
+            };
+            let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
+                rule_metas.push(WidenedRuleMeta::default());
+                continue;
+            };
+            let mut consumers: Vec<Vec<StepNumber>> = vec![Vec::new(); planned.steps.len()];
+            let mut bases: FxHashMap<StepNumber, ResolvedWorkerBase> = FxHashMap::default();
+            for (step_pos, step_call) in planned.steps.iter().enumerate() {
+                let step_num = StepNumber::from(step_pos);
+                if let OperatorCall::Base(rel_input) = step_call {
+                    let resolved = self.resolve_worker_base(plan, worker_rule, *rel_input);
+                    let _prev = bases.insert(step_num, resolved);
+                    continue;
+                }
+                for src_step in self.operators.inputs(step_call).0 {
+                    if let Some(list) = consumers.get_mut(usize::from(src_step)) {
+                        list.push(step_num);
+                    }
+                }
+            }
+            rule_metas.push(WidenedRuleMeta { consumers, bases });
+        }
+        rule_metas
+    }
+
+    /// Reports whether `rules` contain at least two `Select` steps eligible for cross-rule widening.
+    fn has_multiple_selects(plan: &Plan, rules: &[WorkerRule]) -> ryo_tree::Presence {
+        let mut select_steps: usize = 0;
+        for worker_rule in rules {
+            let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
+                continue;
+            };
+            let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
+                continue;
+            };
+            for step_call in &planned.steps {
+                if matches!(step_call, OperatorCall::Select(_)) {
+                    select_steps += 1;
+                    if select_steps >= 2 {
+                        return ryo_tree::Presence::Present;
+                    }
+                }
+            }
+        }
+        ryo_tree::Presence::Absent
+    }
+
     /// Build the merged logical graph for `rules` over `plan`.
     fn build_logical_plan<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        let (mut rule_metas, widen_plan) =
+            if Self::has_multiple_selects(plan, rules) == ryo_tree::Presence::Present {
+                let metas = self.collect_widened_rule_metas(plan, rules);
+                let widen = build_widen_plan(plan, rules, &metas);
+                (metas, widen)
+            } else {
+                (Vec::new(), WidenPlan::default())
+            };
         let mut builder = new_logical_builder();
         for (dense_idx, worker_rule) in rules.iter().enumerate() {
-            let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_idx).unwrap_or(u32::MAX));
-            self.merge_worker_rule(&mut builder, plan, dense_ordinal, worker_rule);
+            let resolved_bases = rule_metas.get_mut(dense_idx).map(|meta| &mut meta.bases);
+            self.merge_worker_rule(
+                &mut builder,
+                plan,
+                &widen_plan,
+                resolved_bases,
+                RuleIndex(dense_idx),
+                worker_rule,
+            );
         }
         finish_logical_builder(builder)
     }
@@ -269,9 +374,12 @@ impl<E: LowerEnv> LowerService<E> {
         &self,
         builder: &mut LogicalBuilder<'p>,
         plan: &'p Plan,
-        dense_ordinal: RuleOrdinal,
+        widen_plan: &WidenPlan,
+        mut resolved_bases: Option<&mut FxHashMap<StepNumber, ResolvedWorkerBase>>,
+        rule_index: RuleIndex,
         worker_rule: &WorkerRule,
     ) {
+        let dense_ordinal = RuleOrdinal::from(u32::try_from(rule_index.0).unwrap_or(u32::MAX));
         let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
             return;
         };
@@ -286,8 +394,45 @@ impl<E: LowerEnv> LowerService<E> {
                 .get(step_idx)
                 .copied()
                 .unwrap_or(StepScope::CrossFile);
+            let step_key = RuleStepKey {
+                rule: rule_index,
+                step: StepNumber::from(step_idx),
+            };
+            if let Some(action) = widen_plan.actions.get(&step_key)
+                && let Some(&base_node) = local_nodes.get(usize::from(action.base_step))
+                && let Some(group) = widen_plan.groups.get(action.group_index.0)
+            {
+                let widened_id = intern_merged_node_owned(
+                    builder,
+                    group.widened_call.clone(),
+                    vec![OwnedInput::Node(base_node)],
+                    scope,
+                );
+                let step_node = match action.reuse {
+                    WidenReuse::Direct => widened_id,
+                    WidenReuse::Project => {
+                        if let OperatorCall::Select(orig_select) = call
+                            && let Some(wrapper) = build_wrapper_projection(orig_select)
+                        {
+                            intern_merged_node_owned(
+                                builder,
+                                wrapper,
+                                vec![OwnedInput::Node(widened_id)],
+                                scope,
+                            )
+                        } else {
+                            widened_id
+                        }
+                    }
+                };
+                local_nodes.push(step_node);
+                continue;
+            }
             let inputs = if let OperatorCall::Base(rel_input) = call {
-                let resolved = self.resolve_worker_base(plan, worker_rule, *rel_input);
+                let resolved = resolved_bases
+                    .as_deref_mut()
+                    .and_then(|bases| bases.remove(&StepNumber::from(step_idx)))
+                    .unwrap_or_else(|| self.resolve_worker_base(plan, worker_rule, *rel_input));
                 if builder.declared_set.insert(resolved.owned.clone()) {
                     builder.declarations.push(OwnedDeclaration {
                         input: resolved.owned.clone(),
@@ -392,7 +537,23 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             });
             remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
             self.passes.mark(&mut expanded.steps);
+            let unique_keys = self.collect_unique_keys(&plan.relations);
+            unfold_base_projections(&mut expanded.steps, &plan.relations, &unique_keys);
             intern_steps(&mut shared_data, &mut expanded.steps.as_mut().calls);
+            {
+                let inner = expanded.steps.as_mut();
+                inner.calls.shrink_to_fit();
+                inner.inputs.shrink_to_fit();
+                inner.shapes.shrink_to_fit();
+                inner.bases.shrink_to_fit();
+                if emitting_in_pack > 1_usize {
+                    inner.readers = Vec::new();
+                    inner.emitted = Vec::new();
+                }
+            }
+            if request.packs.len() == 1_usize {
+                shared_data = SharedPlanData::default();
+            }
 
             let pack_steps = expanded.steps.as_ref().calls.len();
             let has_observers = pack

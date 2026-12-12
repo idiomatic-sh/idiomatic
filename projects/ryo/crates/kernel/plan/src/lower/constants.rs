@@ -93,6 +93,15 @@ pub(crate) const POINT_LOGICAL: &[u8] = b"plan.logical";
 /// Measuring point wire spelling for `PlanPoint::Judge`.
 pub(crate) const POINT_JUDGE: &[u8] = b"plan.judge";
 
+/// Physical column ordinal of the unique key (`id`) in `TreeForm::Elements` and `TreeForm::Places`.
+pub(crate) const TREE_ID_KEY_ORDINAL: u32 = 0_u32;
+/// Physical column ordinal of the unique key (`child`) in `TreeForm::Edges`.
+pub(crate) const TREE_EDGES_CHILD_KEY_ORDINAL: u32 = 1_u32;
+/// Physical column ordinal of source spelling (`text`) in `TreeForm::Elements` (cost-isolated).
+pub(crate) const TREE_ELEMENTS_TEXT_ORDINAL: u32 = 2_u32;
+/// Physical column ordinals of line/column positions in `TreeForm::Places` (cost-isolated).
+pub(crate) const TREE_PLACES_LINE_COL_ORDINALS: [u32; 4] = [3_u32, 4_u32, 7_u32, 8_u32];
+
 /// Native column names of `Places` tree readings in native column order.
 pub(crate) const PLACES_COLUMNS: &[NameText<'static>] = &[
     name_literal(b"id"),
