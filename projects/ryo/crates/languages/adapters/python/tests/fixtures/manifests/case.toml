@@ -194,6 +194,9 @@ roles = ["expected"]
 sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 
 [components]
+"project.placed_in" = "src/domain/packages/service.rs"
+"project.holdings_in" = "src/domain/packages/service.rs"
+"project.wirings_in" = "src/domain/dependencies/service.rs"
 "project.links_skipped" = "src/domain/manifests/service.rs"
 "project.links_needed" = "src/domain/manifests/service.rs"
 "module_context.given" = "src/domain/module_context/service.rs"
@@ -223,6 +226,9 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"project.placed_in" = 1
+"project.holdings_in" = 1
+"project.wirings_in" = 1
 "project.links_skipped" = 1
 "project.links_needed" = 1
 "module_context.given" = 1
@@ -252,6 +258,9 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"project.placed_in" = "ryo_python::domain::packages::service::PackageReader.placed_in"
+"project.holdings_in" = "ryo_python::domain::packages::service::PackageReader.holdings_in"
+"project.wirings_in" = "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
 "project.links_skipped" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
 "project.links_needed" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
 "module_context.given" = "ryo_python::domain::module_context::service::InventoryResolver.given"
@@ -401,6 +410,9 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"project.placed_in" = ["project-answer"]
+"project.holdings_in" = ["project-answer"]
+"project.wirings_in" = ["project-answer"]
 "project.links_skipped" = ["project-answer"]
 "project.links_needed" = ["project-answer"]
 "module_context.given" = ["project-answer"]
@@ -468,5 +480,23 @@ counts = {}
 [[points]]
 operation = "project.links_skipped"
 point = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.wirings_in"
+point = "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.holdings_in"
+point = "ryo_python::domain::packages::service::PackageReader.holdings_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.placed_in"
+point = "ryo_python::domain::packages::service::PackageReader.placed_in"
 calls = 1
 counts = {}

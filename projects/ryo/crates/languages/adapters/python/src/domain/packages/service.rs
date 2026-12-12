@@ -44,6 +44,15 @@ fn within<'a>(base: Directory<'_>, directory: Directory<'a>) -> Option<Directory
 pub(crate) struct PackagesService;
 
 impl Packages for PackagesService {
+    type Reader<'i, I: ryo_language::Instruments + 'i> = super::types::PackageReader<'i, I>;
+
+    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::PackageReader { instruments }
+    }
+
     fn normalized(&self, name: &PackageName) -> Normalized {
         let mut text = String::with_capacity(name.0.len());
         let mut joined = false;
@@ -239,12 +248,23 @@ impl Packages for PackagesService {
             })
             .collect()
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::ReadPackages
+    for super::types::PackageReader<'_, I>
+{
     fn holdings_in(
         &self,
         files: &[ryo_language::FilePath],
         packages: &PackageSet,
     ) -> Wired<WorkspaceMembership> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageReader.holdings_in)
+            )));
         let rows = PackagesService
             .members_of(packages)
             .into_iter()
@@ -255,10 +275,12 @@ impl Packages for PackagesService {
                 })
             })
             .collect();
-        Wired {
+        let result = Wired {
             rows,
             refused: PackagesService.causes_of(packages),
-        }
+        };
+        self.instruments.leave(mark, &[]);
+        result
     }
 
     fn placed_in(
@@ -266,6 +288,13 @@ impl Packages for PackagesService {
         files: &[ryo_language::FilePath],
         packages: &PackageSet,
     ) -> Wired<FilePlacement> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageReader.placed_in)
+            )));
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
@@ -291,9 +320,11 @@ impl Packages for PackagesService {
                 });
             }
         }
-        Wired {
+        let result = Wired {
             rows,
             refused: PackagesService.causes_of(packages),
-        }
+        };
+        self.instruments.leave(mark, &[]);
+        result
     }
 }

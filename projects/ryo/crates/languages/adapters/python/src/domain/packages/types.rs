@@ -336,3 +336,10 @@ pub(crate) struct ManifestValidations {
     /// Missing validators or unrepresentable file identities cannot imply known absence.
     pub incomplete: Vec<Reason>,
 }
+
+/// Read a repository relation with the worker selected by the project.
+#[derive(Debug)]
+pub(crate) struct PackageReader<'i, I> {
+    /// The project worker's instruments.
+    pub(crate) instruments: &'i I,
+}

@@ -8,6 +8,14 @@ use crate::domain::patterns::types::{Directory, PatternPart};
 
 /// The `packages` concept interface.
 pub(crate) trait Packages {
+    /// Repository reader bound to the project worker.
+    type Reader<'i, I: ryo_language::Instruments + 'i>: ReadPackages;
+
+    /// Borrow the worker's instruments for a manifest relation.
+    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// A name as PEP 503 normalizes it.
     #[must_use = "returns a value that should be used by the caller"]
     fn normalized(&self, name: &PackageName) -> Normalized;
@@ -60,7 +68,10 @@ pub(crate) trait Packages {
 
     /// The causes for which the project is read only in part: each manifest the tool refused, with what it said.
     fn causes_of(&self, packages: &PackageSet) -> Vec<Cause>;
+}
 
+/// Read one requested manifest relation across the repository.
+pub(crate) trait ReadPackages {
     /// The members of the workspaces, as the rows of `workspace_member`.
     #[must_use = "returns a value that should be used by the caller"]
     fn holdings_in(

@@ -445,6 +445,8 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
     let wanted = [
         Relation::SourceDependency,
         Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::FilePackage,
         Relation::ModuleIdentity,
         Relation::ProjectNamespaceMembership,
         Relation::ManifestDiagnostic,
@@ -517,6 +519,7 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
         "each source has one inventory search, independent of ancestor count"
     );
     assert_link_demand(log, 1, "happy project");
+    assert_package_reads(log, 1);
     log.assert_balanced_and_reset("happy project");
     exercise_project_error_points(language, log);
 }
@@ -578,6 +581,7 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
         "a malformed manifest must still reach all three project readers"
     );
     assert_link_demand(log, 0, "bad manifest");
+    assert_package_reads(log, 0);
     log.assert_balanced_and_reset("bad manifest");
 
     // Error path 4: ProjectContext error (NUL byte in disk root) balances ProjectContext before returning Err.
@@ -1312,5 +1316,24 @@ fn exercise_percent_writers(language: &ryo_language::LanguageConnection, log: &P
             ),
         ],
         [("'%s %d'\n'%n'\n'100%%'\n", [3, 2]), ("pass\n", [0, 0])],
+    );
+}
+
+/// Only the full project requests workspace membership and file ownership.
+fn assert_package_reads(log: &PointLog, additional: usize) {
+    assert_eq!(
+        log.scope_count("ryo_python::domain::dependencies::service::DependencyReader.wirings_in"),
+        1,
+        "read dependencies once including refused manifests"
+    );
+    assert_eq!(
+        log.scope_count("ryo_python::domain::packages::service::PackageReader.holdings_in"),
+        additional,
+        "read only requested package relations"
+    );
+    assert_eq!(
+        log.scope_count("ryo_python::domain::packages::service::PackageReader.placed_in"),
+        additional,
+        "read only requested package relations"
     );
 }

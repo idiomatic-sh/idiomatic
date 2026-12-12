@@ -2,7 +2,7 @@
 //! the normalized name or the directory, or on a package outside it, whose row has no target. A requirement that writes no name (a
 //! URL or a path alone) has the unknown value of an unnamed requirement for its binding and its package.
 
-use crate::domain::dependencies::interface::Dependencies as _;
+use crate::domain::dependencies::interface::{Dependencies as _, ReadDependencies as _};
 use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::links::interface::Links as _;
 use crate::domain::links::service::LinksService;
@@ -21,8 +21,8 @@ pub(crate) struct PackageDependencyItem;
 
 // A manifest the tool refused declares nothing, so what it would have said is missing.
 ryo_language::reads! {
-    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
-    model wired: Wired<Wiring> = (Some(DependenciesService.wirings_in(input.request.files, LinksService.packages_in(input)))) {
+    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols, kit|
+    model wired: Wired<Wiring> = (Some(DependenciesService.reader(kit).wirings_in(input.request.files, LinksService.packages_in(input)))) {
         each (&wired.refused) as refused {
             partial refused.0 => ryo_language::Missing::Any;
         }

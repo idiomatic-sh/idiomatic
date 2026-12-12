@@ -131,6 +131,15 @@ fn replacement_of(
 pub(crate) struct DependenciesService;
 
 impl Dependencies for DependenciesService {
+    type Reader<'i, I: ryo_language::Instruments + 'i> = super::types::DependencyReader<'i, I>;
+
+    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::DependencyReader { instruments }
+    }
+
     fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency> {
         let mut found = Vec::new();
         let members = PackagesService.members_of(packages);
@@ -175,27 +184,6 @@ impl Dependencies for DependenciesService {
             }
         }
         found
-    }
-
-    fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring> {
-        let rows = DependenciesService
-            .dependencies_of(packages)
-            .into_iter()
-            .filter_map(|dependency| {
-                Some(Wiring {
-                    source: PackagesService.file_of(files, &dependency.source)?,
-                    target: match &dependency.target {
-                        Some(target) => PackagesService.file_of(files, target)?,
-                        None => ryo_language::NO_FILE,
-                    },
-                    dependency,
-                })
-            })
-            .collect();
-        Wired {
-            rows,
-            refused: PackagesService.causes_of(packages),
-        }
     }
 
     fn url_revision(&self, url: PatternPart<'_>) -> Revision {
@@ -261,5 +249,39 @@ impl Dependencies for DependenciesService {
         } else {
             ryo_language::Flag::Lowered
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ReadDependencies
+    for super::types::DependencyReader<'_, I>
+{
+    fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DependencyReader.wirings_in)
+            )));
+        let rows = DependenciesService
+            .dependencies_of(packages)
+            .into_iter()
+            .filter_map(|dependency| {
+                Some(Wiring {
+                    source: PackagesService.file_of(files, &dependency.source)?,
+                    target: match &dependency.target {
+                        Some(target) => PackagesService.file_of(files, target)?,
+                        None => ryo_language::NO_FILE,
+                    },
+                    dependency,
+                })
+            })
+            .collect();
+        let result = Wired {
+            rows,
+            refused: PackagesService.causes_of(packages),
+        };
+        self.instruments.leave(mark, &[]);
+        result
     }
 }
