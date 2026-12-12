@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -82,7 +82,111 @@ path = "workspace_member.txt"
 roles = ["expected"]
 sha256 = "c977ccc17ca21e05185520b0b1aa5ce17dbdb7001d4783b879b7599d8d1515cd"
 
+[[files]]
+path = "npm-valid/package.json"
+roles = ["input"]
+sha256 = "81605aeb7d27d8c1c7ad8fce7e384188d7d1fd557c5bc0ae08059da6312c74b4"
+
+[[files]]
+path = "bun-valid/package.json"
+roles = ["input"]
+sha256 = "47d41eed6346325083d8ddd5a920a86ea37e0613929af481968d5797a787ba66"
+
+[[files]]
+path = "bun-invalid/package.json"
+roles = ["input"]
+sha256 = "2ab238ed25ac77a8ff7af46b61c1fbb06f91eb01d540ae09a730f0cac4125a6e"
+
+[[files]]
+path = "pnpm-valid/pnpm-workspace.yaml"
+roles = ["input"]
+sha256 = "35a3f7741e6f49422c237eb17b1c85491184c8ba7d43f8b6dcc337c1394ff645"
+
+[[files]]
+path = "pnpm-valid/package.json"
+roles = ["input"]
+sha256 = "a39fb0f79f857b29b4539923c9710613e09e10b04950f374dbe2e88bde16e2ff"
+
+[[files]]
+path = "pnpm-invalid/pnpm-workspace.yaml"
+roles = ["input"]
+sha256 = "fa9448327a131e1cf57f22466303ca7e3482f25c283c818e2b87931199787c8a"
+
+[[files]]
+path = "tsconfig-valid/tsconfig.json"
+roles = ["input"]
+sha256 = "2cdc96e5af7b2ad6bf9c6c9842448d7d26a832cc86fc2aff72044f395144c876"
+
+[[files]]
+path = "tsconfig-valid/app.ts"
+roles = ["input"]
+sha256 = "8be6f511f4570fee5040b31440f8311904f082225ccab5a33be5be623d597f16"
+
+[[files]]
+path = "tsconfig-valid/lib/x.ts"
+roles = ["input"]
+sha256 = "b40dedde60828bf61d1fadbfc3bb7ea2e0421e9511d22f1b5fb44ae5ba07dbb3"
+
+[[files]]
+path = "tsconfig-invalid/tsconfig.json"
+roles = ["input"]
+sha256 = "a6fb08fda1acb957b6116bd37811a1fe41a01611c0631edbf786d6889a27a55c"
+
+# Parser cases recorded at ad635e6a3a1b285981c1425ad146f10053a3fc63 before adapter instrumentation.
+[[files]]
+path = "npm-valid.txt"
+roles = ["expected"]
+sha256 = "f47aa887faedef6cc6a45f5a2a25d593396f5a7679c92b4c5274ad636cb634f5"
+
+[[files]]
+path = "bun-valid.txt"
+roles = ["expected"]
+sha256 = "000eed60efda40fc88da90659215db8a56db3dfe94311d765eacb71eec62cd38"
+
+[[files]]
+path = "bun-invalid.txt"
+roles = ["expected"]
+sha256 = "ad8bd8183bd91814b30e5cb1e6c477f5cc0b6ad24689cc35dace2d36d68f9a6a"
+
+[[files]]
+path = "pnpm-valid.txt"
+roles = ["expected"]
+sha256 = "97ed08c01bf9988a0fd41a02db58011fbc40b371c066b7efc4efd8ceb6b15afe"
+
+[[files]]
+path = "pnpm-invalid.txt"
+roles = ["expected"]
+sha256 = "69a6fd94f95f260aec80e19d876de64f2b3def86d74081c8f045fb17aadc672e"
+
+[[files]]
+path = "tsconfig-valid.txt"
+roles = ["expected"]
+sha256 = "40c8cc7bd82f5308c55bf69cde2f8bdb9a95a33cd69333d535affa4d7bc2b21c"
+
+[[files]]
+path = "tsconfig-invalid.txt"
+roles = ["expected"]
+sha256 = "e45322a941979272f6c6a6a5924588949b4c1272be2c3805f0f87a5af8d44f69"
+
+[[files]]
+path = "npm-invalid/package.json"
+roles = ["input"]
+sha256 = "30beb57fd702809fea8d1934b5e0c00407bb443f607054a1fcbc45eecde40fad"
+
+[[files]]
+path = "npm-invalid.txt"
+roles = ["expected"]
+sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
+
 [components]
+"parser.npm.valid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
+"parser.npm.invalid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
+"parser.bun.valid" = "src/outbound/manifest_reading/adapters/bun/adapter.rs"
+"parser.bun.invalid" = "src/outbound/manifest_reading/adapters/bun/adapter.rs"
+"parser.pnpm.valid" = "src/outbound/manifest_reading/adapters/pnpm/adapter.rs"
+"parser.pnpm.invalid" = "src/outbound/manifest_reading/adapters/pnpm/adapter.rs"
+"parser.tsconfig.valid" = "src/outbound/manifest_reading/adapters/tsconfig/adapter.rs"
+"parser.tsconfig.invalid" = "src/outbound/manifest_reading/adapters/tsconfig/adapter.rs"
 "manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
 "manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
 "manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
@@ -91,6 +195,14 @@ sha256 = "c977ccc17ca21e05185520b0b1aa5ce17dbdb7001d4783b879b7599d8d1515cd"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"parser.npm.valid" = 1
+"parser.npm.invalid" = 1
+"parser.bun.valid" = 1
+"parser.bun.invalid" = 1
+"parser.pnpm.valid" = 1
+"parser.pnpm.invalid" = 1
+"parser.tsconfig.valid" = 1
+"parser.tsconfig.invalid" = 1
 "manifest.analyzed_source" = 1
 "manifest.file_package" = 1
 "manifest.manifest_diagnostic" = 1
@@ -99,6 +211,14 @@ sha256 = "c977ccc17ca21e05185520b0b1aa5ce17dbdb7001d4783b879b7599d8d1515cd"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"parser.npm.valid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
+"parser.npm.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
+"parser.bun.valid" = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
+"parser.bun.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
+"parser.pnpm.valid" = "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared"
+"parser.pnpm.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared"
+"parser.tsconfig.valid" = "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared"
+"parser.tsconfig.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared"
 "manifest.analyzed_source" = "ryo_typescript::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 "manifest.file_package" = "ryo_typescript::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
 "manifest.manifest_diagnostic" = "ryo_typescript::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
@@ -139,5 +259,53 @@ counts = {}
 [[points]]
 operation = "manifest.workspace_member"
 point = "ryo_typescript::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.npm.valid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.npm.invalid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.bun.valid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.bun.invalid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pnpm.valid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pnpm.invalid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.tsconfig.valid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.tsconfig.invalid"
+point = "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared"
 calls = 1
 counts = {}

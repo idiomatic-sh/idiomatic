@@ -12,24 +12,42 @@ use ryo_language::FilePath;
 /// The adapter for npm, and Yarn, which writes package manifests alike, over the manifests of the run: what its workspace globs select
 /// from.
 #[must_use = "constructs the npm/Yarn manifest reader"]
-pub(crate) fn npm(candidates: Vec<FilePath>) -> impl super::interface::ManifestReadingPort {
-    ManifestReadingNpmAdapter::new(candidates)
+pub(crate) fn npm<I>(
+    instruments: I,
+    candidates: Vec<FilePath>,
+) -> impl super::interface::ManifestReadingPort
+where
+    I: ryo_language::Instruments,
+{
+    ManifestReadingNpmAdapter::new(instruments, candidates)
 }
 
 /// The adapter for pnpm workspaces, over the manifests of the run: what its package globs select from.
 #[must_use = "constructs the pnpm workspace manifest reader"]
-pub(crate) fn pnpm(candidates: Vec<FilePath>) -> impl super::interface::ManifestReadingPort {
-    ManifestReadingPnpmAdapter::new(candidates)
+pub(crate) fn pnpm<I>(
+    instruments: I,
+    candidates: Vec<FilePath>,
+) -> impl super::interface::ManifestReadingPort
+where
+    I: ryo_language::Instruments,
+{
+    ManifestReadingPnpmAdapter::new(instruments, candidates)
 }
 
 /// The adapter for Bun catalogs.
 #[must_use = "constructs the Bun catalog manifest reader"]
-pub(crate) fn bun() -> impl super::interface::ManifestReadingPort {
-    ManifestReadingBunAdapter
+pub(crate) fn bun<I>(instruments: I) -> impl super::interface::ManifestReadingPort
+where
+    I: ryo_language::Instruments,
+{
+    ManifestReadingBunAdapter { instruments }
 }
 
 /// The adapter for TypeScript project configuration.
 #[must_use = "constructs the tsconfig manifest reader"]
-pub(crate) fn tsconfig() -> impl super::interface::ManifestReadingPort {
-    ManifestReadingTsconfigAdapter
+pub(crate) fn tsconfig<I>(instruments: I) -> impl super::interface::ManifestReadingPort
+where
+    I: ryo_language::Instruments,
+{
+    ManifestReadingTsconfigAdapter { instruments }
 }

@@ -13,9 +13,12 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
 
 /// Reads a project configuration's references, extensions and import paths.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingTsconfigAdapter;
+pub(crate) struct ManifestReadingTsconfigAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
-impl ManifestReadingPort for ManifestReadingTsconfigAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingTsconfigAdapter<I> {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }
@@ -25,6 +28,13 @@ impl ManifestReadingPort for ManifestReadingTsconfigAdapter {
     }
 
     fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-        read(manifest)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingTsconfigAdapter.declared)
+            )),
+            || read(manifest),
+        )
     }
 }

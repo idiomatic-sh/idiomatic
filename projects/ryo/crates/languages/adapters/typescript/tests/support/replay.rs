@@ -172,6 +172,22 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_typescript::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_typescript::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
+        PackageDependency, "npm-valid", "npm-valid",
+            "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared" as "parser.npm.valid";
+        ManifestDiagnostic, "npm-invalid", "npm-invalid",
+            "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared" as "parser.npm.invalid";
+        PackageDependency, "bun-valid", "bun-valid",
+            "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared" as "parser.bun.valid";
+        ManifestDiagnostic, "bun-invalid", "bun-invalid",
+            "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared" as "parser.bun.invalid";
+        PackageDependency, "pnpm-valid", "pnpm-valid",
+            "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared" as "parser.pnpm.valid";
+        ManifestDiagnostic, "pnpm-invalid", "pnpm-invalid",
+            "ryo_typescript::outbound::manifest_reading::adapters::pnpm::adapter::ManifestReadingPnpmAdapter.declared" as "parser.pnpm.invalid";
+        SourceDependency, "tsconfig-valid", "tsconfig-valid",
+            "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared" as "parser.tsconfig.valid";
+        ManifestDiagnostic, "tsconfig-invalid", "tsconfig-invalid",
+            "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared" as "parser.tsconfig.invalid";
     );
     Ok(())
 }
