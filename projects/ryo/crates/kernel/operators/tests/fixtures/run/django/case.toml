@@ -26,6 +26,8 @@ roles = ["expected"]
 sha256 = "f09c970e37404799325e7fadd85ab9e7aeebe7d9342acaa134c0c39a06c4dc14"
 
 [components]
+"kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
+"prepare.graph" = "src/prepare/concepts/binding/service.rs"
 project = "src/run/concepts/evaluate/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
@@ -34,6 +36,8 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"kernel.bind-project" = 1
+"prepare.graph" = 1
 "item.project" = 1
 "item.union" = 1
 # These three contracts use the same captured inputs and independent answer.
@@ -99,6 +103,7 @@ operation = "prepare-union"
 point = "operators.prepare.union"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "stop-project"
@@ -155,6 +160,27 @@ outcomes = { Succeeded = 1 }
 [[points]]
 operation = "project"
 point = "ryo_operators::kernels::concepts::unary::service::execute_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "prepare.graph"
+point = "ryo_operators::prepare::concepts::binding::service::build_graph"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.bind-project"
+point = "operators.prepare.project"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

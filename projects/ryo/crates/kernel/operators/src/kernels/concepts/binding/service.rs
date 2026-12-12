@@ -287,69 +287,75 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
         use crate::kernels::service::{compare_of, instruments_of};
         let operation = call(program, node);
         let name = identity(operation);
-        let start =
-            instruments_of(self).enter(crate::run::types::OperatorsPoint::PrepareStep(name).into());
-        let data = if let Some(forked) = select_kernel::fork_worker_binding(program, node)? {
-            Ok(forked)
-        } else if let Call::Replace(arguments) = operation {
-            Ok(BoundOperation::Pattern(compile_cached(
-                program,
-                &arguments.pattern,
-            )))
-        } else if let Call::SourceMatches(arguments) = operation {
-            Ok(BoundOperation::Pattern(compile_cached(
-                program,
-                &arguments.pattern,
-            )))
-        } else if let Call::Select(arguments) = operation {
-            let mut binder = begin_select(arguments);
-            let mut compiled = None;
-            loop {
-                match step_select(&mut binder, compiled.take(), inputs, symbols) {
-                    Ok(SelectBindStep::Done(bound)) => {
-                        let values = match bound.columns {
-                            BoundColumns::All => select_kernel::all_selected_columns(inputs)?,
-                            BoundColumns::Items(items) => items,
-                        };
-                        break Ok(BoundOperation::Select(select_kernel::build_selection(
-                            program,
-                            node,
-                            inputs,
-                            bound.condition,
-                            values,
-                            bound.admission,
-                        )));
+        instruments_of(self).measure_result(
+            crate::run::types::OperatorsPoint::PrepareStep(name).into(),
+            || {
+                let data = if let Some(forked) = select_kernel::fork_worker_binding(program, node)?
+                {
+                    Ok(forked)
+                } else if let Call::Replace(arguments) = operation {
+                    Ok(BoundOperation::Pattern(compile_cached(
+                        program,
+                        &arguments.pattern,
+                    )))
+                } else if let Call::SourceMatches(arguments) = operation {
+                    Ok(BoundOperation::Pattern(compile_cached(
+                        program,
+                        &arguments.pattern,
+                    )))
+                } else if let Call::Select(arguments) = operation {
+                    let mut binder = begin_select(arguments);
+                    let mut compiled = None;
+                    loop {
+                        match step_select(&mut binder, compiled.take(), inputs, symbols) {
+                            Ok(SelectBindStep::Done(bound)) => {
+                                let values = match bound.columns {
+                                    BoundColumns::All => {
+                                        select_kernel::all_selected_columns(inputs)?
+                                    }
+                                    BoundColumns::Items(items) => items,
+                                };
+                                break Ok(BoundOperation::Select(select_kernel::build_selection(
+                                    program,
+                                    node,
+                                    inputs,
+                                    bound.condition,
+                                    values,
+                                    bound.admission,
+                                )));
+                            }
+                            Ok(SelectBindStep::NeedGlobs(patterns)) => {
+                                let bound =
+                                    if let Some(cached) = lookup_cached_globs(program, &patterns) {
+                                        Ok(cached)
+                                    } else {
+                                        let fresh = compare_of(self).bind_globs(&patterns);
+                                        store_cached_globs(program, &patterns, &fresh);
+                                        fresh
+                                    };
+                                compiled = Some(bound);
+                            }
+                            Ok(SelectBindStep::NeedLiteral(function, pattern)) => {
+                                let bound = if let Some(cached) =
+                                    lookup_cached_literal(program, function, &pattern)
+                                {
+                                    cached
+                                } else {
+                                    let fresh = compare_of(self)
+                                        .bind(function, pattern.as_ref().as_bytes().into());
+                                    store_cached_literal(program, function, &pattern, &fresh);
+                                    fresh
+                                };
+                                compiled = Some(bound);
+                            }
+                            Err(fault) => break Err(fault),
+                        }
                     }
-                    Ok(SelectBindStep::NeedGlobs(patterns)) => {
-                        let bound = if let Some(cached) = lookup_cached_globs(program, &patterns) {
-                            Ok(cached)
-                        } else {
-                            let fresh = compare_of(self).bind_globs(&patterns);
-                            store_cached_globs(program, &patterns, &fresh);
-                            fresh
-                        };
-                        compiled = Some(bound);
-                    }
-                    Ok(SelectBindStep::NeedLiteral(function, pattern)) => {
-                        let bound = if let Some(cached) =
-                            lookup_cached_literal(program, function, &pattern)
-                        {
-                            cached
-                        } else {
-                            let fresh =
-                                compare_of(self).bind(function, pattern.as_ref().as_bytes().into());
-                            store_cached_literal(program, function, &pattern, &fresh);
-                            fresh
-                        };
-                        compiled = Some(bound);
-                    }
-                    Err(fault) => break Err(fault),
-                }
-            }
-        } else {
-            bind_item(operation, inputs, symbols)
-        };
-        instruments_of(self).leave(start, &[]);
-        Ok(select_kernel::wrap_step(name, data?))
+                } else {
+                    bind_item(operation, inputs, symbols)
+                };
+                Ok(select_kernel::wrap_step(name, data?))
+            },
+        )
     }
 }

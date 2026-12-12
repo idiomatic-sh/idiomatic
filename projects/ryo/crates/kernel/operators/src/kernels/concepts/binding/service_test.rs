@@ -31,3 +31,37 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
         Err(OperatorFault::InvalidPattern(_))
     ));
 }
+
+#[test]
+fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
+    use super::interface::KernelPrepare as _;
+    let mut work =
+        crate::test_operations::workload(OperatorName::Project, 1, instrumentation::Off).unwrap();
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    let shapes = &crate::prepare::service::bound_node(&work.plan, work.node).source_shapes;
+    let mut bind = |inputs: &[&ryo_table::Shape]| {
+        kernels.prepare(
+            &work.plan,
+            work.node,
+            inputs,
+            &[],
+            &mut work.context.dictionary,
+        )
+    };
+    assert!(matches!(bind(&[]), Err(OperatorFault::MissingInput)));
+    let empty = ryo_table::Shape::from(Vec::new());
+    assert!(matches!(
+        bind(&[&empty]),
+        Err(OperatorFault::NoColumnNamed(_))
+    ));
+    let recipe = bind(&[&shapes[0]]).expect("valid input recovers");
+    assert_eq!(recipe.as_ref().name, OperatorName::Project);
+    let snapshot = kit.snapshot().expect("all binding calls closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    let step = &points["operators.prepare.project"];
+    assert_eq!(step.calls, 3);
+    assert_eq!(step.outcomes["Failed"], 2);
+    assert_eq!(step.outcomes["Succeeded"], 1);
+}
