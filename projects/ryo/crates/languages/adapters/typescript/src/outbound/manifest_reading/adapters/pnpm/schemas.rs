@@ -66,10 +66,12 @@ impl TryFrom<PnpmManifestSchema<'_>> for Declared {
     fn try_from(input: PnpmManifestSchema<'_>) -> Result<Self, Self::Error> {
         let base = PackagesService.directory(RepositoryPath(input.manifest.path.as_ref()));
         // An empty file is a null document, which declares nothing.
-        let workspace =
+        let Some(workspace) =
             yaml_serde::from_str::<Option<PnpmWorkspaceSchema>>(input.manifest.text.as_ref())
                 .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?
-                .unwrap_or_default();
+        else {
+            return Ok(Declared::default());
+        };
         let mut includes = Vec::new();
         let mut excludes = Vec::new();
         for pattern in workspace.packages {
