@@ -3,12 +3,11 @@
 use super::types::Languages;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::vocabulary::service::VocabularyExport;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::types::Recognition;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-};
+use ryo_relations::{KindVocabularies, LanguageName};
 use std::collections::BTreeMap;
 
 impl Languages {
@@ -59,34 +58,12 @@ impl<'i, I: Instruments> LinkedVocabularies<'i, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::LinkedVocabularies));
+        let export = VocabularyExport::new(self.instruments);
         let vocabularies = KindVocabularies(
             languages
                 .0
                 .iter()
-                .map(|connection| {
-                    let names = connection.walk().vocabulary();
-                    KindVocabulary {
-                        language: connection.name().clone(),
-                        kinds: names
-                            .kinds
-                            .0
-                            .into_iter()
-                            .map(|name| KindWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fields: names
-                            .fields
-                            .0
-                            .into_iter()
-                            .map(|name| FieldWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fixed: names
-                            .fixed
-                            .0
-                            .into_iter()
-                            .map(|name| FixedName::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                    }
-                })
+                .map(|connection| export.project(connection.name(), connection.walk().vocabulary()))
                 .collect(),
         );
         let amount = CountAmount::from(u64::try_from(vocabularies.0.len()).unwrap_or(u64::MAX));

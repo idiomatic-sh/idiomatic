@@ -96,7 +96,11 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/registration/case.toml"),
     )?;
-    suite.run::<connection::LinkedVocabularyReplay>(
+    suite.run::<connection::LinkedVocabularyReplay<true>>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/linked/projection/case.toml"),
+    )?;
+    suite.run::<connection::LinkedVocabularyReplay<false>>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/vocabularies/case.toml"),
     )?;

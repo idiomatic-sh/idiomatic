@@ -709,9 +709,13 @@ fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
 }
 
 /// Export the linked grammars once for a pinned registration, independent of file contents.
-pub(crate) struct LinkedVocabularyReplay;
-impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
-    const OPERATION: OperationId = OperationId::new("language.linked_vocabularies");
+pub(crate) struct LinkedVocabularyReplay<const SINGLE: bool>;
+impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SINGLE> {
+    const OPERATION: OperationId = OperationId::new(if SINGLE {
+        "language.vocabulary.project"
+    } else {
+        "language.linked_vocabularies"
+    });
     type Prepared = LanguagePortService<ComponentKit>;
     type Expected = String;
     type Output<'a> = ryo_relations::KindVocabularies;
@@ -720,7 +724,7 @@ impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
-        crate::connection_fake::linked_grammars(capture, &kit)
+        crate::connection_fake::linked_grammars::<SINGLE>(capture, &kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.kind_vocabularies()

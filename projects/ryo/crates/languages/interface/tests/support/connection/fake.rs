@@ -495,8 +495,8 @@ use ryo_language::{
 };
 use ryo_replay::{Capture, ComponentKit, Preparation, RecordingKit, ReplayError};
 
-/// Restore both registered languages for the linked vocabulary projection.
-pub(crate) fn linked_grammars(
+/// Restore the tree alone for one projection or both registrations for the complete export.
+pub(crate) fn linked_grammars<const SINGLE: bool>(
     capture: &Capture,
     kit: &RecordingKit,
 ) -> Result<Preparation<LanguagePortService<ComponentKit>, String>, ReplayError> {
@@ -504,12 +504,20 @@ pub(crate) fn linked_grammars(
         .map_err(|error| ReplayError::new(error.to_string()))?
         .lines()
         .collect::<Vec<_>>();
-    let [tree, facts] = names.as_slice() else {
-        return Err(ReplayError::new(
-            "expected a tree registration and a file-facts registration",
-        ));
+    let (tree, facts) = match names.as_slice() {
+        [tree] if SINGLE => (tree, None),
+        [tree, facts] if !SINGLE => (tree, Some(facts)),
+        _ => {
+            return Err(ReplayError::new(
+                "wrong registration count for vocabulary replay",
+            ));
+        }
     };
-    let kit = kit.at_point("language.linked_vocabularies");
+    let kit = kit.at_point(if SINGLE {
+        "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project"
+    } else {
+        "language.linked_vocabularies"
+    });
     let numbered = link!(
         tree,
         walk: crate::numbered_fake::BatchWalk {
@@ -520,18 +528,22 @@ pub(crate) fn linked_grammars(
         instruments: kit.clone(),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    let connection = link!(
-        facts,
-        walk: ConnWalk,
-        project: ConnProject,
-        instruments: kit.clone(),
-    )
-    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let mut languages = vec![numbered];
+    if let Some(facts) = facts {
+        let connection = link!(
+            facts,
+            walk: ConnWalk,
+            project: ConnProject,
+            instruments: kit.clone(),
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        languages.push(connection);
+    }
     let expected = str::from_utf8(capture.file("grammar.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .to_owned();
     Ok(Preparation {
-        prepared: LanguagePortService::new(Languages(vec![numbered, connection]), kit),
+        prepared: LanguagePortService::new(Languages(languages), kit),
         expected,
     })
 }

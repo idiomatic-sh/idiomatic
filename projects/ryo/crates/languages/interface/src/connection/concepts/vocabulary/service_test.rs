@@ -39,3 +39,40 @@ fn skipped_directory_literal_rejects_invalid_utf8() {
 fn parse_configuration_identity_literal_rejects_invalid_utf8() {
     let _invalid = ParseConfigurationIdentity::literal(&[0xff_u8]);
 }
+
+#[test]
+fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
+    use super::types::{FieldNames, WalkKinds, WalkVocabulary};
+    use crate::author::types::FixedNames;
+    use ryo_relations::{FieldWord, FixedName, KindVocabulary, KindWord, LanguageName};
+    use ryo_table::NameText;
+    let language = LanguageName::from("sample".to_owned());
+    let names = WalkVocabulary {
+        kinds: WalkKinds(vec![
+            NameText::from("Z"),
+            NameText::from("A"),
+            NameText::from("Z"),
+        ]),
+        fields: FieldNames(vec![NameText::from(""), NameText::from("x")]),
+        fixed: FixedNames(vec![NameText::from("keyword")]),
+    };
+    let exported =
+        super::service::VocabularyExport::new(&instrumentation::Off).project(&language, names);
+    assert_eq!(
+        exported,
+        KindVocabulary {
+            language,
+            kinds: vec![
+                KindWord::from("Z".to_owned()),
+                KindWord::from("A".to_owned()),
+                KindWord::from("Z".to_owned())
+            ],
+            fields: vec![
+                FieldWord::from(String::new()),
+                FieldWord::from("x".to_owned())
+            ],
+            fixed: vec![FixedName::from("keyword".to_owned())],
+        },
+        "projection must preserve all ordered slots"
+    );
+}
