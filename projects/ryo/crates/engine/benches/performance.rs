@@ -46,6 +46,15 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<screen::ScreenReplay>(&dir)?;
     suite.run_corpus_matrix::<scan::ScanReplay>(&dir)?;
     suite.run_corpus_matrix::<cross_file::CrossFileReplay>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenPlan>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenOrder>(&dir)?;
+    suite.run_corpus_matrix::<suites::OpenWorker>(&dir)?;
+    suite.run_corpus_matrix::<suites::JoinRequests>(&dir)?;
+    suite.run_corpus_matrix::<suites::JoinHandovers>(&dir)?;
+    suite.run_corpus_matrix::<suites::ProjectFiles>(&dir)?;
+    suite.run_corpus_matrix::<suites::LastReaders>(&dir)?;
+    suite.run_corpus_matrix::<suites::SpreadJobs>(&dir)?;
+    suite.run_corpus_matrix::<suites::FrameProgram>(&dir)?;
     suite.finish()
 }
 
