@@ -134,7 +134,7 @@ where
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },
-        module_context: filesystem(),
+        module_context: filesystem(instruments.clone()),
         notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
     });
@@ -192,7 +192,7 @@ where
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },
-        module_context: filesystem(),
+        module_context: filesystem(instruments.clone()),
         notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
     });

@@ -462,6 +462,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read" as "parser.pipenv.valid";
         PackageDependency, "pipenv-invalid", "pipenv-invalid",
             "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read" as "parser.pipenv.invalid";
+        ModuleIdentity, "module_identity", "workspace",
+            "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve" as "project.module_context";
     );
     Ok(())
 }

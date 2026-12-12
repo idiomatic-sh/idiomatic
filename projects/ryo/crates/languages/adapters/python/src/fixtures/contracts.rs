@@ -102,7 +102,7 @@ pub(crate) fn walk() -> PythonWalk<
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
     ProjectContract::new(ProjectPorts {
         readers: AllReaders,
-        module_context: filesystem(),
+        module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
         instruments: QuietKit,
     })

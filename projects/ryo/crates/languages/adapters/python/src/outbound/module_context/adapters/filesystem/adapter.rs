@@ -40,8 +40,11 @@ fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
 }
 
 /// Filesystem-backed package context; Given requests use only their inventory.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleContextFilesystemAdapter;
+#[derive(Debug)]
+pub(crate) struct ModuleContextFilesystemAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
 /// Preserve a context lookup failure as an owned diagnostic.
 fn failed(reason: ToolMessage) -> ProjectError {
@@ -178,83 +181,100 @@ fn record_given_consulted(
     }
 }
 
-impl ModuleContextPort for ModuleContextFilesystemAdapter {
+impl<I: ryo_language::Instruments> ModuleContextPort for ModuleContextFilesystemAdapter<I> {
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
-        if !request.files.iter().any(|file| {
-            matches!(
-                Path::new(file.as_ref())
-                    .extension()
-                    .and_then(|extension| extension.to_str()),
-                Some(PYTHON_EXTENSION | STUB_EXTENSION)
-            )
-        }) {
-            return Ok(ModuleContexts::default());
-        }
-        let inventory: BTreeSet<_> = request
-            .files
-            .iter()
-            .map(|file| PathBuf::from(file.as_ref()))
-            .collect();
-        let root = match request.repository {
-            Repository::Disk => Some(absolute(Path::new(request.root.as_ref()))?),
-            Repository::Given => None,
-        };
-        let mut markers = Markers::default();
-        let mut result = ModuleContexts::default();
-        for (number, file) in request.files.iter().enumerate() {
-            let file_path = Path::new(file.as_ref());
-            if !matches!(
-                file_path
-                    .extension()
-                    .and_then(|extension| extension.to_str()),
-                Some(PYTHON_EXTENSION | STUB_EXTENSION)
-            ) {
-                continue;
-            }
-            let file_id = FileId::from(
-                u32::try_from(number)
-                    .map_err(|error| failed(ToolMessage::from(error.to_string())))?,
-            );
-            let decision = if let Some(root) = &root {
-                resolve_disk_file(root, file_path, &mut markers, &mut result.consulted)?
-            } else {
-                let completeness = request.given_inventory.completeness;
-                record_given_consulted(file_path, &inventory, completeness, &mut result.consulted);
-                ModuleContextService.given(file_path, &inventory, completeness)
-            };
-            match decision {
-                ModuleDecision::Known(Some(module)) => {
-                    let source = match &root {
-                        Some(root) => absolute(&root.join(file_path))?,
-                        None => file_path.to_path_buf(),
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleContextFilesystemAdapter.resolve)
+            )),
+            || {
+                if !request.files.iter().any(|file| {
+                    matches!(
+                        Path::new(file.as_ref())
+                            .extension()
+                            .and_then(|extension| extension.to_str()),
+                        Some(PYTHON_EXTENSION | STUB_EXTENSION)
+                    )
+                }) {
+                    return Ok(ModuleContexts::default());
+                }
+                let inventory: BTreeSet<_> = request
+                    .files
+                    .iter()
+                    .map(|file| PathBuf::from(file.as_ref()))
+                    .collect();
+                let root = match request.repository {
+                    Repository::Disk => Some(absolute(Path::new(request.root.as_ref()))?),
+                    Repository::Given => None,
+                };
+                let mut markers = Markers::default();
+                let mut result = ModuleContexts::default();
+                for (number, file) in request.files.iter().enumerate() {
+                    let file_path = Path::new(file.as_ref());
+                    if !matches!(
+                        file_path
+                            .extension()
+                            .and_then(|extension| extension.to_str()),
+                        Some(PYTHON_EXTENSION | STUB_EXTENSION)
+                    ) {
+                        continue;
+                    }
+                    let file_id = FileId::from(
+                        u32::try_from(number)
+                            .map_err(|error| failed(ToolMessage::from(error.to_string())))?,
+                    );
+                    let decision = if let Some(root) = &root {
+                        resolve_disk_file(root, file_path, &mut markers, &mut result.consulted)?
+                    } else {
+                        let completeness = request.given_inventory.completeness;
+                        record_given_consulted(
+                            file_path,
+                            &inventory,
+                            completeness,
+                            &mut result.consulted,
+                        );
+                        ModuleContextService.given(file_path, &inventory, completeness)
                     };
-                    let names = ModuleContextService.basenames(&source).ok_or_else(|| {
-                        failed(ToolMessage::from(
-                            KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
-                        ))
-                    })?;
-                    result.rows.push(ModuleIdentity {
-                        file: file_id,
-                        path: module.path,
-                        module_name: ModuleName(<&str>::from(names.module).to_owned()),
-                        package_name: PackageDirectoryName(<&str>::from(names.package).to_owned()),
-                        package_root_name: module.package_root_name,
-                    });
+                    match decision {
+                        ModuleDecision::Known(Some(module)) => {
+                            let source = match &root {
+                                Some(root) => absolute(&root.join(file_path))?,
+                                None => file_path.to_path_buf(),
+                            };
+                            let names =
+                                ModuleContextService.basenames(&source).ok_or_else(|| {
+                                    failed(ToolMessage::from(
+                                        KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES.to_owned(),
+                                    ))
+                                })?;
+                            result.rows.push(ModuleIdentity {
+                                file: file_id,
+                                path: module.path,
+                                module_name: ModuleName(<&str>::from(names.module).to_owned()),
+                                package_name: PackageDirectoryName(
+                                    <&str>::from(names.package).to_owned(),
+                                ),
+                                package_root_name: module.package_root_name,
+                            });
+                        }
+                        ModuleDecision::Known(None) => {}
+                        ModuleDecision::Unknown => result.partial = PartialContext(true),
+                        ModuleDecision::Need(_) => {
+                            return Err(failed(ToolMessage::from(
+                                UNRESOLVED_MODULE_CONTEXT_OBSERVATION.to_owned(),
+                            )));
+                        }
+                    }
                 }
-                ModuleDecision::Known(None) => {}
-                ModuleDecision::Unknown => result.partial = PartialContext(true),
-                ModuleDecision::Need(_) => {
-                    return Err(failed(ToolMessage::from(
-                        UNRESOLVED_MODULE_CONTEXT_OBSERVATION.to_owned(),
-                    )));
-                }
-            }
-        }
-        result
-            .consulted
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        result.consulted.dedup();
-        Ok(result)
+                result
+                    .consulted
+                    .sort_by(|left, right| left.path.cmp(&right.path));
+                result.consulted.dedup();
+                Ok(result)
+            },
+        )
     }
 
     fn directory_presence(
