@@ -414,13 +414,10 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
         Sym: Intern,
     {
         use crate::prepare::concepts::binding::interface::GraphBinding as _;
+        use crate::prepare::concepts::demands::interface::DemandCollection as _;
         let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
-        crate::prepare::concepts::demands::service::collect_demands(
-            &mut graph,
-            logical,
-            &admission_faults,
-        )?;
+        self.collect_demands(&mut graph, logical, &admission_faults)?;
         let partition_subgraphs =
             crate::prepare::concepts::subgraph::service::precompute_partition_subgraphs(&graph);
         graph.as_mut().partition_subgraphs = partition_subgraphs;
