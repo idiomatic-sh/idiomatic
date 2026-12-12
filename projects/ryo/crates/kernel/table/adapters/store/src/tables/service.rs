@@ -138,18 +138,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
-        let rows_in = table.row_count();
-        let start = self.instruments().enter(StorePoint::TablesDistinct.into());
-        let result = match table.inner() {
-            Some(inner) => self
-                .distinct_service()
-                .deduplicate_storage(&inner.storage)
-                .unwrap_or(table),
-            None => table,
-        };
-        let rows_out = result.row_count();
-        self.room_service().leave_rows(start, rows_in, rows_out);
-        result
+        self.distinct_service().distinct(table)
     }
 
     fn each_key(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> DistinctKeys {

@@ -1,4 +1,5 @@
 //! Replay and synthetic growth workloads for `tables`, including `read_keep_and_finish`.
+pub(crate) mod transformations;
 
 use super::column_pool::{check_operation_count, decode_capture};
 use divan::Bencher;
