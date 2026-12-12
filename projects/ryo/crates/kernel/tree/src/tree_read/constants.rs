@@ -13,3 +13,5 @@ pub const IMPLIED: Flags = wrap_flags(2);
 pub const KIND_LIMIT: Count = count_from_le_bytes(1024_usize.to_le_bytes());
 /// Neutral representation in the unreachable error arm of the UTF-8 boundary.
 pub(super) const EMPTY_CODE: &str = "";
+/// Stable identifier for `tree.read.offset_index`.
+pub(super) const OFFSET_INDEX: &[u8; 22] = b"tree.read.offset_index";

@@ -18,6 +18,8 @@ use std::sync::OnceLock;
 pub struct FileTree<I = instrumentation::Off> {
     /// Reusable storage and derived indexes for one file.
     pub(crate) columns: FileColumns,
+    /// Tree measurements when composed with a worker kit. The index-only constructor retains its own builder.
+    pub(crate) instruments: Option<I>,
     /// The index service chosen when the worker is composed.
     pub(crate) indexes: ryo_table::IndexBuilder<I>,
 }
@@ -388,4 +390,11 @@ pub(crate) struct ReportRecord {
     pub span: ByteSpan,
     /// Parser-supplied phase, impact and code.
     pub metadata: DiagnosticMetadata,
+}
+
+/// Operations on the file tree with independently measured costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileTreePoint {
+    /// Materialize a span boundary index on first use.
+    OffsetIndex,
 }

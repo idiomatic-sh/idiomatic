@@ -13,6 +13,7 @@ roles = ["input", "expected"]
 sha256 = "3f66adf0e184683e4f00cd8ee77689f968122c881ab8db395fc2206d26de7570"
 [components]
 "tree.locate.place" = "src/locate/service.rs"
+"tree.read.offset_index" = "src/tree_read/service.rs"
 
 [operations]
 "tree.tree_write.walk" = 61154
@@ -20,6 +21,7 @@ sha256 = "3f66adf0e184683e4f00cd8ee77689f968122c881ab8db395fc2206d26de7570"
 "tree.tree_text.read" = 46359
 "tree.numbering.place" = 14794
 "tree.locate.place" = 26902
+"tree.read.offset_index" = 1
 
 [[points]]
 operation = "tree.locate.place"
@@ -33,9 +35,16 @@ point = "tree.locate.line_starts"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "tree.read.offset_index"
+point = "tree.read.offset_index"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
 "tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
 "tree.tree_text.read" = ["original-and-decoded-token-text", "property-text"]
 "tree.numbering.place" = ["preorder-parents-and-sibling-ordinals"]
 "tree.locate.place" = ["off-and-recorded-positions", "reversed-positions-after-file-reset", "source-lines-and-character-columns"]
+"tree.read.offset_index" = ["all-start-postings", "cached-start-postings"]

@@ -15,6 +15,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::tree_text::TextReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::numbering::NumberingReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::locate::LocateReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::tree_read::OffsetReplay>(&subject_dir)?;
     suite.finish()
 }
 

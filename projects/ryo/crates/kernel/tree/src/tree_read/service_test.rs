@@ -1,8 +1,8 @@
 //! Ordered postings, structural reads and index invalidation.
-use super::service::{presence_of, with_indexes};
+use super::service::presence_of;
 use crate::{tree_write::service_test::small, *};
 use instrumentation::recording::Recorder;
-use ryo_table::{ByteSpan, IndexBuilder, NO_SPAN};
+use ryo_table::{ByteSpan, NO_SPAN};
 
 #[test]
 fn kinds_present_holds_each_written_kind_only() {
@@ -43,7 +43,7 @@ fn parent_probe_includes_each_attached_root_and_concrete_child() {
 #[test]
 fn start_and_end_probes_answer_each_element_at_its_offset() {
     let recorder = Recorder::default();
-    let mut tree = with_indexes(IndexBuilder::new(recorder.clone()));
+    let mut tree = FileTree::new(recorder.clone());
     let mut writer_state = writer(&mut tree, 3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -62,6 +62,7 @@ fn start_and_end_probes_answer_each_element_at_its_offset() {
     }
     let snapshot = recorder.snapshot().expect("closed spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["tree.read.offset_index"].calls, 2);
     assert_eq!(points["table.row_lookup.build"].calls, 2);
     assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 4);
 }

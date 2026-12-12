@@ -375,3 +375,53 @@ pub(crate) fn syntax_error_count(bench: divan::Bencher<'_, '_>, size: u32) {
         }
     });
 }
+
+/// Cold offset index build followed by reverse-order queries over the same index.
+pub(crate) struct OffsetReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for OffsetReplay {
+    const OPERATION: OperationId = OperationId::new("tree.read.offset_index");
+    type Prepared = (FileTree<ryo_replay::ComponentKit>, Vec<u32>);
+    type Expected = Vec<Vec<u32>>;
+    type Output<'a> = (Vec<Vec<u32>>, Vec<Vec<u32>>);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one offset index build"));
+        }
+        let trace = Trace::load(capture)?;
+        let tree = restored(&trace, kit.at_point("tree.read.offset_index"));
+        let mut postings = std::collections::BTreeMap::<u32, Vec<u32>>::new();
+        for (id, element) in trace.elements.into_iter().enumerate() {
+            let id = u32::try_from(id).map_err(|err| ReplayError::new(err.to_string()))?;
+            postings.entry(element.4).or_default().push(id);
+        }
+        let missing = u32::try_from(trace.source.len() + 1)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let _missing = postings.entry(missing).or_default();
+        let (offsets, expected) = postings.into_iter().unzip();
+        Ok(Preparation {
+            prepared: (tree, offsets),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let read_start = |&start: &u32| state.0.starting_at(start.into()).map(u32::from).collect();
+        (
+            state.1.iter().map(read_start).collect(),
+            state.1.iter().rev().map(read_start).collect(),
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        check(checks, "all-start-postings", actual.0 == *expected);
+        check(
+            checks,
+            "cached-start-postings",
+            actual.1.iter().rev().eq(expected),
+        );
+    }
+}

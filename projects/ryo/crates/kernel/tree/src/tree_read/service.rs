@@ -15,7 +15,8 @@ use super::types::{
 use instrumentation::Instruments;
 use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
 
-/// Compose file-local storage with the worker’s index builder.
+/// Compose file-local storage with only the worker’s index builder.
+/// Use [`FileTree::new`] to measure tree operations with the same worker kit.
 #[must_use = "the tree retains its worker’s reusable index storage"]
 ///
 /// ```
@@ -27,12 +28,50 @@ pub fn with_indexes<I>(indexes: IndexBuilder<I>) -> FileTree<I> {
     FileTree {
         columns: FileColumns::default(),
         indexes,
+        instruments: None,
     }
 }
 
 impl<I: Default + Instruments> Default for FileTree<I> {
     fn default() -> Self {
-        with_indexes(IndexBuilder::new(I::default()))
+        Self::new(I::default())
+    }
+}
+
+impl<I> FileTree<I>
+where
+    I: Instruments,
+{
+    /// Compose tree operations and the worker’s offset indexes with a single measurement kit.
+    #[must_use = "Retain the file tree across visits to reuse its storage."]
+    pub fn new(instruments: I) -> Self {
+        Self {
+            columns: FileColumns::default(),
+            indexes: IndexBuilder::new(instruments.clone()),
+            instruments: Some(instruments),
+        }
+    }
+
+    /// Build a previously unrequested offset index, reusing this tree's spare capacity.
+    fn offset_index(&self, offset: impl Fn(&ByteSpan) -> Offset) -> ColumnIndex {
+        let build = || {
+            let topology = &self.columns.topology;
+            let mut spare = topology
+                .spare
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.indexes.build(
+                topology
+                    .span
+                    .iter()
+                    .map(|span| IndexKey::from(u64::from(u32::from(offset(span))))),
+                &mut spare,
+            )
+        };
+        match &self.instruments {
+            Some(instruments) => instruments.measure(FileTreePoint::OffsetIndex.into(), build),
+            None => build(),
+        }
     }
 }
 
@@ -294,37 +333,19 @@ impl<I: Instruments> TreeRead for FileTree<I> {
             .unwrap_or_default()
     }
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let topology = &self.columns.topology;
-        let index = topology.by_start.get_or_init(|| {
-            let mut spare = topology
-                .spare
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.indexes.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(span.start)))),
-                &mut spare,
-            )
-        });
+        let index = self
+            .columns
+            .topology
+            .by_start
+            .get_or_init(|| self.offset_index(|span| span.start));
         positions_at(index, at)
     }
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
-        let topology = &self.columns.topology;
-        let index = topology.by_end.get_or_init(|| {
-            let mut spare = topology
-                .spare
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.indexes.build(
-                topology
-                    .span
-                    .iter()
-                    .map(|span| IndexKey::from(u64::from(u32::from(span.end)))),
-                &mut spare,
-            )
-        });
+        let index = self
+            .columns
+            .topology
+            .by_end
+            .get_or_init(|| self.offset_index(|span| span.end));
         positions_at(index, at)
     }
     fn kinds_present(&self) -> &KindsPresent {
@@ -437,5 +458,15 @@ impl FromIterator<KindBits> for KindsPresent {
             }
         }
         set
+    }
+}
+
+use super::types::FileTreePoint;
+impl From<FileTreePoint> for instrumentation::PointName {
+    fn from(value: FileTreePoint) -> Self {
+        use instrumentation::point_literal;
+        match value {
+            FileTreePoint::OffsetIndex => const { point_literal(super::constants::OFFSET_INDEX) },
+        }
     }
 }

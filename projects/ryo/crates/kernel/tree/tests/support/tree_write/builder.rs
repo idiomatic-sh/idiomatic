@@ -2,11 +2,10 @@
 
 use instrumentation::Instruments;
 use ryo_replay::{Capture, ReplayError};
-use ryo_table::{Count, IndexBuilder, Position};
+use ryo_table::{Count, Position};
 use ryo_tree::{
     ElementForm, EmbeddedMapping, EmbeddedText, FileTree, Implied, SyntaxAcceptance, TreeRead,
     TreeWrite as _,
-    tree_read::service::with_indexes,
     tree_write::service::{finished, writer},
 };
 use serde::Deserialize;
@@ -148,7 +147,7 @@ pub(crate) fn restored<I>(trace: &Trace, kit: I) -> FileTree<I>
 where
     I: Instruments,
 {
-    let mut tree = with_indexes(IndexBuilder::new(kit));
+    let mut tree = FileTree::new(kit);
     walk(&mut tree, trace.vocabulary, &trace.events);
     tree
 }
