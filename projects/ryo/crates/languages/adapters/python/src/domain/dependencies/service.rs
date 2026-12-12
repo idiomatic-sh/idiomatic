@@ -9,6 +9,8 @@ use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::Specifier;
 use crate::domain::patterns::constants::SEPARATOR;
+use crate::domain::patterns::interface::{MatchWorkspaces as _, Patterns as _};
+use crate::domain::patterns::service::PatternsService;
 use crate::domain::patterns::types::PatternPart;
 
 use crate::domain::packages::types::{
@@ -140,52 +142,6 @@ impl Dependencies for DependenciesService {
         super::types::DependencyReader { instruments }
     }
 
-    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency> {
-        let mut found = Vec::new();
-        let members = PackagesService.members_of(packages);
-        for package in &packages.packages {
-            for requirement in &package.declared.requirements {
-                let read = PackagesService.parsed(&requirement.written);
-                let replacement = replacement_of(packages, &members, package, &read.name);
-                for target in targets_of(packages, package, requirement, &read) {
-                    let (binding, name) = match (
-                        &requirement.reference,
-                        target.package.map(|each| &each.declared.name),
-                    ) {
-                        (Reference::Located(_), Some(Naming::Unnamed)) => continue,
-                        (Reference::Located(_), Some(Naming::Named(named)))
-                            if read.name != PackagesService.normalized(named) =>
-                        {
-                            (Some(named.clone()), Some(PackagesService.normalized(named)))
-                        }
-                        // A requirement that writes no name, and no package of the repository names, has no name to give.
-                        _ if read.written.0.is_empty() => (None, None),
-                        _ => (Some(read.written.clone()), Some(read.name.clone())),
-                    };
-                    let dependency = Dependency {
-                        source: package.manifest.clone(),
-                        target: target.package.map(|each| each.manifest.clone()),
-                        binding,
-                        package: name,
-                        origin: target.origin,
-                        kind: requirement.kind,
-                        condition: conditioned(&read.marker, target.condition),
-                        optional: requirement.optional,
-                        requirement: requirement.specifier.clone(),
-                        exact: requirement.exact,
-                        checkout: checkout_with(&requirement.checkout, target.checkout),
-                        interpreter: requirement.interpreter.clone(),
-                        replacement: replacement.clone(),
-                    };
-                    if !found.contains(&dependency) {
-                        found.push(dependency);
-                    }
-                }
-            }
-        }
-        found
-    }
-
     fn url_revision(&self, url: PatternPart<'_>) -> Revision {
         let url = url.0.trim();
         let Some(rest) = url.strip_prefix(GIT_SCHEME) else {
@@ -255,6 +211,54 @@ impl Dependencies for DependenciesService {
 impl<I: ryo_language::Instruments> super::interface::ReadDependencies
     for super::types::DependencyReader<'_, I>
 {
+    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency> {
+        let mut found = Vec::new();
+        let members = PatternsService
+            .matcher(self.instruments)
+            .members_of(&packages.packages);
+        for package in &packages.packages {
+            for requirement in &package.declared.requirements {
+                let read = PackagesService.parsed(&requirement.written);
+                let replacement = replacement_of(packages, &members, package, &read.name);
+                for target in targets_of(packages, package, requirement, &read) {
+                    let (binding, name) = match (
+                        &requirement.reference,
+                        target.package.map(|each| &each.declared.name),
+                    ) {
+                        (Reference::Located(_), Some(Naming::Unnamed)) => continue,
+                        (Reference::Located(_), Some(Naming::Named(named)))
+                            if read.name != PackagesService.normalized(named) =>
+                        {
+                            (Some(named.clone()), Some(PackagesService.normalized(named)))
+                        }
+                        // A requirement that writes no name, and no package of the repository names, has no name to give.
+                        _ if read.written.0.is_empty() => (None, None),
+                        _ => (Some(read.written.clone()), Some(read.name.clone())),
+                    };
+                    let dependency = Dependency {
+                        source: package.manifest.clone(),
+                        target: target.package.map(|each| each.manifest.clone()),
+                        binding,
+                        package: name,
+                        origin: target.origin,
+                        kind: requirement.kind,
+                        condition: conditioned(&read.marker, target.condition),
+                        optional: requirement.optional,
+                        requirement: requirement.specifier.clone(),
+                        exact: requirement.exact,
+                        checkout: checkout_with(&requirement.checkout, target.checkout),
+                        interpreter: requirement.interpreter.clone(),
+                        replacement: replacement.clone(),
+                    };
+                    if !found.contains(&dependency) {
+                        found.push(dependency);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring> {
         let mark = self
             .instruments
@@ -263,7 +267,7 @@ impl<I: ryo_language::Instruments> super::interface::ReadDependencies
                 stringify!(::),
                 stringify!(DependencyReader.wirings_in)
             )));
-        let rows = DependenciesService
+        let rows = self
             .dependencies_of(packages)
             .into_iter()
             .filter_map(|dependency| {

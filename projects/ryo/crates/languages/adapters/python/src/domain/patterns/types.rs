@@ -21,3 +21,10 @@ pub(crate) enum Matching {
     /// It is not.
     Differs,
 }
+
+/// One workspace pattern pass on the project worker.
+#[derive(Debug)]
+pub(crate) struct WorkspaceMatcher<'i, I> {
+    /// Borrowed from the worker that requested these memberships.
+    pub(crate) instruments: &'i I,
+}

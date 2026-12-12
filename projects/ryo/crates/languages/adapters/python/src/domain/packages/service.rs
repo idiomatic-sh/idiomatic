@@ -8,14 +8,16 @@ use super::constants::{
 use super::constants::{EXTRAS, EXTRAS_END, PARENTHESES};
 use super::interface::Packages;
 use super::types::{
-    Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageMembership,
-    PackageName, PackageSet, Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
+    Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageName,
+    PackageSet, Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
 };
+use super::types::{Package, PackageMembership};
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
-use crate::domain::patterns::interface::Patterns as _;
+use crate::domain::patterns::interface::{MatchWorkspaces as _, Patterns as _};
 use crate::domain::patterns::service::PatternsService;
+use crate::domain::patterns::types::Pattern;
 
-use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
+use crate::domain::patterns::types::{Directory, PatternPart};
 
 /// The directory above `directory`; the root above the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {
@@ -25,18 +27,6 @@ fn above(directory: Directory<'_>) -> Directory<'_> {
             .rsplit_once(SEPARATOR)
             .map_or(ROOT, |(above, _)| above),
     )
-}
-
-/// The path `directory` has from `base`, when it is inside it.
-fn within<'a>(base: Directory<'_>, directory: Directory<'a>) -> Option<Directory<'a>> {
-    if base.0.is_empty() {
-        return Some(directory);
-    }
-    directory
-        .0
-        .strip_prefix(base.0)
-        .and_then(|rest| rest.strip_prefix(SEPARATOR))
-        .map(Directory)
 }
 
 /// The `packages` concept's implementation.
@@ -174,38 +164,6 @@ impl Packages for PackagesService {
         Reference::Located(PackageLocation(location.into()))
     }
 
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership> {
-        let mut found = Vec::new();
-        for workspace in &packages.packages {
-            if workspace.declared.members.is_empty() {
-                continue;
-            }
-            let base = PackagesService.directory_of(&workspace.manifest);
-            for member in &packages.packages {
-                if member.manifest == workspace.manifest {
-                    continue;
-                }
-                let Some(inside) = within(base, PackagesService.directory_of(&member.manifest))
-                else {
-                    continue;
-                };
-                let named_by = |patterns: &[Pattern]| {
-                    patterns.iter().any(|pattern| {
-                        PatternsService.matches_directory(pattern, inside) == Matching::Matches
-                    })
-                };
-                if named_by(&workspace.declared.members) && !named_by(&workspace.declared.excludes)
-                {
-                    found.push(PackageMembership {
-                        workspace: workspace.manifest.clone(),
-                        package: member.manifest.clone(),
-                    });
-                }
-            }
-        }
-        found
-    }
-
     fn file_of(
         &self,
         files: &[ryo_language::FilePath],
@@ -265,8 +223,9 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
                 stringify!(::),
                 stringify!(PackageReader.holdings_in)
             )));
-        let rows = PackagesService
-            .members_of(packages)
+        let rows = PatternsService
+            .matcher(self.instruments)
+            .members_of(&packages.packages)
             .into_iter()
             .filter_map(|membership| {
                 Some(WorkspaceMembership {
@@ -326,5 +285,29 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
         };
         self.instruments.leave(mark, &[]);
         result
+    }
+}
+
+impl crate::domain::patterns::interface::WorkspaceEntry for Package {
+    type Manifest = ManifestPath;
+    type Membership = PackageMembership;
+
+    fn manifest(&self) -> &ManifestPath {
+        &self.manifest
+    }
+    fn directory(&self) -> Directory<'_> {
+        PackagesService.directory_of(&self.manifest)
+    }
+    fn members(&self) -> &[Pattern] {
+        &self.declared.members
+    }
+    fn excludes(&self) -> &[Pattern] {
+        &self.declared.excludes
+    }
+    fn membership(&self, member: &Self) -> PackageMembership {
+        PackageMembership {
+            workspace: self.manifest.clone(),
+            package: member.manifest.clone(),
+        }
     }
 }

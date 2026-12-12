@@ -1322,6 +1322,12 @@ fn exercise_percent_writers(language: &ryo_language::LanguageConnection, log: &P
 /// Only the full project requests workspace membership and file ownership.
 fn assert_package_reads(log: &PointLog, additional: usize) {
     assert_eq!(
+        log.scope_count("ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"),
+        1 + additional,
+        "one membership pass for each dependency and workspace request"
+    );
+
+    assert_eq!(
         log.scope_count("ryo_python::domain::dependencies::service::DependencyReader.wirings_in"),
         1,
         "read dependencies once including refused manifests"

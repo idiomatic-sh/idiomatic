@@ -16,11 +16,6 @@ pub(crate) trait Dependencies {
     where
         I: ryo_language::Instruments;
 
-    /// The requirements of the packages, each on the package of the repository found by the normalized name or by the directory the
-    /// manifest names, or on none when the repository holds no such package.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency>;
-
     /// The revision a git URL names after the `@` that ends its path (`git+https://host/repo.git@v1.0#egg=repo` names `v1.0`); empty for
     /// a URL of another scheme or one that names none. The `@` of a user before the host is not it.
     #[must_use = "returns a value that should be used by the caller"]
@@ -43,6 +38,11 @@ pub(crate) trait Dependencies {
 
 /// Read one requested manifest relation across the repository.
 pub(crate) trait ReadDependencies {
+    /// The requirements of the packages, each on the package of the repository found by the normalized name or by the directory the
+    /// manifest names, or on none when the repository holds no such package.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency>;
+
     /// The requirements between the manifests of the run, as the rows of `package_dependency`.
     #[must_use = "returns a value that should be used by the caller"]
     fn wirings_in(&self, files: &[ryo_language::FilePath], packages: &PackageSet) -> Wired<Wiring>;

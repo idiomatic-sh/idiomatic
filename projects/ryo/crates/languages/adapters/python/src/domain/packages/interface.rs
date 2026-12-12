@@ -1,8 +1,8 @@
 //! The `packages` concept's interface.
 
 use super::types::{
-    Cause, FilePlacement, ManifestPath, Normalized, PackageMembership, PackageName, PackageSet,
-    Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
+    Cause, FilePlacement, ManifestPath, Normalized, PackageName, PackageSet, Parsed, Reference,
+    Specifier, Wired, WorkspaceMembership, Written,
 };
 use crate::domain::patterns::types::{Directory, PatternPart};
 
@@ -45,11 +45,6 @@ pub(crate) trait Packages {
     /// unresolvable.
     #[must_use = "returns a value that should be used by the caller"]
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference;
-
-    /// The packages the workspaces hold: those whose directory a pattern of `members` names, less those a pattern of `excludes` names,
-    /// patterns taken from the directory of the workspace's manifest.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership>;
 
     /// The number of the file of the manifest `manifest` among the files of the run, which are in the order of their paths.
     #[must_use = "returns a value that should be used by the caller"]

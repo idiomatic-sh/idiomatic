@@ -194,6 +194,7 @@ roles = ["expected"]
 sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 
 [components]
+"project.members_of" = "src/domain/patterns/service.rs"
 "project.placed_in" = "src/domain/packages/service.rs"
 "project.holdings_in" = "src/domain/packages/service.rs"
 "project.wirings_in" = "src/domain/dependencies/service.rs"
@@ -226,6 +227,7 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"project.members_of" = 1
 "project.placed_in" = 1
 "project.holdings_in" = 1
 "project.wirings_in" = 1
@@ -258,6 +260,7 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"project.members_of" = "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"
 "project.placed_in" = "ryo_python::domain::packages::service::PackageReader.placed_in"
 "project.holdings_in" = "ryo_python::domain::packages::service::PackageReader.holdings_in"
 "project.wirings_in" = "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
@@ -410,6 +413,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"project.members_of" = ["project-answer"]
 "project.placed_in" = ["project-answer"]
 "project.holdings_in" = ["project-answer"]
 "project.wirings_in" = ["project-answer"]
@@ -498,5 +502,11 @@ counts = {}
 [[points]]
 operation = "project.placed_in"
 point = "ryo_python::domain::packages::service::PackageReader.placed_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.members_of"
+point = "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"
 calls = 1
 counts = {}

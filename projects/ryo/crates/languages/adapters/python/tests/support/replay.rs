@@ -630,6 +630,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_python::domain::packages::service::PackageReader.holdings_in" as "project.holdings_in";
         FilePackage, "file_package", "workspace",
             "ryo_python::domain::packages::service::PackageReader.placed_in" as "project.placed_in";
+        WorkspaceMember, "workspace_member", "workspace",
+            "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of" as "project.members_of";
         AnalyzedSource, "analyzed_source", "workspace",
             "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read";
         FilePackage, "file_package", "workspace",

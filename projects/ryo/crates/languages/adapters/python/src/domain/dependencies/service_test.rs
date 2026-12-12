@@ -1,7 +1,7 @@
 //! The `dependencies` service's cases: a requirement is found by name, by the directory it names, or by the directory its manifest sends
 //! the name to, and a requirement that names no package of the repository has no target; each says where its package comes from.
 
-use super::interface::Dependencies as _;
+use super::interface::{Dependencies as _, ReadDependencies as _};
 use super::service::DependenciesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::Packages as _;
@@ -219,6 +219,7 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
         refused: Vec::new(),
     };
     let targets: Vec<String> = DependenciesService
+        .reader(&crate::fixtures::contract::QuietKit)
         .dependencies_of(&packages)
         .into_iter()
         .map(|each| {
