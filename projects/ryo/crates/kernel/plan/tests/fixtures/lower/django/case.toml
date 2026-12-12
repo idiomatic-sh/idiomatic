@@ -12,6 +12,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.pushdown" = "src/partition/concepts/pushdown/service.rs"
 "plan.subject-columns" = "src/partition/concepts/columns/service.rs"
 "plan.node-origin" = "src/partition/concepts/origin/service.rs"
 "plan.keyed-demand" = "src/partition/concepts/demand/service.rs"
@@ -32,6 +33,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.pushdown" = 1
 "plan.subject-columns" = 1
 "plan.node-origin" = 1
 "plan.keyed-demand" = 1
@@ -56,6 +58,12 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.kind_check" = 2
 "plan.typing" = 3
 
+# The equality on the file column only reads the primary emit.
+[[files]]
+path = "controls/filtered.ryoql"
+roles = ["input"]
+sha256 = "8af0a2045f483e4de4b2a5dd6f0963a5f8ce149d1200ec833ebbbefbec8cc028"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -75,7 +83,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "b08164e8f1d194f4202a9bfbf401693a946122ddbc551667edd9c36a948afee2"
+sha256 = "3fbdd83e3f6872f798b84a779132a3177c4e6093502df611a347f6dda04d0160"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -625,7 +633,32 @@ calls = 1
 counts = {}
 
 # The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
+[[points]]
+operation = "plan.pushdown"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
+calls = 3
+counts = {}
+
 [expected_outputs]
+"plan.pushdown" = ["pushed-predicate"]
 "plan.subject-columns" = ["dependency-crossing"]
 "plan.node-origin" = ["parent-column-demand"]
 "plan.keyed-demand" = ["parent-column-demand"]

@@ -20,3 +20,4 @@ TYPING	accepted=2	refused=1
 UNKNOWN_KIND	0	word=bin-expr	languages=0
 CROSSING	step=158	shape=id,file,span	retained=1,2	subject=1
 KEYED	column=0	step=158	origin=0	keys=0
+FILTER	source=158	equal=file

@@ -16,6 +16,7 @@ use crate::partition::concepts::pushdown::types::{
     SelectPushdownPlan, SlotPushdown, StepOrdering,
 };
 use crate::partition::constants::PUSHED_SOURCE_ALIAS;
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
@@ -27,43 +28,60 @@ use ryo_operators::{
 use ryo_table::{Count, Shape};
 use ryo_tree::Presence;
 
-/// Push total single-source conjuncts from `Wide` multi-source selects into `Local` child selects.
-///
-/// Every pushed select projects all columns of its source so its output width equals its input
-/// width, guaranteeing `Multiplicity::All` unconditionally even if a worker binding overrides a
-/// catalog base with a supplied relation. Cross-file column trimming is still performed downstream
-/// by `crossing_columns`.
-pub(crate) fn pushdown_cut_filters(
-    steps: &mut Steps,
-    rule: RuleOrdinal,
-    rule_emit: &mut RuleEmit,
-) -> Presence {
-    let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
-    let old_calls = calls(steps);
-    let mut plans: Vec<Option<SelectPushdownPlan>> = Vec::with_capacity(old_calls.len());
-    let mut any_pushed = Presence::Absent;
-    for (place, call) in old_calls.iter().enumerate() {
-        let step_num = StepNumber::from(place);
-        let planned = if locality_at(&local, step_num) == Locality::Wide
-            && let OperatorCall::Select(select) = call
-        {
-            plan_select_pushdown(steps, &local, select)
-        } else {
-            None
-        };
-        if planned.is_some() {
-            any_pushed = Presence::Present;
-        }
-        plans.push(planned);
+/// Push predicates across the file boundary before partitioning a rule.
+#[derive(Debug)]
+pub(crate) struct CutFilters<I> {
+    /// Shared with the lowering service.
+    instruments: I,
+}
+
+impl<I: Instruments> CutFilters<I> {
+    /// Bind the planner's measuring adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    if any_pushed == Presence::Absent || step_ordering(steps) != StepOrdering::Topological {
-        return Presence::Absent;
+    /// Push total single-source conjuncts from `Wide` multi-source selects into `Local` child selects.
+    ///
+    /// Every pushed select projects all columns of its source so its output width equals its input
+    /// width, guaranteeing `Multiplicity::All` unconditionally even if a worker binding overrides a
+    /// catalog base with a supplied relation. Cross-file column trimming is still performed downstream
+    /// by `crossing_columns`.
+    pub(crate) fn pushdown_cut_filters(
+        &self,
+        steps: &mut Steps,
+        rule: RuleOrdinal,
+        rule_emit: &mut RuleEmit,
+    ) -> Presence {
+        let point = concat!(module_path!(), stringify!(::pushdown_cut_filters)).into();
+        self.instruments.measure(point, || {
+            let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+            let old_calls = calls(steps);
+            let mut plans: Vec<Option<SelectPushdownPlan>> = Vec::with_capacity(old_calls.len());
+            let mut any_pushed = Presence::Absent;
+            for (place, call) in old_calls.iter().enumerate() {
+                let step_num = StepNumber::from(place);
+                let planned = if locality_at(&local, step_num) == Locality::Wide
+                    && let OperatorCall::Select(select) = call
+                {
+                    plan_select_pushdown(steps, &local, select)
+                } else {
+                    None
+                };
+                if planned.is_some() {
+                    any_pushed = Presence::Present;
+                }
+                plans.push(planned);
+            }
+            if any_pushed == Presence::Absent || step_ordering(steps) != StepOrdering::Topological {
+                return Presence::Absent;
+            }
+            let config = PushdownConfig {
+                canon_alias: SourceAlias::Written(AliasName::from(PUSHED_SOURCE_ALIAS.to_owned())),
+            };
+            rebuild_pushed_steps(steps, rule_emit, &config, plans);
+            Presence::Present
+        })
     }
-    let config = PushdownConfig {
-        canon_alias: SourceAlias::Written(AliasName::from(PUSHED_SOURCE_ALIAS.to_owned())),
-    };
-    rebuild_pushed_steps(steps, rule_emit, &config, plans);
-    Presence::Present
 }
 
 /// Verify that every step's direct inputs strictly precede it in step order.

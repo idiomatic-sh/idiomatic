@@ -462,3 +462,61 @@ impl ReplayCase<ryo_replay::RecordingKit> for NodeOriginReplay {
         verify_demand(expected, &actual, checks);
     }
 }
+
+/// Price one rewrite of a local predicate in a cross-file join.
+pub(crate) struct FilterReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for FilterReplay {
+    const OPERATION: OperationId = OperationId::new("plan.pushdown");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = crossing_inputs(capture, "controls/filtered.ryoql")?;
+        Ok(Preparation {
+            prepared: LowerInput {
+                service: service(kit.at_point(
+                    "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters",
+                )),
+                inputs,
+            },
+            expected: expected_lines(capture, "FILTER\t")?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::compare::service::expression;
+        use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition, StepScope};
+        let mut found = Vec::new();
+        if let [rule] = actual.rules.as_slice()
+            && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+            && let [crossing] = cut.crossing.as_slice()
+            && rule.scopes.get(usize::from(crossing.step)) == Some(&StepScope::PerFile)
+            && let Some(OperatorCall::Select(filter)) = rule.steps.get(usize::from(crossing.step))
+            && let [input] = filter.sources.as_slice()
+            && let RowCondition::Tested(term) = &filter.condition
+            && let PlanExpression::Compare(test) = expression(term)
+            && test.comparator == Comparator::Equal
+            && test.left == test.right
+            && let PlanExpression::Column(column) = test.left.as_ref()
+        {
+            found.push(format!(
+                "FILTER\tsource={}\tequal={}",
+                usize::from(input.step),
+                column.column.as_ref()
+            ));
+        }
+        matches_rows(checks, "pushed-predicate", expected, &found);
+    }
+}

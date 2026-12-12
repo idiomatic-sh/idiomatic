@@ -1,15 +1,15 @@
 //! Unit tests for cut-boundary single-source selection pushdown.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
-    worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, pack_rule,
+    parse_modules, sample_kinds, single_pack, worker_rule,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::lower::interface::Lower as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
-use crate::partition::concepts::pushdown::service::pushdown_cut_filters;
+use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::types::{RuleCut, RuleSlice};
 use crate::passes::interface::Passes as _;
 use crate::passes::service::PassesService;
@@ -32,8 +32,15 @@ fn pushdown_cut_filters_is_noop_on_file_local_query() {
             bound_observations: &[],
         });
     let mut emit = expanded.rules[0].emit.clone();
-    let changed = pushdown_cut_filters(&mut expanded.steps, RuleOrdinal::from(0_u32), &mut emit);
+    let log = TestEventLog::default();
+    let owner = CutFilters::new(log.clone());
+    let point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let changed =
+        owner.pushdown_cut_filters(&mut expanded.steps, RuleOrdinal::from(0_u32), &mut emit);
     assert_eq!(changed, Presence::Absent);
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 }
 
 #[test]
@@ -277,7 +284,7 @@ emit only_roots subject \"file\" key(\"span\");";
     );
     let mut fp_emit = fp_expanded.rules[0].emit.clone();
     assert_eq!(
-        pushdown_cut_filters(
+        CutFilters::new(Off).pushdown_cut_filters(
             &mut fp_expanded.steps,
             RuleOrdinal::from(0_u32),
             &mut fp_emit

@@ -39,6 +39,7 @@ use crate::lower::types::{
     BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RelationSource,
     RuleEmit, RuleRole, StepNodes, StepNodesData, UnplannedRule, WorkerRule,
 };
+use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::interface::Partition;
 use crate::partition::types::PartitionedRuleData;
 use crate::passes::interface::Passes;
@@ -127,6 +128,8 @@ pub struct LowerService<E: LowerEnv> {
     passes: E::Passes,
     /// Partition seam.
     partition: E::Partition,
+    /// Push file-local filters before partitioning.
+    cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
     reachability: StepReachability<E::Instruments>,
     /// Assemble the declarations, parameters and program of a standalone query.
@@ -158,6 +161,7 @@ impl<E: LowerEnv> LowerService<E> {
             typing,
             passes,
             partition,
+            cut_filters: CutFilters::new(instruments.clone()),
             reachability: StepReachability::new(instruments.clone()),
             query_packs: QueryPacks::new(instruments.clone()),
             instruments,
@@ -240,11 +244,10 @@ impl<E: LowerEnv> LowerService<E> {
             if single_rule_pack {
                 compact_disconnected(&mut rule_steps, rule.ordinal, &mut rule_emit);
             }
-            if crate::partition::service::pushdown_cut_filters(
-                &mut rule_steps,
-                rule.ordinal,
-                &mut rule_emit,
-            ) == ryo_tree::Presence::Present
+            if self
+                .cut_filters
+                .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
+                == ryo_tree::Presence::Present
             {
                 unfold_base_projections(&mut rule_steps, &plan.relations, unique_keys);
                 {
