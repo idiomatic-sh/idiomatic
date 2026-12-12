@@ -22,10 +22,12 @@ roles = ["input", "expected"]
 sha256 = "47f7f1b4d0a260f48037d5641a5c1bf76319d17ca725c201163e948b97c45826"
 
 [components]
+"store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"
 "store.column_pool.round" = "src/column_pool/service.rs"
 "store.column_pool.retained" = "src/column_pool/service.rs"
 
 [operations]
+"store.kept_indexes.build" = 19
 "store.column_pool.retained" = 32
 "store.column_pool.round" = 32
 "store.tables.pack_and_probe" = 19
@@ -185,3 +187,18 @@ point = "store.pool.give"
 calls = 32
 rows_in = 90
 rows_out = 110160
+
+# The isolated lookup restores the captured keys and probes. Only the original index build is measured.
+[[points]]
+operation = "store.kept_indexes.build"
+point = "store.reader.index"
+calls = 1
+rows_in = 1224
+rows_out = 1224
+
+[[points]]
+operation = "store.kept_indexes.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 1224
+rows_out = 1224

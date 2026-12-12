@@ -67,11 +67,14 @@ pub(crate) struct PoolPrepared<I> {
 }
 
 /// Restore the captured schema widths and row count for either pool policy.
-fn prepare_pool<I: Instruments>(
+fn prepare_pool<I>(
     capture: &Capture,
     kit: I,
     operation: OperationId,
-) -> Result<PoolPrepared<I>, ReplayError> {
+) -> Result<PoolPrepared<I>, ReplayError>
+where
+    I: Instruments,
+{
     let fixture: PoolFixture = decode_capture(capture)?;
     check_operation_count(capture, operation, fixture.columns.len())?;
     let widths: Vec<Count> = fixture
