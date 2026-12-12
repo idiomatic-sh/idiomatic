@@ -10,6 +10,8 @@ use crate::{
     report::checks::{OracleChecks, SampleNumber, Stage, Transcript},
 };
 use std::{
+    any::TypeId,
+    collections::BTreeMap,
     io::{self, Write},
     path::Path,
 };
@@ -32,6 +34,8 @@ pub struct ReplaySuite<W = io::Stdout> {
     options: ReplayOptions,
     /// Records whether the command matched a registered workload.
     selection: Selection,
+    /// A selector has the same measured implementation for every capture.
+    cases: BTreeMap<&'static str, TypeId>,
     /// Verified measurements buffered for Asymptote BMF JSON emission.
     bmf: crate::report::BmfCollector,
 }
@@ -73,9 +77,33 @@ impl<W: Write> ReplaySuite<W> {
             report,
             options,
             selection: Selection::Unmatched,
+            cases: BTreeMap::new(),
             bmf: crate::report::BmfCollector::default(),
         }
     }
+    /// Register a selected implementation and decide whether to sample it.
+    fn should_sample<C>(&mut self) -> Result<bool, ReplayError>
+    where
+        C: ReplayCase<RecordingKit> + 'static,
+    {
+        let operation: &str = C::OPERATION.into();
+        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
+            return Ok(false);
+        }
+        let case = TypeId::of::<C>();
+        if *self.cases.entry(operation).or_insert(case) != case {
+            return Err(ReplayError::new(format!(
+                "multiple replay implementations registered for {operation}"
+            )));
+        }
+        self.selection = Selection::Matched;
+        if matches!(self.options.mode, OutputMode::List) {
+            writeln!(self.report.writer(), "{operation}")?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     /// Restore, run and check every selected sample.
     ///
     /// A case implemented for an unrelated kit cannot be registered.
@@ -94,15 +122,9 @@ impl<W: Write> ReplaySuite<W> {
     /// individually and returned together by `finish`.
     pub fn run<C>(&mut self, manifest: impl AsRef<Path>) -> Result<(), ReplayError>
     where
-        C: ReplayCase<RecordingKit>,
+        C: ReplayCase<RecordingKit> + 'static,
     {
-        let operation: &str = C::OPERATION.into();
-        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
-            return Ok(());
-        }
-        self.selection = Selection::Matched;
-        if matches!(self.options.mode, OutputMode::List) {
-            writeln!(self.report.writer(), "{operation}")?;
+        if !self.should_sample::<C>()? {
             return Ok(());
         }
         self.execute_capture::<C>(None, manifest.as_ref())
@@ -120,15 +142,9 @@ impl<W: Write> ReplaySuite<W> {
     /// returned together by `finish`.
     pub fn run_corpus_matrix<C>(&mut self, subject_dir: impl AsRef<Path>) -> Result<(), ReplayError>
     where
-        C: ReplayCase<RecordingKit>,
+        C: ReplayCase<RecordingKit> + 'static,
     {
-        let operation: &str = C::OPERATION.into();
-        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
-            return Ok(());
-        }
-        self.selection = Selection::Matched;
-        if matches!(self.options.mode, OutputMode::List) {
-            writeln!(self.report.writer(), "{operation}")?;
+        if !self.should_sample::<C>()? {
             return Ok(());
         }
         let manifests = Capture::corpus_manifests(subject_dir.as_ref())?;
