@@ -40,7 +40,10 @@ pub(crate) fn operations_observed() {
         }
         if matches!(
             kind,
-            ops::OperatorName::Rows
+            ops::OperatorName::Closure
+                | ops::OperatorName::Cycles
+                | ops::OperatorName::Follow
+                | ops::OperatorName::Rows
                 | ops::OperatorName::OrderedMatch
                 | ops::OperatorName::AsOf
                 | ops::OperatorName::GroupMin

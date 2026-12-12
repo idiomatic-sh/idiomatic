@@ -1,22 +1,20 @@
 //! Run single-input operations with the worker’s bound instrumentation.
 use super::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
-use crate::kernels::concepts::traversal::service as graph;
 use crate::kernels::concepts::unary::interface::UnaryKernels;
-use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::CaptureKernel as _;
 use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
 use crate::operator_catalog::collections::operators::interface::{
+    ClosureKernel as _, CyclesKernel as _, FitsRenderedKernel as _, FollowKernel as _,
+    GroupCountKernel as _, GroupDigestKernel as _, GroupMaxKernel as _, GroupMinKernel as _,
+    GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _, SourceMatchesKernel as _,
+    WordsKernel as _,
+};
+use crate::operator_catalog::collections::operators::interface::{
     ExtendKernel as _, OrderKernel as _, ReplaceKernel as _, SpanBetweenKernel as _,
     SpanBoundsKernel as _,
 };
-use crate::operator_catalog::collections::operators::interface::{
-    FitsRenderedKernel as _, GroupCountKernel as _, GroupDigestKernel as _, GroupMaxKernel as _,
-    GroupMinKernel as _, GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _,
-    SourceMatchesKernel as _, WordsKernel as _,
-};
-use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
@@ -278,41 +276,9 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         let shape = ctx.shape;
         match operation {
             Call::Project(_) => self.project_bound(source, step, scratch, out),
-            Call::Closure(arguments) | Call::Follow(arguments) => {
-                let partitions = match &arguments.keys {
-                    EdgeKeys::Written(names) => names.as_slice(),
-                    EdgeKeys::Unwritten => &[],
-                };
-                let destinations = if matches!(operation, Call::Closure(_)) {
-                    Destinations::Reachable
-                } else {
-                    Destinations::Fixed
-                };
-                graph::traverse(
-                    scratch.graph,
-                    Endpoints {
-                        start: &arguments.source,
-                        end: &arguments.destination,
-                    },
-                    partitions,
-                    source,
-                    shape,
-                    out,
-                    destinations,
-                )
-                .map_err(graph::graph_fault)
-            }
-            Call::Cycles(arguments) => graph::cycles(
-                scratch.graph,
-                Endpoints {
-                    start: &arguments.source,
-                    end: &arguments.destination,
-                },
-                source,
-                shape,
-                out,
-            )
-            .map_err(graph::graph_fault),
+            Call::Closure(arguments) => self.closure(arguments, scratch.graph, source, shape, out),
+            Call::Follow(arguments) => self.follow(arguments, scratch.graph, source, shape, out),
+            Call::Cycles(arguments) => self.cycles(arguments, scratch.graph, source, shape, out),
             Call::GroupCount(arguments) => {
                 self.group_count(source, shape, arguments, ctx.file_domain, out)
             }

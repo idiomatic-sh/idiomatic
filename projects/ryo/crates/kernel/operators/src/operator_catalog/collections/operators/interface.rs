@@ -501,3 +501,48 @@ pub(crate) trait RowsKernel {
     /// Write a bound table of symbol literals.
     fn write_rows(&self, rows: &[Box<[ryo_symbols::TextId]>], out: &mut impl RowWrite);
 }
+
+/// Emit all reachable endpoints per graph partition.
+pub(crate) trait ClosureKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit all reachable endpoints per graph partition.
+    fn closure(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit reachable fixed points per graph partition.
+pub(crate) trait FollowKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit reachable fixed points per graph partition.
+    fn follow(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit the members of cyclic components.
+pub(crate) trait CyclesKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit the members of cyclic components.
+    fn cycles(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}

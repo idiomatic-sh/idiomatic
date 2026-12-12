@@ -26,3 +26,42 @@ pub(crate) fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shap
 }
 
 item!(Follow, EdgeArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::FollowKernel for Owner
+{
+    type Arguments = EdgeArguments;
+    /// Emit reachable fixed points per graph partition.
+    fn follow(
+        &self,
+        arguments: &EdgeArguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use crate::kernels::concepts::traversal::service as graph;
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let endpoints = crate::kernels::schema::Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                };
+                let partitions = match &arguments.keys {
+                    EdgeKeys::Written(names) => names.as_slice(),
+                    EdgeKeys::Unwritten => &[],
+                };
+                graph::traverse(
+                    scratch,
+                    endpoints,
+                    partitions,
+                    source,
+                    shape,
+                    out,
+                    crate::kernels::schema::Destinations::Fixed,
+                )
+                .map_err(graph::graph_fault)
+            })
+    }
+}
