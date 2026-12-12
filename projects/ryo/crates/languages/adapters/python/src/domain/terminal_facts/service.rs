@@ -32,19 +32,14 @@ fn takes_all(pattern: &Pattern) -> WildcardPattern {
 /// leaves the loop around it before a `return` or a `raise` stands in its way.
 fn run_ending(statements: &[Stmt]) -> Ending {
     let mut terminal = TerminalOutcome::None;
-    let mut breaks = None;
+    let mut breaks = Breaks(false);
+    let mut returned_or_raised = false;
     for statement in statements {
         let each = ending(statement);
         terminal = TerminalFlowService.and_then(terminal, each.terminal);
-        if breaks.is_none() {
-            if matches!(statement, Stmt::Return(_) | Stmt::Raise(_)) {
-                breaks = Some(Breaks(false));
-            } else if each.breaks.0 {
-                breaks = Some(Breaks(true));
-            } else {
-                // The statement neither breaks nor ends the run: the next one is asked.
-            }
-        }
+        // A later return or raise cannot cancel a break that was already reachable.
+        returned_or_raised |= matches!(statement, Stmt::Return(_) | Stmt::Raise(_));
+        breaks.0 |= !returned_or_raised && each.breaks.0;
     }
     Ending {
         terminal: if terminal == TerminalOutcome::None {
@@ -52,7 +47,7 @@ fn run_ending(statements: &[Stmt]) -> Ending {
         } else {
             terminal
         },
-        breaks: breaks.unwrap_or_default(),
+        breaks,
     }
 }
 

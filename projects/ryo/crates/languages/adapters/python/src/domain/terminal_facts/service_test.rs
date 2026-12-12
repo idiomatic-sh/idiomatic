@@ -18,6 +18,12 @@ type Failure = ();
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("an_unreachable_break_after_return_or_raise_cannot_skip_loop_else"),
+        word: Word::Succeeds,
+        input: || "def f(a):\n    while a:\n        return 1\n        break\n    else:\n        return 2\ndef g(a):\n    while a:\n        raise E\n        break\n    else:\n        raise F\n",
+        expect: Expect::Value("return-or-raise|raise"),
+    },
+    Case {
         name: CaseName("a_body_that_falls_off_its_end_is_implicit_and_one_that_returns_is_not"),
         word: Word::Succeeds,
         input: || "def f():\n    pass\ndef g():\n    return 1\ndef h():\n    raise E\n",
