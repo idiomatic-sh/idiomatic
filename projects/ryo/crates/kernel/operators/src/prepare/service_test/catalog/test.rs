@@ -279,6 +279,13 @@ fn catalog_coverage(
             .expect("registered operation binds");
         let bound = catalog.name(ops::prepare::service::call(&work.plan, work.node));
         assert_eq!(name, bound);
+        assert_eq!(
+            matches!(
+                ops::prepare::service::select_arguments(&work.plan, work.node),
+                ops::prepare::types::SelectCall::Select(_)
+            ),
+            bound == ops::OperatorName::Select
+        );
         assert!(lowered.insert(<&str>::from(catalog.word(bound)).to_owned()));
         if execute(name) {
             let _table = test_worker::execute(&mut work).unwrap();

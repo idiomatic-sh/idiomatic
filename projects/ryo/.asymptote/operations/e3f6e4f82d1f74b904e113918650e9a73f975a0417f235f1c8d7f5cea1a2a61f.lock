@@ -1,0 +1,6 @@
+version = 1
+parents = ["c3b7a0a846ef4fbecc54d5cf599fa8b9fb45a29d5ae8d2441e0a7401363d8ba2"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/operator-meaning-once", path = "crates/engine/src/screen/concepts/compile/service.rs", level = "error", fingerprint = "18999db6c1b700a7" },
+]

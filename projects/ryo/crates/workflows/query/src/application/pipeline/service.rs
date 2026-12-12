@@ -932,6 +932,7 @@ fn apply_round_counters(tally: &mut RoundTally, counters: &BatchCounters) {
     tally.nodes_made = counters.nodes_made;
     tally.requirement_programs = counters.requirement_programs;
     tally.requirement_bindings = counters.requirement_bindings;
+    tally.bound_proofs = counters.bound_proofs;
     for (reason, count) in &counters.cache_reasons {
         let prev = tally.reasons.get(reason).copied().unwrap_or_default();
         let _old = tally.reasons.insert(
@@ -3043,6 +3044,10 @@ where
         counters.requirement_bindings = Count::from(
             usize::from(counters.requirement_bindings)
                 .saturating_add(usize::from(first.open_counters.requirement_bindings)),
+        );
+        counters.bound_proofs = Count::from(
+            usize::from(counters.bound_proofs)
+                .saturating_add(usize::from(first.open_counters.bound_proofs)),
         );
     }
     let mut all_file_outcomes = Vec::new();

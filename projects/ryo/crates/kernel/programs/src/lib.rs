@@ -11,12 +11,12 @@ pub mod load;
 
 pub use crate::bind::interface::Bind;
 pub use crate::bind::service::{
-    BindService, bindings, bound_programs, crossings, cut as bound_cut, emit as bound_emit, input,
-    node, plan as bound_plan, reads,
+    BindEnv, BindService, bindings, bound_programs, crossings, cut as bound_cut,
+    emit as bound_emit, gate_reads, input, node, plan as bound_plan, reads,
 };
 pub use crate::bind::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundKey, BoundPrograms,
-    BoundRule, FilledRead, InputSource, RuleReads, TreeNeed,
+    BoundRule, FilledRead, GateReads, InputSource, RuleReads, TreeNeed,
 };
 pub use crate::load::interface::Load;
 pub use crate::load::service::{

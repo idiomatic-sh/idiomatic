@@ -52,6 +52,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     let uncertified_any = ExactRowState {
         nodes: DOMAIN_ANY,
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -62,7 +63,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::Pure,
     };
     assert!(
@@ -73,6 +74,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     let certified = ExactRowState {
         nodes: kind_dom,
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -87,7 +89,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::Pure,
     };
     let cert = build_certificate(&program, RootIndex(0_usize), &certified);
@@ -249,6 +251,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
     let parent_row = ExactRowState {
         nodes: DomainId(2_usize),
         guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
         columns: vec![
             ExactColumn {
                 depth: TreeDepth(0_u8),
@@ -271,17 +274,13 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
                 field: ExactField::Location(LocationColumn::Span),
             },
         ]
-        .into_boxed_slice(),
+        .into(),
         derivation: RowDerivation::HasDerived,
     };
 
     let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
-    let propagated = analyzer.propagate_exact_row(
-        &plan,
-        n_proj,
-        DomainId(2_usize),
-        &[Some(parent_row.clone())],
-    );
+    let propagated =
+        analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
     assert!(
         propagated.is_some(),
         "B4: Project must propagate exact row provenance"
@@ -297,7 +296,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
                 &plan,
                 n_anti,
                 DomainId(2_usize),
-                &[Some(parent_row.clone()), Some(parent_row.clone())]
+                &[Some(&parent_row), Some(&parent_row)]
             )
             .is_none(),
         "B4: Antijoin must NEVER propagate exact certificates"
@@ -308,14 +307,14 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
                 &plan,
                 n_diff,
                 DomainId(2_usize),
-                &[Some(parent_row.clone()), Some(parent_row.clone())]
+                &[Some(&parent_row), Some(&parent_row)]
             )
             .is_none(),
         "B4: Difference must NEVER propagate exact certificates"
     );
     assert!(
         analyzer
-            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(parent_row)])
+            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(&parent_row)])
             .is_none(),
         "B4: filtering Select must NEVER propagate exact certificates"
     );

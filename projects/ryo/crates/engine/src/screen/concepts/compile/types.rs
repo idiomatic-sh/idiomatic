@@ -10,6 +10,7 @@ use ryo_relations::Relation;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count};
 use ryo_tree::{FieldCode, KindBits, Presence};
+use std::sync::Arc;
 
 /// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -405,6 +406,15 @@ pub(crate) struct CompileTarget {
     pub fields: FxHashMap<PatternText, FieldCode>,
 }
 
+/// Compiled fault-free emptiness guard for a deferred RHS subgraph (such as `Antijoin` right).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GuardWitness {
+    /// File-level witness need whose emptiness proves the RHS produces 0 rows without faulting.
+    pub need: NeedId,
+    /// Additional catalog fact slots read on clean sibling branches that must be complete for certification.
+    pub extra_facts: Box<[FactSlot]>,
+}
+
 /// Intermediate exact-row provenance for one prepared node.
 #[derive(Clone, Debug)]
 pub(crate) struct ExactRowState {
@@ -412,8 +422,10 @@ pub(crate) struct ExactRowState {
     pub nodes: DomainId,
     /// Optional exclusion guard that must fail for this exact set to hold.
     pub guard: NeedId,
-    /// Per-column location provenance in output column order.
-    pub columns: Box<[ExactColumn]>,
+    /// Additional catalog fact slots required complete for guarded certification.
+    pub extra_facts: Box<[FactSlot]>,
+    /// Per-column location provenance in output column order (shared across memo clones).
+    pub columns: Arc<[ExactColumn]>,
     /// Whether any non-location column is still present in the row.
     pub derivation: RowDerivation,
 }
@@ -467,4 +479,6 @@ pub(crate) struct CompileState {
         FxHashMap<crate::screen::concepts::patterns::types::PatternKey, PatternSlot>,
     /// Memoized node compilation results by `PlanNodeId`.
     pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
+    /// Memoized fault-safe emptiness guards for deferred `Antijoin` RHS subgraphs.
+    pub guard_memo: FxHashMap<PlanNodeId, Option<GuardWitness>>,
 }

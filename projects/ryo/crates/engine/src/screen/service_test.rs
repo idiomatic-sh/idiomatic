@@ -4,7 +4,9 @@ use super::concepts::clauses::service::ClausesService;
 use super::concepts::clauses::types::{
     BindingClausePlan, ClauseTable, CutStatus, EarlyRetireEligibility, UnsatisfiableFlag,
 };
-use super::concepts::compile::types::{BindingWitnessPlan, NEED_EMPTY, RootIndex, WitnessProgram};
+use super::concepts::compile::types::{
+    BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
+};
 use super::concepts::cost::service::PriceService;
 use super::concepts::evaluate::service::WitnessRunService;
 use super::interface::{Screen as _, ScreenFile};
@@ -899,39 +901,6 @@ fn prepare_claimed_screens(
     )
 }
 
-#[derive(Clone, Copy)]
-struct NoReader;
-#[derive(Clone, Copy)]
-struct NoCursor;
-impl ColumnRead for NoCursor {
-    fn at(&self, _: RowNumber) -> CellWord {
-        CellWord::from(0_u64)
-    }
-    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
-        ryo_table::DirectSlice::Translated
-    }
-}
-impl StoredRead for NoReader {
-    fn width(&self) -> Count {
-        Count::from(0_usize)
-    }
-    fn kind(&self, _: ColumnNumber) -> CellKind {
-        CellKind::Number
-    }
-    fn rows(&self) -> RowCount {
-        RowCount::from(0_usize)
-    }
-    fn cell(&self, _: RowNumber, _: ColumnNumber) -> CellWord {
-        CellWord::from(0_u64)
-    }
-}
-impl TableColumns for NoReader {
-    type Cursor<'c> = NoCursor;
-    fn column(&self, _: ColumnNumber) -> Self::Cursor<'_> {
-        NoCursor
-    }
-}
-
 struct ParityFile {
     tree: FileTree,
     source: Vec<u8>,
@@ -940,6 +909,8 @@ struct ParityFile {
     complete: Completeness,
     parse: ParseRecovery,
     unknown_facts: bool,
+    comment_text: Option<&'static [u8]>,
+    comment_partial: Presence,
 }
 
 impl ParityFile {
@@ -980,13 +951,15 @@ impl ParityFile {
             },
             parse: ParseRecovery::Whole,
             unknown_facts: false,
+            comment_text: None,
+            comment_partial: Presence::Absent,
         }
     }
 }
 
 impl ScreenFile for ParityFile {
     type Tree = FileTree;
-    type Reader<'r> = NoReader;
+    type Reader<'r> = GuardReader;
     fn tree(&self) -> &Self::Tree {
         &self.tree
     }
@@ -1006,20 +979,46 @@ impl ScreenFile for ParityFile {
         self.complete
     }
     fn read_in_part(&self) -> Cow<'_, [Relation]> {
-        Cow::Borrowed(&[])
+        if self.comment_partial == Presence::Present {
+            Cow::Owned(vec![Relation::Comment])
+        } else {
+            Cow::Borrowed(&[])
+        }
     }
-    fn rows_known(&self, _: Relation) -> RowsKnown {
+    fn rows_known(&self, relation: Relation) -> RowsKnown {
         if self.unknown_facts {
             RowsKnown::Unknown
+        } else if relation == Relation::Comment {
+            if self.comment_partial == Presence::Present {
+                RowsKnown::Unknown
+            } else if self.comment_text.is_some() {
+                RowsKnown::Rows
+            } else {
+                RowsKnown::NoRows
+            }
         } else {
             RowsKnown::NoRows
         }
     }
-    fn facts(&self, _: Relation) -> Facts<Self::Reader<'_>> {
+    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
         if self.unknown_facts {
             Facts::Unknown
+        } else if relation == Relation::Comment {
+            if self.comment_partial == Presence::Present {
+                return Facts::Unknown;
+            }
+            if let Some(spelling) = self.comment_text {
+                let id = match self.dict.find(TextBytes::from(spelling)) {
+                    TextLookup::Found(found) => found,
+                    TextLookup::Missing => TextId::from(0_u32),
+                };
+                return Facts::Rows(GuardReader::One(OneCommentReader {
+                    text_word: CellWord::from(u64::from(u32::from(id))),
+                }));
+            }
+            Facts::Rows(GuardReader::Empty)
         } else {
-            Facts::Rows(NoReader)
+            Facts::Rows(GuardReader::Empty)
         }
     }
     fn any_word(
@@ -1469,5 +1468,1039 @@ fn text_literal_witness_activates_literal_positions_index() {
     assert!(
         usize::from(scratch.literal_positions()) > 0_usize,
         "exact literal text witness must index positions via LiteralPositions"
+    );
+}
+
+fn catalog_plan_relation(relation: Relation) -> PlanRelation {
+    let shape = Shape::from(
+        CatalogService
+            .columns(relation)
+            .iter()
+            .map(|&column| ShapeColumn {
+                name: col(<&str>::from(CatalogService.column_name(column))),
+                kind: CatalogService.kind(column),
+            })
+            .collect::<Vec<_>>(),
+    );
+    PlanRelation {
+        name: ryo_relations::RelationName::from(
+            <&str>::from(CatalogService.name(relation)).to_owned(),
+        ),
+        source: RelationSource::Catalog(relation),
+        shape,
+    }
+}
+
+struct C3aBindEnv;
+impl ryo_programs::BindEnv for C3aBindEnv {
+    type Lower = LowerService<ParityLowerEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+fn c3a_linked_language() -> ryo_programs::LinkedLanguage {
+    ryo_programs::LinkedLanguage {
+        vocabulary: ryo_relations::KindVocabulary {
+            language: ryo_relations::LanguageName::from("c3a-test".to_owned()),
+            kinds: KINDS
+                .iter()
+                .map(|&name| ryo_relations::KindWord::from(name.to_owned()))
+                .collect(),
+            fields: vec![ryo_relations::FieldWord::from("body".to_owned())],
+            fixed: Vec::new(),
+        },
+        supplies: vec![
+            ryo_programs::RelationSupply {
+                relation: Relation::SyntaxTree,
+                supply: ryo_programs::Supply::Tree,
+            },
+            ryo_programs::RelationSupply {
+                relation: Relation::SyntaxChild,
+                supply: ryo_programs::Supply::Tree,
+            },
+            ryo_programs::RelationSupply {
+                relation: Relation::Comment,
+                supply: ryo_programs::Supply::Filled,
+            },
+            ryo_programs::RelationSupply {
+                relation: Relation::CallArgument,
+                supply: ryo_programs::Supply::Filled,
+            },
+        ],
+        declares: Vec::new(),
+    }
+}
+
+fn build_and_bind_c3a(
+    relations: &[Relation],
+    rules: Vec<PlannedRule>,
+) -> (
+    Programs,
+    BoundPrograms,
+    Dictionary,
+    Cow<'static, [CellWord]>,
+) {
+    let lower = lower_service(Off);
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let indices: HashMap<RuleOrdinal, Count> = rules
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| (item.rule, Count::from(idx)))
+        .collect();
+    let plan = Plan {
+        relations: relations
+            .iter()
+            .copied()
+            .map(catalog_plan_relation)
+            .collect(),
+        rules,
+        unplanned: Vec::new(),
+        indices,
+    };
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let load_kinds = intern_kind_words(&mut dict, &KINDS);
+    let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
+    for (idx, rule) in plan.rules.iter().enumerate() {
+        let wr = WorkerRule {
+            rule: rule.rule,
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(idx)),
+            slice: BindingSlice::Ordinary,
+        };
+        let prepared = lower.logical(&plan, core::slice::from_ref(&wr), |logical, _| {
+            prepare
+                .prepare(logical, &load_kinds, &mut dict)
+                .expect("prepare rule")
+        });
+        entries.push(LoadEntry {
+            rule: rule.rule,
+            result: Ok(AdmittedRule {
+                plan: prepared,
+                bases: Box::new([]),
+                hosted: Box::new([]),
+                admission: Admission {
+                    file_cells: HostFiles::Unkeyed,
+                    sliced_host: HostSlicing::Unsliced,
+                    file_inventory: InventoryNeed::Unneeded,
+                    layout: LayoutUse::Unproved,
+                },
+                coverage: Vec::new(),
+            }),
+        });
+        worker_rules.push(wr);
+    }
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let mut owner_dict = ryo_symbols::intern::service::layer(&frozen);
+    let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
+    let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
+    let binder = ryo_programs::BindService::<C3aBindEnv>::new(
+        lower_service(Off),
+        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        CatalogService,
+        Off,
+    );
+    let linked = c3a_linked_language();
+    let bound = ryo_programs::Bind::bind(
+        &binder,
+        &programs,
+        ryo_programs::BindRequest {
+            language: ryo_programs::BindLanguage::Claimed(&linked),
+            bindings: &worker_rules,
+            kind_words: &kind_words,
+        },
+        &mut owner_dict,
+    );
+    (programs, bound, owner_dict, kind_words)
+}
+
+fn prepare_c3a_screens(
+    service: &ScreenService<ParityEnv>,
+    programs: &Programs,
+    bound: &BoundPrograms,
+    admitted: &[RuleOrdinal],
+    owner_dict: &mut Dictionary,
+) -> Screens {
+    let kind_names: Vec<NameText<'static>> =
+        KINDS.iter().map(|&kind| NameText::from(kind)).collect();
+    let field_names: Vec<NameText<'static>> = vec![NameText::from(""), NameText::from("body")];
+    let offers = [
+        RelationOffer {
+            relation: Relation::SyntaxTree,
+            offered: Offered {
+                numbered: Numbering::Numbered,
+                expands: Expansions::Excluded,
+                available: Availability::Available,
+                absent: Presence::Absent,
+            },
+        },
+        RelationOffer {
+            relation: Relation::SyntaxChild,
+            offered: Offered {
+                numbered: Numbering::Numbered,
+                expands: Expansions::Excluded,
+                available: Availability::Available,
+                absent: Presence::Absent,
+            },
+        },
+        RelationOffer {
+            relation: Relation::Comment,
+            offered: Offered {
+                numbered: Numbering::Unnumbered,
+                expands: Expansions::Excluded,
+                available: Availability::Available,
+                absent: Presence::Present,
+            },
+        },
+        RelationOffer {
+            relation: Relation::CallArgument,
+            offered: Offered {
+                numbered: Numbering::Numbered,
+                expands: Expansions::Excluded,
+                available: Availability::Available,
+                absent: Presence::Present,
+            },
+        },
+    ];
+    let lang = ScreenLanguage {
+        language: LanguageNumber::from(0_u32),
+        kinds: &kind_names,
+        fields: &field_names,
+        words: SourceWords::Declared {
+            identifier: &PARITY_IDENTIFIERS,
+            columns: &[],
+        },
+        relations: &offers,
+    };
+    let reqs = ScreenRequirements::for_programs(programs);
+    service.prepare_screens(
+        programs,
+        &reqs,
+        bound,
+        admitted,
+        ScreenTarget::Claimed(&lang),
+        owner_dict,
+    )
+}
+
+#[derive(Clone, Copy)]
+struct OneCommentReader {
+    text_word: CellWord,
+}
+
+#[derive(Clone, Copy)]
+struct OneCommentCursor {
+    word: CellWord,
+}
+
+impl ColumnRead for OneCommentCursor {
+    fn at(&self, _: RowNumber) -> CellWord {
+        self.word
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
+}
+
+impl StoredRead for OneCommentReader {
+    fn width(&self) -> Count {
+        Count::from(5_usize)
+    }
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        CatalogService
+            .kinds(Relation::Comment)
+            .get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(CellKind::Symbol)
+    }
+    fn rows(&self) -> RowCount {
+        RowCount::from(1_usize)
+    }
+    fn cell(&self, _: RowNumber, column: ColumnNumber) -> CellWord {
+        if u32::from(column) == 1_u32 {
+            self.text_word
+        } else {
+            CellWord::from(0_u64)
+        }
+    }
+}
+
+impl TableColumns for OneCommentReader {
+    type Cursor<'c> = OneCommentCursor;
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
+        OneCommentCursor {
+            word: self.cell(RowNumber::from(0_u32), column),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum GuardReader {
+    Empty,
+    One(OneCommentReader),
+}
+
+#[derive(Clone, Copy)]
+enum GuardCursor {
+    Empty,
+    One(OneCommentCursor),
+}
+
+impl ColumnRead for GuardCursor {
+    fn at(&self, row: RowNumber) -> CellWord {
+        match self {
+            Self::Empty => CellWord::from(0_u64),
+            Self::One(cur) => cur.at(row),
+        }
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
+}
+
+impl StoredRead for GuardReader {
+    fn width(&self) -> Count {
+        Count::from(5_usize)
+    }
+    fn kind(&self, column: ColumnNumber) -> CellKind {
+        CatalogService
+            .kinds(Relation::Comment)
+            .get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(CellKind::Symbol)
+    }
+    fn rows(&self) -> RowCount {
+        match self {
+            Self::Empty => RowCount::from(0_usize),
+            Self::One(_) => RowCount::from(1_usize),
+        }
+    }
+    fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
+        match self {
+            Self::Empty => CellWord::from(0_u64),
+            Self::One(reader) => reader.cell(row, column),
+        }
+    }
+}
+
+impl TableColumns for GuardReader {
+    type Cursor<'c> = GuardCursor;
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
+        match self {
+            Self::Empty => GuardCursor::Empty,
+            Self::One(reader) => GuardCursor::One(reader.column(column)),
+        }
+    }
+}
+
+fn project_id_file_span() -> SelectedColumns {
+    SelectedColumns::Items(
+        vec![
+            ryo_operators::SelectItem {
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col("id"),
+                    alias: SourceAlias::Unwritten,
+                }),
+                name: col("id"),
+            },
+            ryo_operators::SelectItem {
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col("file"),
+                    alias: SourceAlias::Unwritten,
+                }),
+                name: col("file"),
+            },
+            ryo_operators::SelectItem {
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col("span"),
+                    alias: SourceAlias::Unwritten,
+                }),
+                name: col("span"),
+            },
+        ]
+        .into(),
+    )
+}
+
+#[test]
+fn c3a_lazy_antijoin_skips_rhs_when_left_is_not_exact() {
+    // Left has a residual `text != "keep"` predicate -> `left.exact.is_none()`.
+    // RHS reads `Comment` with a regex `matches(text, "suppress_me")`.
+    let residual_cond = PlanExpression::And(ExpressionPair {
+        left: Box::new(col_eq("kind", "function")),
+        right: Box::new(PlanExpression::Compare(RowComparison {
+            comparator: Comparator::NotEqual,
+            left: Box::new(PlanExpression::Column(ExpressionColumn {
+                column: col("text"),
+                alias: SourceAlias::Unwritten,
+            })),
+            right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+                LiteralText::from("keep".to_owned()),
+            ))),
+        })),
+    });
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)), // SyntaxTree
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(residual_cond.into()),
+            ),
+            OperatorCall::Base(RelationInput::from(1_u32)), // Comment
+            sel(
+                2,
+                SelectedColumns::All,
+                RowCondition::Tested(col_fn(Function::Matches, "text", "suppress_me").into()),
+            ),
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(1),
+                right: StepNumber::from(3),
+                left_on: vec![col("id")],
+                right_on: vec![col("id")],
+            }),
+        ],
+        4,
+    );
+    let (programs, bound, mut owner_dict, _) =
+        build_and_bind_c3a(&[Relation::SyntaxTree, Relation::Comment], vec![rule]);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(
+        screens.certified_roots(),
+        Count::from(0_usize),
+        "residual Select left must NOT certify"
+    );
+    assert!(
+        screens.program.facts.is_empty(),
+        "lazy Antijoin with non-exact left must NOT register RHS FactSlots: {:?}",
+        screens.program.facts
+    );
+    assert!(
+        screens.program.patterns.is_empty(),
+        "lazy Antijoin with non-exact left must NOT compile RHS regex patterns"
+    );
+    assert!(
+        screens.asked_first().is_empty(),
+        "tail-only RHS Comment must NEVER appear in asked_first"
+    );
+}
+
+fn screen_single_binding(
+    service: &ScreenService<ParityEnv>,
+    screens: &Screens,
+    binding: BindingNumber,
+    file: &ParityFile,
+    scratch: &mut ScreenScratch,
+) -> Verdict {
+    let mut verdicts = [Verdict::Run];
+    service.contents(screens, &[binding], file, scratch, &mut verdicts);
+    service.checks(screens, &[binding], file, scratch, &mut verdicts);
+    verdicts[0]
+}
+
+#[test]
+fn c3a_guarded_antijoin_certifies_when_guard_empty_and_falls_back_when_occupied_or_partial() {
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "function").into()),
+            ),
+            OperatorCall::Base(RelationInput::from(1_u32)),
+            sel(
+                2,
+                SelectedColumns::All,
+                RowCondition::Tested(col_fn(Function::Matches, "text", "ignore_marker").into()),
+            ),
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(1),
+                right: StepNumber::from(3),
+                left_on: vec![col("id")],
+                right_on: vec![col("id")],
+            }),
+        ],
+        4,
+    );
+    let (programs, bound, mut owner_dict, _) =
+        build_and_bind_c3a(&[Relation::SyntaxTree, Relation::Comment], vec![rule]);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(1_usize));
+    assert_eq!(screens.asked_first(), []);
+    let binding = BindingNumber(Count::from(0_usize));
+
+    let mut file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
+    let _: TextId = file
+        .dict
+        .intern(TextBytes::from(b"ignore_marker".as_slice()));
+    let mut scratch = ScreenScratch::default();
+    assert_eq!(
+        screen_single_binding(&service, &screens, binding, &file, &mut scratch),
+        Verdict::ExactCandidate
+    );
+    let certified_positions: Vec<u32> = scratch
+        .located(&screens, binding)
+        .flat_map(|loc| loc.nodes.iter().map(u32::from).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(certified_positions, vec![1_u32]);
+
+    file.comment_text = Some(b"ignore_marker");
+    assert_eq!(
+        screen_single_binding(&service, &screens, binding, &file, &mut scratch),
+        Verdict::Run
+    );
+
+    file.comment_text = None;
+    file.comment_partial = Presence::Present;
+    assert_eq!(
+        screen_single_binding(&service, &screens, binding, &file, &mut scratch),
+        Verdict::Run
+    );
+}
+
+fn short_circuited_fallible_rhs_rule(ord: u32) -> PlannedRule {
+    let join_rhs = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(4),
+                alias: SourceAlias::Written("r".to_owned().into()),
+            },
+            SelectSource {
+                step: StepNumber::from(2),
+                alias: SourceAlias::Written("l".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![ryo_operators::SelectItem {
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col("id"),
+                    alias: SourceAlias::Written("l".to_owned().into()),
+                }),
+                name: col("id"),
+            }]
+            .into(),
+        ),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("file"),
+                    alias: SourceAlias::Written("l".to_owned().into()),
+                })),
+                right: Box::new(PlanExpression::Column(ExpressionColumn {
+                    column: col("file"),
+                    alias: SourceAlias::Written("r".to_owned().into()),
+                })),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    local_rule(
+        ord,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "function").into()),
+            ),
+            OperatorCall::SpanBounds(ryo_operators::SpanBoundsArguments {
+                from: StepNumber::from(1),
+                span: col("span"),
+                start_output: col("begin"),
+                end_output: col("finish"),
+            }),
+            OperatorCall::Base(RelationInput::from(1_u32)),
+            sel(
+                3,
+                SelectedColumns::All,
+                RowCondition::Tested(col_fn(Function::Matches, "text", "ignore_marker").into()),
+            ),
+            join_rhs,
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(1),
+                right: StepNumber::from(5),
+                left_on: vec![col("id")],
+                right_on: vec![col("id")],
+            }),
+        ],
+        6,
+    )
+}
+
+#[test]
+fn c3a_guarded_antijoin_rejects_live_fallible_rhs_and_allows_short_circuited_rhs() {
+    let rule_live_fault = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "function").into()),
+            ),
+            OperatorCall::SpanBounds(ryo_operators::SpanBoundsArguments {
+                from: StepNumber::from(1),
+                span: col("span"),
+                start_output: col("begin"),
+                end_output: col("finish"),
+            }),
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(1),
+                right: StepNumber::from(2),
+                left_on: vec![col("id")],
+                right_on: vec![col("id")],
+            }),
+        ],
+        3,
+    );
+    let rule_short_circuit = short_circuited_fallible_rhs_rule(1);
+    let (programs, bound, mut owner_dict, _) = build_and_bind_c3a(
+        &[Relation::SyntaxTree, Relation::Comment],
+        vec![rule_live_fault, rule_short_circuit],
+    );
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(1_usize));
+    let has_cert = |binding: BindingNumber| {
+        screens
+            .program
+            .by_binding
+            .get(&binding)
+            .is_some_and(|plan| {
+                plan.roots
+                    .iter()
+                    .any(|root| screens.program.exact.iter().any(|cert| cert.root == *root))
+            })
+    };
+    assert!(!has_cert(BindingNumber(Count::from(0_usize))));
+    assert!(has_cert(BindingNumber(Count::from(1_usize))));
+}
+
+#[test]
+fn c3a_semijoin_parent_edge_certifies_only_when_probed() {
+    let make_parent_edge_rule = |ord: u32, probe: ProbeMark| {
+        let join = OperatorCall::Select(SelectArguments {
+            sources: vec![
+                SelectSource {
+                    step: StepNumber::from(1), // function nodes
+                    alias: SourceAlias::Written("p".to_owned().into()),
+                },
+                SelectSource {
+                    step: StepNumber::from(3), // edges with field = "body"
+                    alias: SourceAlias::Written("e".to_owned().into()),
+                },
+            ],
+            columns: SelectedColumns::Items(
+                vec![
+                    ryo_operators::SelectItem {
+                        value: PlanExpression::Column(ExpressionColumn {
+                            column: col("id"),
+                            alias: SourceAlias::Written("p".to_owned().into()),
+                        }),
+                        name: col("id"),
+                    },
+                    ryo_operators::SelectItem {
+                        value: PlanExpression::Column(ExpressionColumn {
+                            column: col("file"),
+                            alias: SourceAlias::Written("p".to_owned().into()),
+                        }),
+                        name: col("file"),
+                    },
+                    ryo_operators::SelectItem {
+                        value: PlanExpression::Column(ExpressionColumn {
+                            column: col("span"),
+                            alias: SourceAlias::Written("p".to_owned().into()),
+                        }),
+                        name: col("span"),
+                    },
+                ]
+                .into(),
+            ),
+            condition: RowCondition::Tested(
+                PlanExpression::Compare(RowComparison {
+                    comparator: Comparator::Equal,
+                    left: Box::new(PlanExpression::Column(ExpressionColumn {
+                        column: col("id"),
+                        alias: SourceAlias::Written("p".to_owned().into()),
+                    })),
+                    right: Box::new(PlanExpression::Column(ExpressionColumn {
+                        column: col("parent"),
+                        alias: SourceAlias::Written("e".to_owned().into()),
+                    })),
+                })
+                .into(),
+            ),
+            probe,
+            count: CountMark::Unmarked,
+        });
+        local_rule(
+            ord,
+            vec![
+                OperatorCall::Base(RelationInput::from(0_u32)), // 0: SyntaxTree
+                sel(
+                    0,
+                    project_id_file_span(),
+                    RowCondition::Tested(col_eq("kind", "function").into()),
+                ), // 1: parents
+                OperatorCall::Base(RelationInput::from(1_u32)), // 2: SyntaxChild
+                sel(
+                    2,
+                    SelectedColumns::All,
+                    RowCondition::Tested(col_eq("field", "body").into()),
+                ), // 3: edges
+                join,
+            ],
+            4,
+        )
+    };
+    let r_probed = make_parent_edge_rule(0, ProbeMark::Probed(1.into()));
+    let r_unprobed = make_parent_edge_rule(1, ProbeMark::Unmarked);
+    let (programs, bound, mut owner_dict, _) = build_and_bind_c3a(
+        &[Relation::SyntaxTree, Relation::SyntaxChild],
+        vec![r_probed, r_unprobed],
+    );
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(
+        screens.certified_roots(),
+        Count::from(1_usize),
+        "only ProbeMark::Probed(edge_in) parent-edge semijoin may certify"
+    );
+}
+
+#[test]
+fn c3a_tail_engine_relation_rhs_refuses_cert_without_poisoning_slot() {
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "function").into()),
+            ),
+            OperatorCall::Base(RelationInput::from(1_u32)),
+            sel(
+                2,
+                SelectedColumns::All,
+                RowCondition::Tested(col_eq("text", "zzz").into()),
+            ),
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: StepNumber::from(1),
+                right: StepNumber::from(3),
+                left_on: vec![col("file")],
+                right_on: vec![col("file")],
+            }),
+        ],
+        4,
+    );
+    let (programs, bound, mut owner_dict, _) = build_and_bind_c3a(
+        &[Relation::SyntaxTree, Relation::FilesystemLine],
+        vec![rule],
+    );
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(0_usize));
+    assert_eq!(screens.program.facts, []);
+    assert_eq!(screens.asked_first(), []);
+}
+
+fn aliased_col(alias: &str, name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        column: col(name),
+        alias: SourceAlias::Written(alias.to_owned().into()),
+    })
+}
+
+fn aliased_item(alias: &str, src: &str, out: &str) -> ryo_operators::SelectItem {
+    ryo_operators::SelectItem {
+        value: aliased_col(alias, src),
+        name: col(out),
+    }
+}
+
+fn domain_contains_fact_scalar(
+    program: &WitnessProgram,
+    root: super::concepts::compile::types::DomainId,
+) -> Presence {
+    let mut stack = vec![root];
+    while let Some(dom_id) = stack.pop() {
+        match program.domains.get(dom_id.0) {
+            Some(ScreenDomain::FactScalar { .. }) => return Presence::Present,
+            Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
+                stack.push(*left);
+                stack.push(*right);
+            }
+            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                stack.push(*inner);
+            }
+            Some(
+                ScreenDomain::Any
+                | ScreenDomain::Empty
+                | ScreenDomain::HasParent
+                | ScreenDomain::Kind(_)
+                | ScreenDomain::Field(_)
+                | ScreenDomain::Text(_)
+                | ScreenDomain::TextMatching { .. }
+                | ScreenDomain::Fact { .. }
+                | ScreenDomain::FactMatching { .. },
+            )
+            | None => {}
+        }
+    }
+    Presence::Absent
+}
+
+#[test]
+fn c3a_parent_edge_join_projecting_parent_never_fabricates_edge_columns() {
+    let join1 = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(1),
+                alias: SourceAlias::Written("p".to_owned().into()),
+            },
+            SelectSource {
+                step: StepNumber::from(2),
+                alias: SourceAlias::Written("e".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                aliased_item("p", "id", "id"),
+                aliased_item("p", "file", "file"),
+                aliased_item("p", "span", "span"),
+                aliased_item("e", "parent", "parent"),
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(aliased_col("p", "id")),
+                right: Box::new(aliased_col("e", "parent")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let join2 = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(3),
+                alias: SourceAlias::Written("s".to_owned().into()),
+            },
+            SelectSource {
+                step: StepNumber::from(1),
+                alias: SourceAlias::Written("m".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                aliased_item("m", "id", "id"),
+                aliased_item("m", "file", "file"),
+                aliased_item("m", "span", "span"),
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(aliased_col("s", "parent")),
+                right: Box::new(aliased_col("m", "id")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "root").into()),
+            ),
+            OperatorCall::Base(RelationInput::from(1_u32)),
+            join1,
+            join2,
+        ],
+        4,
+    );
+    let (programs, bound, mut owner_dict, _) =
+        build_and_bind_c3a(&[Relation::SyntaxTree, Relation::SyntaxChild], vec![rule]);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    let file = ParityFile::new(&programs, b"child", &[(2_u16, 0, 5)]);
+    let mut scratch = ScreenScratch::default();
+    let verdict = screen_single_binding(
+        &service,
+        &screens,
+        BindingNumber(Count::from(0_usize)),
+        &file,
+        &mut scratch,
+    );
+    assert_ne!(
+        verdict,
+        Verdict::Skip,
+        "parent-projected edge join must not fabricate (parent, parent) EdgeColumns and falsely Skip"
+    );
+}
+
+#[test]
+fn c3a_step_test_coverage_rejects_dropped_same_arity_conjunct() {
+    let huge = "x".repeat(17_000_usize);
+    let in_list = |first: &str, second: &str| {
+        PlanExpression::In(ExpressionPair {
+            left: Box::new(PlanExpression::Column(ExpressionColumn {
+                column: col("text"),
+                alias: SourceAlias::Unwritten,
+            })),
+            right: Box::new(PlanExpression::List(vec![
+                PlanExpression::Literal(PlanConstant::Text(LiteralText::from(first.to_owned()))),
+                PlanExpression::Literal(PlanConstant::Text(LiteralText::from(second.to_owned()))),
+            ])),
+        })
+    };
+    let cond = PlanExpression::And(ExpressionPair {
+        left: Box::new(in_list("a", "q")),
+        right: Box::new(in_list("b", &huge)),
+    });
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(0, project_id_file_span(), RowCondition::Tested(cond.into())),
+        ],
+        1,
+    );
+    let (programs, bound, mut owner_dict, _) =
+        build_and_bind_c3a(&[Relation::SyntaxTree], vec![rule]);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(
+        screens.certified_roots(),
+        Count::from(0_usize),
+        "oversized dropped conjunct must NOT falsely match an earlier same-arity StepTest"
+    );
+}
+
+#[test]
+fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
+    let cond = PlanExpression::And(ExpressionPair {
+        left: Box::new(PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(aliased_col("n", "id")),
+            right: Box::new(aliased_col("a", "expression")),
+        })),
+        right: Box::new(PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Greater,
+            left: Box::new(aliased_col("a", "position")),
+            right: Box::new(PlanExpression::Number(ryo_operators::PlanNumber::Whole(
+                ryo_operators::WholeNumber::from(0_i64),
+            ))),
+        })),
+    });
+    let join = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(0),
+                alias: SourceAlias::Written("n".to_owned().into()),
+            },
+            SelectSource {
+                step: StepNumber::from(1),
+                alias: SourceAlias::Written("a".to_owned().into()),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                aliased_item("n", "id", "id"),
+                aliased_item("n", "file", "file"),
+                aliased_item("n", "span", "span"),
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            OperatorCall::Base(RelationInput::from(1_u32)),
+            join,
+        ],
+        2,
+    );
+    let (programs, bound, mut owner_dict, _) =
+        build_and_bind_c3a(&[Relation::SyntaxTree, Relation::CallArgument], vec![rule]);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner_dict,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(1_usize));
+    let cert = &screens.program.exact[0];
+    assert_eq!(
+        domain_contains_fact_scalar(&screens.program, cert.nodes),
+        Presence::Present,
+        "certified SameNode domain must include FactScalar filter appearing after join conjunct"
     );
 }

@@ -670,3 +670,12 @@ pub(crate) enum Producer {
     /// Read the bound observation at its declared place.
     Observation(BoundObservationPlace),
 }
+
+/// Borrowed result of inspecting whether a prepared node is a `Select` call.
+#[derive(Clone, Copy, Debug)]
+pub enum SelectCall<'a> {
+    /// Node is a `Select` call carrying these arguments.
+    Select(&'a crate::operator_catalog::collections::operators::select::types::SelectArguments),
+    /// Node is any non-`Select` operator call.
+    Other,
+}

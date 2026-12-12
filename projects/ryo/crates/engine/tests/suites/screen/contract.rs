@@ -7,8 +7,8 @@ use crate::program_builder::{
 use crate::recorder::PointLog;
 use crate::rule_builder::{
     build_mixed_programs, build_parent_edge_child_field_rule,
-    build_reordered_fact_keyed_split_rule, col_eq_text, col_matches, expr_and, project_cols,
-    split_planned_rule,
+    build_reordered_fact_keyed_split_rule, col_eq_text, col_matches, col_ne_text, expr_and,
+    project_cols, split_planned_rule,
 };
 use crate::screen_fixture::{
     FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
@@ -39,12 +39,19 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         0_u32,
         &["span"],
     );
-    // Rule 1 (B4 Option A): filtering Select + Project must return Run (never ExactCandidate).
+    // Rule 1: filtering Select with residual `text != "keep_out"` + Project returns Run (never ExactCandidate),
+    // while still skipping empty files in contents via the `target_fn` text witness.
     let rule1 = local_planned_rule(
         1_u32,
         vec![
             base(0_u32),
-            select_where(0_usize, col_glob_any("text", "target_fn")),
+            select_where(
+                0_usize,
+                expr_and(
+                    col_glob_any("text", "target_fn"),
+                    col_ne_text("text", "keep_out"),
+                ),
+            ),
             project_cols(1_usize, &["file", "span", "id"]),
         ],
         2_usize,

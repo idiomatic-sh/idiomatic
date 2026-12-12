@@ -250,6 +250,21 @@ pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundN
 pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
     &bound_node(program, node).call
 }
+/// Borrow the `SelectArguments` of `node` when it is a `Select` call, avoiding `Option` in the public API.
+///
+/// # Panics
+/// Panics if the node ordinal is outside this program.
+#[must_use = "inspect the returned SelectCall to read SelectArguments when present"]
+pub fn select_arguments(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) -> crate::prepare::types::SelectCall<'_> {
+    if let OperatorCall::Select(select) = &bound_node(program, node).call {
+        crate::prepare::types::SelectCall::Select(select)
+    } else {
+        crate::prepare::types::SelectCall::Other
+    }
+}
 /// Number of bound nodes in `program`.
 #[must_use = "the node count bounds valid plan node ordinals"]
 pub fn node_count(program: &PreparedProgram) -> ryo_table::Count {

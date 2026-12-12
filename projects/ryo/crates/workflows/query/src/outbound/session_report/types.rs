@@ -72,6 +72,8 @@ pub struct RoundTally {
     pub distinct_pairs: Count,
     /// Current certified pairs count.
     pub certified: Count,
+    /// Certified exact witness roots proved during screen preparation.
+    pub bound_proofs: Count,
     /// Current empty evaluations count.
     pub empty: Count,
     /// Current requirement programs count.
