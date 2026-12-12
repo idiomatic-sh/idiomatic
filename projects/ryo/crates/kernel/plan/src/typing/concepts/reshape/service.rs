@@ -15,88 +15,105 @@ use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ArgWord, ColumnKey, ColumnPresence, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
+use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_ryoql::syntax::service::{argument_name_text, written_parameter_text};
 use ryo_ryoql::{ArgumentValue, Call, ParameterType, StepName};
 use ryo_table::{CellKind, Count};
 
-/// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
-pub(crate) fn type_reshape(
-    state: &TypingState<'_>,
-    name: &StepName,
-    op: OpName<'_>,
-    call: &Call,
-) -> Result<TypedStep, TypingError> {
-    match op.0 {
-        OP_PROJECT => {
-            let from = call_input(state, call, SlotName(ARG_FROM))?;
-            let col_names = arg_words(call, SlotName(ARG_COLUMNS))?;
-            let mut fields = Vec::with_capacity(col_names.len());
-            for col in &col_names {
-                fields.push(find_column(&from.fields, ColumnKey(&col.0), call.span)?.clone());
+/// Derive column types and order for table reshaping operators.
+#[derive(Debug)]
+pub(crate) struct ReshapeTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> ReshapeTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
+    pub(crate) fn type_reshape(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        op: OpName<'_>,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_reshape)).into();
+        self.instruments.measure(point, || match op.0 {
+            OP_PROJECT => {
+                let from = call_input(state, call, SlotName(ARG_FROM))?;
+                let col_names = arg_words(call, SlotName(ARG_COLUMNS))?;
+                let mut fields = Vec::with_capacity(col_names.len());
+                for col in &col_names {
+                    fields.push(find_column(&from.fields, ColumnKey(&col.0), call.span)?.clone());
+                }
+                check_span_only_key(from.scope, &fields, state.span)?;
+                let scope = if from.scope == StepScope::PerFile
+                    && (has_file_or_node(&fields) == ColumnPresence::Present
+                        || has_span(&fields) == ColumnPresence::Present
+                        || has_file_or_node(&from.fields) == ColumnPresence::Absent)
+                {
+                    StepScope::PerFile
+                } else {
+                    StepScope::CrossFile
+                };
+                Ok(TypedStep {
+                    name: Some(name.clone()),
+                    fields,
+                    scope,
+                    native_edges: NativeEdges::Other,
+                })
             }
-            check_span_only_key(from.scope, &fields, state.span)?;
-            let scope = if from.scope == StepScope::PerFile
-                && (has_file_or_node(&fields) == ColumnPresence::Present
-                    || has_span(&fields) == ColumnPresence::Present
-                    || has_file_or_node(&from.fields) == ColumnPresence::Absent)
-            {
-                StepScope::PerFile
-            } else {
-                StepScope::CrossFile
-            };
-            Ok(TypedStep {
-                name: Some(name.clone()),
-                fields,
-                scope,
-                native_edges: NativeEdges::Other,
-            })
-        }
-        OP_EXTEND => type_extend(state, name, call),
-        OP_ROWS => type_rows(state, name, call),
-        OP_RANK => type_rank(state, name, call),
-        OP_WORDS => type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_WORD)),
-        OP_PREFIXES => {
-            type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_OUTPUT))
-        }
-        OP_CAPTURE => {
-            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-            let path_name = arg_word(call, SlotName(ARG_PATH))?;
-            let path_col = find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
-            if !matches!(path_col.kind, CellKind::Symbol | CellKind::File) {
-                return Err(bad_arg(
-                    call,
-                    SlotName(ARG_PATH),
-                    ArgumentFault::ExpectedTextColumn,
-                ));
+            OP_EXTEND => type_extend(state, name, call),
+            OP_ROWS => type_rows(state, name, call),
+            OP_RANK => type_rank(state, name, call),
+            OP_WORDS => type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_WORD)),
+            OP_PREFIXES => {
+                type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_OUTPUT))
             }
-            let _pattern = arg_word(call, SlotName(ARG_PATTERN))?;
-            for cap in arg_words(call, SlotName(ARG_CAPTURES))? {
-                ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
-                from.fields.push(open_col(cap, CellKind::Symbol));
+            OP_CAPTURE => {
+                let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+                let path_name = arg_word(call, SlotName(ARG_PATH))?;
+                let path_col = find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
+                if !matches!(path_col.kind, CellKind::Symbol | CellKind::File) {
+                    return Err(bad_arg(
+                        call,
+                        SlotName(ARG_PATH),
+                        ArgumentFault::ExpectedTextColumn,
+                    ));
+                }
+                let _pattern = arg_word(call, SlotName(ARG_PATTERN))?;
+                for cap in arg_words(call, SlotName(ARG_CAPTURES))? {
+                    ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
+                    from.fields.push(open_col(cap, CellKind::Symbol));
+                }
+                Ok(TypedStep {
+                    name: Some(name.clone()),
+                    fields: from.fields,
+                    scope: from.scope,
+                    native_edges: NativeEdges::Other,
+                })
             }
-            Ok(TypedStep {
-                name: Some(name.clone()),
-                fields: from.fields,
-                scope: from.scope,
-                native_edges: NativeEdges::Other,
-            })
-        }
-        _ => {
-            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-            let _rel = call_input(state, call, SlotName(ARG_RELATION))?;
-            let _labels = call_input(state, call, SlotName(ARG_LABELS))?;
-            let _leaves = call_input(state, call, SlotName(ARG_LEAVES))?;
-            let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-            ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-            from.fields.push(open_col(output, CellKind::Number));
-            Ok(TypedStep {
-                name: Some(name.clone()),
-                fields: from.fields,
-                scope: StepScope::CrossFile,
-                native_edges: NativeEdges::Other,
-            })
-        }
+            _ => {
+                let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+                let _rel = call_input(state, call, SlotName(ARG_RELATION))?;
+                let _labels = call_input(state, call, SlotName(ARG_LABELS))?;
+                let _leaves = call_input(state, call, SlotName(ARG_LEAVES))?;
+                let output = arg_word(call, SlotName(ARG_OUTPUT))?;
+                ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+                from.fields.push(open_col(output, CellKind::Number));
+                Ok(TypedStep {
+                    name: Some(name.clone()),
+                    fields: from.fields,
+                    scope: StepScope::CrossFile,
+                    native_edges: NativeEdges::Other,
+                })
+            }
+        })
     }
 }
 

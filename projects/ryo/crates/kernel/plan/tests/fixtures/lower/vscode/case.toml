@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
 "plan.typing.condition" = "src/typing/concepts/conditions/service.rs"
@@ -64,6 +65,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.reshape" = 1
 "plan.typing.headings" = 1
 "plan.typing.source" = 1
 "plan.typing.condition" = 1
@@ -175,6 +177,11 @@ path = "controls/all-columns.ryoql"
 roles = ["input"]
 sha256 = "299a56196dcaf803c8c8eadf36c0f4debf067192c4f03f7d9f5b647a7f8c2a27"
 
+[[files]]
+path = "controls/extend.ryoql"
+roles = ["input"]
+sha256 = "2db690a34e13687c7145dc007287aba261ebe386f4486f5ba62ed4f100a185aa"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -268,7 +275,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "178e69a27cf792a2bfcf3ba76112828d98901df8b9f8b74391a20e5ed8c71e0f"
+sha256 = "41e5002aca07be7b409f870c58c71f071820721a45039ce0152fd56fb7f04168"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1593,7 +1600,32 @@ point = "ryo_plan::typing::concepts::checks::service::output_headings"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.typing.reshape"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 4
+counts = {}
+
 [expected_outputs]
+"plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]
 "plan.typing.condition" = ["condition-refusal"]

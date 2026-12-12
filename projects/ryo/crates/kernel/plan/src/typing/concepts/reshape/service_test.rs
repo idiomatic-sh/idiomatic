@@ -1,13 +1,16 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
 
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::reshape::service::type_reshape;
+use crate::typing::concepts::reshape::service::ReshapeTypes;
 use crate::typing::concepts::select::service::SelectTypes;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;
 
 #[test]
 fn type_reshape_validates_extend_and_project_columns() {
+    let log = crate::cases::TestEventLog::default();
+    let owner = ReshapeTypes::new(log.clone());
+    let point = "ryo_plan::typing::concepts::reshape::service::type_reshape";
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
          let e = extend(from=n, values={\"tag\": \"ok\"});\n\
@@ -25,24 +28,28 @@ fn type_reshape_validates_extend_and_project_columns() {
     let Expression::Call(extend_call) = &checked.linked.steps[1].expression else {
         panic!("expected extend");
     };
-    let second = type_reshape(
-        &state,
-        &checked.linked.steps[1].name,
-        OpName("extend"),
-        extend_call,
-    )
-    .expect("extend");
+    let second = owner
+        .type_reshape(
+            &state,
+            &checked.linked.steps[1].name,
+            OpName("extend"),
+            extend_call,
+        )
+        .expect("extend");
     state.steps.push(second);
     let Expression::Call(project_call) = &checked.linked.steps[2].expression else {
         panic!("expected project");
     };
-    let third = type_reshape(
-        &state,
-        &checked.linked.steps[2].name,
-        OpName("project"),
-        project_call,
-    )
-    .expect("project");
+    let third = owner
+        .type_reshape(
+            &state,
+            &checked.linked.steps[2].name,
+            OpName("project"),
+            project_call,
+        )
+        .expect("project");
     let names: Vec<&str> = third.fields.iter().map(|col| col.name.as_ref()).collect();
     assert_eq!(names, vec!["file", "span", "tag"]);
+    assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
+    assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
 }

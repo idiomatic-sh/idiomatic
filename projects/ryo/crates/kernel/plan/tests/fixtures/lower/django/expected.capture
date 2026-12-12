@@ -43,3 +43,4 @@ TYPED-SELECT	steps=1	headings=id,file,span
 TYPED-PROJECT	steps=2	headings=span,file
 TYPED-CONDITION	refusal=KindMismatch
 TYPED-SOURCE	steps=1	headings=id,kind,text,file,span
+TYPED-EXTEND	steps=2	headings=id,file,span,tag

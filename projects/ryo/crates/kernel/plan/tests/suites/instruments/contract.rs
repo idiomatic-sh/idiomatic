@@ -36,7 +36,8 @@ fn plan_enters_every_point() {
 
     let accepted_checked = check_query(
         r#"let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
-emit pair subject file key(span);
+let tagged = extend(from=pair, values={"tag": "ok"});
+emit tagged subject file key(span);
 "#,
     );
     let judged = service
@@ -79,6 +80,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
+        "ryo_plan::typing::concepts::reshape::service::type_reshape",
         "ryo_plan::typing::concepts::checks::service::output_headings",
         "ryo_plan::typing::concepts::resolve::service::resolve_source",
         "ryo_plan::typing::concepts::conditions::service::check_conditions",

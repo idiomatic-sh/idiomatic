@@ -22,7 +22,7 @@ use crate::typing::concepts::grouping::service::{
     type_fits_rendered, type_render_syntax, type_span_between, type_span_bounds,
 };
 use crate::typing::concepts::patterns::service::{type_replace, type_source_matches};
-use crate::typing::concepts::reshape::service::type_reshape;
+use crate::typing::concepts::reshape::service::ReshapeTypes;
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::constants::OP_SELECT;
 use crate::typing::errors::TypingError;
@@ -41,12 +41,17 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) struct CallTypes<I> {
     /// Shared with the typing service.
     instruments: I,
+    /// Derive column types and order for table reshaping operators.
+    reshape: ReshapeTypes<I>,
 }
 
 impl<I: Instruments> CallTypes<I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            reshape: ReshapeTypes::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Type an operator [`Call`] statement.
@@ -78,7 +83,9 @@ impl<I: Instruments> CallTypes<I> {
                 OP_GROUP_COUNT | OP_GROUP_DIGEST | OP_GROUP_MIN | OP_GROUP_MAX
                 | OP_GROUP_ORDINAL | OP_ORDER => type_group_or_order(state, name, OpName(op), call),
                 OP_PROJECT | OP_EXTEND | OP_ROWS | OP_RANK | OP_WORDS | OP_PREFIXES
-                | OP_CAPTURE | OP_SUBTREE_CLASS => type_reshape(state, name, OpName(op), call),
+                | OP_CAPTURE | OP_SUBTREE_CLASS => {
+                    self.reshape.type_reshape(state, name, OpName(op), call)
+                }
                 OP_SELECT => Err(bad_op_arg(call, OpName(op), ArgumentFault::NotACall)),
                 _ => Err(bad_op_arg(call, OpName(op), ArgumentFault::NoSuchOperation)),
             }

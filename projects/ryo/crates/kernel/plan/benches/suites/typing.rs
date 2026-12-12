@@ -447,3 +447,40 @@ impl ReplayCase<ryo_replay::RecordingKit> for OutputChecksReplay {
         );
     }
 }
+
+/// Type an extension and check that its new column follows the input columns.
+pub(crate) struct ReshapeTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for ReshapeTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.reshape");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/extend.ryoql",
+            "TYPED-EXTEND\t",
+            kit.at_point("ryo_plan::typing::concepts::reshape::service::type_reshape"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed(
+            "extended-headings",
+            "TYPED-EXTEND",
+            expected,
+            &actual,
+            checks,
+        );
+    }
+}

@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
 "plan.typing.condition" = "src/typing/concepts/conditions/service.rs"
@@ -64,6 +65,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.reshape" = 1
 "plan.typing.headings" = 1
 "plan.typing.source" = 1
 "plan.typing.condition" = 1
@@ -176,6 +178,11 @@ path = "controls/all-columns.ryoql"
 roles = ["input"]
 sha256 = "299a56196dcaf803c8c8eadf36c0f4debf067192c4f03f7d9f5b647a7f8c2a27"
 
+[[files]]
+path = "controls/extend.ryoql"
+roles = ["input"]
+sha256 = "c884095ba54b0633381a0837d1e5d78fac551b8f584e2b5a2ce3523454d5b5f8"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -264,7 +271,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "d90b6ec4098ffd2d53396c1a99cfad295b377bafb5cfd73304501ec881cc4837"
+sha256 = "e2823758439a922bf3e1a4fc481a726dce274776bc1429e90aff4fc75f4d44d3"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1675,7 +1682,32 @@ point = "ryo_plan::typing::concepts::checks::service::output_headings"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.typing.reshape"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
+calls = 31
+counts = {}
+
 [expected_outputs]
+"plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]
 "plan.typing.condition" = ["condition-refusal"]
