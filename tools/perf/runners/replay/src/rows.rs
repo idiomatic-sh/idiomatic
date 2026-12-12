@@ -698,12 +698,21 @@ macro_rules! decoded_manifest_rows {
 #[macro_export]
 macro_rules! vocabulary_case {
     ($suite:expr, $path:expr, $provider:ty, $language:literal, $point:literal $(,)?) => {{
+        $crate::vocabulary_case!(@ordered $suite, $path, $provider, $language, $point,
+            kinds, WalkKinds, "syntax.kind_names", "ordered-kinds");
+    }};
+    (fields; $suite:expr, $path:expr, $provider:ty, $language:literal, $point:literal $(,)?) => {{
+        $crate::vocabulary_case!(@ordered $suite, $path, $provider, $language, $point,
+            fields, FieldNames, "fields.names", "ordered-fields");
+    }};
+    (@ordered $suite:expr, $path:expr, $provider:ty, $language:literal, $point:literal,
+        $column:ident, $output:ident, $operation:literal, $check:literal) => {{
         struct Vocabulary;
         impl $crate::ReplayCase<$crate::RecordingKit> for Vocabulary {
-            const OPERATION: $crate::OperationId = $crate::OperationId::new("syntax.kind_names");
+            const OPERATION: $crate::OperationId = $crate::OperationId::new($operation);
             type Prepared = ryo_language::LanguageConnection;
             type Expected = String;
-            type Output<'a> = ryo_language::WalkKinds;
+            type Output<'a> = ryo_language::$output;
 
             fn prepare(
                 capture: &$crate::Capture,
@@ -716,7 +725,7 @@ macro_rules! vocabulary_case {
                 let expected = std::str::from_utf8(capture.file("expected.txt")?)
                     .map_err(|err| $crate::ReplayError::new(err.to_string()))?;
                 if expected.is_empty() || expected.lines().any(str::is_empty) {
-                    return Err($crate::ReplayError::new("empty grammar or kind name"));
+                    return Err($crate::ReplayError::new("empty vocabulary or name"));
                 }
                 Ok($crate::Preparation {
                     prepared: <$provider as $crate::rows::RowProvider>::open(kit.at_point($point))?,
@@ -725,7 +734,7 @@ macro_rules! vocabulary_case {
             }
 
             fn run(port: &mut Self::Prepared) -> Self::Output<'_> {
-                port.walk().vocabulary().kinds
+                port.walk().vocabulary().$column
             }
 
             fn verify<'a>(
@@ -744,12 +753,12 @@ macro_rules! vocabulary_case {
                         (left, right) if left == right => index += 1,
                         (left, right) => {
                             break Err($crate::ReplayError::new(format!(
-                                "kind {index}: expected {left:?}, got {right:?}"
+                                "{} at {index}: expected {left:?}, got {right:?}", $check
                             )));
                         }
                     }
                 };
-                checks.check("ordered-kinds", verdict);
+                checks.check($check, verdict);
             }
         }
         $suite.run::<Vocabulary>(&$path)?;

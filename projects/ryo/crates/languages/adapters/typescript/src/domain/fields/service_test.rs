@@ -1,6 +1,6 @@
 //! Unit cases for `FieldsService`.
 
-use super::interface::Fields as _;
+use super::interface::{Fields as _, OrderedFieldNames as _};
 use super::service::FieldsService;
 use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -35,10 +35,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(scenario: Scenario) -> bool {
     match scenario {
-        Scenario::SequentialCodes => FieldsService
-            .fields()
-            .enumerate()
-            .all(|(idx, field)| usize::from(u16::from(FieldsService.field_bits(field))) == idx),
+        Scenario::SequentialCodes => {
+            let names = FieldsService
+                .vocabulary(&crate::fixtures::contract::QuietKit)
+                .names();
+            names.0.len() == FieldsService.fields().count()
+                && FieldsService.fields().enumerate().all(|(idx, field)| {
+                    usize::from(u16::from(FieldsService.field_bits(field))) == idx
+                        && names.0.get(idx) == Some(&FieldsService.field_name(field))
+                })
+        }
         Scenario::NoneField => {
             u16::from(FieldsService.field_bits(Field::None)) == 0
                 && <&str>::from(FieldsService.field_name(Field::None)) == "none"

@@ -5,7 +5,7 @@
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
 use crate::domain::fact_notes::interface::ExtractNote as _;
-use crate::domain::fields::interface::Fields as _;
+use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{
     PassState, TokenOrdinal, TokenSpellings, TypeScriptFile, TypeScriptWalk, TypeScriptWalkFile,
@@ -627,15 +627,10 @@ fn spells_of(kind: KindBits) -> TextCarriage {
 }
 
 /// Shared vocabulary declaration for TypeScript.
-fn vocabulary_of(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
+fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVocabulary {
     WalkVocabulary {
         kinds,
-        fields: FieldNames(
-            FieldsService
-                .fields()
-                .map(|field| FieldsService.field_name(field))
-                .collect(),
-        ),
+        fields,
         fixed: FixedNames(Vec::<NameText<'static>>::new()),
     }
 }
@@ -685,7 +680,10 @@ impl Fillers for TypeScriptWalk<()> {
     }
 
     fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
-        vocabulary_of(kind_names(instruments))
+        vocabulary_of(
+            kind_names(instruments),
+            FieldsService.vocabulary(instruments).names(),
+        )
     }
 }
 
@@ -746,6 +744,9 @@ where
     }
 
     fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
-        vocabulary_of(kind_names(instruments))
+        vocabulary_of(
+            kind_names(instruments),
+            FieldsService.vocabulary(instruments).names(),
+        )
     }
 }
