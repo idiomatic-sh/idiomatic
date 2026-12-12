@@ -1,0 +1,2 @@
+[[File("Cargo.toml"), File("Cargo.toml")], [File("app/Cargo.toml"), File("app/Cargo.toml")], [File("app/src/lib.rs"), File("app/Cargo.toml")], [File("app/src/util.rs"), File("app/Cargo.toml")], [File("app/tests/smoke.rs"), File("app/Cargo.toml")], [File("support/Cargo.toml"), File("support/Cargo.toml")], [File("support/src/lib.rs"), File("support/Cargo.toml")], [File("tool/Cargo.toml"), File("tool/Cargo.toml")], [File("tool/src/lib.rs"), File("tool/Cargo.toml")]]
+partials None

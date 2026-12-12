@@ -1,0 +1,2 @@
+[[File("go.mod"), Span(Point { line: 1, column: 1 }, Point { line: 1, column: 1 }), Name("file-origin"), Name("parse"), Name("go-module"), Name("invalid-go-mod"), Name("line 3: the `require (` block is not closed")]]
+partials None

@@ -1,0 +1,135 @@
+corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+
+[[files]]
+path = "analyzed_source.txt"
+roles = ["expected"]
+sha256 = "01d8c05cbbe35d87b6f2f4a8079292714f81d6bb83304a5623a349f085770c05"
+
+[[files]]
+path = "file_package.txt"
+roles = ["expected"]
+sha256 = "0344c4e3de2af6d17ee1c6e921187ff691f06d19063eec8edb9f600126bfb72b"
+
+[[files]]
+path = "invalid-manifest/package.json"
+roles = ["input"]
+sha256 = "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96"
+
+[[files]]
+path = "manifest_diagnostic.txt"
+roles = ["expected"]
+sha256 = "f07de60adac3d736cfc9ab425f6846ebf651527842d46a574d5d202fca3b39a7"
+
+[[files]]
+path = "package_dependency.txt"
+roles = ["expected"]
+sha256 = "7eef98bd55e47599ebaf5af6358a98db955592088f25d1f4f1dcb45a5306bb8e"
+
+[[files]]
+path = "source_dependency.txt"
+roles = ["expected"]
+sha256 = "9c13914181643daa5533b6acc5c6bceebfb9250053a04583e7cd57d24e5a1e0e"
+
+[[files]]
+path = "workspace/index.ts"
+roles = ["input"]
+sha256 = "02d082c3d7691da88cf216425946a87e2023de6d379c8cc6c0f38b73a6f70597"
+
+[[files]]
+path = "workspace/lib/helper.ts"
+roles = ["input"]
+sha256 = "f017cf92f05e097238bd7bdba695cd0a83b4c4729384b1ad79000b5674ce4a27"
+
+[[files]]
+path = "workspace/package.json"
+roles = ["input"]
+sha256 = "d32a9ab217f6290b61b4e53651aa256063b5d36f0aab7b8f43a5e88efb6c3fba"
+
+[[files]]
+path = "workspace/packages/core/index.ts"
+roles = ["input"]
+sha256 = "5d8f65d2774e206bc9f7a7a4ad39ca2dc563b5c31e46ab57ef4874961237ce29"
+
+[[files]]
+path = "workspace/packages/core/package.json"
+roles = ["input"]
+sha256 = "e4afbe47571220aa7d3a02789bd00dc65e323ee06ff6d68106b7ef9d0d896477"
+
+[[files]]
+path = "workspace/packages/core/tsconfig.json"
+roles = ["input"]
+sha256 = "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+
+[[files]]
+path = "workspace/packages/skip/package.json"
+roles = ["input"]
+sha256 = "51bce3f5b9bb71cf5dad14d62c6fd2c3589c7f12d8d225f635fe0c02f737f085"
+
+[[files]]
+path = "workspace/packages/util/package.json"
+roles = ["input"]
+sha256 = "df16a26a8d29efd0b555d98cda14678ae3ae3cdcb109acc77608dc32a63f3394"
+
+[[files]]
+path = "workspace/packages/util/tsconfig.json"
+roles = ["input"]
+sha256 = "52f44f33dfaab23c7f081b46ee30c9ced48e06fc7086687d9d67cc13a1538cae"
+
+[[files]]
+path = "workspace_member.txt"
+roles = ["expected"]
+sha256 = "c977ccc17ca21e05185520b0b1aa5ce17dbdb7001d4783b879b7599d8d1515cd"
+
+[components]
+"manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
+"manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
+"manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
+"manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
+"manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
+"manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
+
+[operations]
+"manifest.analyzed_source" = 1
+"manifest.file_package" = 1
+"manifest.manifest_diagnostic" = 1
+"manifest.package_dependency" = 1
+"manifest.source_dependency" = 1
+"manifest.workspace_member" = 1
+
+[[points]]
+operation = "manifest.analyzed_source"
+point = "ryo_typescript::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.file_package"
+point = "ryo_typescript::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.manifest_diagnostic"
+point = "ryo_typescript::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.package_dependency"
+point = "ryo_typescript::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.source_dependency"
+point = "ryo_typescript::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.workspace_member"
+point = "ryo_typescript::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}

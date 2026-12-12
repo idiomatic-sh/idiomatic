@@ -514,19 +514,19 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Linked>> {
-        reads_manifests::<PackageDependencyItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>()
     }
 
     fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Linked>> {
-        reads_manifests::<WorkspaceMemberItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>()
     }
 
     fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, Linked>> {
-        reads_manifests::<SourceDependencyItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>()
     }
 
     fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, Linked>> {
-        reads_manifests::<ManifestDiagnosticItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic>()
     }
 
     fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, Linked>> {
@@ -540,10 +540,24 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn file_package(&self) -> Support<ManifestReader<FilePackage, Linked>> {
-        reads_manifests::<FilePackageItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Linked>> {
-        reads_manifests::<AnalyzedSourceItem>()
+        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>()
     }
+}
+
+/// Compile each manifest dispatch against the Rust project model.
+pub(crate) struct RustManifests;
+
+impl<E: ProjectPorts> ryo_language::ManifestPlan<ProjectContract<E>> for RustManifests {
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type ModuleIdentity = ryo_language::RegisteredManifest;
+    type PackageDependency = PackageDependencyItem;
+    type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
 }

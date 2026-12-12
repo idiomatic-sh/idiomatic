@@ -35,6 +35,7 @@ impl RowProvider for Provider {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    register_manifests(&mut suite)?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
@@ -119,4 +120,25 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
             ryo_language::PrimaryFileRole::Source => "source",
         }
     }
+}
+
+/// Register one independently selected run per project manifest item.
+fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
+    ryo_replay::manifest_cases!(
+        suite, Provider, super::conformance::LoadedManifestCase,
+        super::conformance::load_replay_manifest, super::conformance::replay_manifest;
+        AnalyzedSource, "analyzed_source", "packages",
+            "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read";
+        FilePackage, "file_package", "packages",
+            "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read";
+        SourceDependency, "source_dependency", "packages",
+            "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
+            "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";
+        PackageDependency, "package_dependency", "packages",
+            "ryo_rust::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
+        WorkspaceMember, "workspace_member", "packages",
+            "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
+    );
+    Ok(())
 }

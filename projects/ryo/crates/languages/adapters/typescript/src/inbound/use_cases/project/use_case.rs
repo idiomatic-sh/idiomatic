@@ -151,17 +151,22 @@ where
     fn package_dependency(
         &self,
     ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked>> {
-        reads_manifests::<PackageDependencyItem>()
+        reads_manifests::<
+            <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
+        >()
     }
 
     fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked>> {
-        reads_manifests::<WorkspaceMemberItem>()
+        reads_manifests::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>(
+        )
     }
 
     fn manifest_diagnostic(
         &self,
     ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked>> {
-        reads_manifests::<ManifestDiagnosticItem>()
+        reads_manifests::<
+            <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
+        >()
     }
 
     fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked>> {
@@ -175,14 +180,35 @@ where
     }
 
     fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Linked>> {
-        reads_manifests::<FilePackageItem>()
+        reads_manifests::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, Linked>> {
-        reads_manifests::<SourceDependencyItem>()
+        reads_manifests::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>(
+        )
     }
 
     fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked>> {
-        reads_manifests::<AnalyzedSourceItem>()
+        reads_manifests::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>(
+        )
     }
+}
+
+/// Compile each manifest dispatch against the TypeScript project model.
+pub(crate) struct TypeScriptManifests;
+
+impl<R, N, I: ryo_language::Instruments> ryo_language::ManifestPlan<ProjectContract<R, N, I>>
+    for TypeScriptManifests
+where
+    R: ManifestReaders,
+    N: NotesPort,
+{
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type ModuleIdentity = ryo_language::RegisteredManifest;
+    type PackageDependency = PackageDependencyItem;
+    type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
 }

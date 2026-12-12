@@ -1,0 +1,135 @@
+corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+
+[[files]]
+path = "analyzed_source.txt"
+roles = ["expected"]
+sha256 = "3a2642c584d6318a357651cad7372d34e6495eeac3260ccbed4bdba2a8428ae3"
+
+[[files]]
+path = "file_package.txt"
+roles = ["expected"]
+sha256 = "c12fa51913be1c3deb81a8ec69e36a1e1c9b7ff201e737406486da6c8be64afa"
+
+[[files]]
+path = "invalid-manifest/Cargo.toml"
+roles = ["input"]
+sha256 = "f009eb0b77a20afe513045d16f4ce446ecf3a85b965652ed165ea34ad88e7032"
+
+[[files]]
+path = "manifest_diagnostic.txt"
+roles = ["expected"]
+sha256 = "028defced4e1f4fe94a47b1d2f0d4909d17e9c1b6d5465feb7ee02ff7a8d826a"
+
+[[files]]
+path = "package_dependency.txt"
+roles = ["expected"]
+sha256 = "4c369d560567195ca217ec0ac4ac887eeb204a2b713c994aaf8a005c300d0470"
+
+[[files]]
+path = "packages/Cargo.toml"
+roles = ["input"]
+sha256 = "2df92268a1da10f97e844f5a97336b628cab639ec771c9e94e8d467dfa4252d9"
+
+[[files]]
+path = "packages/app/Cargo.toml"
+roles = ["input"]
+sha256 = "498176c0a1b2efad6cca04af92256e85b6c0ef7b7044332dd8feedca21f2af5b"
+
+[[files]]
+path = "packages/app/src/lib.rs"
+roles = ["input"]
+sha256 = "7e21524b1735db33de76cc4124b187f27cdda7fb5fb1fd2334382fb20bef4bd0"
+
+[[files]]
+path = "packages/app/src/util.rs"
+roles = ["input"]
+sha256 = "ff9fd65d953e0d09ed908d5e03327112d1e1e1498b8dc74b38d8b2616bd7a21e"
+
+[[files]]
+path = "packages/app/tests/smoke.rs"
+roles = ["input"]
+sha256 = "d2c79c22d6a59c3628af891736f0cdeff05002cee6644cadafc1823b55278152"
+
+[[files]]
+path = "packages/support/Cargo.toml"
+roles = ["input"]
+sha256 = "65bf2af472535bc9387222b43505e216aadc9b95e6accfdbc6ab7e880183b9e4"
+
+[[files]]
+path = "packages/support/src/lib.rs"
+roles = ["input"]
+sha256 = "f03fa4025548dc1859b4d65e4fdd897698317bd38e3a9489e19c123a3b4223a5"
+
+[[files]]
+path = "packages/tool/Cargo.toml"
+roles = ["input"]
+sha256 = "ebfd9cbfc05df03971dba7993ad5e165bde9fa7719a80d2311f80cb3ddc927e1"
+
+[[files]]
+path = "packages/tool/src/lib.rs"
+roles = ["input"]
+sha256 = "f03fa4025548dc1859b4d65e4fdd897698317bd38e3a9489e19c123a3b4223a5"
+
+[[files]]
+path = "source_dependency.txt"
+roles = ["expected"]
+sha256 = "8e9d8ed68d352075c7d6af37dea281debe5fa24f5c78483219b314a0f006e071"
+
+[[files]]
+path = "workspace_member.txt"
+roles = ["expected"]
+sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
+
+[components]
+"manifest.analyzed_source" = "src/domain/links/collections/links/analyzed_source/item.rs"
+"manifest.file_package" = "src/domain/links/collections/links/file_package/item.rs"
+"manifest.source_dependency" = "src/domain/links/collections/links/source_dependency/item.rs"
+"manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
+"manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
+"manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
+
+[operations]
+"manifest.analyzed_source" = 1
+"manifest.file_package" = 1
+"manifest.source_dependency" = 1
+"manifest.manifest_diagnostic" = 1
+"manifest.package_dependency" = 1
+"manifest.workspace_member" = 1
+
+[[points]]
+operation = "manifest.analyzed_source"
+point = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.file_package"
+point = "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.source_dependency"
+point = "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.manifest_diagnostic"
+point = "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.package_dependency"
+point = "ryo_rust::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.workspace_member"
+point = "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}

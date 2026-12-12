@@ -144,6 +144,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::RustManifests,
         instruments: instruments,
     )
 }
@@ -164,6 +165,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::RustManifests,
         instruments: instruments,
         register: registrar,
     )
