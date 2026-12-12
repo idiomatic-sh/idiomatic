@@ -3,24 +3,26 @@
 
 use super::arena::service::{
     alloc_node, append_child, clear_and_shrink_arena_scratch, clear_and_shrink_leaf_scratch,
-    node_at, node_at_mut, node_handle, push_decoded, push_prop, return_allocator, take_allocator,
+    clear_and_shrink_sorted_idents, node_at, node_at_mut, node_handle, push_decoded, push_prop,
+    return_allocator, take_allocator,
 };
 use super::constants::{
     IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
     TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
-use super::flow::service::{assign_flow_positions, drafted_flow, remap_flow_and_semantics};
+use super::flow::service::{collect_flow_graph, draft_flow_nodes, finalize_flow_positions};
 use super::patterns::service::collect_patterns;
 use super::projection::service::{
     annotate, attach, expression_body, gap, insert_leaf, jsx_names, meta_words, node_properties,
     normalized, parameter,
 };
 use super::schemas::{node_kind, parse_options, source_type_of, token_kind};
-use super::semantics::service::{collect_semantics, draft_semantics_from_nodes};
+use super::semantics::service::{
+    collect_semantics, draft_semantics_from_nodes, populate_semantics_from_return,
+};
 use super::types::{
     ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcWalkScratch,
     PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TrackNodes, VisitorStack,
-    WrittenNodePosition,
 };
 use super::writer::service::NumberedWriter;
 use crate::domain::extras::types::Extra;
@@ -30,7 +32,9 @@ use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYN
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{SiblingHandle, SyntaxSource, WalkBuffers};
+use crate::outbound::syntax::types::{
+    FlowInput, FlowScope, SiblingHandle, SyntaxSource, WalkBuffers,
+};
 use oxc_ast::{
     AstKind,
     ast::{
@@ -43,8 +47,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, Position,
-    SourceWords, SyntaxAcceptance, TreeRead as _, Trees as _, TreesService, WalkError, WordForm,
+    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
+    SyntaxAcceptance, Trees as _, TreesService, WalkError, WordForm,
 };
 
 /// The Oxc syntax adapter.
@@ -313,18 +317,18 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
             out,
         );
         return_allocator(scratch, allocator);
+        clear_and_shrink_sorted_idents(scratch);
     }
 
     fn read_flow(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        input: FlowInput<'_>,
         tree: &FileTree,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        collect_flow(text, dialect, tree, scratch, out, semantics_out);
+        collect_flow(input, tree, scratch, out, semantics_out);
     }
 
     fn read_patterns(
@@ -355,11 +359,9 @@ fn visitor_stack<'buf>(
     decoded: &'buf mut Vec<OxcDecoded>,
     scratch: &'buf mut ScratchHandles<'_>,
 ) -> VisitorStack<'buf> {
+    let node_cap = usize::from(capacity.nodes);
     let token_count = usize::from(capacity.tokens);
     let source_bytes = usize::from(capacity.source_bytes);
-    let node_cap = token_count
-        .saturating_add(token_count / 2_usize)
-        .saturating_add(16_usize);
     arena.nodes.clear();
     if arena.nodes.capacity() < node_cap {
         arena.nodes.reserve(node_cap);
@@ -579,11 +581,16 @@ fn project_program(
     let source_str = <&str>::from(source);
     let root = {
         let mut handles = out.scratch_handles();
+        let token_count = parsed.tokens.len();
+        let node_cap = token_count
+            .saturating_add(token_count / 2_usize)
+            .saturating_add(16_usize);
         let mut projection = visitor_stack(
             TrackNodes::No,
             CollectDecoded::Yes,
             ArenaCapacity {
-                tokens: Count::from(parsed.tokens.len()),
+                nodes: Count::from(node_cap),
+                tokens: Count::from(token_count),
                 source_bytes: Count::from(source_str.len()),
             },
             &mut scratch.arena,
@@ -646,108 +653,105 @@ fn project(
     clear_and_shrink_arena_scratch(scratch);
 }
 
-/// Lazily computes `oxc_semantic` CFG facts (`with_cfg(true)`, `with_build_nodes(true)`), reusing
-/// `scratch` and optionally populating `semantics_out` in the same `oxc_semantic` pass without a
-/// second AST walk or `sorted_idents` lookup.
+/// Projects `program` into `scratch.arena` with `TrackNodes::Yes` to record semantic `NodeId`s.
+fn project_flow_root(
+    program: &oxc_ast::ast::Program<'_>,
+    node_count: Count,
+    scratch: &mut OxcWalkScratch,
+) -> NodeIndex {
+    scratch.flow_open.clear();
+    scratch.flow_sibling.clear();
+    let mut handles = ScratchHandles {
+        open: &mut scratch.flow_open,
+        sibling: &mut scratch.flow_sibling,
+    };
+    let mut projection = visitor_stack(
+        TrackNodes::Yes,
+        CollectDecoded::No,
+        ArenaCapacity {
+            nodes: Count::from(usize::from(node_count).saturating_add(16_usize)),
+            tokens: Count::from(0_usize),
+            source_bytes: Count::from(0_usize),
+        },
+        &mut scratch.arena,
+        &mut scratch.decoded,
+        &mut handles,
+    );
+    projection.visit_program(program);
+    projection.root.unwrap_or(NodeIndex(0_u32))
+}
+
+/// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
 fn collect_flow(
-    text: SyntaxSource<'_>,
-    dialect: Dialect,
+    input: FlowInput<'_>,
     tree: &FileTree,
     scratch: &mut OxcWalkScratch,
     out: &mut FlowFacts,
     semantics_out: Option<&mut SemanticFacts>,
 ) {
-    out.blocks.clear();
-    out.edges.clear();
-    out.steps.clear();
-    out.members.clear();
-    scratch.flow_draft.cfg_blocks.clear();
-    scratch.flow_draft.cfg_edges.clear();
-    scratch.flow_draft.cfg_steps.clear();
-    scratch.flow_draft.node_blocks.clear();
-    scratch.flow_draft.references.clear();
-    scratch.flow_draft.redeclarations.clear();
-    let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
-    let source_str = <&str>::from(readable);
-    let source_type = source_type_of(dialect);
+    let readable = TreesService.readable_text(ByteSlice::from(input.text.0)).0;
     let allocator = take_allocator(scratch);
-    let parsed = Parser::new(&allocator, source_str, source_type)
-        .with_options(parse_options())
-        .parse();
+    let parsed = Parser::new(
+        &allocator,
+        <&str>::from(readable),
+        source_type_of(input.dialect),
+    )
+    .with_options(parse_options())
+    .parse();
     let semantic = oxc_semantic::SemanticBuilder::new()
         .with_check_syntax_error(semantics_out.is_some())
         .with_build_nodes(true)
         .with_cfg(true)
         .build(&parsed.program);
+    match input.scope {
+        FlowScope::GraphOnly => {
+            collect_flow_graph(&semantic.semantic, out);
+            let populated_semantics = if let Some(sem_out) = semantics_out {
+                populate_semantics_from_return(
+                    readable,
+                    &parsed.program,
+                    &semantic,
+                    tree,
+                    &mut scratch.sorted_idents,
+                    sem_out,
+                );
+                true
+            } else {
+                false
+            };
+            drop(semantic);
+            drop(parsed);
+            return_allocator(scratch, allocator);
+            if populated_semantics {
+                clear_and_shrink_sorted_idents(scratch);
+            }
+            return;
+        }
+        FlowScope::Full => collect_flow_graph(&semantic.semantic, out),
+        FlowScope::NodesOnly => {}
+    }
+    out.steps.clear();
+    out.members.clear();
+    scratch.flow_draft.cfg_steps.clear();
+    scratch.flow_draft.node_blocks.clear();
+    scratch.flow_draft.references.clear();
+    scratch.flow_draft.redeclarations.clear();
     let mut semantics_target = semantics_out;
     if let Some(sem_out) = semantics_target.as_deref_mut() {
         draft_semantics_from_nodes(readable, &semantic, &mut scratch.flow_draft, sem_out);
     }
-    drafted_flow(&semantic.semantic, &mut scratch.flow_draft);
-    let node_count = semantic.semantic.nodes().len();
-    scratch.flow_positions.0.clear();
-    scratch
-        .flow_positions
-        .0
-        .resize(node_count, WrittenNodePosition(NO_INDEX));
+    draft_flow_nodes(&semantic.semantic, &mut scratch.flow_draft);
+    let node_count = Count::from(semantic.semantic.nodes().len());
     drop(semantic);
-    scratch.flow_open.clear();
-    scratch.flow_sibling.clear();
-    let root = {
-        let mut handles = ScratchHandles {
-            open: &mut scratch.flow_open,
-            sibling: &mut scratch.flow_sibling,
-        };
-        let mut projection = visitor_stack(
-            TrackNodes::Yes,
-            CollectDecoded::No,
-            ArenaCapacity {
-                tokens: Count::from(node_count),
-                source_bytes: Count::from(0_usize),
-            },
-            &mut scratch.arena,
-            &mut scratch.decoded,
-            &mut handles,
-        );
-        projection.visit_program(&parsed.program);
-        projection.root.unwrap_or(NodeIndex(0_u32))
-    };
+    let root = project_flow_root(&parsed.program, node_count, scratch);
     drop(parsed);
     return_allocator(scratch, allocator);
-    scratch.flow_sibling.clear();
-    let mut next_node = Position::from(0_u32);
-    assign_flow_positions(
-        &scratch.arena,
-        node_handle(root),
-        &mut scratch.flow_sibling,
-        &mut next_node,
-        &mut scratch.flow_positions.0,
-    );
-    clear_and_shrink_arena_scratch(scratch);
-    let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
-    let expected_nodes = usize::from(tree.node_count());
-    debug_assert_eq!(
-        walked_nodes, expected_nodes,
-        "lazy CFG projection node count diverged from FileTree node_count"
-    );
-    if walked_nodes != expected_nodes {
-        if let Some(sem_out) = semantics_target {
-            let fallback_alloc = take_allocator(scratch);
-            collect_semantics(
-                text,
-                dialect,
-                tree,
-                &fallback_alloc,
-                &mut scratch.sorted_idents,
-                sem_out,
-            );
-            return_allocator(scratch, fallback_alloc);
-        }
-        return;
-    }
-    remap_flow_and_semantics(
-        &scratch.flow_positions.0,
-        &scratch.flow_draft,
+    finalize_flow_positions(
+        input,
+        tree,
+        root,
+        node_count,
+        scratch,
         out,
         semantics_target,
     );

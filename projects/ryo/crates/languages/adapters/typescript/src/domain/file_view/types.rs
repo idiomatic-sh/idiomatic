@@ -245,8 +245,10 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
     pub semantics_ready: PassState,
     /// Reusable scratch buffer holding lazily computed `FlowFacts`.
     pub flow_buf: &'f mut FlowFacts,
-    /// Independent lazy state guarding `flow_buf`.
-    pub flow_ready: PassState,
+    /// Independent lazy state guarding `flow_buf.blocks` and `flow_buf.edges`.
+    pub flow_graph_ready: PassState,
+    /// Independent lazy state guarding `flow_buf.steps` and `flow_buf.members`.
+    pub flow_nodes_ready: PassState,
     /// Reusable scratch buffer holding lazily computed `PatternFacts`.
     pub patterns_buf: &'f mut PatternFacts,
     /// Independent lazy state guarding `patterns_buf`.

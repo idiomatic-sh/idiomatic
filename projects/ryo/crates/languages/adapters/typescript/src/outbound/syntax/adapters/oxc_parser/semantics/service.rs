@@ -163,7 +163,7 @@ pub(in super::super) fn draft_semantics_from_nodes(
 }
 
 /// Extracts `SemanticFacts` from an already-computed `SemanticBuilderReturn`, reusing `sorted_idents`.
-fn populate_semantics_from_return(
+pub(in super::super) fn populate_semantics_from_return(
     readable: NameText<'_>,
     program: &Program<'_>,
     semantic: &SemanticBuilderReturn<'_>,

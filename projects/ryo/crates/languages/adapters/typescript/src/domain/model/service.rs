@@ -1,8 +1,8 @@
 //! Implementation of `Model`: clears reusable per-file indexes while shrinking oversized buffers.
 
 use super::interface::Model;
-use super::types::{IndexState, ReadIndexes};
-use ryo_language::{Keys as _, KeysService, RetainedKeyIndex};
+use super::types::{IndexState, ReadIndexes, ShapeTable};
+use ryo_language::{Keys as _, KeysService, Offset, RetainedKeyIndex};
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
 const SOFT_CAP_NAMES_AND_LINES: usize = 4_096;
@@ -25,7 +25,16 @@ impl Model for ModelService {
             bindings.names.shrink_to(SOFT_CAP_NAMES_AND_LINES);
         }
         bindings.state = IndexState::Pending;
-        let shapes = indexes.shapes.get_mut();
+        self.release_shapes(indexes.shapes.get_mut());
+        self.release_lines(indexes.lines.get_mut());
+        let word_buf = &mut indexes.word_buf.get_mut().0;
+        word_buf.clear();
+        if word_buf.capacity() > SOFT_CAP_WORD_BUF_BYTES {
+            word_buf.shrink_to(SOFT_CAP_WORD_BUF_BYTES);
+        }
+    }
+
+    fn release_shapes(&self, shapes: &mut ShapeTable) {
         let oversized_shapes = shapes.classes.capacity() > SOFT_CAP_SHAPE_CLASSES;
         shapes.classes.clear();
         if oversized_shapes {
@@ -34,15 +43,12 @@ impl Model for ModelService {
         } else {
             KeysService.clear_keys(&mut shapes.index);
         }
-        let lines = indexes.lines.get_mut();
+    }
+
+    fn release_lines(&self, lines: &mut Vec<Offset>) {
         lines.clear();
         if lines.capacity() > SOFT_CAP_NAMES_AND_LINES {
             lines.shrink_to(SOFT_CAP_NAMES_AND_LINES);
-        }
-        let word_buf = &mut indexes.word_buf.get_mut().0;
-        word_buf.clear();
-        if word_buf.capacity() > SOFT_CAP_WORD_BUF_BYTES {
-            word_buf.shrink_to(SOFT_CAP_WORD_BUF_BYTES);
         }
     }
 }

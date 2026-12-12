@@ -117,12 +117,14 @@ pub(super) struct ChildSpan {
     pub span: Span,
 }
 
-/// Initial capacity hints derived from the lexed file before projecting into `FlatArena`.
+/// Initial capacity hints derived before projecting into `FlatArena`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ArenaCapacity {
-    /// Number of lexed tokens reported by `oxc_parser`.
+    /// Initial `FlatArena::nodes` capacity reservation.
+    pub nodes: Count,
+    /// Number of lexed tokens reported by `oxc_parser` (`0` when `CollectDecoded::No`).
     pub tokens: Count,
-    /// Byte length of the readable UTF-8 source text.
+    /// Byte length of the readable UTF-8 source text (`0` when `CollectDecoded::No`).
     pub source_bytes: Count,
 }
 
@@ -359,20 +361,16 @@ pub(crate) struct DraftRedeclaration {
     pub first: Offset,
 }
 
-/// The graphs of a file's functions as the semantic pass built them, by the parser's node and block ids.
+/// Node-keyed control-flow and semantic drafts awaiting `NodeId -> FileTree Position` translation.
 #[derive(Debug, Default)]
 pub(crate) struct FlowDraft {
-    /// Every block's marks, by block id.
-    pub cfg_blocks: Vec<ryo_language::FlowBlockFact>,
-    /// Every edge, by block ids.
-    pub cfg_edges: Vec<ryo_language::FlowEdgeFact>,
     /// Every step with a node: its block, place and kind, and the node's id.
     pub cfg_steps: Vec<DraftStep>,
     /// Every node's block, by node id.
     pub node_blocks: Vec<ryo_language::BlockNumber>,
-    /// Draft semantic references when piggybacking semantics alongside CFG.
+    /// Draft semantic references when piggybacking semantics alongside node-positioned CFG.
     pub references: Vec<DraftReference>,
-    /// Draft semantic redeclarations when piggybacking semantics alongside CFG.
+    /// Draft semantic redeclarations when piggybacking semantics alongside node-positioned CFG.
     pub redeclarations: Vec<DraftRedeclaration>,
 }
 

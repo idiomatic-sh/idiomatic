@@ -3,6 +3,8 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use ryo_language::{ByteSlice, Integer, Offset, Position, TreeRead as _};
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
@@ -102,5 +104,6 @@ ryo_language::fills! {
                 });
             }
         }
+        ModelService.release_lines(&mut starts);
     }
 }
