@@ -531,50 +531,7 @@ impl ReplayCase<RecordingKit> for NumberedReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        let record = decode_capture(capture)?
-            .files
-            .into_iter()
-            .next()
-            .ok_or_else(|| ReplayError::new("missing first file"))?;
-        let path = record.path.clone();
-        let source = record.source.clone();
-        let mut reference = str::from_utf8(capture.file("first-walk.capture")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .lines();
-        let notes = reference
-            .next()
-            .ok_or_else(|| ReplayError::new("missing expected notes"))?
-            .to_owned();
-        let elements = reference.map(str::to_owned).collect::<Vec<_>>();
-        if elements.is_empty() {
-            return Err(ReplayError::new("missing first file elements"));
-        }
-        let kit = kit.at_point("language.walk");
-        let walk = NumberedWalk::new(
-            BatchWalk {
-                files: HashMap::from([(0_u32, record)]),
-                instruments: kit.clone(),
-            },
-            kit,
-        )
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-        let observed = NumberedObservation {
-            words: Vec::with_capacity(elements.len()),
-            notes: Vec::with_capacity(notes.len()),
-            visits: Vec::with_capacity(1),
-        };
-        Ok(Preparation {
-            prepared: SingleVisit {
-                walk,
-                path,
-                source,
-                tree: FileTree::default(),
-                symbols: Symbols::default(),
-                observed,
-            },
-            expected: (notes, elements),
-        })
+        SingleVisit::prepare(Self::OPERATION, capture, &kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let request = WalkRequest {
@@ -656,5 +613,83 @@ impl ReplayCase<RecordingKit> for NumberedReplay {
                 }),
             );
         }
+    }
+}
+
+impl SingleVisit {
+    /// Prepare the first file with a selected worker clock.
+    fn prepare(
+        operation: OperationId,
+        capture: &Capture,
+        kit: &RecordingKit,
+    ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
+        check_operation_count(capture, operation, 1)?;
+        let record = decode_capture(capture)?
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing first file"))?;
+        let path = record.path.clone();
+        let source = record.source.clone();
+        let mut reference = str::from_utf8(capture.file("first-walk.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines();
+        let notes = reference
+            .next()
+            .ok_or_else(|| ReplayError::new("missing expected notes"))?
+            .to_owned();
+        let elements = reference.map(str::to_owned).collect::<Vec<_>>();
+        if elements.is_empty() {
+            return Err(ReplayError::new("missing first file elements"));
+        }
+        let kit = kit.at_point(operation.into());
+        let walk = NumberedWalk::new(
+            BatchWalk {
+                files: HashMap::from([(0_u32, record)]),
+                instruments: kit.clone(),
+            },
+            kit,
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let observed = NumberedObservation {
+            words: Vec::with_capacity(elements.len()),
+            notes: Vec::with_capacity(notes.len()),
+            visits: Vec::with_capacity(1),
+        };
+        Ok(Preparation {
+            prepared: SingleVisit {
+                walk,
+                path,
+                source,
+                tree: FileTree::default(),
+                symbols: Symbols::default(),
+                observed,
+            },
+            expected: (notes, elements),
+        })
+    }
+}
+
+/// Attribute the same typed visit to its spelling interner.
+pub(crate) struct TokenWordsReplay;
+impl ReplayCase<RecordingKit> for TokenWordsReplay {
+    const OPERATION: OperationId = OperationId::new("language.token_words");
+    type Prepared = SingleVisit;
+    type Expected = (String, Vec<String>);
+    type Output<'a> = (&'a SingleVisit, Result<(), WalkError>);
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        SingleVisit::prepare(Self::OPERATION, capture, &kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        NumberedReplay::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        NumberedReplay::verify(expected, actual, checks);
     }
 }

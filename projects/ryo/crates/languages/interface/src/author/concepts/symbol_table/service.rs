@@ -3,7 +3,9 @@
 use super::interface::SymbolTable;
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use hashbrown::hash_table::OccupiedEntry;
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHasher;
 use ryo_relations::{
     CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, Name, NamePlace, Origin, Symbol, SymbolMeaning,
@@ -333,4 +335,45 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
             ByteSpan { start, end }
         },
     )
+}
+
+/// Interns one ordered spelling batch using the worker's instrument selection.
+pub(crate) struct TokenWordsService<'i, I: Instruments> {
+    /// Borrowed walk worker kit, shared by this file's batch.
+    instruments: &'i I,
+}
+
+impl<'i, I: Instruments> TokenWordsService<'i, I> {
+    /// Binds the instrumentation of the walk producing this batch.
+    pub(crate) fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Reuses the worker buffer and preserves an output slot for each omitted spelling.
+    pub(crate) fn collect_words<'s>(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
+        words: &mut Vec<Symbol>,
+    ) {
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::TokenWords));
+        words.clear();
+        words.reserve(spellings.len());
+        for spelling in spellings {
+            words.push(spelling.map_or(NO_SYMBOL, |text| {
+                SymbolTableService.intern_derived(symbols, source, text)
+            }));
+        }
+        let value = CountAmount::from(u64::try_from(words.len()).unwrap_or(u64::MAX));
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Elements),
+                value,
+            }],
+        );
+    }
 }

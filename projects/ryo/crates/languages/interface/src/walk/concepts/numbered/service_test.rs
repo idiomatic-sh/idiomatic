@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` validation, token spelling, and walk error mapping.
 
-use super::service::token_word;
+use super::service::token_spelling;
 use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -25,9 +25,7 @@ use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
-use ryo_relations::{
-    AbsenceCause, Expansions, FileId, NO_SYMBOL, OptionalCapability, Relation, UnknownName,
-};
+use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
 use ryo_table::{Count, NameText, Offset, Position, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
@@ -167,23 +165,22 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     let finished = tree_write::service::finished(&mut writer);
 
     let source = ByteSlice::from(&b"one"[..]);
-    let mut symbols = Symbols::default();
-    let mut word = |at: u32| {
-        token_word(
+    let word = |at: u32| {
+        token_spelling(
             finished,
             source,
-            &mut symbols,
             Position::from(at),
             SpelledWalk::spells(KindBits::from(2_u16)),
         )
     };
-    assert_eq!(word(1_u32), NO_SYMBOL, "node with children has no text");
-    assert_ne!(
-        word(2_u32),
-        NO_SYMBOL,
-        "childless node of spelled kind has text"
-    );
-    assert_ne!(word(3_u32), NO_SYMBOL, "token of spelled kind has text");
+    assert_eq!(word(1_u32), None, "node with children has no text");
+    for at in [2_u32, 3_u32] {
+        assert_eq!(
+            word(at),
+            Some(NameText::from("one")),
+            "childless nodes and tokens carry their spelling"
+        );
+    }
 }
 
 #[test]

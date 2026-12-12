@@ -46,6 +46,7 @@ roles = ["expected"]
 sha256 = "6e0f3bf6bd20fe8273a95c7a992828975371044ca6be338c6a6f35aef506b381"
 
 [components]
+"language.token_words" = "src/author/concepts/symbol_table/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
 "language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
@@ -54,6 +55,7 @@ sha256 = "6e0f3bf6bd20fe8273a95c7a992828975371044ca6be338c6a6f35aef506b381"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.token_words" = 1
 "language.project.delivery" = 1
 "language.columns.submit" = 1
 "language.project_entries" = 1
@@ -260,7 +262,14 @@ point = "language.project.delivery"
 calls = 1
 counts = { entries = 12 }
 
+[[points]]
+operation = "language.token_words"
+point = "language.token_words"
+calls = 1
+counts = { elements = 18 }
+
 [expected_outputs]
+"language.token_words" = ["visit-completed", "path-notes", "numbered-elements"]
 "language.project.delivery" = ["analyzed-sources", "no-extra-deliveries", "project-answer"]
 "language.columns.submit" = ["fill-extent", "link-columns"]
 "language.project_entries" = ["distinct-sorted-paths"]

@@ -1,11 +1,10 @@
-//! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_word`.
+//! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_spelling`.
 
 use super::constants::{
     EMPTY_BYTES, PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
@@ -37,7 +36,7 @@ const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    NO_SYMBOL, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
+    OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{Count, NameText, Position};
@@ -201,25 +200,19 @@ where
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
-        self.words.clear();
         if self.words_request == WordRequest::Wanted {
-            let token_start = instruments.enter(PointName::from(LanguagePoint::TokenWords));
-            self.words.reserve(count);
-            for index in 0..count {
+            let spellings = (0..count).map(|index| {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                self.words.push(token_word(
-                    tree,
-                    source,
-                    self.symbols,
-                    at,
-                    W::spells(tree.kind_of(at)),
-                ));
-            }
-            let value = CountAmount::from(u64::try_from(self.words.len()).unwrap_or(u64::MAX));
-            instruments.leave(
-                token_start,
-                &count_metric(CountName::from(LanguageCount::Elements), value),
+                token_spelling(tree, source, at, W::spells(tree.kind_of(at)))
+            });
+            TokenWordsService::new(instruments).collect_words(
+                self.symbols,
+                source,
+                spellings,
+                self.words,
             );
+        } else {
+            self.words.clear();
         }
         self.notes.as_mut_vec().clear();
         if self.notes_request == NoteRequest::Wanted {
@@ -402,20 +395,19 @@ fn shrink_reader_buffers(
     ryo_symbols::intern::service::clear(named_words);
 }
 
-/// Extracts and interns the text of a leaf element whose kind carries text, else `NO_SYMBOL`.
-pub(super) fn token_word(
-    tree: &FileTree,
-    source: ByteSlice<'_>,
-    symbols: &mut Symbols,
+/// Borrows the decoded or as-written spelling of a text-bearing leaf.
+pub(super) fn token_spelling<'a>(
+    tree: &'a FileTree,
+    source: ByteSlice<'a>,
     at: Position,
     carriage: TextCarriage,
-) -> Symbol {
+) -> Option<NameText<'a>> {
     if carriage == TextCarriage::Omitted
         || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
     {
-        return NO_SYMBOL;
+        return None;
     }
-    let text = match tree.decoded_of(at) {
+    match tree.decoded_of(at) {
         TokenText::Decoded(decoded) => Some(decoded),
         TokenText::AsWritten => {
             let span = tree.span_of(at);
@@ -428,8 +420,5 @@ pub(super) fn token_word(
                 }
             })
         }
-    };
-    text.map_or(NO_SYMBOL, |spelling| {
-        SymbolTableService.intern_derived(symbols, source, spelling)
-    })
+    }
 }
