@@ -402,6 +402,8 @@ def evaluate_target(
                 "wall_s": cold_wall_s,
                 "wall_budget_s": cold_wall_budget,
                 "cpu_s": cold_cpu_s,
+                "process_wall_s": r_cold["proc_wall_s"],
+                "process_cpu_s": r_cold["proc_cpu_s"],
                 "rss_mb": cold_rss_mb,
                 "rss_budget_mb": cold_rss_budget,
                 "det": "base",
@@ -472,6 +474,8 @@ def evaluate_target(
                 "wall_s": warm_wall_s,
                 "wall_budget_s": warm_wall_budget,
                 "cpu_s": warm_cpu_s,
+                "process_wall_s": r_warm["proc_wall_s"],
+                "process_cpu_s": r_warm["proc_cpu_s"],
                 "rss_mb": warm_rss_mb,
                 "rss_budget_mb": warm_rss_budget,
                 "det": "100% hit" if (warm_det and warm_cache_hit) else "FAIL",
@@ -668,6 +672,8 @@ def evaluate_target(
                     "wall_s": inc_wall_s,
                     "wall_budget_s": inc_wall_budget,
                     "cpu_s": inc_cpu_s,
+                    "process_wall_s": r_inc["proc_wall_s"],
+                    "process_cpu_s": r_inc["proc_cpu_s"],
                     "rss_mb": inc_rss_mb,
                     "rss_budget_mb": inc_rss_budget,
                     "det": det_label if inc_ok else "FAIL",
@@ -736,6 +742,8 @@ def evaluate_target(
                     "wall_s": w1_wall_s,
                     "wall_budget_s": w1_wall_budget,
                     "cpu_s": w1_cpu_s,
+                    "process_wall_s": r_1w["proc_wall_s"],
+                    "process_cpu_s": r_1w["proc_cpu_s"],
                     "rss_mb": w1_rss_mb,
                     "rss_budget_mb": w1_rss_budget,
                     "det": "1w==10w" if det_1w else "FAIL",
@@ -812,6 +820,8 @@ def format_bmf(rows: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
             "wall_s": {"value": round(max(0.0, float(row["wall_s"])), 6)},
             "cpu_s": {"value": round(max(0.0, float(row["cpu_s"])), 6)},
             "peak_rss_mb": {"value": round(max(0.0, float(row["rss_mb"])), 3)},
+            "process_wall_s": {"value": round(row["process_wall_s"], 6)},
+            "process_cpu_s": {"value": round(row["process_cpu_s"], 6)},
         }
     return doc
 
@@ -819,7 +829,7 @@ def format_bmf(rows: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
 def print_table(rows: list[dict], total_wall_s: float) -> None:
     header = (
         f"{'Target':<18} {'Pass':<9} {'Files':>6} {'Rules':>5} {'Parity':>13} "
-        f"{'Wall (s)':>16} {'CPU (s)':>8} {'Peak RSS (MB)':>18} "
+        f"{'Lint wall (s)':>16} {'Lint CPU':>8} {'Proc wall':>10} {'Proc CPU':>8} {'Peak RSS (MB)':>18} "
         f"{'Det':>9} {'Status':>6}"
     )
     sep = "-" * len(header)
@@ -833,7 +843,7 @@ def print_table(rows: list[dict], total_wall_s: float) -> None:
         print(
             f"{row['target']:<18} {row['pass']:<9} {row['files']:>6} {row['rules']:>5} "
             f"{row['parity']:>13} {wall_col:>16} {row['cpu_s']:>8.3f} "
-            f"{rss_col:>18} {row['det']:>9} {status:>6}"
+            f"{row['process_wall_s']:>10.3f} {row['process_cpu_s']:>8.3f} {rss_col:>18} {row['det']:>9} {status:>6}"
         )
     print(sep)
     print(f"Total gate wall time: {total_wall_s:.2f}s (units: seconds, MB = 1024 KiB)")
