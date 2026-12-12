@@ -18,11 +18,13 @@ roles = ["input"]
 sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 
 [components]
+"rows.expression_shape" = "src/domain/expression_shapes/service.rs"
 "analysis.expression_shape" = "src/domain/shape_facts/service.rs"
 "fill.expression_shape.key" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 "fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 
 [operations]
+"rows.expression_shape" = 1
 "analysis.expression_shape" = 1
 "fill.expression_shape.key" = 1
 "fill.expression_shape" = 1
@@ -40,11 +42,13 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"rows.expression_shape" = ["decoded-rows"]
 "analysis.expression_shape" = ["decoded-rows"]
 "fill.expression_shape.key" = ["decoded-rows"]
 "fill.expression_shape" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.expression_shape" = "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows"
 "analysis.expression_shape" = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
 
 [[points]]
@@ -74,5 +78,17 @@ counts = {}
 [[points]]
 operation = "fill.expression_shape"
 point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.expression_shape"
+point = "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows"
 calls = 1
 counts = {}

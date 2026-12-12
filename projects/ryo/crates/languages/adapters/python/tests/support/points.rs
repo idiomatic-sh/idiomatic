@@ -1092,6 +1092,21 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
         )],
         [("0x10, 2.0, 1j, True\n", [2]), ("pass\n", [0])],
     );
+    exercise_batches(
+        language,
+        log,
+        [
+            (
+                Relation::ExpressionShape,
+                "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows",
+            ),
+            (
+                Relation::ExpressionType,
+                "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows",
+            ),
+        ],
+        [("1\n2\n", [2, 2]), ("pass\n", [0, 0])],
+    );
     let names = [
         (
             Relation::CallArgument,

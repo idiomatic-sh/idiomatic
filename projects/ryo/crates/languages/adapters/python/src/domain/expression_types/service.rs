@@ -1,5 +1,16 @@
 //! The `expression_types` service: basic type inclusion, union, and binary operator inference.
 
+use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::service::NodeService;
+use crate::domain::node::types::SyntaxFile;
+use crate::domain::nodes::types::Category;
+use crate::domain::syntax::service::{category_of, kind_of};
+use ryo_language::TreeRead as _;
+
+use crate::domain::model_names::service::ModelNamesService;
+
 use super::interface::ExpressionTypes;
 use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
 
@@ -28,6 +39,54 @@ use crate::domain::nodes::types::Node;
 pub(crate) struct ExpressionTypesService;
 
 impl ExpressionTypes for ExpressionTypesService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::ExpressionTypeWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::ExpressionTypeWriter { instruments }
+    }
+
+    fn type_rows(
+        &self,
+        file: &SyntaxFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        memo: &mut FixedWords,
+        id: ryo_language::Position,
+        found: &Resolution,
+        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+    ) {
+        if category_of(kind_of((file.table).kind_of(id))) != Category::Expression {
+            return;
+        }
+        let mut write = |resolution: ryo_language::NameText<'static>,
+                         kind: ryo_language::NameText<'static>| {
+            rows.write(ryo_language::ExpressionTypeRow {
+                id: NodeService.node_cell(file, id),
+                resolution: ModelNamesService.fixed_word(words, memo, resolution),
+                type_: ModelNamesService.fixed_word(words, memo, kind),
+                file: file.file,
+                span: NodeService.span_at(file, id),
+            });
+        };
+        let name = crate::domain::expression_types::constants::name;
+        let (label, none) = (
+            ryo_language::NameText::from,
+            ryo_language::NameText::from(super::constants::NO_TYPE),
+        );
+        match found {
+            Resolution::Atom(kind) => write(label(super::constants::ATOM), name(*kind)),
+            Resolution::Union(kinds) => {
+                for kind in kinds {
+                    write(label(super::constants::UNION), name(*kind));
+                }
+            }
+            Resolution::Unknown => write(label(super::constants::UNKNOWN), none),
+            Resolution::TypeError => write(label(super::constants::TYPE_ERROR), none),
+        }
+    }
+
     fn union(&self, left: Resolution, right: Resolution) -> Resolution {
         match (left, right) {
             (Resolution::TypeError, _) | (_, Resolution::TypeError) => Resolution::TypeError,
@@ -163,5 +222,33 @@ impl ExpressionTypes for ExpressionTypesService {
             };
         }
         Resolution::Unknown
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteExpressionTypes
+    for super::types::ExpressionTypeWriter<'_, I>
+{
+    fn expression_type_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        types: &[Resolution],
+        words: &mut ryo_language::Dictionary,
+        memo: &mut FixedWords,
+        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ExpressionTypeWriter.expression_type_rows)
+            )));
+        for (place, found) in types.iter().enumerate() {
+            let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+            let id = NodeService.table_id(syntax.tree.segments, place);
+            ExpressionTypesService.type_rows(syntax, words, memo, id, found, rows);
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

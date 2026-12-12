@@ -58,3 +58,14 @@ pub(crate) const FIXED_NAMES: &[&str] = &[
     label(BasicType::Ellipsis),
     label(BasicType::Unrecognized),
 ];
+
+/// The `atom` relation label.
+pub(crate) const ATOM: &str = "atom";
+/// The `union` relation label.
+pub(crate) const UNION: &str = "union";
+/// The `unknown` relation label.
+pub(crate) const UNKNOWN: &str = crate::domain::language::constants::UNKNOWN;
+/// The `type-error` relation label.
+pub(crate) const TYPE_ERROR: &str = "type-error";
+/// The `empty` relation label.
+pub(crate) const NO_TYPE: &str = "";
