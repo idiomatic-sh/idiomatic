@@ -15,100 +15,122 @@ use crate::partition::concepts::demand::service::{
 };
 use crate::partition::concepts::filters::service::{crossing_columns, crossing_keys};
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
+use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_table::{CellKind, ColumnNumber, NameText};
 use std::collections::BTreeSet;
 
-/// Compute `RuleCut::{FileLocal, ProjectOnly, Split}` and all crossings for one rule.
-pub(crate) fn compute_rule_cut(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    local: &[Locality],
-    scopes: &[StepScope],
-) -> RuleCut {
-    let RuleEmit::Written(written_emit) = emit(steps, rule) else {
-        return RuleCut::ProjectOnly;
-    };
-    if all_bases_scope_only(steps) == ScopeOnly::Yes {
-        return RuleCut::ProjectOnly;
+/// Determine the cut and the dependencies that cross the file boundary.
+#[derive(Debug)]
+pub(crate) struct RuleCuts<I> {
+    /// Shared with the enclosing partition service.
+    instruments: I,
+}
+
+impl<I: Instruments> RuleCuts<I> {
+    /// Bind the recorder once for the lifetime of the planner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let emit_step = written_emit.step;
-    let cross_emit = locality_at(local, emit_step) != Locality::Local;
-    let wide = cross_emit || has_unsliced_host(steps, local) == UnslicedHost::Present;
-    if !wide {
-        return RuleCut::FileLocal;
-    }
-    let count = calls(steps).len();
-    let mut reached = vec![StepReach::Unreached; count];
-    if let Some(slot) = reached.get_mut(usize::from(emit_step)) {
-        *slot = StepReach::Reached;
-    }
-    for place in (0..count).rev() {
-        let step_num = StepNumber::from(place);
-        if reach_at(&reached, step_num) == StepReach::Reached
-            && locality_at(local, step_num) != Locality::Local
-        {
-            for &src in step_inputs_of(steps, step_num) {
-                if let Some(slot) = reached.get_mut(usize::from(src)) {
+
+    /// Compute `RuleCut::{FileLocal, ProjectOnly, Split}` and all crossings for one rule.
+    pub(crate) fn compute_rule_cut(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        local: &[Locality],
+        scopes: &[StepScope],
+    ) -> RuleCut {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::compute_rule_cut)).into(),
+            || {
+                let RuleEmit::Written(written_emit) = emit(steps, rule) else {
+                    return RuleCut::ProjectOnly;
+                };
+                if all_bases_scope_only(steps) == ScopeOnly::Yes {
+                    return RuleCut::ProjectOnly;
+                }
+                let emit_step = written_emit.step;
+                let cross_emit = locality_at(local, emit_step) != Locality::Local;
+                let wide = cross_emit || has_unsliced_host(steps, local) == UnslicedHost::Present;
+                if !wide {
+                    return RuleCut::FileLocal;
+                }
+                let count = calls(steps).len();
+                let mut reached = vec![StepReach::Unreached; count];
+                if let Some(slot) = reached.get_mut(usize::from(emit_step)) {
                     *slot = StepReach::Reached;
                 }
-            }
-        }
-    }
-    let input_set = collect_crossing_inputs(steps, local, &reached, emit_step);
-    if input_set.is_empty() && cross_emit {
-        return RuleCut::ProjectOnly;
-    }
-    let cross_readers = collect_cross_readers(steps, local, &reached);
-    let keyed = collect_keyed_domains(steps, rule, local, &reached, &input_set);
-    let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
-    let reach = collect_reach_domains(steps, rule, local, &reached, &input_set);
-    let subjects = compute_subject_scopes(steps, rule, &input_set);
-    let crossing = input_set
-        .iter()
-        .map(|&source| {
-            let source_idx = usize::from(source);
-            let reader_slice = cross_readers.get(source_idx).map_or(&[][..], Vec::as_slice);
-            let columns = crossing_columns(steps, rule, source, reader_slice);
-            let keys = crossing_keys(steps, rule, source, reader_slice);
-            let bound = if let Some(&domain) = ancestor.get(&source) {
-                CrossingBound::BelowAncestorDomain(domain)
-            } else if let Some(demand) = keyed.get(&source) {
-                CrossingBound::KeyedBy {
-                    column: demand.column,
-                    nodes: demand.nodes.clone(),
+                for place in (0..count).rev() {
+                    let step_num = StepNumber::from(place);
+                    if reach_at(&reached, step_num) == StepReach::Reached
+                        && locality_at(local, step_num) != Locality::Local
+                    {
+                        for &src in step_inputs_of(steps, step_num) {
+                            if let Some(slot) = reached.get_mut(usize::from(src)) {
+                                *slot = StepReach::Reached;
+                            }
+                        }
+                    }
                 }
-            } else if let Some(nodes) = reach.get(&source) {
-                CrossingBound::Reachable(nodes.clone())
-            } else {
-                CrossingBound::All
-            };
-            let subject = match subjects
-                .get(source_idx)
-                .copied()
-                .unwrap_or(SubjectUse::Unseen)
-            {
-                SubjectUse::File(column) => SubjectScope::AdmittedBy(column),
-                SubjectUse::Unseen | SubjectUse::Whole => SubjectScope::AllRows,
-            };
-            Crossing {
-                step: source,
-                columns,
-                keys,
-                bound,
-                subject,
-                shape: shape(steps, source).clone(),
-            }
-        })
-        .collect();
-    RuleCut::Split(Cut {
-        steps: scopes.to_vec(),
-        crossing,
-        emit: scopes
-            .get(usize::from(emit_step))
-            .copied()
-            .unwrap_or(StepScope::CrossFile),
-    })
+                let input_set = collect_crossing_inputs(steps, local, &reached, emit_step);
+                if input_set.is_empty() && cross_emit {
+                    return RuleCut::ProjectOnly;
+                }
+                let cross_readers = collect_cross_readers(steps, local, &reached);
+                let keyed = collect_keyed_domains(steps, rule, local, &reached, &input_set);
+                let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
+                let reach = collect_reach_domains(steps, rule, local, &reached, &input_set);
+                let subjects = compute_subject_scopes(steps, rule, &input_set);
+                let crossing = input_set
+                    .iter()
+                    .map(|&source| {
+                        let source_idx = usize::from(source);
+                        let reader_slice =
+                            cross_readers.get(source_idx).map_or(&[][..], Vec::as_slice);
+                        let columns = crossing_columns(steps, rule, source, reader_slice);
+                        let keys = crossing_keys(steps, rule, source, reader_slice);
+                        let bound = if let Some(&domain) = ancestor.get(&source) {
+                            CrossingBound::BelowAncestorDomain(domain)
+                        } else if let Some(demand) = keyed.get(&source) {
+                            CrossingBound::KeyedBy {
+                                column: demand.column,
+                                nodes: demand.nodes.clone(),
+                            }
+                        } else if let Some(nodes) = reach.get(&source) {
+                            CrossingBound::Reachable(nodes.clone())
+                        } else {
+                            CrossingBound::All
+                        };
+                        let subject = match subjects
+                            .get(source_idx)
+                            .copied()
+                            .unwrap_or(SubjectUse::Unseen)
+                        {
+                            SubjectUse::File(column) => SubjectScope::AdmittedBy(column),
+                            SubjectUse::Unseen | SubjectUse::Whole => SubjectScope::AllRows,
+                        };
+                        Crossing {
+                            step: source,
+                            columns,
+                            keys,
+                            bound,
+                            subject,
+                            shape: shape(steps, source).clone(),
+                        }
+                    })
+                    .collect();
+                RuleCut::Split(Cut {
+                    steps: scopes.to_vec(),
+                    crossing,
+                    emit: scopes
+                        .get(usize::from(emit_step))
+                        .copied()
+                        .unwrap_or(StepScope::CrossFile),
+                })
+            },
+        )
+    }
 }
 
 /// Collect the sorted set of file-local steps consumed across the cut.
