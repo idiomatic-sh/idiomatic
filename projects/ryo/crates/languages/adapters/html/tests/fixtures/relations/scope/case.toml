@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "9048d86c2588184ead2ec96bc4c1357ecd608f6a4d32bf8a03694bd078dade4e"
 
 [components]
+"rows.scope" = "src/domain/walked_values/service.rs"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
+"rows.scope" = 1
 "fill.scope" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.scope" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.scope" = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+
+[[points]]
+operation = "rows.scope"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
+calls = 1
+counts = {}

@@ -1,26 +1,172 @@
-//! The `walked_values` service: stateless implementation of `WalkedValues` over a finished HTML `FileTree`.
+//! The `walked_values` service: file writers and value readers implementing `WalkedValues` over a finished HTML `FileTree`.
 
 use super::interface::WalkedValues;
 use super::types::Gap;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TextBuffer;
+use crate::domain::file_view::types::{HtmlFile, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
     SECTION, STYLE, TEMPLATE, WORD_SPACE,
 };
+use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::service::url_valued;
 use crate::domain::syntax::types::{
     Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
 };
+use ryo_language::{DeclarationKind, DefinesRow, NameText, ProseRow, ReferenceRow, ScopeRow};
 use ryo_language::{FileTree, Position};
 
-/// Stateless unit service implementing `WalkedValues`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WalkedValuesService;
+/// HTML document writers borrowing one worker kit.
+#[derive(Debug)]
+pub(crate) struct WalkedValuesService<'i, I> {
+    /// Instruments selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl WalkedValues for WalkedValuesService {
+impl<'i, I> WalkedValuesService<'i, I> {
+    /// Borrow the requesting worker's kit for a file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
+    fn defines_rows(
+        &self,
+        file: &mut HtmlFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<DefinesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedValuesService.defines_rows)
+            )));
+        let tree = file.tree;
+        let scratch = &mut *file.text_scratch;
+        for at in FileViewService.elements(tree) {
+            let elem_kind = FileViewService.kind(tree, at);
+            if !matches!(elem_kind, Kind::Node(Node::Element | Node::Attribute)) {
+                continue;
+            }
+            let (declared, name) = match self.defined(tree, at) {
+                Defined::Section(heading) => {
+                    self.section_name_into(tree, heading, scratch);
+                    (
+                        DeclarationKind::Section,
+                        FileViewService.word(words, NameText::from(scratch.0.as_str())),
+                    )
+                }
+                Defined::Label => (
+                    DeclarationKind::Label,
+                    FileViewService
+                        .word(words, FileViewService.property(tree, at, Property::Value)),
+                ),
+                Defined::Nothing => continue,
+            };
+            let refinement = FileViewService.word(words, kind_name(elem_kind));
+            rows.write(DefinesRow {
+                id: FileViewService.node_cell(file.file, at),
+                kind: declared,
+                refinement,
+                name,
+                owner: FileViewService.node_cell(file.file, self.owner(tree, at)),
+                file: file.file,
+                span: FileViewService.span_at(tree, at),
+            });
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn prose_rows(
+        &self,
+        file: &mut HtmlFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ProseRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedValuesService.prose_rows)
+            )));
+        let tree = file.tree;
+        let scratch = &mut *file.text_scratch;
+        for at in FileViewService.elements(tree) {
+            if FileViewService.kind(tree, at) == Kind::Node(Node::Element)
+                && self.run_words(tree, at) == Wording::Words
+            {
+                self.run_name_into(tree, at, scratch);
+                rows.write(ProseRow {
+                    id: FileViewService.node_cell(file.file, at),
+                    owner: FileViewService.node_cell(file.file, self.run_owner(tree, at)),
+                    text: FileViewService.word(words, NameText::from(scratch.0.as_str())),
+                    file: file.file,
+                    span: FileViewService.span_at(tree, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn scope_rows(&self, file: &HtmlFile<'_>, rows: &mut impl ryo_language::Rows<ScopeRow>) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedValuesService.scope_rows)
+            )));
+        let tree = file.tree;
+        for at in FileViewService.elements(tree) {
+            if matches!(
+                FileViewService.kind(tree, at),
+                Kind::Node(Node::SourceFile | Node::Element)
+            ) && (self.is_root(tree, at) == Rootness::Root
+                || self.section(tree, at) == Section::Section)
+            {
+                rows.write(ScopeRow {
+                    parent: FileViewService.node_cell(file.file, self.owner(tree, at)),
+                    child: FileViewService.node_cell(file.file, at),
+                    file: file.file,
+                    span: FileViewService.span_at(tree, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn reference_rows(
+        &self,
+        file: &HtmlFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ReferenceRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedValuesService.reference_rows)
+            )));
+        let tree = file.tree;
+        for at in FileViewService.elements(tree) {
+            if FileViewService.kind(tree, at) == Kind::Node(Node::Attribute)
+                && self.reference(tree, at) == Reference::Url
+            {
+                rows.write(ReferenceRow {
+                    occurrence: FileViewService.node_cell(file.file, at),
+                    owner: FileViewService.node_cell(file.file, self.owner(tree, at)),
+                    target: FileViewService.word(words, FileViewService.target(tree, at)),
+                    file: file.file,
+                    span: FileViewService.span_at(tree, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
     fn is_root(&self, tree: &FileTree, at: Position) -> Rootness {
         if FileViewService.parent(tree, at) == at {
             Rootness::Root
@@ -30,16 +176,7 @@ impl WalkedValues for WalkedValuesService {
     }
 
     fn section(&self, tree: &FileTree, at: Position) -> Section {
-        if FileViewService.kind(tree, at) == Kind::Node(Node::Element)
-            && matches!(
-                <&str>::from(FileViewService.property(tree, at, Property::Name)),
-                ARTICLE | ASIDE | NAV | SECTION
-            )
-        {
-            Section::Section
-        } else {
-            Section::Other
-        }
+        section(tree, at)
     }
 
     fn owner(&self, tree: &FileTree, at: Position) -> Position {
@@ -136,7 +273,7 @@ fn anchor(tree: &FileTree, at: Position) -> Anchor {
 fn title(tree: &FileTree, at: Position) -> Option<Position> {
     FileViewService.children(tree, at).find_map(|child| {
         if FileViewService.kind(tree, child) != Kind::Node(Node::Element)
-            || WalkedValuesService.section(tree, child) == Section::Section
+            || section(tree, child) == Section::Section
         {
             return None;
         }
@@ -279,5 +416,19 @@ fn gather(
             | Kind::Token(_)
             | Kind::Extra(_) => {}
         }
+    }
+}
+
+/// A nested section starts a new heading search.
+fn section(tree: &FileTree, at: Position) -> Section {
+    if FileViewService.kind(tree, at) == Kind::Node(Node::Element)
+        && matches!(
+            <&str>::from(FileViewService.property(tree, at, Property::Name)),
+            ARTICLE | ASIDE | NAV | SECTION
+        )
+    {
+        Section::Section
+    } else {
+        Section::Other
     }
 }

@@ -103,6 +103,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 
 /// Runs the HTML instrumentation point balance check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_writer_rounds()?;
     let log = PointLog::default();
     let linked =
         ryo_html::linked(log.clone()).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
@@ -153,5 +154,99 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert!(declined.is_err(), "non-HTML file must return Err from walk");
     let after_error = log.snapshot()?;
     assert_all_points_lifo_balanced(&after_error);
+    Ok(())
+}
+
+/// Compare repeated ordered rows on a populated document and a silent one.
+fn check_writer_rounds() -> Result<(), String> {
+    use super::{contract::all_columns, tables_fake::ColumnSink};
+    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
+    let writers = [
+        (
+            Relation::Scope,
+            "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows",
+        ),
+        (
+            Relation::Defines,
+            "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows",
+        ),
+        (
+            Relation::Prose,
+            "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows",
+        ),
+        (
+            Relation::Reference,
+            "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows",
+        ),
+    ];
+    let cases = [
+        (
+            "<section id='start'><h1>Title</h1><p>See <a href='a'>link</a>.</p></section>",
+            [2, 2, 2, 1],
+        ),
+        ("<script>silent()</script>", [1, 0, 0, 0]),
+    ];
+    for (source, expected) in cases {
+        let log = PointLog::default();
+        let linked = ryo_html::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("text.html"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        linked
+            .walk()
+            .open()
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |file, _| {
+                    for ((relation, _), count) in writers.into_iter().zip(expected) {
+                        let demand = all_columns(CatalogService.kinds(relation).len());
+                        let mut first = ColumnSink::default();
+                        let mut again = ColumnSink::default();
+                        for rows in [&mut first, &mut again] {
+                            let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
+                            assert_eq!(
+                                answer,
+                                FactAnswer::Answered(FillExtent::Asked),
+                                "{relation:?} on {source}"
+                            );
+                            assert_eq!(
+                                rows.columns.first().map(Vec::len),
+                                Some(count),
+                                "{relation:?} on {source}"
+                            );
+                        }
+                        assert_eq!(
+                            first.columns, again.columns,
+                            "repeat {relation:?} on {source}"
+                        );
+                    }
+                },
+            )
+            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        let events = log.snapshot()?;
+        assert_all_points_lifo_balanced(&events);
+        let actual: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Enter(name) if writers.iter().any(|(_, point)| point == name) => Some(*name),
+                Event::Enter(_) | Event::Leave(..) => None,
+            })
+            .collect();
+        let ordered: Vec<_> = writers
+            .into_iter()
+            .flat_map(|(_, point)| [point, point])
+            .collect();
+        assert_eq!(actual, ordered, "one writer per request for {source}");
+    }
     Ok(())
 }

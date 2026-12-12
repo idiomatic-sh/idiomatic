@@ -68,6 +68,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         StringLiteral => ("fill.string_literal", "string_literal", "input.html"),
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.html"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Defines at "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows" => ("rows.defines", "defines", "input.html"),
+        Prose at "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows" => ("rows.prose", "prose", "input.html"),
+        Scope at "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows" => ("rows.scope", "scope", "input.html"),
+        Reference at "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows" => ("rows.reference", "reference", "input.html"),
+    );
     suite.finish()
 }
 

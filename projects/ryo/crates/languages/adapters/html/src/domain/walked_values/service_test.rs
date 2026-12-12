@@ -56,22 +56,23 @@ fn subject(scenario: Scenario) -> Value {
     );
     assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
     let finished = ryo_language::finished(&mut writer);
+    let values = WalkedValuesService::new(&crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::SectionAndProse => {
             let mut scratch = TextBuffer::default();
             let mut saw_title = false;
             let mut saw_prose = false;
             for at in FileViewService.elements(finished) {
-                if let Defined::Section(heading) = WalkedValuesService.defined(finished, at) {
-                    WalkedValuesService.section_name_into(finished, heading, &mut scratch);
+                if let Defined::Section(heading) = values.defined(finished, at) {
+                    values.section_name_into(finished, heading, &mut scratch);
                     if scratch.0 == "Hello world" {
                         saw_title = true;
                     }
                 }
                 if FileViewService.kind(finished, at) == Kind::Node(Node::Element)
-                    && WalkedValuesService.run_words(finished, at) == Wording::Words
+                    && values.run_words(finished, at) == Wording::Words
                 {
-                    WalkedValuesService.run_name_into(finished, at, &mut scratch);
+                    values.run_name_into(finished, at, &mut scratch);
                     if scratch.0 == "Read now." {
                         saw_prose = true;
                     }
@@ -86,7 +87,7 @@ fn subject(scenario: Scenario) -> Value {
         Scenario::UrlReference => {
             let found = FileViewService.elements(finished).any(|at| {
                 FileViewService.kind(finished, at) == Kind::Node(Node::Attribute)
-                    && WalkedValuesService.reference(finished, at) == Reference::Url
+                    && values.reference(finished, at) == Reference::Url
             });
             if found { "url" } else { "none" }
         }
