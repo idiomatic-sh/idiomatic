@@ -1,12 +1,26 @@
-//! Private free helpers for `validate` attribution and refusal formatting.
+//! Declaration resolution and helpers for `validate` attribution and refusal formatting.
 
 use super::constants::ANONYMOUS_SOURCE;
+use super::types::{ValidatePoint, ValidationContext};
 use core::fmt;
-use ryo_language::LanguageConnection;
+use instrumentation::Instruments;
+use ryo_language::{LanguageConnection, LanguagePort};
 use ryo_relations::RelationName;
 use ryo_ryoql::syntax::service::{query_source_id_text, sites};
 use ryo_ryoql::{Attribution, NamedRelationSchema, QueryOrigin, RefusedKind, RefusedQuery};
 use ryo_table::{ColumnName, ShapeColumn};
+
+/// Collect explicit and linked declarations in the context chosen for this validator.
+pub(super) fn declarations(
+    context: &ValidationContext<impl LanguagePort, impl Instruments>,
+    explicit: Vec<NamedRelationSchema>,
+) -> Vec<NamedRelationSchema> {
+    context
+        .instruments
+        .measure(ValidatePoint::Declarations.into(), || {
+            merge_named_declarations(explicit, context.language.connections())
+        })
+}
 
 /// Merges explicit named relation schemas before linked language declarations, keeping first match per name.
 pub(super) fn merge_named_declarations(

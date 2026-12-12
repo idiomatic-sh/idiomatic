@@ -225,6 +225,8 @@ struct ExpectedPoints {
     validate: PointName,
     /// `validate.validate.kinds` point.
     kinds: PointName,
+    /// Schema merge before checking.
+    declarations: PointName,
     /// `validate.validate.check` point.
     check: PointName,
     /// Concrete ryoql adapter dispatch.
@@ -313,15 +315,15 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
     let valid_res = validator.validate(request_for(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
     ));
-    let Ok(_) = valid_res else {
-        panic!("valid query must succeed");
-    };
+    assert!(valid_res.is_ok(), "valid query must succeed");
     let success_events = kit.drain_events();
     assert_balanced(&success_events);
     let expected_success = [
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Entered(pts.ryoql),
         RecordedEvent::Left(pts.ryoql, Vec::new()),
@@ -355,6 +357,8 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Entered(pts.ryoql),
         RecordedEvent::Left(pts.ryoql, Vec::new()),
@@ -416,6 +420,8 @@ fn record_scripted_traces(
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Entered(pts.ryoql),
         RecordedEvent::Left(pts.ryoql, Vec::new()),
@@ -449,6 +455,8 @@ fn record_scripted_traces(
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Entered(pts.ryoql),
         RecordedEvent::Left(pts.ryoql, Vec::new()),
@@ -543,6 +551,8 @@ fn record_custom_port_traces(
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
@@ -572,6 +582,8 @@ fn record_custom_port_traces(
         RecordedEvent::Entered(pts.validate),
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.declarations),
+        RecordedEvent::Left(pts.declarations, Vec::new()),
         RecordedEvent::Entered(pts.check),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
@@ -593,6 +605,7 @@ fn record_custom_port_traces(
 fn validate_enters_every_point() {
     let pts = ExpectedPoints {
         validate: instrumentation::point_literal(b"validate.validate"),
+        declarations: instrumentation::point_literal(b"validate.declarations"),
         kinds: instrumentation::point_literal(b"validate.validate.kinds"),
         ryoql: instrumentation::point_literal(b"validate.check.ryoql"),
         check: instrumentation::point_literal(b"validate.validate.check"),
@@ -614,6 +627,7 @@ fn validate_enters_every_point() {
     for point in [
         pts.validate,
         pts.kinds,
+        pts.declarations,
         pts.check,
         pts.ryoql,
         pts.judge,

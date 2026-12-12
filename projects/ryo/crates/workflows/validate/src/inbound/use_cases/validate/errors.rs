@@ -1,6 +1,8 @@
 //! Failures returned by the `validate` use case.
 
+use super::service::{attributed_origin, write_located_suffix, write_refused_query};
 use super::types::{LocatedSuffix, RefusedDisplay};
+use core::fmt;
 use ryo_ryoql::{Attribution, QuerySpan, RefusalMessage, RefusedQuery};
 
 /// Why a query is not valid; each refusal has its own variant.
@@ -28,4 +30,19 @@ pub enum ValidateError {
         /// Named or traced comparison span, otherwise the whole root in bytes.
         span: QuerySpan,
     },
+}
+
+impl fmt::Display for RefusedDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_refused_query(self.0, f)
+    }
+}
+
+impl fmt::Display for LocatedSuffix<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match attributed_origin(self.0) {
+            Some(origin) => write_located_suffix(origin, f),
+            None => Ok(()),
+        }
+    }
 }

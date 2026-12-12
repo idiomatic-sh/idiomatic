@@ -9,17 +9,24 @@ source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Validate ruff corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [components]
+"validate.declarations" = "src/inbound/use_cases/validate/service.rs"
 "validate.single" = "src/inbound/use_cases/validate/use_case.rs"
 "validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
 
 [operations]
+"validate.declarations" = 1
 "validate.single" = 1
 "validate.judge.plan" = 1
 "validate.check.ryoql" = 1
 "validate.validate" = 3
 "validate.check" = 3
 "validate.judge" = 3
+
+[[files]]
+path = "declarations.expected"
+roles = ["expected"]
+sha256 = "d4569fd1965cce211833687005105c5567980f282919e48cd97203db9fd010ce"
 
 [[files]]
 path = "controls/deprecated_cfg_attr.ryoql"
@@ -181,7 +188,20 @@ calls = 1
 counts = {}
 outcomes = { valid = 1 }
 
+[[points]]
+operation = "validate.validate"
+point = "validate.declarations"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "validate.declarations"
+point = "validate.declarations"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"validate.declarations" = ["declaration-order-and-types"]
 "validate.single" = ["validate-verdicts"]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]

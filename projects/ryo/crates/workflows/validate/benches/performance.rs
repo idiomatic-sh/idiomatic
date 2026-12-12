@@ -22,7 +22,7 @@ mod outbound {
 use inbound::use_cases::validate::{
     BASE_INPUTS, SingleValidationReplay, ValidateReplay, subject_dir, validate_growth,
 };
-use outbound::check::CheckReplay;
+use outbound::check::{CheckReplay, DeclarationReplay};
 use outbound::judge::JudgeReplay;
 use std::io::{self, Write as _};
 use std::path::Path;
@@ -45,6 +45,7 @@ fn validate(bencher: divan::Bencher<'_, '_>, size: u16) {
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    suite.run_corpus_matrix::<DeclarationReplay>(&dir)?;
     suite.run_corpus_matrix::<SingleValidationReplay>(&dir)?;
     suite.run_corpus_matrix::<ValidateReplay<ryo_replay::RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<CheckReplay<ryo_replay::RecordingKit>>(&dir)?;

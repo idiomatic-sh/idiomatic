@@ -9,17 +9,24 @@ source = "django/db/models/query.py"
 workload = "Validate django corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [components]
+"validate.declarations" = "src/inbound/use_cases/validate/service.rs"
 "validate.single" = "src/inbound/use_cases/validate/use_case.rs"
 "validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
 
 [operations]
+"validate.declarations" = 1
 "validate.single" = 1
 "validate.judge.plan" = 1
 "validate.check.ryoql" = 1
 "validate.validate" = 2
 "validate.check" = 2
 "validate.judge" = 2
+
+[[files]]
+path = "declarations.expected"
+roles = ["expected"]
+sha256 = "7234ee79d04a73b79133974a3e6b7ba6a06a0e8caf8fce4bc68a0be7d342894a"
 
 [[files]]
 path = "controls/E902.ryoql"
@@ -190,7 +197,20 @@ calls = 1
 counts = {}
 outcomes = { valid = 1 }
 
+[[points]]
+operation = "validate.validate"
+point = "validate.declarations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.declarations"
+point = "validate.declarations"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"validate.declarations" = ["declaration-order-and-types"]
 "validate.single" = ["validate-verdicts"]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]

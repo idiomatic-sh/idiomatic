@@ -2,10 +2,8 @@
 
 use super::constants::{
     OUTCOME_REFUSED, OUTCOME_UNCOMPILABLE, OUTCOME_UNKNOWN_KIND, OUTCOME_VALID, POINT_CHECK,
-    POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
+    POINT_DECLARATIONS, POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
-use super::service::{attributed_origin, write_located_suffix, write_refused_query};
-use core::fmt;
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_operators::{OperatorName, StepCount};
 use ryo_relations::{HostedRelation, RelationName};
@@ -41,24 +39,9 @@ pub struct ValidateReport {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RefusedDisplay<'a>(pub &'a RefusedQuery);
 
-impl fmt::Display for RefusedDisplay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_refused_query(self.0, f)
-    }
-}
-
 /// Formatting wrapper appending the source and byte suffix once for named or traced attributions.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LocatedSuffix<'a>(pub &'a Attribution);
-
-impl fmt::Display for LocatedSuffix<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match attributed_origin(self.0) {
-            Some(origin) => write_located_suffix(origin, f),
-            None => Ok(()),
-        }
-    }
-}
 
 /// Crate-private measuring points emitted by [`super::use_case::ValidateUseCaseImpl`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +50,8 @@ pub(super) enum ValidatePoint {
     Validate,
     /// `validate.validate.kinds`: asking linked languages for kind vocabularies.
     Kinds,
+    /// Merge explicit and linked relation schemas.
+    Declarations,
     /// `validate.validate.check`: running front checks through `CheckPort::check`.
     Check,
     /// `validate.validate.judge`: lowering and kind-checking through `JudgePort::judge`.
@@ -82,6 +67,7 @@ impl From<ValidatePoint> for PointName {
         match point {
             ValidatePoint::Validate => const { point_literal(POINT_VALIDATE) },
             ValidatePoint::Kinds => const { point_literal(POINT_KINDS) },
+            ValidatePoint::Declarations => const { point_literal(POINT_DECLARATIONS) },
             ValidatePoint::Check => const { point_literal(POINT_CHECK) },
             ValidatePoint::Judge => const { point_literal(POINT_JUDGE) },
             ValidatePoint::Locate => const { point_literal(POINT_LOCATE) },
@@ -112,4 +98,12 @@ impl From<ValidateOutcome> for OutcomeName {
             ValidateOutcome::UnknownKind => const { outcome_literal(OUTCOME_UNKNOWN_KIND) },
         }
     }
+}
+
+/// Language declarations and measurement kit bound at validator construction.
+pub(super) struct ValidationContext<L, I> {
+    /// Vocabulary and linked relation source.
+    pub(super) language: L,
+    /// Worker measurements for preparation and dispatch.
+    pub(super) instruments: I,
 }

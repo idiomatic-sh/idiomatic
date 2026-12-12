@@ -161,3 +161,142 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
         matches_rows(checks, "check-summary-and-locate", &expected.rows, &found);
     }
 }
+
+use crate::inbound::use_cases::validate::{CorpusLanguage, lower_service, text};
+use ryo_ryoql::{CheckedQuery, NamedRelationSchema};
+use ryo_table::{CellKind, ShapeColumn};
+use ryo_validate::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
+use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use std::sync::OnceLock;
+
+/// Observe the value crossing the port after the merge clock has closed.
+struct ObservedCheck<'a, C> {
+    /// Production adapter.
+    inner: C,
+    /// Exact schemas received by the checker.
+    received: &'a OnceLock<Vec<NamedRelationSchema>>,
+}
+
+impl<C: ryo_validate::outbound::check::interface::CheckPort>
+    ryo_validate::outbound::check::interface::CheckPort for ObservedCheck<'_, C>
+{
+    fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
+        assert!(
+            self.received.set(request.named.clone()).is_ok(),
+            "single front check"
+        );
+        self.inner.check(request)
+    }
+    fn summary(&self, checked: &CheckedQuery) -> QuerySummary {
+        self.inner.summary(checked)
+    }
+    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
+        self.inner.locate(checked, word)
+    }
+}
+
+/// A single-column control with a recognizable column name and type.
+fn schema(relation: &str, column: &str, kind: CellKind) -> NamedRelationSchema {
+    NamedRelationSchema {
+        name: relation.to_owned().into(),
+        columns: vec![ShapeColumn {
+            name: column.to_owned().into(),
+            kind,
+        }],
+    }
+}
+
+/// Verify explicit precedence, duplicates, and the order of linked declarations.
+pub(crate) struct DeclarationReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
+    const OPERATION: OperationId = OperationId::new("validate.declarations");
+    type Prepared = Option<(ValidateRequest, CorpusLanguage, ryo_replay::ComponentKit)>;
+    type Expected = String;
+    type Output<'a> = Option<Vec<NamedRelationSchema>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        let first = inputs
+            .check_requests
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing validation request"))?;
+        let mut linked = vec![
+            schema("replay-site", "linked", CellKind::Number),
+            schema("replay-link", "key", CellKind::Node),
+        ];
+        linked.extend(inputs.declared);
+        let language = CorpusLanguage::new(inputs.kinds, &linked);
+        let request = ValidateRequest {
+            text: first.text,
+            observations: first.observations,
+            hosted: first.hosted,
+            named: vec![
+                schema("replay-site", "anchor", CellKind::Span),
+                schema("replay-site", "later", CellKind::File),
+            ],
+        };
+        Ok(Preparation {
+            prepared: Some((request, language, kit.at_point("validate.declarations"))),
+            expected: text(capture, "declarations.expected")?.to_owned(),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (request, language, kit) = state.take()?;
+        let received = OnceLock::new();
+        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+            ObservedCheck {
+                inner: check_adapter(check_service(), kit.clone()),
+                received: &received,
+            },
+            judge_adapter(lower_service(), kit.clone()),
+            language,
+            kit,
+        );
+        let _report = validator.validate(request).ok()?;
+        received.into_inner()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let result = actual
+            .ok_or_else(|| ReplayError::new("validation failed or skipped front check"))
+            .and_then(|schemas| {
+                let mut found = String::new();
+                for schema in schemas {
+                    if schema.columns.is_empty() {
+                        return Err(ReplayError::new("empty declaration"));
+                    }
+                    for column in schema.columns {
+                        let kind = match column.kind {
+                            CellKind::Node => "Node",
+                            CellKind::Symbol => "Symbol",
+                            CellKind::Number => "Number",
+                            CellKind::File => "File",
+                            CellKind::Span => "Span",
+                            CellKind::Flag => "Flag",
+                        };
+                        found.push_str(schema.name.as_ref());
+                        found.push('\t');
+                        found.push_str(column.name.as_ref());
+                        found.push('\t');
+                        found.push_str(kind);
+                        found.push('\n');
+                    }
+                }
+                if &found == expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!(
+                        "expected {expected:?}, found {found:?}"
+                    )))
+                }
+            });
+        checks.check("declaration-order-and-types", result);
+    }
+}
