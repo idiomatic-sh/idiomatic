@@ -153,3 +153,17 @@ single_dispatch!(
 );
 single_dispatch!(CompileRoots, screen::ScreenReplay, "screen.prepare.roots");
 single_dispatch!(FinalizeProofs, screen::ScreenReplay, "screen.prepare.proof");
+single_dispatch!(
+    EvaluateFold,
+    scan::ScanReplay,
+    "engine.scan.evaluate-fold",
+    "execute.rule.evaluate",
+    scan::folded_case
+);
+single_dispatch!(
+    LocateFold,
+    scan::ScanReplay,
+    "engine.scan.locate-fold",
+    "execute.rule.locate",
+    scan::folded_case
+);

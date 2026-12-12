@@ -67,6 +67,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<suites::dispatch::ScanPublish>(&dir)?;
     suite.run_corpus_matrix::<suites::dispatch::CompileRoots>(&dir)?;
     suite.run_corpus_matrix::<suites::dispatch::FinalizeProofs>(&dir)?;
+    suite.run_corpus_matrix::<suites::dispatch::EvaluateFold>(&dir)?;
+    suite.run_corpus_matrix::<suites::dispatch::LocateFold>(&dir)?;
     suite.finish()
 }
 

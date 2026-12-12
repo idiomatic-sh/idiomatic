@@ -39,6 +39,8 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.publish" = "src/scan/concepts/rule_dispatch/service.rs"
 "engine.screen.prepare.roots" = "src/screen/concepts/compile/service.rs"
 "engine.screen.prepare.proof" = "src/screen/concepts/roots/service.rs"
+"engine.scan.evaluate-fold" = "src/scan/concepts/rule_dispatch/service.rs"
+"engine.scan.locate-fold" = "src/scan/concepts/rule_eval/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 10
@@ -65,6 +67,8 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.publish" = 1
 "engine.screen.prepare.roots" = 1
 "engine.screen.prepare.proof" = 1
+"engine.scan.evaluate-fold" = 1
+"engine.scan.locate-fold" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -568,3 +572,16 @@ operation = "engine.screen.prepare.proof"
 point = "screen.prepare.proof"
 calls = 1
 counts = { rows_out = 2 }
+
+[[points]]
+operation = "engine.scan.evaluate-fold"
+point = "execute.rule.evaluate"
+calls = 1
+counts = {}
+outcomes = { productive = 1 }
+
+[[points]]
+operation = "engine.scan.locate-fold"
+point = "execute.rule.locate"
+calls = 1
+counts = {}

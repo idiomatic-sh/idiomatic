@@ -221,7 +221,7 @@ pub(crate) fn synthetic_file(idx: u32, present_word: &str) -> FixtureFile {
 }
 
 /// Each file has an all-token projection, a literal filter, and a carried rule.
-pub(crate) type PublishedRows = [Vec<[u64; 3]>; 3];
+pub(crate) type PublishedRows = [Vec<[u64; 5]>; 3];
 
 /// Derive the two local projections directly from the capture, independently of
 /// the language walker, screen proofs, evaluator and table codecs.
@@ -245,10 +245,20 @@ pub(crate) fn expected_rows(
                 .source
                 .get(offset(start)?..offset(end)?)
                 .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let prefix = file
+                .source
+                .get(..offset(start)?)
+                .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let prefix = String::from_utf8_lossy(prefix);
+            let mut lines = prefix.split('\n');
+            let column = lines.next_back().map_or(0, |tail| tail.chars().count()) + 1;
+            let line = lines.count() + 1;
             let row = [
                 (file_id << u32::BITS) | position,
                 file_id,
                 (u64::from(start) << u32::BITS) | u64::from(end),
+                u64::try_from(line).map_err(|err| ReplayError::new(err.to_string()))?,
+                u64::try_from(column).map_err(|err| ReplayError::new(err.to_string()))?,
             ];
             rows[0].push(row);
             if text == literal {
