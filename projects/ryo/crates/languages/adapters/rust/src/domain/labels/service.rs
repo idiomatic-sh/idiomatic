@@ -171,6 +171,18 @@ const fn as_item(node: Node) -> Option<Category> {
 pub(crate) struct LabelsService;
 
 impl Labels for LabelsService {
+    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedLabels<'i, I>;
+    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::OrderedLabels { instruments }
+    }
+
+    fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
+        ryo_language::NameText::from(<&'static str>::from(field))
+    }
+
     fn category(&self, element: Kind) -> Category {
         let Kind::Node(node) = element else {
             return Category::Other;
@@ -248,5 +260,27 @@ impl Labels for LabelsService {
             .iter()
             .find_map(|(kind, field)| (*kind == node).then_some(*field))
             .unwrap_or(Field::None)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Vocabulary
+    for super::types::OrderedLabels<'_, I>
+{
+    fn names(&self) -> ryo_language::FieldNames {
+        use strum::IntoEnumIterator as _;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OrderedLabels.names)
+            )));
+        let names = ryo_language::FieldNames(
+            Field::iter()
+                .map(|field| LabelsService.field_name(field))
+                .collect(),
+        );
+        self.instruments.leave(mark, &[]);
+        names
     }
 }

@@ -142,6 +142,7 @@ where
 
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_field_names()?;
     check_manifest_roles()?;
     check_relation_writers()?;
     check_line_index_lifetime()?;
@@ -754,4 +755,44 @@ fn check_impl_index(events: &[Event], source: &str, builds: usize) -> Result<(),
             "expected {builds} index builds for {source:?}, observed {index:?}"
         ))
     }
+}
+
+/// Each vocabulary request gets exactly one ordered, complete field batch after its kind batch.
+fn check_field_names() -> Result<(), String> {
+    const KINDS: &str = "ryo_rust::domain::syntax::service::kind_names";
+    const FIELDS: &str = "ryo_rust::domain::labels::service::OrderedLabels.names";
+    let log = PointLog::default();
+    let linked = ryo_rust::linked(log.clone()).map_err(|err| err.to_string())?;
+    for _ in 0_usize..2 {
+        let offset = log.snapshot()?.len();
+        let names = linked.walk().vocabulary().fields;
+        let expected: Vec<_> = include_str!("../fixtures/field_names/expected.txt")
+            .lines()
+            .collect();
+        let actual: Vec<_> = names.0.into_iter().map(<&str>::from).collect();
+        assert_eq!(actual, expected, "ordered Rust field names");
+        let events = log.snapshot()?;
+        let selected: Vec<_> = events
+            .iter()
+            .skip(offset)
+            .filter(|event| {
+                matches!(
+                    event,
+                    Event::Enter(KINDS | FIELDS) | Event::Leave(KINDS | FIELDS, _)
+                )
+            })
+            .collect();
+        if !matches!(
+            selected.as_slice(),
+            [
+                Event::Enter(KINDS),
+                Event::Leave(KINDS, 0),
+                Event::Enter(FIELDS),
+                Event::Leave(FIELDS, 0)
+            ]
+        ) {
+            return Err(format!("unexpected Rust grammar sequence {selected:?}"));
+        }
+    }
+    Ok(())
 }

@@ -5,11 +5,11 @@
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{WalkFile, WalkNotes, WalkPorts, ensure_elements};
 use crate::domain::fact_extraction::interface::ExtractNote as _;
-use crate::domain::fields::interface::Fields as _;
-use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustWalk};
+use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
+use crate::domain::labels::service::LabelsService;
 use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::Mention as _;
 use crate::domain::relations::collections::relations::{
@@ -28,10 +28,9 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
-    Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError,
-    WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem,
+    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
@@ -334,12 +333,7 @@ where
     fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: kind_names(instruments),
-            fields: FieldNames(
-                FieldsService
-                    .fields()
-                    .map(|field| FieldsService.field_name(field))
-                    .collect(),
-            ),
+            fields: LabelsService.vocabulary(instruments).names(),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }
     }

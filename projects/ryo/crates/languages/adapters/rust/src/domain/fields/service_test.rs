@@ -3,6 +3,8 @@
 use super::interface::Fields as _;
 use super::service::FieldsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -45,7 +47,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let has_name = ElementReadsService
                 .positions(&elements)
                 .any(|pos| FieldsService.field_of(&tree, pos) == Field::Name);
-            let label = <&str>::from(FieldsService.field_name(Field::Name));
+            let label = <&str>::from(LabelsService.field_name(Field::Name));
             let status = if has_name { "found" } else { "missing" };
             Box::leak(format!("{label},{status}").into_boxed_str())
         }

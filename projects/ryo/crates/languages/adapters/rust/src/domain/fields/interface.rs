@@ -4,7 +4,7 @@ use super::types::TokenBitWord;
 use crate::domain::labels::types::Field;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::FileTreeWriter;
-use ryo_language::{FieldCode, NameText, Position};
+use ryo_language::{FieldCode, Position};
 
 /// Navigation used by the grammar for field roles.
 pub(crate) trait FieldTree {
@@ -36,12 +36,6 @@ pub(crate) trait Fields {
 
     /// Numeric field code stored in the file tree for `field`.
     fn field_bits(&self, field: Field) -> FieldCode;
-
-    /// Kebab-case vocabulary name for `field`.
-    fn field_name(&self, field: Field) -> NameText<'static>;
-
-    /// Iterates every field role in ascending numeric order.
-    fn fields(&self) -> impl Iterator<Item = Field>;
 
     /// Role of the element at `at` under its parent in `tree`.
     fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field;

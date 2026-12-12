@@ -11,6 +11,8 @@ use crate::domain::tokens::types::Token;
 /// What a row of the cases asks of the service.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Assert that the name in each slot belongs to that numeric field code.
+    Vocabulary,
     /// What an element of this kind is.
     Category(Kind),
     /// The role a node of this kind has by its kind alone.
@@ -27,6 +29,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("every_slot_matches_the_numeric_field_code"),
+        word: Word::Succeeds,
+        input: || Scenario::Vocabulary,
+        expect: Expect::Value("ordered"),
+    },
     Case {
         name: CaseName("a_binary_expression_is_an_expression"),
         word: Word::Succeeds,
@@ -89,6 +97,27 @@ const fn shown(what: Category) -> &'static str {
 
 fn subject(given: Input) -> Value {
     match given {
+        Scenario::Vocabulary => {
+            use super::interface::Vocabulary as _;
+            use super::types::Field;
+            use strum::EnumCount as _;
+            let names = LabelsService
+                .vocabulary(&crate::fixtures::contract::QuietKit)
+                .names();
+            if names.0.len() == Field::COUNT
+                && names.0.iter().enumerate().all(|(index, name)| {
+                    let Ok(code) = u16::try_from(index) else {
+                        return false;
+                    };
+                    Field::from_repr(code)
+                        .is_some_and(|field| <&str>::from(*name) == <&str>::from(field))
+                })
+            {
+                "ordered"
+            } else {
+                "wrong order"
+            }
+        }
         Scenario::Category(element) => shown(LabelsService.category(element)),
         Scenario::Kind(element) => LabelsService.kind_role(element).into(),
         Scenario::Token(parent, element) => LabelsService.token_role(parent, element).into(),

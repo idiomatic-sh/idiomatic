@@ -10,10 +10,9 @@ use crate::domain::syntax::service::{is_token, kind, kind_of, parent};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ElementReads as _, ElementReadsService, FieldCode, FileTreeWriter, NameText, Position, Tree,
+    ElementReads as _, ElementReadsService, FieldCode, FileTreeWriter, Position, Tree,
     TreeRead as _, field_code_from_le_bytes,
 };
-use strum::IntoEnumIterator as _;
 
 /// Stateless service implementing `Fields`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -132,14 +131,6 @@ impl Fields for FieldsService {
 
     fn field_bits(&self, field: Field) -> FieldCode {
         field_code_of(field)
-    }
-
-    fn field_name(&self, field: Field) -> NameText<'static> {
-        NameText::from(<&'static str>::from(field))
-    }
-
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
     }
 
     fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field {

@@ -271,6 +271,13 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
         "rust",
         "ryo_rust::domain::syntax::service::kind_names",
     );
+    ryo_replay::vocabulary_case!(fields;
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/field_names/case.toml"),
+        Provider,
+        "rust",
+        "ryo_rust::domain::labels::service::OrderedLabels.names",
+    );
     ryo_replay::recognition_cases!(
         suite,
         Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
