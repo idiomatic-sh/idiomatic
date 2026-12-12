@@ -72,6 +72,17 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("a_query_inside_a_fragment_is_not_a_directory"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                (Some("/assets/#more?path=/other/"), "x.html", Whose::Other),
+                "assets/x.html",
+            )
+        },
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("an_empty_base_is_the_file_itself"),
         word: Word::Succeeds,
         input: || ((Some(""), "x.html", Whose::Other), "docs/x.html"),

@@ -24,11 +24,10 @@ impl Bases for BasesService {
             Some(target) => {
                 // The URL without its query and fragment: they are not part of the directory the base names.
                 let raw = <&str>::from(target.0);
-                let path = raw
-                    .split(FRAGMENT)
-                    .next()
-                    .and_then(|before| before.split(QUERY).next())
-                    .unwrap_or_default();
+                let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);
+                let path = before_fragment
+                    .split_once(QUERY)
+                    .map_or(before_fragment, |(path, _)| path);
                 if path.is_empty() {
                     // A base that names no path is the document's own address.
                     Base::Absent
