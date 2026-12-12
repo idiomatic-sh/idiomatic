@@ -15,9 +15,11 @@ roles = ["expected"]
 sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
 
 [components]
+"compare.interpreted-glob" = "src/compare/concepts/glob_pattern/service.rs"
 "scalar.glob_any.bind" = "src/compare/collections/functions/glob_any/item.rs"
 
 [operations]
+"compare.interpreted-glob" = 1
 "scalar.glob_any.bind" = 1
 
 [[points]]
@@ -33,5 +35,20 @@ calls = 1
 counts = {}
 outcomes = { Interpreted = 1 }
 
+[[points]]
+operation = "compare.interpreted-glob"
+point = "ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern"
+calls = 1
+counts = {}
+outcomes = { RequiredLiteral = 1 }
+
+[[points]]
+operation = "scalar.glob_any.bind"
+point = "ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern"
+calls = 1
+counts = {}
+outcomes = { RequiredLiteral = 1 }
+
 [expected_outputs]
 "scalar.glob_any.bind" = ["bound-verdicts"]
+"compare.interpreted-glob" = ["bound-verdicts"]

@@ -1,8 +1,8 @@
 //! Compile eligible text globs into one regex set and retain the interpreter for the rest.
-use crate::compare::concepts::glob_pattern::service::{class_close, matches};
+use crate::compare::concepts::glob_pattern::interface::GlobInterpretation as _;
+use crate::compare::concepts::glob_pattern::service::matches;
 use crate::compare::concepts::glob_pattern::types::{
-    Alternated, AuthoredGlob, GlobIndex, GlobMatch, GlobPiece, GlobRegex, GlobText, OwnedGlobText,
-    Subject, TextGlobProgram,
+    GlobMatch, GlobRegex, GlobText, Subject, TextGlobProgram,
 };
 use crate::compare::constants::{OPTIONAL_DIRECTORY, REGEX_GROUP, REGEX_STAR, REGEX_START};
 use crate::compare::types::PredicateOutcome;
@@ -64,40 +64,6 @@ fn translate(pattern: GlobText<'_>) -> Option<GlobRegex> {
     (depth == 0).then_some(GlobRegex(expression))
 }
 
-/// Longest mandatory byte range available for rejecting an interpreted pattern.
-fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
-    let text = pattern.0;
-    if !text.is_ascii() || text.contains(['{', '}', '\\']) || text.contains(OPTIONAL_DIRECTORY.0) {
-        return GlobIndex(0)..GlobIndex(0);
-    }
-    let joined = Alternated {
-        before: GlobPiece(text),
-        alternative: GlobPiece::default(),
-        after: GlobPiece::default(),
-    };
-    let mut longest = 0..0;
-    let mut start = 0;
-    while start < text.len() {
-        let end = text
-            .get(start..)
-            .unwrap_or_default()
-            .find(['*', '?', '['])
-            .map_or(text.len(), |offset| start + offset);
-        if end - start > longest.len() {
-            longest = start..end;
-        }
-        if text.as_bytes().get(end) == Some(&b'[') {
-            let Some(class) = class_close(joined, GlobIndex(end)) else {
-                return GlobIndex(0)..GlobIndex(0);
-            };
-            start = class.close.0 + 1;
-        } else {
-            start = end + 1;
-        }
-    }
-    GlobIndex(longest.start)..GlobIndex(longest.end)
-}
-
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::GlobBinding for Owner
 {
@@ -118,11 +84,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 candidates.push(pattern);
                 expressions.push(regex.0);
             } else {
-                interpreted.push(owned(pattern));
+                interpreted.push(self.prepare_pattern(pattern));
             }
         }
         let compiled = regex::bytes::RegexSet::new(expressions).unwrap_or_else(|_| {
-            interpreted.extend(candidates.into_iter().map(owned));
+            interpreted.extend(
+                candidates
+                    .into_iter()
+                    .map(|pattern| self.prepare_pattern(pattern)),
+            );
             regex::bytes::RegexSet::empty()
         });
         let program = TextGlobProgram {
@@ -140,13 +110,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         program
     }
 }
-/// Retain the mandatory literal to cheaply reject misses in the interpreter.
-fn owned(pattern: GlobText<'_>) -> OwnedGlobText {
-    OwnedGlobText {
-        pattern: AuthoredGlob(pattern.0.into()),
-        required: required_literal(pattern),
-    }
-}
+
 /// Evaluate a prepared set in the same character/byte domains as the original branches.
 pub(crate) fn holds(program: &TextGlobProgram, value: TextBytes<'_>) -> PredicateOutcome {
     let value = <&[u8]>::from(value);

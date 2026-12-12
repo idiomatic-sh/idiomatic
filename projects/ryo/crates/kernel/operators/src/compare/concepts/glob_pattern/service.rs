@@ -1,8 +1,9 @@
 //! Match an authored glob that needs interpretation.
 use crate::compare::concepts::glob_pattern::types::{
-    Alternated, Byte, ClassBounds, ClassClose, ClassMembership, GlobIndex, GlobMatch, GlobPiece,
-    GlobText, Letter, Negation, Ruling, Subject,
+    Alternated, AuthoredGlob, Byte, ClassBounds, ClassClose, ClassMembership, GlobIndex, GlobMatch,
+    GlobPiece, GlobText, Letter, Negation, OwnedGlobText, Ruling, Subject,
 };
+use crate::compare::constants::OPTIONAL_DIRECTORY;
 /// How long the three pieces of a pattern are together.
 fn joined_len(pattern: Alternated<'_>) -> GlobIndex {
     GlobIndex(pattern.before.0.len() + pattern.alternative.0.len() + pattern.after.0.len())
@@ -52,7 +53,7 @@ fn refused_at_the_ends(pattern: Alternated<'_>, text: Subject<'_>) -> Ruling {
 
 /// Where the class that opens at `open` closes, and whether it is negated (`[!a-z]`); none when it never closes, and then
 /// the `[` is itself. A `]` right after the opening is a member of the class.
-pub(crate) fn class_close(pattern: Alternated<'_>, open: GlobIndex) -> Option<ClassClose> {
+pub(super) fn class_close(pattern: Alternated<'_>, open: GlobIndex) -> Option<ClassClose> {
     let open = open.0;
     let negated = matches!(byte_at(pattern, GlobIndex(open + 1)), Byte(b'!' | b'^'))
         && open + 1 < joined_len(pattern).0;
@@ -328,4 +329,62 @@ pub(crate) fn matches(pattern: GlobText<'_>, text: Subject<'_>) -> GlobMatch {
             matches(GlobText(&format!("{before}{}{after}", alternative.0)), text)
         }
     })
+}
+
+/// Longest mandatory byte range available for rejecting an interpreted pattern.
+fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
+    let text = pattern.0;
+    if !text.is_ascii() || text.contains(['{', '}', '\\']) || text.contains(OPTIONAL_DIRECTORY.0) {
+        return GlobIndex(0)..GlobIndex(0);
+    }
+    let joined = Alternated {
+        before: GlobPiece(text),
+        alternative: GlobPiece::default(),
+        after: GlobPiece::default(),
+    };
+    let mut longest = 0..0;
+    let mut start = 0;
+    while start < text.len() {
+        let end = text
+            .get(start..)
+            .unwrap_or_default()
+            .find(['*', '?', '['])
+            .map_or(text.len(), |offset| start + offset);
+        if end - start > longest.len() {
+            longest = start..end;
+        }
+        if text.as_bytes().get(end) == Some(&b'[') {
+            let Some(class) = class_close(joined, GlobIndex(end)) else {
+                return GlobIndex(0)..GlobIndex(0);
+            };
+            start = class.close.0 + 1;
+        } else {
+            start = end + 1;
+        }
+    }
+    GlobIndex(longest.start)..GlobIndex(longest.end)
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::GlobInterpretation for Owner
+{
+    fn prepare_pattern(&self, pattern: GlobText<'_>) -> OwnedGlobText {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::prepare_pattern)).into();
+        let start = kit.enter(point);
+        let required = required_literal(pattern);
+        let outcome = if required.start == required.end {
+            stringify!(Unfiltered)
+        } else {
+            stringify!(RequiredLiteral)
+        };
+        let owned = OwnedGlobText {
+            pattern: AuthoredGlob(pattern.0.into()),
+            required,
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        owned
+    }
 }
