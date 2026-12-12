@@ -3,7 +3,9 @@
 use crate::outbound::load::real_loader;
 use instrumentation::Instruments;
 use ryo_operators::{
-    BoundOperationSnapshot, MatcherPlanSnapshot, OperatorCall, OptionalPreparedStep, RuleOrdinal,
+    BoundOperationSnapshot, CandidatesSnapshot, Comparator, MatcherPlanSnapshot,
+    MultiplicitySnapshot, OperatorCall, OptionalAdmission, OptionalPreparedStep,
+    PrefixConditionSnapshot, RuleOrdinal, ScalarSnapshot, SelectionSnapshot, SnapshotWord,
 };
 use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{
@@ -23,6 +25,9 @@ use ryo_replay::{
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{QueryText, RuleText};
+use ryo_symbols::{Lookup as _, TextId};
+use ryo_table::CellKind;
+use ryo_tree::Presence;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -231,6 +236,35 @@ impl Expected {
     }
 }
 
+/// The historical dictionary assigns word 58 to the selected kind.
+const ENTRY: u32 = 58;
+
+/// Independent projection, access path and predicate from input.ryoql.
+fn expected_selection() -> BoundOperationSnapshot {
+    let column = |ordinal: u32, kind| ScalarSnapshot::Column(0_usize.into(), ordinal.into(), kind);
+    let word = u64::from(ENTRY).into();
+    BoundOperationSnapshot::Select(SelectionSnapshot {
+        select_admission: OptionalAdmission::Absent,
+        select_candidates: CandidatesSnapshot::Literal {
+            column: 1_u32.into(),
+            key: word,
+        },
+        select_values: vec![
+            column(0, CellKind::Node),
+            column(1, CellKind::Symbol),
+            column(2, CellKind::Symbol),
+            column(3, CellKind::File),
+            column(4, CellKind::Span),
+        ],
+        select_condition: ScalarSnapshot::Compare(
+            Comparator::Equal,
+            Box::new(column(1, CellKind::Symbol)),
+            Box::new(ScalarSnapshot::Value(CellKind::Symbol, word)),
+        ),
+        select_multiplicity: MultiplicitySnapshot::All,
+    })
+}
+
 /// The pinned rule emits file keyed by span from one prepared syntax selection.
 fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     let [group] = groups else {
@@ -255,13 +289,27 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     let [plan] = snapshot.plans.as_slice() else {
         return Err(ReplayError::new("expected one prepared plan"));
     };
-    if !matches!(
-        plan.calls.as_slice(),
-        [OperatorCall::Base(_), OperatorCall::Select(_)]
-    ) || !matches!(plan.nodes.as_slice(),[base,select] if
-         matches!(&base.step_binding, OptionalPreparedStep::Step(step) if matches!(step.payload,BoundOperationSnapshot::Read)) &&
-         matches!(&select.step_binding, OptionalPreparedStep::Step(step) if matches!(step.payload,BoundOperationSnapshot::Select(_))))
-        || !matches!(plan.prefix.matchers.as_slice(), [matcher] if matches!(&matcher.matcher_plan,MatcherPlanSnapshot::SingleNode{required_kinds,..} if required_kinds.len()==1))
+    let [base, select] = plan.nodes.as_slice() else {
+        return Err(ReplayError::new("expected a base read and a selection"));
+    };
+    let matcher = MatcherPlanSnapshot::SingleNode {
+        required_kinds: vec![SnapshotWord(u64::from(ENTRY))],
+        condition: PrefixConditionSnapshot::Always,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Absent,
+        needs_span: Presence::Absent,
+    };
+    let spelling: &[u8] = ryo_programs::symbols(&group.programs)
+        .text(TextId::from(ENTRY))
+        .into();
+    if spelling != b"entry"
+        || !matches!(
+            plan.calls.as_slice(),
+            [OperatorCall::Base(_), OperatorCall::Select(_)]
+        )
+        || !matches!(&base.step_binding, OptionalPreparedStep::Step(step) if step.payload == BoundOperationSnapshot::Read)
+        || !matches!(&select.step_binding, OptionalPreparedStep::Step(step) if step.payload == expected_selection())
+        || !matches!(plan.prefix.matchers.as_slice(), [actual] if actual.matcher_plan == matcher)
     {
         return Err(ReplayError::new("wrong bound syntax selection"));
     }

@@ -1,6 +1,7 @@
 //! Selection payload and scope encoding.
-use super::super::pack_wire::types::WireWriter;
-use super::service::StepEncoder;
+use super::super::pack_wire::service::{finish_reader, reader_new};
+use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::service::{StepEncoder, dec_prepared_step};
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OperatorName,
     OptionalAdmission, PreparedStepSnapshot, RecipeScopeSnapshot, ScalarSnapshot,
@@ -27,5 +28,9 @@ fn writes_literal_probe_predicate_and_scope_in_wire_order() {
         recipe_scope: RecipeScopeSnapshot::Worker,
     };
     encoder.enc_prepared_step(&mut writer, &step);
-    assert_eq!(writer.bytes.0, [27, 2, 0, 1, 1, 58, 0, 1, 5, 1, 1, 1]);
+    let captured = [27, 2, 0, 1, 1, 58, 0, 1, 5, 1, 1, 1];
+    assert_eq!(writer.bytes.0, captured);
+    let mut reader = reader_new(WireBytes(&captured));
+    assert_eq!(dec_prepared_step(&mut reader), Ok(step));
+    assert_eq!(finish_reader(&reader), Ok(()));
 }
