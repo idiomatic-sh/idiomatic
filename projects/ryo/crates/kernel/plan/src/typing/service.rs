@@ -1,7 +1,7 @@
 //! Typing service: validates column kinds, scopes, closed words, and literal regexes in `judge`.
 
 use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::typing::concepts::calls::service::type_call;
+use crate::typing::concepts::calls::service::CallTypes;
 use crate::typing::concepts::checks::service::find_column;
 use crate::typing::concepts::resolve::service::{find_step, step_identity};
 use crate::typing::concepts::select::service::{
@@ -98,6 +98,8 @@ pub struct TypingService<C, D, T, I> {
     instruments: I,
     /// Resolve select inputs, filter validity and projected column types.
     selects: SelectTypes<I>,
+    /// Dispatch typed operator calls to their specialized checks.
+    calls: CallTypes<I>,
 }
 
 impl<C, D, T, I> TypingService<C, D, T, I>
@@ -115,6 +117,7 @@ where
             description,
             terms,
             selects: SelectTypes::new(instruments.clone()),
+            calls: CallTypes::new(instruments.clone()),
             instruments,
         }
     }
@@ -224,7 +227,7 @@ where
                 Expression::Select(select) => {
                     self.selects.type_select(state, &let_step.name, select)
                 }
-                Expression::Call(call) => type_call(state, &let_step.name, call),
+                Expression::Call(call) => self.calls.type_call(state, &let_step.name, call),
             };
             let step = typed.map_err(|error| box_fault(origin.clone(), error))?;
             state.steps.push(step);

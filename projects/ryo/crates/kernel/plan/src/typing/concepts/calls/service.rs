@@ -30,40 +30,59 @@ use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
+use instrumentation::Instruments;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{argument_name_text, operation_name_text};
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::{CellKind, ColumnName};
 
-/// Type an operator [`Call`] statement.
-pub(crate) fn type_call(
-    state: &TypingState<'_>,
-    name: &StepName,
-    call: &Call,
-) -> Result<TypedStep, TypingError> {
-    let op: &str = operation_name_text(&call.name).into();
-    match op {
-        OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
-        OP_FITS_RENDERED => type_fits_rendered(state, name, call),
-        OP_SPAN_BETWEEN => type_span_between(state, name, call),
-        OP_SPAN_BOUNDS => type_span_bounds(state, name, call),
-        OP_SOURCE_MATCHES => type_source_matches(state, name, call),
-        OP_REPLACE => type_replace(state, name, call),
-        OP_UNION | OP_INTERSECTION | OP_DIFFERENCE => type_set_op(state, name, call),
-        OP_ANTIJOIN => type_antijoin(state, name, call),
-        OP_AS_OF | OP_ORDERED_MATCH | OP_JOIN => {
-            type_ordered_or_join(state, name, OpName(op), call)
-        }
-        OP_AXIS => type_axis(state, name, call),
-        OP_CLOSURE | OP_FOLLOW | OP_CYCLES => type_edge_walk(state, name, OpName(op), call),
-        OP_ORDERED_DFS => type_ordered_dfs(state, name, call),
-        OP_WORKLIST => type_worklist(state, name, call),
-        OP_GROUP_COUNT | OP_GROUP_DIGEST | OP_GROUP_MIN | OP_GROUP_MAX | OP_GROUP_ORDINAL
-        | OP_ORDER => type_group_or_order(state, name, OpName(op), call),
-        OP_PROJECT | OP_EXTEND | OP_ROWS | OP_RANK | OP_WORDS | OP_PREFIXES | OP_CAPTURE
-        | OP_SUBTREE_CLASS => type_reshape(state, name, OpName(op), call),
-        OP_SELECT => Err(bad_op_arg(call, OpName(op), ArgumentFault::NotACall)),
-        _ => Err(bad_op_arg(call, OpName(op), ArgumentFault::NoSuchOperation)),
+/// Dispatch typed operator calls to their specialized checks.
+#[derive(Debug)]
+pub(crate) struct CallTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> CallTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Type an operator [`Call`] statement.
+    pub(crate) fn type_call(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_call)).into();
+        self.instruments.measure(point, || {
+            let op: &str = operation_name_text(&call.name).into();
+            match op {
+                OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
+                OP_FITS_RENDERED => type_fits_rendered(state, name, call),
+                OP_SPAN_BETWEEN => type_span_between(state, name, call),
+                OP_SPAN_BOUNDS => type_span_bounds(state, name, call),
+                OP_SOURCE_MATCHES => type_source_matches(state, name, call),
+                OP_REPLACE => type_replace(state, name, call),
+                OP_UNION | OP_INTERSECTION | OP_DIFFERENCE => type_set_op(state, name, call),
+                OP_ANTIJOIN => type_antijoin(state, name, call),
+                OP_AS_OF | OP_ORDERED_MATCH | OP_JOIN => {
+                    type_ordered_or_join(state, name, OpName(op), call)
+                }
+                OP_AXIS => type_axis(state, name, call),
+                OP_CLOSURE | OP_FOLLOW | OP_CYCLES => type_edge_walk(state, name, OpName(op), call),
+                OP_ORDERED_DFS => type_ordered_dfs(state, name, call),
+                OP_WORKLIST => type_worklist(state, name, call),
+                OP_GROUP_COUNT | OP_GROUP_DIGEST | OP_GROUP_MIN | OP_GROUP_MAX
+                | OP_GROUP_ORDINAL | OP_ORDER => type_group_or_order(state, name, OpName(op), call),
+                OP_PROJECT | OP_EXTEND | OP_ROWS | OP_RANK | OP_WORDS | OP_PREFIXES
+                | OP_CAPTURE | OP_SUBTREE_CLASS => type_reshape(state, name, OpName(op), call),
+                OP_SELECT => Err(bad_op_arg(call, OpName(op), ArgumentFault::NotACall)),
+                _ => Err(bad_op_arg(call, OpName(op), ArgumentFault::NoSuchOperation)),
+            }
+        })
     }
 }
 

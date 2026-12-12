@@ -104,6 +104,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::expansion::ConstantRowsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::FragmentScopesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::typing::SelectTypesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::typing::CallTypesReplay>(&subject_dir)?;
     suite.finish()
 }
 
