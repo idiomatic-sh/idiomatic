@@ -74,6 +74,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
     )?;
     suite.run_corpus_matrix::<suites::kind_check::UnknownKindReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::ClassifyScopes>>(
+        &subject_dir,
+    )?;
     suite.finish()
 }
 

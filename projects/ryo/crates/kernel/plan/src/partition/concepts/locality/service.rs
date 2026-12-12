@@ -19,7 +19,8 @@ use crate::partition::concepts::columns::types::{Constantness, EqualityPair, Loc
 use crate::partition::concepts::subtree::service::is_local_class;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use crate::partition::types::BaseUse;
-use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber};
+use instrumentation::Instruments;
+use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
 use ryo_relations::Relation;
 use ryo_table::{CellKind, Count, NameText};
 use std::collections::BTreeSet;
@@ -31,6 +32,46 @@ enum FileBinding {
     Bound,
     /// At least one reader fails to bind the hosted base by `File`.
     Unbound,
+}
+
+/// Per-step locality used for the cut and the corresponding worker scopes.
+pub(crate) struct OrdinaryScopes {
+    /// Ordinary classification before any slicing.
+    pub local: Vec<Locality>,
+    /// Worker scope of each classified step, in ordinal order.
+    pub scopes: Vec<StepScope>,
+}
+
+/// Classify ordinary step locality and convert it to worker scopes.
+#[derive(Debug)]
+pub(crate) struct RuleLocality<I> {
+    /// Shared with the enclosing partition service.
+    instruments: I,
+}
+
+impl<I: Instruments> RuleLocality<I> {
+    /// Bind the recorder once for the lifetime of the planner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Solve the fixed point for ordinary execution before testing file slices.
+    pub(crate) fn classify_scopes(&self, steps: &Steps, rule: RuleOrdinal) -> OrdinaryScopes {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::classify_scopes)).into(),
+            || {
+                let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+                let scopes: Vec<StepScope> = local
+                    .iter()
+                    .map(|&loc| match loc {
+                        Locality::Local => StepScope::PerFile,
+                        Locality::Wide => StepScope::CrossFile,
+                    })
+                    .collect();
+                OrdinaryScopes { local, scopes }
+            },
+        )
+    }
 }
 
 /// Fixed-point locality classification rejecting file-hosted tables whose readers do not bind `File`.

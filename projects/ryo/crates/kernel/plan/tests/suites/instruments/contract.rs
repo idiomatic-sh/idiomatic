@@ -70,6 +70,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.passes.counts",
         "plan.passes.axes",
         "plan.partition",
+        "ryo_plan::partition::concepts::locality::service::classify_scopes",
         "plan.kind_check",
         "plan.logical",
         "plan.judge",

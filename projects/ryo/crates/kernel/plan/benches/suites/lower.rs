@@ -429,6 +429,13 @@ impl RuleTarget for CheckKinds {
     const POINT: &'static str = "plan.kind_check";
 }
 
+/// Classify ordinary step locality and convert it to worker scopes.
+pub(crate) struct ClassifyScopes;
+impl RuleTarget for ClassifyScopes {
+    const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
+    const POINT: &'static str = "ryo_plan::partition::concepts::locality::service::classify_scopes";
+}
+
 /// Cut the primary rule into per-file and cross-file work.
 pub(crate) struct PartitionRule;
 impl RuleTarget for PartitionRule {
