@@ -20,13 +20,15 @@ use crate::screen::concepts::fact_words::service::eval_fact_column_need;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::probe::service::{
-    CompiledWordMatcher, PatternCheck, eval_fact_column_scalar, eval_fact_domain,
-    eval_syntax_matches, for_each_position, match_compiled_word_in_cache, probe_fact_exists,
+    CompiledWordMatcher, PatternCheck, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
+    eval_syntax_matches, evaluate_binding_guard, for_each_position, match_compiled_word_in_cache,
+    probe_fact_exists,
 };
+use crate::screen::concepts::probe::types::{GuardContext, GuardDecision};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    DomainDemand, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome,
-    ScreenPoint, ScreenScratch, Screens, Verdict,
+    DomainDemand, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,
+    ScreenScratch, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::FrontierPlace;
@@ -1552,70 +1554,6 @@ fn reset_checks_scratch(screens: &Screens, scratch: &mut ScreenScratch) {
     );
 }
 
-/// Outcome of pre-witness row-guard checks for a single binding.
-enum GuardDecision<'a> {
-    /// Binding already has a final verdict (`Skip`, `Run`, or `DeferredEmpty`).
-    Resolved(Verdict),
-    /// Binding proceeds to witness evaluation against `plan`.
-    Evaluate(&'a BindingWitnessPlan),
-}
-
-/// Pre-fetched file guard snapshot hoisted once per checks pass.
-struct GuardContext<'a> {
-    /// Relations currently recorded as partial in this file.
-    partials: &'a [ryo_relations::Relation],
-    /// Parse recovery state of this file.
-    parse: ParseRecovery,
-}
-
-/// Evaluates pre-witness row guards (deferred exclusion, recovered parse, partial reads, plan presence).
-fn evaluate_binding_guard<'a>(
-    screens: &'a Screens,
-    binding: BindingNumber,
-    verdict: Verdict,
-    guard_ctx: &GuardContext<'_>,
-    scratch: &ScreenScratch,
-) -> GuardDecision<'a> {
-    if verdict == Verdict::Skip {
-        return GuardDecision::Resolved(Verdict::Skip);
-    }
-    let screen_state = screens;
-    let prog_state = &screen_state.program;
-    let partials = guard_ctx.partials;
-    let recovered = guard_ctx.parse == ParseRecovery::Recovered;
-    let clause_plan = screen_state.clauses.by_binding.get(&binding);
-    let witness_plan = prog_state.by_binding.get(&binding);
-    let reads_partial = witness_plan
-        .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)))
-        || clause_plan
-            .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)));
-    let has_late_reads = witness_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present)
-        || clause_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present);
-
-    if scratch.clauses.deferred_excluded.contains(&binding) {
-        let resolved = if reads_partial || (has_late_reads && !partials.is_empty()) {
-            Verdict::Run
-        } else if has_late_reads {
-            Verdict::DeferredEmpty
-        } else if recovered {
-            Verdict::Run
-        } else {
-            Verdict::DeferredEmpty
-        };
-        return GuardDecision::Resolved(resolved);
-    }
-    if recovered || reads_partial {
-        return GuardDecision::Resolved(Verdict::Run);
-    }
-    let Some(plan) = witness_plan else {
-        return GuardDecision::Resolved(Verdict::Run);
-    };
-    if plan.roots.is_empty() {
-        return GuardDecision::Resolved(Verdict::Run);
-    }
-    GuardDecision::Evaluate(plan)
-}
-
 /// Summary of evaluating all witness roots for one uncut binding.
 struct UncutRootOutcome {
     /// `Presence::Present` when every root evaluated empty.
@@ -1710,6 +1648,8 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
 /// Default [`WitnessRun`] service executing the post-fill checks pass.
 #[derive(Clone, Debug)]
 pub struct WitnessRunService<I> {
+    /// Resolve row guards before evaluating live witnesses.
+    guards: RowGuardProbe<I>,
     /// Measuring adapter injected at composition time.
     instruments: I,
 }
@@ -1721,7 +1661,10 @@ where
     /// Builds the checks-pass service with its measuring kit.
     #[must_use = "Constructing WitnessRunService has no effect unless handed to ScreenService or WitnessRun::checks is called."]
     pub fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            guards: RowGuardProbe::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Attempts exact certification under `screen.checks.exact`, returning whether certification succeeded.
@@ -1766,37 +1709,11 @@ where
     {
         reset_checks_scratch(screens, scratch);
         let prog_state = &screens.program;
-        let mut survivors = 0_usize;
-        let mut alive_roots = 0_usize;
-        let mut guards_tried = 0_usize;
-
-        let guard_start = self.instruments.enter(ScreenPoint::ChecksRowGuards.into());
-        let partials_cow = file.read_in_part();
-        let guard_ctx = GuardContext {
-            partials: partials_cow.as_ref(),
-            parse: file.parse(),
-        };
-        for (idx, (&binding, verdict)) in bindings.iter().zip(verdicts.iter_mut()).enumerate() {
-            if *verdict != Verdict::Skip {
-                guards_tried = guards_tried.saturating_add(1_usize);
-            }
-            match evaluate_binding_guard(screens, binding, *verdict, &guard_ctx, scratch) {
-                GuardDecision::Resolved(resolved) => {
-                    *verdict = resolved;
-                    if resolved == Verdict::Run {
-                        survivors = survivors.saturating_add(1_usize);
-                    }
-                }
-                GuardDecision::Evaluate(_) => scratch.eval.active_bindings.push(Count::from(idx)),
-            }
-        }
-        self.instruments.leave(
-            guard_start,
-            &[MeasurementCount {
-                name: ScreenCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(guards_tried).unwrap_or(u64::MAX)),
-            }],
+        let mut survivors = usize::from(
+            self.guards
+                .resolve(screens, bindings, file, scratch, verdicts),
         );
+        let mut alive_roots = 0_usize;
 
         let witness_start = self.instruments.enter(ScreenPoint::ChecksWitness.into());
         let active_len = scratch.eval.active_bindings.len();
