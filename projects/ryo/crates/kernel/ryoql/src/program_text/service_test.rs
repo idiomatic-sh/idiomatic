@@ -409,3 +409,38 @@ fn syntax_path_desugars_in_fragments_including_parameter_from_and_located_errors
             if origin.source_id == id && message.to_string().contains("must not be empty")
     ));
 }
+
+#[test]
+fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
+    use crate::{Expression, Joining};
+    let read = |source: &'static str| {
+        parser()
+            .read(source.into())
+            .expect("valid syntax path input")
+    };
+    let expanded = read(include_str!(
+        "../../tests/fixtures/program_text/syntax_path/desugared.ryoql"
+    ));
+    let explicit = read(include_str!(
+        "../../tests/fixtures/program_text/syntax_path/handwritten.ryoql"
+    ));
+    assert_eq!(expanded.steps.len(), 9);
+    assert_eq!(expanded.steps.len(), explicit.steps.len());
+    for (index, (left, right)) in expanded.steps.iter().zip(&explicit.steps).enumerate() {
+        let (Expression::Select(actual), Expression::Select(wanted)) =
+            (&left.expression, &right.expression)
+        else {
+            panic!("unexpanded path at step {index}")
+        };
+        assert_eq!(actual.columns, wanted.columns, "projection at step {index}");
+        match (&actual.join, &wanted.join) {
+            (Joining::Alone, Joining::Alone) => {}
+            (Joining::Joined(found), Joining::Joined(reference)) => {
+                assert_eq!(found.on, reference.on, "join keys at step {index}");
+            }
+            _ => panic!("missing or extra join at step {index}"),
+        }
+    }
+    assert_eq!(expanded.emit.subject, explicit.emit.subject);
+    assert_eq!(expanded.emit.key, explicit.emit.key);
+}

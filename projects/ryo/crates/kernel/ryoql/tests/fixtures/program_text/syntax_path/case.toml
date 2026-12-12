@@ -1,0 +1,111 @@
+format = 1
+corpus = "RyoQL syntax_path regression queries"
+corpus_revision = "ea21496934431a729b6d58a6e472ea8d6c464254"
+engine_revision = "ea21496934431a729b6d58a6e472ea8d6c464254"
+workload = "Check four query roots covering repeated kinds, their explicit expansion, fragment binding and a chained text source."
+producer = "Source examples from program_text replay, with the explicit join chain corrected to retain from and text. Handwritten linked plans pin the step graph and output columns."
+
+[operations]
+"ryoql.syntax_path" = 4
+
+[expected_outputs]
+"ryoql.syntax_path" = ["syntax-path-desugaring-equivalence", "syntax-path-fragment-parameter", "syntax-path-text-source-and-chaining"]
+
+[[files]]
+path = "chained.plan"
+roles = ["expected"]
+sha256 = "a89588740010fd469de7cd57f6e9e2d16f1fb0b13c1cc2febaf1e2f2be51ff40"
+
+[[files]]
+path = "chained.ryoql"
+roles = ["input"]
+sha256 = "4f8027fcc84ecbb52ca184f072619a171a28ffe4507373073d91e63f395add8b"
+
+[[files]]
+path = "desugared.ryoql"
+roles = ["input"]
+sha256 = "d755594fc58d2850b1d33cb6267b3b1cb74f85b118b765be8672d676d45bac77"
+
+[[files]]
+path = "fragment.plan"
+roles = ["expected"]
+sha256 = "b9b8b215aa8458111b073d0d3f54c24ee96b07f6ff6f88d5aa21ac50077985d3"
+
+[[files]]
+path = "fragment.ryoql"
+roles = ["input"]
+sha256 = "c6b83ddd0791ee3efa3123068ec74a2976283642e2d16445f5f1510dce60de06"
+
+[[files]]
+path = "fragments.list"
+roles = ["input"]
+sha256 = "128098680e7109eb3e1463885262869e548d06beed7569e6b530195ce2ce4054"
+
+[[files]]
+path = "handwritten.ryoql"
+roles = ["input"]
+sha256 = "bb8dc28c5a079f04a1abe8941291cae50e902916ef309929271648f5beab93dd"
+
+[[files]]
+path = "path-frag.ryoql"
+roles = ["input"]
+sha256 = "e440b1b9f9de0bdfeb750355f8053cca5249f30771258ba831d56b29e464772d"
+
+[[files]]
+path = "repeated.plan"
+roles = ["expected"]
+sha256 = "d2c0ce0d29a792f49123b03746f3962eb8ede35a6fa21cd70c4841cf11cd17d4"
+
+[[files]]
+path = "roots.list"
+roles = ["input"]
+sha256 = "97863cd96a39d0d5725ad960e8fe45ff0a84629c4b6886b5eda37b439b82e003"
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.check"
+calls = 4
+counts = {}
+outcomes = { accepted = 4 }
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.check.link"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.check.inputs"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.check.validate"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.syntax.bundle"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.syntax.root"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.syntax.read"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryoql.syntax.fragment"
+calls = 1
+counts = {}

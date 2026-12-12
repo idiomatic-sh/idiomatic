@@ -1,0 +1,10 @@
+let roots = select id, file, span from "syntax-tree" where kind = "function";
+let h0 = select s.id as "from", e.child as id from roots as s join "syntax-child" as e on s.id = e.parent;
+let k0 = select id, file, span, text from "syntax-tree" where kind = "path-type";
+let n0 = select p."from" as "from", n.id as id from h0 as p join k0 as n on p.id = n.id;
+let h1 = select s."from" as "from", e.child as id from n0 as s join "syntax-child" as e on s.id = e.parent;
+let k1 = select id from "syntax-tree" where kind = "path";
+let n1 = select p."from" as "from", n.id as id from h1 as p join k1 as n on p.id = n.id;
+let h2 = select s."from" as "from", e.child as id from n1 as s join "syntax-child" as e on s.id = e.parent;
+let hits = select p."from" as "from", n.id as id, n.file as file, n.span as span, n.text as text from h2 as p join k0 as n on p.id = n.id;
+emit hits subject "file" key("span");
