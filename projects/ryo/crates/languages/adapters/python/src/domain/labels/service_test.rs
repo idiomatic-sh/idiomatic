@@ -1,6 +1,6 @@
 //! The `labels` service's cases: the number and the name the element table holds for a role, and the whole vocabulary.
 
-use super::interface::Labels as _;
+use super::interface::{Labels as _, OrderedFieldNames as _};
 use super::service::LabelsService;
 use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -50,15 +50,16 @@ fn subject(given: Input) -> (u16, &'static str) {
             <&str>::from(LabelsService.field_name(field)),
         ),
         Given::Vocabulary => {
-            let every: Vec<Field> = LabelsService.fields().collect();
-            let count = u16::try_from(every.len()).unwrap_or(u16::MAX);
-            let numbered = every
-                .iter()
-                .enumerate()
-                .all(|(at, field)| usize::from(u16::from(LabelsService.field_bits(*field))) == at);
-            let last = every
-                .last()
-                .map_or("", |field| <&str>::from(LabelsService.field_name(*field)));
+            let names = LabelsService
+                .vocabulary(&crate::fixtures::contract::QuietKit)
+                .names();
+            let count = u16::try_from(names.0.len()).unwrap_or(u16::MAX);
+            let numbered = names.0.len() == LabelsService.fields().count()
+                && LabelsService.fields().enumerate().all(|(at, field)| {
+                    usize::from(u16::from(LabelsService.field_bits(field))) == at
+                        && names.0.get(at) == Some(&LabelsService.field_name(field))
+                });
+            let last = names.0.last().map_or("", |name| <&str>::from(*name));
             (if numbered { count } else { 0 }, last)
         }
     }

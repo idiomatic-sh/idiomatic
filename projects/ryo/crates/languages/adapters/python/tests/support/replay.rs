@@ -790,7 +790,7 @@ impl ryo_replay::rows::RowSelection for FStringSpecs {
     const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/format_specs/expected.rs");
 }
 
-/// Check provider recognition and the ordered grammar through the public walk.
+/// Check the linked walk's kind and field catalogs and the provider's filename recognition.
 fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayError> {
     ryo_replay::vocabulary_case!(
         suite,
@@ -798,6 +798,13 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
         Provider,
         "python",
         "ryo_python::domain::syntax::service::kind_names",
+    );
+    ryo_replay::vocabulary_case!(fields;
+        suite,
+        fixtures.join("field_names/case.toml"),
+        Provider,
+        "python",
+        "ryo_python::domain::labels::service::OrderedFields.names",
     );
     ryo_replay::recognition_cases!(
         suite,

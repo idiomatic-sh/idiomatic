@@ -88,6 +88,14 @@ const fn field_index(field: Field) -> ryo_language::FieldCode {
 pub(crate) struct LabelsService;
 
 impl Labels for LabelsService {
+    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedFields<'i, I>;
+    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::OrderedFields { instruments }
+    }
+
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
         field_index(field)
     }
@@ -99,5 +107,27 @@ impl Labels for LabelsService {
 
     fn fields(&self) -> impl Iterator<Item = Field> {
         Field::iter()
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
+    for super::types::OrderedFields<'_, I>
+{
+    fn names(&self) -> ryo_language::FieldNames {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OrderedFields.names)
+            )));
+        let names = ryo_language::FieldNames(
+            LabelsService
+                .fields()
+                .map(|field| LabelsService.field_name(field))
+                .collect(),
+        );
+        self.instruments.leave(mark, &[]);
+        names
     }
 }

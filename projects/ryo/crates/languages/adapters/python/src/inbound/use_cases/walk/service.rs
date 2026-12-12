@@ -4,7 +4,7 @@
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
-use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel as _, SemanticsAccess};
@@ -13,16 +13,13 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
-use crate::domain::rendering::interface::Rendering as _;
-use crate::domain::standard_library::interface::StandardLibrary as _;
-use crate::domain::standard_library::service::StandardLibraryService;
-
 use crate::domain::rendering::constants::UNRENDERED;
-
+use crate::domain::rendering::interface::Rendering as _;
 use crate::domain::rendering::types::{RenderRead, RenderRole};
-
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
 use crate::domain::standard_format_spec::service::StandardFormatSpecService;
+use crate::domain::standard_library::interface::StandardLibrary as _;
+use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -40,7 +37,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
+    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
     FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Flag, Instruments, Intern as _,
     KindBits, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest, Rows,
     SyntaxCompleteness, TextBytes, TextCarriage, WalkError, WalkVocabulary,
@@ -421,15 +418,13 @@ pub(super) fn spells_of(kind: KindBits) -> TextCarriage {
 }
 
 /// Shared vocabulary declaration.
-pub(super) fn vocabulary_of(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
+fn vocabulary_of(
+    kinds: ryo_language::WalkKinds,
+    fields: ryo_language::FieldNames,
+) -> WalkVocabulary {
     WalkVocabulary {
         kinds,
-        fields: FieldNames(
-            LabelsService
-                .fields()
-                .map(|field| LabelsService.field_name(field))
-                .collect(),
-        ),
+        fields,
         fixed: fixed_names(),
     }
 }
@@ -570,7 +565,10 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
     }
 
     fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
-        vocabulary_of(kind_names(instruments))
+        vocabulary_of(
+            kind_names(instruments),
+            LabelsService.vocabulary(instruments).names(),
+        )
     }
 }
 
@@ -794,6 +792,9 @@ where
     }
 
     fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
-        vocabulary_of(kind_names(instruments))
+        vocabulary_of(
+            kind_names(instruments),
+            LabelsService.vocabulary(instruments).names(),
+        )
     }
 }
