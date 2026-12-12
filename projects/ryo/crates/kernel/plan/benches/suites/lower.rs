@@ -422,6 +422,13 @@ pub(crate) trait RuleTarget {
     const POINT: &'static str;
 }
 
+/// Check every syntax kind in the primary rule against its linked vocabulary.
+pub(crate) struct CheckKinds;
+impl RuleTarget for CheckKinds {
+    const OPERATION: OperationId = OperationId::new("plan.check-kinds");
+    const POINT: &'static str = "plan.kind_check";
+}
+
 /// Cut the primary rule into per-file and cross-file work.
 pub(crate) struct PartitionRule;
 impl RuleTarget for PartitionRule {

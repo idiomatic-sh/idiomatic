@@ -140,3 +140,32 @@ fn assert_empty_vocab_behaviour(
             .expect("empty vocab skips kind check in judge"),
     );
 }
+
+#[test]
+fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
+    use crate::cases::{TestEventLog, count_enters, count_leaves, recording_lower_service};
+    let log = TestEventLog::default();
+    let planner = recording_lower_service(log.clone());
+    let pack = single_pack(
+        "missing",
+        "let nodes = select id,file,span from \"syntax-tree\" where kind in [\"alpha-root\",\"missing-first\",\"missing-second\"];\nemit nodes subject \"file\" key(\"id\");",
+    );
+    let plan = planner.lower(LowerRequest {
+        packs: &[pack],
+        hosted: &[],
+        declared: &[],
+        kinds: &sample_kinds(),
+    });
+    let [refused] = plan.unplanned.as_slice() else {
+        panic!("expected one kind refusal")
+    };
+    let PlanError::UnknownKind(unknown) = &refused.reason else {
+        panic!("unexpected refusal")
+    };
+    assert_eq!(unknown.word.as_ref(), "missing-first");
+    assert_eq!(unknown.languages.len(), 2);
+    let events = log.events();
+    assert_eq!(count_enters(&events, "plan.kind_check"), 1);
+    assert_eq!(count_leaves(&events, "plan.kind_check"), 1);
+    assert_eq!(count_enters(&events, "plan.partition"), 0);
+}

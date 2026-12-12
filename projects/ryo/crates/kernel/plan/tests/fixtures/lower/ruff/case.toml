@@ -12,6 +12,9 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+# The first kind predicate in primary rule expansion order is in fragments/binary-operands.ryoql line 2.
+"plan.unknown-kind" = "src/kind_check/service.rs"
+"plan.check-kinds" = "src/kind_check/service.rs"
 "plan.partition-rule" = "src/partition/service.rs"
 "plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
@@ -22,6 +25,8 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.unknown-kind" = 1
+"plan.check-kinds" = 1
 "plan.partition-rule" = 1
 "plan.expand-pack" = 1
 "plan.query-pack" = 1
@@ -50,7 +55,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "41414415f168d7e35d307ae54b2d3e4c603b89dc8926332177dbbdbbf6da988d"
+sha256 = "9cfc19f64a000fb173833f9d408521b527b1f1f968407dde868bd4e54cf819f4"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -472,7 +477,21 @@ point = "plan.partition"
 calls = 1
 counts = { rows_in = 159, rows_out = 0 }
 
+[[points]]
+operation = "plan.check-kinds"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.unknown-kind"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.unknown-kind" = ["first-unrecognized-kind"]
+"plan.check-kinds" = ["primary-rule", "primary-partition"]
 "plan.partition-rule" = ["primary-rule", "primary-partition"]
 "plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]

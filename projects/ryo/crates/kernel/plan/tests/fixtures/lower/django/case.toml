@@ -12,6 +12,9 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+# The first kind predicate in primary rule expansion order is in fragments/noqa-heads.ryoql line 7.
+"plan.unknown-kind" = "src/kind_check/service.rs"
+"plan.check-kinds" = "src/kind_check/service.rs"
 "plan.partition-rule" = "src/partition/service.rs"
 "plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
@@ -22,6 +25,8 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.unknown-kind" = 1
+"plan.check-kinds" = 1
 "plan.partition-rule" = 1
 "plan.expand-pack" = 1
 "plan.query-pack" = 1
@@ -45,7 +50,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "40d2a48f6cb76cf04ef507db1f56ee15a82cb92643a8605b5fbde024a8df516d"
+sha256 = "0bdf394c8e2cb3c15b7f7f0cb9d35ab848562d4bcca67d24cf7dfb93e3701c52"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -492,7 +497,21 @@ point = "plan.partition"
 calls = 1
 counts = { rows_in = 229, rows_out = 0 }
 
+[[points]]
+operation = "plan.check-kinds"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.unknown-kind"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.unknown-kind" = ["first-unrecognized-kind"]
+"plan.check-kinds" = ["primary-rule", "primary-partition"]
 "plan.partition-rule" = ["primary-rule", "primary-partition"]
 "plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]
