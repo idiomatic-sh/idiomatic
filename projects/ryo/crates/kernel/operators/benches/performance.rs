@@ -28,6 +28,8 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    let partition = ryo_replay::Capture::manifest(&kernels_dir.join("heavy-partition"));
+    suite.run::<run::PartitionReplay>(&partition)?;
     let aliases = ryo_replay::Capture::manifest(&kernels_dir.join("prefix-aliases"));
     suite.run::<prepare::PrefixReplay<false>>(&aliases)?;
     suite.run::<prepare::PrefixReplay<true>>(&aliases)?;

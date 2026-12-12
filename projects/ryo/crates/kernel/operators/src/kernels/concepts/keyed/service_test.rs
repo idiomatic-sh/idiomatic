@@ -256,3 +256,36 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
     );
     Ok(())
 }
+
+#[test]
+fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
+    use super::interface::KeyedKernels as _;
+    use super::schema::ProbeEligibility;
+    let kit = instrumentation::recording::Recorder::default();
+    let service = crate::test_worker::kernels(kit.clone());
+    let plan = crate::PreparedProgram::default();
+    let buffers = crate::run::service::open(
+        &crate::test_tables::Store::<false>::default(),
+        ryo_table::WorkerShare(1.into()),
+    );
+    let decide = |rows: usize| {
+        service.pair_probe_eligibility(
+            &plan,
+            &buffers,
+            &RunPhase::File(0.into()),
+            0.into(),
+            0.into(),
+            rows.into(),
+        )
+    };
+    assert!(matches!(
+        decide(128),
+        Err(crate::OperatorFault::MissingInput)
+    ));
+    assert!(matches!(decide(129), Ok(ProbeEligibility::Skip)));
+    let snapshot = kit.snapshot().expect("both eligibility checks complete");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Failed"], 1);
+    assert_eq!(point.outcomes["Skip"], 1);
+}

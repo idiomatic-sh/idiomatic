@@ -425,3 +425,196 @@ pub(crate) fn and_expr(left: op::PlanExpression, right: op::PlanExpression) -> o
 pub(crate) fn whole_expr(value: i64) -> op::PlanExpression {
     op::PlanExpression::Number(op::PlanNumber::Whole(op::WholeNumber::from(value)))
 }
+
+/// Tables and symbol order from the seeded partition reference case.
+#[derive(serde::Deserialize)]
+pub(crate) struct PartitionInput {
+    /// Heavy side of the join.
+    data: CapturedTable,
+    /// Small set of group keys.
+    driver: CapturedTable,
+    /// Original dictionary encounter order.
+    symbols: Vec<String>,
+}
+
+/// Select all columns from one filtered input.
+fn partition_filter(column: &str, comparator: op::Comparator, value: i64) -> op::OperatorCall {
+    op::OperatorCall::Select(op::SelectArguments {
+        sources: vec![op::SelectSource {
+            step: 0.into(),
+            alias: op::SourceAlias::Unwritten,
+        }],
+        columns: op::SelectedColumns::All,
+        condition: op::RowCondition::Tested(
+            cmp_expr(
+                comparator,
+                col_expr(op::SourceAlias::Unwritten, column),
+                whole_expr(value),
+            )
+            .into(),
+        ),
+        probe: op::ProbeMark::Unmarked,
+        count: op::CountMark::Unmarked,
+    })
+}
+
+/// Project the matching group's ordered rows from the restricted side.
+fn partition_join() -> op::OperatorCall {
+    let driver = op::SourceAlias::Written("d".to_owned().into());
+    let heavy = op::SourceAlias::Written("h".to_owned().into());
+    op::OperatorCall::Select(op::SelectArguments {
+        sources: vec![
+            op::SelectSource {
+                step: 0.into(),
+                alias: driver.clone(),
+            },
+            op::SelectSource {
+                step: 1.into(),
+                alias: heavy.clone(),
+            },
+        ],
+        columns: op::SelectedColumns::Items(
+            vec![
+                select_item(driver.clone(), "grp", "grp"),
+                select_item(heavy.clone(), "val", "val"),
+                select_item(heavy.clone(), "rk", "rk"),
+                select_item(heavy.clone(), "st", "st"),
+            ]
+            .into(),
+        ),
+        condition: op::RowCondition::Tested(
+            cmp_expr(
+                op::Comparator::Equal,
+                col_expr(driver, "grp"),
+                col_expr(heavy, "grp"),
+            )
+            .into(),
+        ),
+        probe: op::ProbeMark::Unmarked,
+        count: op::CountMark::Unmarked,
+    })
+}
+
+/// Rebuild the emitted seventeen-node graph using the original catalog slots.
+fn partition_steps(
+    data: op::PlanInput<'static>,
+    driver: op::PlanInput<'static>,
+) -> Vec<(op::OperatorCall, Vec<op::PlanInput<'static>>)> {
+    use op::PlanInput::Node;
+    let mut steps = vec![
+        (
+            partition_filter("val", op::Comparator::GreaterOrEqual, 0),
+            vec![data],
+        ),
+        (
+            partition_filter("val", op::Comparator::Equal, 4),
+            vec![Node(0.into())],
+        ),
+    ];
+    for index in 2_u32..14 {
+        let previous = if index == 2 { 0 } else { index - 1 };
+        let keys = vec!["grp".to_owned().into(), "val".to_owned().into()];
+        steps.push((
+            op::OperatorCall::Antijoin(op::AntijoinArguments {
+                left: 0.into(),
+                right: 1.into(),
+                left_on: keys.clone(),
+                right_on: keys,
+            }),
+            vec![Node(previous.into()), Node(1.into())],
+        ));
+    }
+    steps.push((
+        op::OperatorCall::Order(op::OrderArguments {
+            from: 0.into(),
+            keys: vec!["grp".to_owned().into()],
+            by: vec![op::OrderComparison {
+                column: "val".to_owned().into(),
+                kind: op::OrderKind::Number,
+                direction: op::SortDirection::Ascending,
+            }],
+            position: "pos".to_owned().into(),
+            rank: "rk".to_owned().into(),
+            step: "st".to_owned().into(),
+        }),
+        vec![Node(13.into())],
+    ));
+    steps.push((
+        partition_filter("grp", op::Comparator::GreaterOrEqual, 0),
+        vec![driver],
+    ));
+    steps.push((partition_join(), vec![Node(15.into()), Node(14.into())]));
+    steps
+}
+
+/// Restore and bind all supplied relations before the measured probe.
+pub(crate) fn partition_work(
+    input: PartitionInput,
+    kit: ryo_replay::ComponentKit,
+) -> Result<builder::Work<ryo_replay::ComponentKit>, ReplayError> {
+    use op::{Prepare as _, prepare::service as plan};
+    use ryo_symbols::Intern as _;
+    let (data_shape, data) = input.data.to_table()?;
+    let (driver_shape, driver) = input.driver.to_table()?;
+    let catalog = |index: u32, slot: usize| op::PlanInput::Catalog {
+        input: index.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: slot.into(),
+    };
+    let data_input = catalog(0, 0);
+    let driver_input = catalog(2, 2);
+    let steps = partition_steps(data_input, driver_input);
+    let mut graph = plan::logical_program();
+    plan::input(&mut graph, data_input, data_shape.clone());
+    plan::input(&mut graph, driver_input, driver_shape);
+    let node = steps
+        .iter()
+        .map(|(call, inputs)| {
+            plan::node(
+                &mut graph,
+                op::LogicalNode {
+                    call,
+                    inputs: op::PlanInputList(inputs),
+                    scope: op::StepScope::PerFile,
+                },
+            )
+        })
+        .last()
+        .ok_or_else(|| err("missing partition join"))?;
+    plan::emit(&mut graph, 0.into(), node, 0.into());
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    for symbol in input.symbols {
+        let _word = dictionary.intern(symbol.as_bytes().into());
+    }
+    let kernels = builder::kernels(kit.clone());
+    let plan = op::PrepareService::new(kernels.clone(), kit.clone())
+        .prepare(&graph, &[], &mut dictionary)
+        .map_err(err)?;
+    Ok(builder::Work {
+        driver: op::RunService::new(kernels, op::StopsService::new(kit.clone()), kit),
+        plan,
+        worker: op::run::service::open(
+            &crate::tables::Store::<false>::default(),
+            ryo_table::WorkerShare(1.into()),
+        ),
+        input: builder::Inputs {
+            tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
+            hosted: Vec::new(),
+            closed: false,
+            file: 0.into(),
+            fail_next_fill: false,
+            tree: ryo_tree::FileTree::default(),
+            grammar_kinds: TestTable::vocabulary([]),
+            grammar_fields: TestTable::vocabulary([]),
+            text_policy: Vec::new(),
+            extent: op::NativeExtent::Filled,
+        },
+        context: builder::Context {
+            dictionary,
+            bytes: b"fixture text".to_vec(),
+            rendered: std::collections::BTreeMap::new(),
+        },
+        node,
+    })
+}

@@ -397,7 +397,7 @@ where
 pub(crate) const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
 
 /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
-pub(crate) fn pair_probe_eligibility<S>(
+fn probe_decision<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     phase: &RunPhase<'_>,
@@ -482,6 +482,33 @@ pub(crate) fn release_pending_pairs<S>(
 }
 
 impl<Owner: OperationInstruments> KeyedKernels for Owner {
+    fn pair_probe_eligibility<S>(
+        &self,
+        program: &PreparedProgram,
+        buffers: &FileBuffers<S>,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: ryo_table::RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault>
+    where
+        S: Tables,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::pair_probe_eligibility)).into();
+        let start = kit.enter(point);
+        let answer = probe_decision(program, buffers, phase, target_id, target_col, driver_rows);
+        let outcome = match &answer {
+            Ok(ProbeEligibility::Eligible) => stringify!(Eligible),
+            Ok(ProbeEligibility::Skip) => stringify!(Skip),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
+    }
+
     /// Restrict both aligned union inputs before combining their retained rows.
     fn finish_restricted_union<S>(
         &self,

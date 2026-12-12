@@ -1,17 +1,31 @@
 //! Operations over keyed antijoin producers.
 
-use super::schema::PendingAnti;
 use super::schema::RestrictedTarget;
+use super::schema::{PendingAnti, ProbeEligibility};
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
+use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
+use crate::run::types::RunPhase;
 use ryo_table::ColumnNumber;
 use ryo_table::TableRead;
 use ryo_table::Tables;
 /// Evaluate restricted set operations during keyed probing.
 pub(crate) trait KeyedKernels {
+    /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
+    fn pair_probe_eligibility<S>(
+        &self,
+        program: &PreparedProgram,
+        buffers: &FileBuffers<S>,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: ryo_table::RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault>
+    where
+        S: Tables;
     /// Restrict both aligned union inputs before combining their retained rows.
     fn finish_restricted_union<S>(
         &self,
