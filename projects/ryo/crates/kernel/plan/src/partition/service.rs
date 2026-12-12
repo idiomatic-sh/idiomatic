@@ -13,7 +13,7 @@ use crate::partition::concepts::anchors::types::{
 use crate::partition::concepts::columns::service::{locality_at, shape_columns, step_inputs_of};
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::RuleCuts;
-use crate::partition::concepts::locality::service::{RuleLocality, compute_local_steps};
+use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::constants::FILE_SUBJECT;
 use crate::partition::interface::Partition;
 use crate::partition::types::{
@@ -103,48 +103,50 @@ impl<I: Instruments> PartitionService<I> {
     fn partition_rule(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let held = self.relations.project_catalog_relations(steps);
         let ordinary = self.locality.classify_scopes(steps, rule);
-        let slice = compute_file_slice(steps, rule, &held);
+        let slice = self.compute_file_slice(steps, rule, &held);
         let cut = self
             .cuts
             .compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
         partitioned_rule(cut, slice, ordinary.scopes)
     }
-}
 
-/// Compute whether the rule's held project relations can be sliced per file.
-fn compute_file_slice(steps: &Steps, rule: RuleOrdinal, held: &[Relation]) -> RuleSlice {
-    if held.is_empty()
-        || all_bases_scope_only(steps) == ScopeOnly::Yes
-        || all_held_are_file_keyed(steps, held) != HeldShape::FileKeyed
-    {
-        return RuleSlice::Unsliced;
-    }
-    let RuleEmit::Written(written_emit) = emit(steps, rule) else {
-        return RuleSlice::Unsliced;
-    };
-    if NameText::from(written_emit.subject.as_ref()) != FILE_SUBJECT {
-        return RuleSlice::Unsliced;
-    }
-    let exact = compute_local_steps(steps, rule, AnchorMode::Sliced, held);
-    if locality_at(&exact, written_emit.step) != Locality::Local
-        || has_unsliced_host(steps, &exact) == UnslicedHost::Present
-    {
-        return RuleSlice::Unsliced;
-    }
-    if rank_reads_held(steps, held) == HeldRead::ReadsHeld {
-        return RuleSlice::Unsliced;
-    }
-    let sliced_scopes = exact
-        .iter()
-        .map(|&loc| match loc {
-            Locality::Local => StepScope::PerFile,
-            Locality::Wide => StepScope::CrossFile,
+    /// Compute whether the rule's held project relations can be sliced per file.
+    fn compute_file_slice(&self, steps: &Steps, rule: RuleOrdinal, held: &[Relation]) -> RuleSlice {
+        if held.is_empty()
+            || all_bases_scope_only(steps) == ScopeOnly::Yes
+            || all_held_are_file_keyed(steps, held) != HeldShape::FileKeyed
+        {
+            return RuleSlice::Unsliced;
+        }
+        let RuleEmit::Written(written_emit) = emit(steps, rule) else {
+            return RuleSlice::Unsliced;
+        };
+        if NameText::from(written_emit.subject.as_ref()) != FILE_SUBJECT {
+            return RuleSlice::Unsliced;
+        }
+        let exact = self
+            .locality
+            .compute_local_steps(steps, rule, AnchorMode::Sliced, held);
+        if locality_at(&exact, written_emit.step) != Locality::Local
+            || has_unsliced_host(steps, &exact) == UnslicedHost::Present
+        {
+            return RuleSlice::Unsliced;
+        }
+        if rank_reads_held(steps, held) == HeldRead::ReadsHeld {
+            return RuleSlice::Unsliced;
+        }
+        let sliced_scopes = exact
+            .iter()
+            .map(|&loc| match loc {
+                Locality::Local => StepScope::PerFile,
+                Locality::Wide => StepScope::CrossFile,
+            })
+            .collect();
+        RuleSlice::Sliced(FileSlice {
+            relations: held.to_vec(),
+            steps: sliced_scopes,
         })
-        .collect();
-    RuleSlice::Sliced(FileSlice {
-        relations: held.to_vec(),
-        steps: sliced_scopes,
-    })
+    }
 }
 
 /// Verify every held project relation has exactly one File column and no Node or Span column.

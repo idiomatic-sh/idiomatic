@@ -114,8 +114,22 @@ where
     I: Instruments,
 {
     let inputs = load_inputs(capture)?;
+    let rows = expected_lines(capture, "PARTITION\t")?;
+    prepare_cuts(inputs, rows, kit, capture.operation_count(operation)?)
+}
+
+/// Capture each admitted rule ahead of timing.
+fn prepare_cuts<I>(
+    inputs: CorpusInputs,
+    rows: Vec<String>,
+    kit: I,
+    count: u64,
+) -> Result<Preparation<PartitionInput<I>, PartitionExpected>, ReplayError>
+where
+    I: Instruments,
+{
     let captured = capture_steps(&inputs)?;
-    if u64::try_from(captured.rules.len()).ok() != Some(capture.operation_count(operation)?) {
+    if u64::try_from(captured.rules.len()).ok() != Some(count) {
         return Err(ReplayError::new(
             "partition rule count differs from capture",
         ));
@@ -125,7 +139,6 @@ where
         .into_iter()
         .map(|(ordinal, _, steps)| (ordinal, steps))
         .collect();
-    let rows = expected_lines(capture, "PARTITION\t")?;
     Ok(Preparation {
         prepared: PartitionInput {
             partition: PartitionService::new(kit),
@@ -154,6 +167,15 @@ fn verify_partition(
     actual: Vec<PartitionedRule>,
     checks: &mut OracleChecks,
 ) {
+    if actual.len() != expected.rows.len() {
+        checks.check(
+            check_name,
+            Err(ReplayError::new(
+                "measured partition count differs from the archive",
+            )),
+        );
+        return;
+    }
     let unpacked = unpack_partitions(&expected.inputs, actual);
     let found = partition_rows(&unpacked, &expected.inputs.rule_ids);
     matches_rows(checks, check_name, &expected.rows, &found);
@@ -568,5 +590,39 @@ impl ReplayCase<ryo_replay::RecordingKit> for SliceReplay {
             }
         }
         matches_rows(checks, "held-relations", expected, &found);
+    }
+}
+
+/// Measure one topological pass over the marked primary rule.
+pub(crate) struct TopologicalReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for TopologicalReplay {
+    const OPERATION: OperationId = OperationId::new("plan.classify-steps");
+    type Prepared = PartitionInput<ryo_replay::ComponentKit>;
+    type Expected = PartitionExpected;
+    type Output<'a> = Vec<PartitionedRule>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut inputs = load_inputs(capture)?;
+        inputs.pack.rules.truncate(1);
+        inputs.rule_ids.truncate(1);
+        let rows = expected_lines(capture, "PARTITION\t0\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit.at_point("ryo_plan::partition::concepts::classify::service::classify"),
+            capture.operation_count(Self::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_partition("topological-scopes", expected, actual, checks);
     }
 }

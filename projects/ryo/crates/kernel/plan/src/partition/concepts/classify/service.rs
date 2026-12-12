@@ -1,6 +1,6 @@
 //! Per-operator locality classification for steps whose inputs are already classified.
 
-use crate::expansion::service::shape;
+use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::service::{
     anchors, column_anchored, edge_keys_hold, is_file_hosted, is_wide_base, keys_hold,
@@ -13,13 +13,17 @@ use crate::partition::concepts::classify::types::{
     ClassifyContext, LiteralMix, LocalClassCandidate,
 };
 use crate::partition::concepts::columns::service::{
-    equality_columns, flattened_condition, locality_at,
+    constant_at, equality_columns, flattened_condition, locality_at, shape_columns, step_inputs_of,
 };
-use crate::partition::concepts::columns::types::{EqualityPair, Locality};
+use crate::partition::concepts::columns::types::{Constantness, EqualityPair, Locality};
 use crate::partition::concepts::subtree::service::subtree_class_has_node_keys;
 use crate::partition::concepts::subtree::types::NodeKeys;
+use crate::partition::types::BaseUse;
+use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, SelectArguments, StepNumber};
+use ryo_relations::Relation;
 use ryo_table::NameText;
+use std::collections::BTreeSet;
 
 /// Decide locality for one step whose inputs are already classified.
 pub(crate) fn classify_step(
@@ -269,5 +273,156 @@ fn classify_select(
         Locality::Local
     } else {
         Locality::Wide
+    }
+}
+
+/// Classify a complete topological pass, including propagation of literal inputs.
+#[derive(Debug)]
+pub(crate) struct StepClassifier<I> {
+    /// Shared with the fixed-point solver.
+    instruments: I,
+}
+impl<I: Instruments> StepClassifier<I> {
+    /// Bind one adapter for all passes.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
+    pub(crate) fn classify(
+        &self,
+        steps: &Steps,
+        mode: AnchorMode,
+        sliced_held: &[Relation],
+        excluded: &BTreeSet<StepNumber>,
+        local_class: LocalClassCandidate,
+    ) -> Vec<Locality> {
+        let point = concat!(module_path!(), stringify!(::classify)).into();
+        self.instruments.measure(point, || {
+            let count = calls(steps).len();
+            let mut local = Vec::with_capacity(count);
+            let mut literal = Vec::with_capacity(count);
+            for (place, call) in calls(steps).iter().enumerate() {
+                let step_num = StepNumber::from(place);
+                let step_inputs = step_inputs_of(steps, step_num);
+                let constant_base = is_constant_host_base(steps, step_num, mode);
+                let constant = if matches!(call, OperatorCall::Rows(_))
+                    || constant_base == Constantness::Constant
+                    || (!step_inputs.is_empty()
+                        && step_inputs
+                            .iter()
+                            .all(|&src| constant_at(&literal, src) == Constantness::Constant)
+                        && is_literal_preserving_op(call) == Constantness::Constant)
+                {
+                    Constantness::Constant
+                } else {
+                    Constantness::Varied
+                };
+                literal.push(constant);
+                let local_inputs = step_inputs
+                    .iter()
+                    .all(|&src| locality_at(&local, src) == Locality::Local);
+                let with_literals = is_local_with_literals(call, step_inputs, &local, &literal);
+                let here = if constant == Constantness::Constant
+                    || !(local_inputs || with_literals == LiteralMix::LocalWithLiterals)
+                {
+                    Locality::Wide
+                } else {
+                    let ctx = ClassifyContext {
+                        steps,
+                        mode,
+                        sliced_held,
+                        excluded,
+                        local_class,
+                        local: &local,
+                    };
+                    classify_step(&ctx, step_num, call, with_literals)
+                };
+                local.push(here);
+            }
+            local
+        })
+    }
+}
+
+/// Report whether a base step is a host table carrying no file-anchoring columns.
+fn is_constant_host_base(steps: &Steps, step: StepNumber, mode: AnchorMode) -> Constantness {
+    let is_hosted = bases(steps, step)
+        .iter()
+        .any(|base| matches!(base, BaseUse::Hosted { .. }));
+    let unanchored = shape_columns(shape(steps, step))
+        .iter()
+        .all(|col| anchors(mode, col.kind) == AnchorStatus::Free);
+    if is_hosted && unanchored {
+        Constantness::Constant
+    } else {
+        Constantness::Varied
+    }
+}
+
+/// Report whether an operator preserves source-independent literal status.
+const fn is_literal_preserving_op(call: &OperatorCall) -> Constantness {
+    match call {
+        OperatorCall::Select(_)
+        | OperatorCall::Project(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::Union(_)
+        | OperatorCall::Difference(_)
+        | OperatorCall::Intersection(_) => Constantness::Constant,
+        OperatorCall::Antijoin(_)
+        | OperatorCall::AsOf(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::Base(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupCount(_)
+        | OperatorCall::GroupDigest(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupOrdinal(_)
+        | OperatorCall::Order(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => Constantness::Varied,
+    }
+}
+
+/// Report whether a select or antijoin combines file-local inputs with literal relations.
+fn is_local_with_literals(
+    call: &OperatorCall,
+    inputs: &[StepNumber],
+    local: &[Locality],
+    literal: &[Constantness],
+) -> LiteralMix {
+    let mixed = if let OperatorCall::Select(_) = call {
+        inputs
+            .iter()
+            .any(|&src| locality_at(local, src) == Locality::Local)
+            && inputs.iter().all(|&src| {
+                locality_at(local, src) == Locality::Local
+                    || constant_at(literal, src) == Constantness::Constant
+            })
+    } else if let OperatorCall::Antijoin(anti) = call {
+        locality_at(local, anti.left) == Locality::Local
+            && constant_at(literal, anti.right) == Constantness::Constant
+    } else {
+        false
+    };
+    if mixed {
+        LiteralMix::LocalWithLiterals
+    } else {
+        LiteralMix::Other
     }
 }

@@ -1,24 +1,18 @@
 //! Fixed-point step locality classification and file-hosted reader binding checks.
 
-use crate::expansion::service::{bases, calls, emit, readers, shape};
+use crate::expansion::service::{calls, emit, readers, shape};
 use crate::expansion::types::Steps;
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{anchors, is_file_hosted, is_wide_base};
-use crate::partition::concepts::anchors::types::{
-    AnchorMode, AnchorStatus, BaseScope, HostedFileColumns,
-};
-use crate::partition::concepts::classify::service::classify_step;
-use crate::partition::concepts::classify::types::{
-    ClassifyContext, LiteralMix, LocalClassCandidate,
-};
+use crate::partition::concepts::anchors::service::{is_file_hosted, is_wide_base};
+use crate::partition::concepts::anchors::types::{AnchorMode, BaseScope, HostedFileColumns};
+use crate::partition::concepts::classify::service::StepClassifier;
+use crate::partition::concepts::classify::types::LocalClassCandidate;
 use crate::partition::concepts::columns::service::{
-    constant_at, equality_columns, find_column_kind, flattened_condition, locality_at,
-    shape_columns, step_inputs_of,
+    equality_columns, find_column_kind, flattened_condition, locality_at,
 };
-use crate::partition::concepts::columns::types::{Constantness, EqualityPair, Locality};
+use crate::partition::concepts::columns::types::{EqualityPair, Locality};
 use crate::partition::concepts::subtree::service::is_local_class;
 use crate::partition::concepts::subtree::types::ClassCheck;
-use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
 use ryo_relations::Relation;
@@ -45,14 +39,19 @@ pub(crate) struct OrdinaryScopes {
 /// Classify ordinary step locality and convert it to worker scopes.
 #[derive(Debug)]
 pub(crate) struct RuleLocality<I> {
+    /// Propagate input locality once for each fixed-point iteration.
+    classifier: StepClassifier<I>,
     /// Shared with the enclosing partition service.
     instruments: I,
 }
 
 impl<I: Instruments> RuleLocality<I> {
     /// Bind the recorder once for the lifetime of the planner.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            classifier: StepClassifier::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Solve the fixed point for ordinary execution before testing file slices.
@@ -60,7 +59,7 @@ impl<I: Instruments> RuleLocality<I> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::classify_scopes)).into(),
             || {
-                let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+                let local = self.compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
                 let scopes: Vec<StepScope> = local
                     .iter()
                     .map(|&loc| match loc {
@@ -72,34 +71,76 @@ impl<I: Instruments> RuleLocality<I> {
             },
         )
     }
-}
 
-/// Fixed-point locality classification rejecting file-hosted tables whose readers do not bind `File`.
-pub(crate) fn compute_local_steps(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    mode: AnchorMode,
-    sliced_held: &[Relation],
-) -> Vec<Locality> {
-    let mut excluded = BTreeSet::new();
-    loop {
-        let local = file_steps_by(steps, rule, mode, sliced_held, &excluded);
-        let mut loose = Vec::new();
-        for (place, &loc) in local.iter().enumerate() {
-            let step_num = StepNumber::from(place);
-            if loc == Locality::Local
-                && matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
-                && is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
-                && is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
-                && slice_readers_bind_file(steps, rule, step_num, &local) == FileBinding::Unbound
+    /// Fixed-point locality classification rejecting file-hosted tables whose readers do not bind `File`.
+    pub(crate) fn compute_local_steps(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        mode: AnchorMode,
+        sliced_held: &[Relation],
+    ) -> Vec<Locality> {
+        let mut excluded = BTreeSet::new();
+        loop {
+            let local = self.file_steps_by(steps, rule, mode, sliced_held, &excluded);
+            let mut loose = Vec::new();
+            for (place, &loc) in local.iter().enumerate() {
+                let step_num = StepNumber::from(place);
+                if loc == Locality::Local
+                    && matches!(calls(steps).get(place), Some(OperatorCall::Base(_)))
+                    && is_wide_base(steps, step_num, sliced_held) == BaseScope::Wide
+                    && is_file_hosted(steps, step_num) == HostedFileColumns::HasFileColumn
+                    && slice_readers_bind_file(steps, rule, step_num, &local)
+                        == FileBinding::Unbound
+                {
+                    loose.push(step_num);
+                }
+            }
+            if loose.is_empty() {
+                return local;
+            }
+            excluded.extend(loose);
+        }
+    }
+
+    /// Classify steps, trying local `subtree-class` promotion when a single class step exists.
+    fn file_steps_by(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        mode: AnchorMode,
+        sliced_held: &[Relation],
+        excluded: &BTreeSet<StepNumber>,
+    ) -> Vec<Locality> {
+        let classes: Vec<StepNumber> = calls(steps)
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, call)| {
+                matches!(call, OperatorCall::SubtreeClass(_)).then_some(StepNumber::from(idx))
+            })
+            .take(2)
+            .collect();
+        if let [class_step] = classes.as_slice() {
+            let local = self.classifier.classify(
+                steps,
+                mode,
+                sliced_held,
+                excluded,
+                LocalClassCandidate::At(*class_step),
+            );
+            if locality_at(&local, *class_step) == Locality::Local
+                && is_local_class(steps, rule, &local, *class_step) == ClassCheck::Local
             {
-                loose.push(step_num);
+                return local;
             }
         }
-        if loose.is_empty() {
-            return local;
-        }
-        excluded.extend(loose);
+        self.classifier.classify(
+            steps,
+            mode,
+            sliced_held,
+            excluded,
+            LocalClassCandidate::Absent,
+        )
     }
 }
 
@@ -171,179 +212,5 @@ fn select_binds_base_by_file(
         FileBinding::Bound
     } else {
         FileBinding::Unbound
-    }
-}
-
-/// Classify steps, trying local `subtree-class` promotion when a single class step exists.
-fn file_steps_by(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    mode: AnchorMode,
-    sliced_held: &[Relation],
-    excluded: &BTreeSet<StepNumber>,
-) -> Vec<Locality> {
-    let classes: Vec<StepNumber> = calls(steps)
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, call)| {
-            matches!(call, OperatorCall::SubtreeClass(_)).then_some(StepNumber::from(idx))
-        })
-        .take(2)
-        .collect();
-    if let [class_step] = classes.as_slice() {
-        let local = classify(
-            steps,
-            mode,
-            sliced_held,
-            excluded,
-            LocalClassCandidate::At(*class_step),
-        );
-        if locality_at(&local, *class_step) == Locality::Local
-            && is_local_class(steps, rule, &local, *class_step) == ClassCheck::Local
-        {
-            return local;
-        }
-    }
-    classify(
-        steps,
-        mode,
-        sliced_held,
-        excluded,
-        LocalClassCandidate::Absent,
-    )
-}
-
-/// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
-fn classify(
-    steps: &Steps,
-    mode: AnchorMode,
-    sliced_held: &[Relation],
-    excluded: &BTreeSet<StepNumber>,
-    local_class: LocalClassCandidate,
-) -> Vec<Locality> {
-    let count = calls(steps).len();
-    let mut local = Vec::with_capacity(count);
-    let mut literal = Vec::with_capacity(count);
-    for (place, call) in calls(steps).iter().enumerate() {
-        let step_num = StepNumber::from(place);
-        let step_inputs = step_inputs_of(steps, step_num);
-        let constant_base = is_constant_host_base(steps, step_num, mode);
-        let constant = if matches!(call, OperatorCall::Rows(_))
-            || constant_base == Constantness::Constant
-            || (!step_inputs.is_empty()
-                && step_inputs
-                    .iter()
-                    .all(|&src| constant_at(&literal, src) == Constantness::Constant)
-                && is_literal_preserving_op(call) == Constantness::Constant)
-        {
-            Constantness::Constant
-        } else {
-            Constantness::Varied
-        };
-        literal.push(constant);
-        let local_inputs = step_inputs
-            .iter()
-            .all(|&src| locality_at(&local, src) == Locality::Local);
-        let with_literals = is_local_with_literals(call, step_inputs, &local, &literal);
-        let here = if constant == Constantness::Constant
-            || !(local_inputs || with_literals == LiteralMix::LocalWithLiterals)
-        {
-            Locality::Wide
-        } else {
-            let ctx = ClassifyContext {
-                steps,
-                mode,
-                sliced_held,
-                excluded,
-                local_class,
-                local: &local,
-            };
-            classify_step(&ctx, step_num, call, with_literals)
-        };
-        local.push(here);
-    }
-    local
-}
-
-/// Report whether a base step is a host table carrying no file-anchoring columns.
-fn is_constant_host_base(steps: &Steps, step: StepNumber, mode: AnchorMode) -> Constantness {
-    let is_hosted = bases(steps, step)
-        .iter()
-        .any(|base| matches!(base, BaseUse::Hosted { .. }));
-    let unanchored = shape_columns(shape(steps, step))
-        .iter()
-        .all(|col| anchors(mode, col.kind) == AnchorStatus::Free);
-    if is_hosted && unanchored {
-        Constantness::Constant
-    } else {
-        Constantness::Varied
-    }
-}
-
-/// Report whether an operator preserves source-independent literal status.
-const fn is_literal_preserving_op(call: &OperatorCall) -> Constantness {
-    match call {
-        OperatorCall::Select(_)
-        | OperatorCall::Project(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::Intersection(_) => Constantness::Constant,
-        OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::Worklist(_) => Constantness::Varied,
-    }
-}
-
-/// Report whether a select or antijoin combines file-local inputs with literal relations.
-fn is_local_with_literals(
-    call: &OperatorCall,
-    inputs: &[StepNumber],
-    local: &[Locality],
-    literal: &[Constantness],
-) -> LiteralMix {
-    let mixed = if let OperatorCall::Select(_) = call {
-        inputs
-            .iter()
-            .any(|&src| locality_at(local, src) == Locality::Local)
-            && inputs.iter().all(|&src| {
-                locality_at(local, src) == Locality::Local
-                    || constant_at(literal, src) == Constantness::Constant
-            })
-    } else if let OperatorCall::Antijoin(anti) = call {
-        locality_at(local, anti.left) == Locality::Local
-            && constant_at(literal, anti.right) == Constantness::Constant
-    } else {
-        false
-    };
-    if mixed {
-        LiteralMix::LocalWithLiterals
-    } else {
-        LiteralMix::Other
     }
 }

@@ -9,7 +9,7 @@ use crate::partition::concepts::columns::service::{
     flattened_condition, locality_at, resolve_select_column, shape_columns,
 };
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::locality::service::compute_local_steps;
+use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::concepts::origin::service::native_child_extent;
 use crate::partition::concepts::pushdown::types::{
     AliasDistinctness, ConjunctScope, CutPushdownTotality, PushdownConfig, PushedFilter,
@@ -31,14 +31,19 @@ use ryo_tree::Presence;
 /// Push predicates across the file boundary before partitioning a rule.
 #[derive(Debug)]
 pub(crate) struct CutFilters<I> {
+    /// Determine which sources are local before rewriting the cut.
+    locality: RuleLocality<I>,
     /// Shared with the lowering service.
     instruments: I,
 }
 
 impl<I: Instruments> CutFilters<I> {
     /// Bind the planner's measuring adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            locality: RuleLocality::new(instruments.clone()),
+            instruments,
+        }
     }
     /// Push total single-source conjuncts from `Wide` multi-source selects into `Local` child selects.
     ///
@@ -54,7 +59,9 @@ impl<I: Instruments> CutFilters<I> {
     ) -> Presence {
         let point = concat!(module_path!(), stringify!(::pushdown_cut_filters)).into();
         self.instruments.measure(point, || {
-            let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
+            let local = self
+                .locality
+                .compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
             let old_calls = calls(steps);
             let mut plans: Vec<Option<SelectPushdownPlan>> = Vec::with_capacity(old_calls.len());
             let mut any_pushed = Presence::Absent;

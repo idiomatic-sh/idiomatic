@@ -1,10 +1,10 @@
 //! Unit tests for per-operator step locality classification.
 
-use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::partition::concepts::anchors::types::AnchorMode;
-use crate::partition::concepts::classify::service::classify_step;
+use crate::partition::concepts::classify::service::{StepClassifier, classify_step};
 use crate::partition::concepts::classify::types::{
     ClassifyContext, LiteralMix, LocalClassCandidate,
 };
@@ -24,7 +24,21 @@ fn classify_step_marks_file_scoped_base_as_local() {
         declared: &[],
         bound_observations: &[],
     });
+    let log = TestEventLog::default();
+    let owner = StepClassifier::new(log.clone());
+    let point = "ryo_plan::partition::concepts::classify::service::classify";
+    assert_eq!(count_enters(&log.events(), point), 0);
     let excluded = BTreeSet::new();
+    let scopes = owner.classify(
+        &expanded.steps,
+        AnchorMode::Ordinary,
+        &[],
+        &excluded,
+        LocalClassCandidate::Absent,
+    );
+    assert_eq!(scopes, vec![Locality::Local; calls(&expanded.steps).len()]);
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     let local = Vec::new();
     let ctx = ClassifyContext {
         steps: &expanded.steps,

@@ -71,6 +71,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.passes.axes",
         "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters",
         "ryo_plan::partition::concepts::anchors::service::project_catalog_relations",
+        "ryo_plan::partition::concepts::classify::service::classify",
         "plan.partition",
         "ryo_plan::partition::concepts::crossings::service::compute_rule_cut",
         "ryo_plan::partition::concepts::locality::service::classify_scopes",

@@ -79,6 +79,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::partition::SubjectColumnsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::FilterReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::SliceReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::TopologicalReplay>(&subject_dir)?;
     suite.finish()
 }
 

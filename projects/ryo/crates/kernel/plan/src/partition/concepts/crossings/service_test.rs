@@ -6,7 +6,7 @@ use crate::expansion::service::ExpansionService;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::RuleCuts;
-use crate::partition::concepts::locality::service::compute_local_steps;
+use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::types::RuleCut;
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepScope};
@@ -23,7 +23,12 @@ fn compute_rule_cut_handles_file_local_rule() {
         bound_observations: &[],
     });
     let rule = RuleOrdinal::from(0_u32);
-    let local = compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
+    let local = RuleLocality::new(Off).compute_local_steps(
+        &expanded.steps,
+        rule,
+        AnchorMode::Ordinary,
+        &[],
+    );
     let scopes: Vec<StepScope> = local
         .iter()
         .map(|&loc| match loc {

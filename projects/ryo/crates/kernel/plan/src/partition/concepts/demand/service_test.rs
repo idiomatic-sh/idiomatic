@@ -11,7 +11,7 @@ use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
-use crate::partition::concepts::locality::service::compute_local_steps;
+use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, RuleOrdinal};
@@ -30,7 +30,12 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
         bound_observations: &[],
     });
     let rule = RuleOrdinal::from(0_u32);
-    let local = compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
+    let local = RuleLocality::new(Off).compute_local_steps(
+        &expanded.steps,
+        rule,
+        AnchorMode::Ordinary,
+        &[],
+    );
     let reached = vec![StepReach::Reached; calls(&expanded.steps).len()];
     let empty_cut = BTreeSet::new();
     let log = TestEventLog::default();
