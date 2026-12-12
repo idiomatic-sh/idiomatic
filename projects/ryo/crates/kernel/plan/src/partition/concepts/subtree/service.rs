@@ -12,6 +12,7 @@ use crate::partition::concepts::columns::types::{
 };
 use crate::partition::concepts::subtree::types::{ClassCheck, ClassReference, NodeKeys};
 use crate::partition::types::BaseUse;
+use instrumentation::Instruments;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     CountMark, OperatorCall, PlanExpression, RuleOrdinal, SelectArguments, SelectedColumns,
@@ -40,61 +41,79 @@ pub(crate) fn subtree_class_has_node_keys(
     }
 }
 
-/// Verify a `subtree-class` step's class column is only compared within file-local selects and dropped before emit.
-pub(crate) fn is_local_class(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    local: &[Locality],
-    origin: StepNumber,
-) -> ClassCheck {
-    if ancestry_bases_are_catalog(steps, origin) == ClassCheck::Escapes {
-        return ClassCheck::Escapes;
+/// Determine whether a class identifier is confined to file-local computations.
+#[derive(Debug)]
+pub(crate) struct ClassConfinement<I> {
+    /// Shared with the locality solver.
+    instruments: I,
+}
+
+impl<I: Instruments> ClassConfinement<I> {
+    /// Bind the measuring adapter once for the full search.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let origin_idx = usize::from(origin);
-    let Some(last) = shape_columns(shape(steps, origin)).len().checked_sub(1) else {
-        return ClassCheck::Escapes;
-    };
-    let class_col = ColumnNumber::from(u32::try_from(last).unwrap_or(u32::MAX));
-    let mut classes: Vec<Vec<ColumnNumber>> = vec![Vec::new(); calls(steps).len()];
-    if let Some(slot) = classes.get_mut(origin_idx) {
-        slot.push(class_col);
-    }
-    for (place, call) in calls(steps).iter().enumerate().skip(origin_idx + 1) {
-        let step_num = StepNumber::from(place);
-        let reads_any = step_inputs_of(steps, step_num).iter().any(|&src| {
-            classes
-                .get(usize::from(src))
-                .is_some_and(|cols| !cols.is_empty())
-        });
-        if !reads_any {
-            continue;
-        }
-        if locality_at(local, step_num) != Locality::Local {
-            return ClassCheck::Escapes;
-        }
-        let OperatorCall::Select(select) = call else {
-            return ClassCheck::Escapes;
-        };
-        if select.count != CountMark::Unmarked {
-            return ClassCheck::Escapes;
-        }
-        let Some(carried) = carry_local_class(steps, select, &classes) else {
-            return ClassCheck::Escapes;
-        };
-        if let Some(slot) = classes.get_mut(place) {
-            *slot = carried;
-        }
-    }
-    let dropped_before_emit = match emit(steps, rule) {
-        RuleEmit::Written(written) => classes
-            .get(usize::from(written.step))
-            .is_none_or(Vec::is_empty),
-        RuleEmit::Unwritten => true,
-    };
-    if dropped_before_emit {
-        ClassCheck::Local
-    } else {
-        ClassCheck::Escapes
+
+    /// Verify a `subtree-class` step's class column is only compared within file-local selects and dropped before emit.
+    pub(crate) fn is_local_class(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        local: &[Locality],
+        origin: StepNumber,
+    ) -> ClassCheck {
+        let point = concat!(module_path!(), stringify!(::is_local_class)).into();
+        self.instruments.measure(point, || {
+            if ancestry_bases_are_catalog(steps, origin) == ClassCheck::Escapes {
+                return ClassCheck::Escapes;
+            }
+            let origin_idx = usize::from(origin);
+            let Some(last) = shape_columns(shape(steps, origin)).len().checked_sub(1) else {
+                return ClassCheck::Escapes;
+            };
+            let class_col = ColumnNumber::from(u32::try_from(last).unwrap_or(u32::MAX));
+            let mut classes: Vec<Vec<ColumnNumber>> = vec![Vec::new(); calls(steps).len()];
+            if let Some(slot) = classes.get_mut(origin_idx) {
+                slot.push(class_col);
+            }
+            for (place, call) in calls(steps).iter().enumerate().skip(origin_idx + 1) {
+                let step_num = StepNumber::from(place);
+                let reads_any = step_inputs_of(steps, step_num).iter().any(|&src| {
+                    classes
+                        .get(usize::from(src))
+                        .is_some_and(|cols| !cols.is_empty())
+                });
+                if !reads_any {
+                    continue;
+                }
+                if locality_at(local, step_num) != Locality::Local {
+                    return ClassCheck::Escapes;
+                }
+                let OperatorCall::Select(select) = call else {
+                    return ClassCheck::Escapes;
+                };
+                if select.count != CountMark::Unmarked {
+                    return ClassCheck::Escapes;
+                }
+                let Some(carried) = carry_local_class(steps, select, &classes) else {
+                    return ClassCheck::Escapes;
+                };
+                if let Some(slot) = classes.get_mut(place) {
+                    *slot = carried;
+                }
+            }
+            let dropped_before_emit = match emit(steps, rule) {
+                RuleEmit::Written(written) => classes
+                    .get(usize::from(written.step))
+                    .is_none_or(Vec::is_empty),
+                RuleEmit::Unwritten => true,
+            };
+            if dropped_before_emit {
+                ClassCheck::Local
+            } else {
+                ClassCheck::Escapes
+            }
+        })
     }
 }
 

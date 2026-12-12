@@ -12,6 +12,8 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
+"plan.class-local" = "src/partition/concepts/subtree/service.rs"
 "plan.classify-steps" = "src/partition/concepts/classify/service.rs"
 "plan.project-relations" = "src/partition/concepts/anchors/service.rs"
 "plan.pushdown" = "src/partition/concepts/pushdown/service.rs"
@@ -35,6 +37,8 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.class-escaped" = 1
+"plan.class-local" = 1
 "plan.classify-steps" = 1
 "plan.project-relations" = 1
 "plan.pushdown" = 1
@@ -75,6 +79,18 @@ path = "controls/sliced.ryoql"
 roles = ["input"]
 sha256 = "9b45604b85444c71b644cac2574fa5a2638313252e87e5850bf42f0ccb5c4040"
 
+# Compare classes within one file and drop the class key before emission.
+[[files]]
+path = "controls/class-local.ryoql"
+roles = ["input"]
+sha256 = "10e5713d7696249674025b8383819ebda7e4b2da4aa449eb755f1b8dfd484cac"
+
+# Emitted classes require the project cut, fed by nodes, syntax-child and leaves.
+[[files]]
+path = "controls/class-escaped.ryoql"
+roles = ["input"]
+sha256 = "3c390e8fc00190f2a7176001633a0b3f70fd36484e1464f960f6e4683fd2a165"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -94,7 +110,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "a7875f1d3e3300387389bbdd3b16c2361a9ebfc70e1ee2b1e2ac87ae9d7bcbe4"
+sha256 = "a5b940af4a44f27aa384959745db0bf76a36a44911b78b2387f8086c1e95f3b5"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -728,7 +744,21 @@ point = "ryo_plan::partition::concepts::classify::service::classify"
 calls = 6
 counts = {}
 
+[[points]]
+operation = "plan.class-local"
+point = "ryo_plan::partition::concepts::subtree::service::is_local_class"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.class-escaped"
+point = "ryo_plan::partition::concepts::subtree::service::is_local_class"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.class-escaped" = ["class-confinement"]
+"plan.class-local" = ["class-confinement"]
 "plan.classify-steps" = ["topological-scopes"]
 "plan.project-relations" = ["held-relations"]
 "plan.pushdown" = ["pushed-predicate"]

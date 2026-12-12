@@ -21,3 +21,5 @@ CROSSING	step=160	shape=id,file,span	retained=1,2	subject=1
 KEYED	column=0	step=160	origin=0	keys=0
 FILTER	source=160	equal=file
 SLICE	relation=ModuleIdentity
+CLASS-LOCAL	scope=PerFile	cut=file-local
+CLASS-ESCAPED	scope=CrossFile	cut=split:3

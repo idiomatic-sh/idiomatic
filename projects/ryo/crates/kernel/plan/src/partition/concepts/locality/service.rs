@@ -11,7 +11,7 @@ use crate::partition::concepts::columns::service::{
     equality_columns, find_column_kind, flattened_condition, locality_at,
 };
 use crate::partition::concepts::columns::types::{EqualityPair, Locality};
-use crate::partition::concepts::subtree::service::is_local_class;
+use crate::partition::concepts::subtree::service::ClassConfinement;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
@@ -39,6 +39,8 @@ pub(crate) struct OrdinaryScopes {
 /// Classify ordinary step locality and convert it to worker scopes.
 #[derive(Debug)]
 pub(crate) struct RuleLocality<I> {
+    /// Check the sole candidate for class confinement.
+    classes: ClassConfinement<I>,
     /// Propagate input locality once for each fixed-point iteration.
     classifier: StepClassifier<I>,
     /// Shared with the enclosing partition service.
@@ -49,6 +51,7 @@ impl<I: Instruments> RuleLocality<I> {
     /// Bind the recorder once for the lifetime of the planner.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
+            classes: ClassConfinement::new(instruments.clone()),
             classifier: StepClassifier::new(instruments.clone()),
             instruments,
         }
@@ -129,7 +132,10 @@ impl<I: Instruments> RuleLocality<I> {
                 LocalClassCandidate::At(*class_step),
             );
             if locality_at(&local, *class_step) == Locality::Local
-                && is_local_class(steps, rule, &local, *class_step) == ClassCheck::Local
+                && self
+                    .classes
+                    .is_local_class(steps, rule, &local, *class_step)
+                    == ClassCheck::Local
             {
                 return local;
             }

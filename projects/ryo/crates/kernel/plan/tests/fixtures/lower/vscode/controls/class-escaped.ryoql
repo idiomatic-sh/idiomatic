@@ -1,0 +1,4 @@
+let nodes = select id, kind, file, span from "syntax-tree" where kind = "identifier-token";
+let leaves = select id, text from "syntax-tree";
+let classes = subtree-class(from=nodes, relation="syntax-child", labels=nodes, leaves=leaves, label=["kind"], leaf-label=["text"], step=["id"], output="cls", id="id", parent="parent", child="child");
+emit classes subject file key(span);

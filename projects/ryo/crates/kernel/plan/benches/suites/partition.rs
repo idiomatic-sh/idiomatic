@@ -626,3 +626,89 @@ impl ReplayCase<ryo_replay::RecordingKit> for TopologicalReplay {
         verify_partition("topological-scopes", expected, actual, checks);
     }
 }
+
+/// Class keys may be compared locally but cannot escape a per-file result.
+fn verify_class(
+    prefix: &str,
+    expected: &PartitionExpected,
+    actual: Vec<PartitionedRule>,
+    checks: &mut OracleChecks,
+) {
+    let mut found = Vec::new();
+    if actual.len() == 1 {
+        let plan = unpack_partitions(&expected.inputs, actual);
+        if let [rule] = plan.rules.as_slice() {
+            for (call, scope) in rule.steps.iter().zip(&rule.scopes) {
+                if matches!(call, ryo_operators::OperatorCall::SubtreeClass(_)) {
+                    found.push(format!(
+                        "{prefix}\tscope={scope:?}\tcut={}",
+                        crate::suites::expansion::format_cut(&rule.cut)
+                    ));
+                }
+            }
+        }
+    }
+    matches_rows(checks, "class-confinement", &expected.rows, &found);
+}
+
+/// Discard the class column after a same-class join.
+pub(crate) struct ConfinedClassReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ConfinedClassReplay {
+    const OPERATION: OperationId = OperationId::new("plan.class-local");
+    type Prepared = PartitionInput<ryo_replay::ComponentKit>;
+    type Expected = PartitionExpected;
+    type Output<'a> = Vec<PartitionedRule>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = crossing_inputs(capture, "controls/class-local.ryoql")?;
+        let rows = expected_lines(capture, "CLASS-LOCAL\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
+            capture.operation_count(Self::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_class("CLASS-LOCAL", expected, actual, checks);
+    }
+}
+
+/// Keep the class column in the emitted result.
+pub(crate) struct EscapedClassReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for EscapedClassReplay {
+    const OPERATION: OperationId = OperationId::new("plan.class-escaped");
+    type Prepared = PartitionInput<ryo_replay::ComponentKit>;
+    type Expected = PartitionExpected;
+    type Output<'a> = Vec<PartitionedRule>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = crossing_inputs(capture, "controls/class-escaped.ryoql")?;
+        let rows = expected_lines(capture, "CLASS-ESCAPED\t")?;
+        prepare_cuts(
+            inputs,
+            rows,
+            kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
+            capture.operation_count(Self::OPERATION)?,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_partition(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_class("CLASS-ESCAPED", expected, actual, checks);
+    }
+}
