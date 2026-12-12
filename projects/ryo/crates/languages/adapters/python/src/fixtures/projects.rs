@@ -107,11 +107,12 @@ impl Show for ryo_language::WorkspaceMemberRow {
 impl Show for ryo_language::SourceDependencyRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
-            "{} > {} at {}..{}",
+            "{} > {} at {}..{} as {}",
             shown.file(self.source),
             shown.file(self.target),
             u32::from(self.span.start),
-            u32::from(self.span.end)
+            u32::from(self.span.end),
+            shown.name(self.written)
         )
     }
 }

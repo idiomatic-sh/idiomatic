@@ -115,11 +115,12 @@ impl Show for WorkspaceMemberRow {
 impl Show for SourceDependencyRow {
     fn show(&self, shown: &Shown<'_>) -> String {
         format!(
-            "{} > {} at {}..{}",
+            "{} > {} at {}..{} as {}",
             shown.file(self.source),
             shown.file(self.target),
             u32::from(self.span.start),
-            u32::from(self.span.end)
+            u32::from(self.span.end),
+            shown.name(self.written)
         )
     }
 }

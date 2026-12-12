@@ -3,12 +3,14 @@
 
 use super::item::SourceDependencyItem;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::projects::{IMPORTS, WORKSPACE, read};
+use crate::fixtures::projects::{IMPORTS, WORKSPACE, read, shown};
+use std::borrow::Cow;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
-/// Each row as its source's number, its target's, and where it starts and ends; then how many causes made the relation read in part.
-type Value = (&'static [(u32, u32, u32, u32)], usize);
+/// Source, target, byte range and whitespace-stripped spelling of one import.
+type Link = (u32, u32, u32, u32, Cow<'static, str>);
+type Value = (Cow<'static, [Link]>, usize);
 type Failure = ();
 
 /// The rows of this part's cases.
@@ -18,15 +20,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || IMPORTS,
         expect: Expect::Value((
-            &[
-                (7, 6, 0, 24),
-                (7, 0, 25, 57),
-                (7, 1, 58, 85),
-                (7, 9, 86, 119),
-                (7, 8, 186, 208),
-                (7, 2, 269, 295),
-                (8, 7, 0, 29),
-            ],
+            Cow::Borrowed(&[
+                (7, 6, 0, 24, Cow::Borrowed("import{a}from'./a';")),
+                (7, 0, 25, 57, Cow::Borrowed("import{b}from'../lib/b.js';")),
+                (7, 1, 58, 85, Cow::Borrowed("import{c}from'@lib/c';")),
+                (7, 9, 86, 119, Cow::Borrowed("importtype{D}from'./types';")),
+                (7, 8, 186, 208, Cow::Borrowed("export*from'./dir';")),
+                (7, 2, 269, 295, Cow::Borrowed("import{u}from'lib/u';")),
+                (8, 7, 0, 29, Cow::Borrowed("import{app}from'../app';")),
+            ]),
             2,
         )),
     },
@@ -34,13 +36,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_repository_whose_files_import_nothing_has_no_row"),
         word: Word::Succeeds,
         input: || WORKSPACE,
-        expect: Expect::Value((&[], 0)),
+        expect: Expect::Value((Cow::Borrowed(&[]), 0)),
     },
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, _) = read::<SourceDependencyItem>(files);
-    let rows: Vec<(u32, u32, u32, u32)> = written
+    let (written, symbols) = read::<SourceDependencyItem>(files);
+    let rows: Vec<Link> = written
         .rows
         .iter()
         .map(|row| {
@@ -49,11 +51,11 @@ fn subject(files: Input) -> Value {
                 u32::from(row.target),
                 u32::from(row.span.start),
                 u32::from(row.span.end),
+                Cow::Owned(shown(&symbols, row.written)),
             )
         })
         .collect();
-    // The rows are leaked: a case compares them with rows that live for the whole run.
-    (Box::leak(rows.into_boxed_slice()), written.partial)
+    (Cow::Owned(rows), written.partial)
 }
 
 #[test]
