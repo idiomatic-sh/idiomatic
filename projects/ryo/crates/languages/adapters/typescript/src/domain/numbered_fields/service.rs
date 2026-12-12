@@ -3,23 +3,37 @@
 use super::interface::NumberedFields;
 use crate::domain::field_holding::interface::FieldHolding as _;
 use crate::domain::field_holding::service::FieldHoldingService;
-use crate::domain::field_placing::interface::FieldPlacing as _;
+use crate::domain::field_placing::interface::{FieldPlacing as _, FindOperators as _};
 use crate::domain::field_placing::service::FieldPlacingService;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
-/// Stateless service implementing `NumberedFields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NumberedFieldsService;
+/// Computes field roles using the numbered writer's worker kit.
+#[derive(Debug)]
+pub(crate) struct NumberedFieldsService<'i, I> {
+    /// Instruments selected by the provider.
+    instruments: &'i I,
+}
+impl<'i, I> NumberedFieldsService<'i, I> {
+    /// Borrow the instrument kit for the field pass.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl NumberedFields for NumberedFieldsService {
+impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, I> {
     fn field_of_child(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let Some(&child) = family.kinds.get(at.0) else {
             return Field::None;
         };
         match child {
-            Kind::Token(_) if FieldPlacingService.operator_of(family) == Some(at) => {
+            Kind::Token(_)
+                if FieldPlacingService
+                    .operators(self.instruments)
+                    .operator_of(family)
+                    == Some(at) =>
+            {
                 Field::Operator
             }
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,
@@ -40,7 +54,9 @@ impl NumberedFields for NumberedFieldsService {
                 Field::SuperTypeArguments
             }
             Kind::Node(Node::TSTypeParameterInstantiation) => Field::TypeArguments,
-            Kind::Node(_) => FieldHoldingService.held(family, at, family.holder, child),
+            Kind::Node(_) => {
+                FieldHoldingService::new(self.instruments).held(family, at, family.holder, child)
+            }
         }
     }
 }

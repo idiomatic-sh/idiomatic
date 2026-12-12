@@ -10,9 +10,18 @@ use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Sha
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
-/// Stateless service implementing `FieldHolding`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldHoldingService;
+/// Computes field roles using the numbered writer's worker kit.
+#[derive(Debug)]
+pub(crate) struct FieldHoldingService<'i, I> {
+    /// Instruments selected by the provider.
+    instruments: &'i I,
+}
+impl<'i, I> FieldHoldingService<'i, I> {
+    /// Borrow the instrument kit for the field pass.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The role of a child of a property: the default of a shorthand pattern (`{ a = 1 }`) is its value and the name beside it its key,
 /// though the wider default comes first; any other child is the key, then the value.
@@ -520,17 +529,6 @@ fn held_types_and_jsx(
             Field::Key,
         );
     }
-    if matches!(holder, Node::TSTypeParameter) {
-        return placing.by_marker(
-            family,
-            at,
-            &[
-                placing.marked(EQUALS, Field::Default),
-                placing.marked(EXTENDS, Field::Constraint),
-            ],
-            Field::Name,
-        );
-    }
     if matches!(holder, Node::JSXElement) {
         return placing.by_kind(
             child,
@@ -554,7 +552,28 @@ fn held_types_and_jsx(
     Field::None
 }
 
-impl FieldHolding for FieldHoldingService {
+impl<I: ryo_language::Instruments> FieldHolding for FieldHoldingService<'_, I> {
+    fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
+        let placing = FieldPlacingService;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldHoldingService.type_parameter)
+            )));
+        let field = placing.by_marker(
+            family,
+            at,
+            &[
+                placing.marked(EQUALS, Field::Default),
+                placing.marked(EXTENDS, Field::Constraint),
+            ],
+            Field::Name,
+        );
+        self.instruments.leave(mark, &[]);
+        field
+    }
     fn held(&self, family: &ChildFamily<'_>, at: ChildIndex, holder: Node, child: Kind) -> Field {
         if let Some(role) = uniform_role(holder) {
             return role;
@@ -564,6 +583,9 @@ impl FieldHolding for FieldHoldingService {
         }
         if let Some(role) = held_structured(family, at, holder, child) {
             return role;
+        }
+        if matches!(holder, Node::TSTypeParameter) {
+            return self.type_parameter(family, at);
         }
         held_declarations(family, at, holder, child)
     }

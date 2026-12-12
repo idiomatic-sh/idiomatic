@@ -203,6 +203,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
 /// Runs the `TypescriptPoint` instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_binding_index_lifetime()?;
+    check_field_projections()?;
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked = ryo_typescript::linked(log.clone())
@@ -589,5 +590,74 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
             .collect();
         assert_eq!(observed, expected, "project phases for {relation:?}");
     }
+    Ok(())
+}
+
+/// Only expression operators and type parameter children trigger the two sibling scans.
+fn check_field_projections() -> Result<(), String> {
+    let log = PointLog::default();
+    let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+    let mut reader = linked.walk().open();
+    let write = PointName::from(
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
+    );
+    let operator = PointName::from(
+        "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of",
+    );
+    let parameter = PointName::from(
+        "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter",
+    );
+    for source in [
+        "const x = 1;",
+        "function f<T extends V = W>(x:T){ return !x || x; }",
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("fields.ts"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        reader
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |_, _| {},
+            )
+            .map_err(|err| format!("field walk failed {err:?}"))?;
+    }
+    let events = log
+        .snapshot()?
+        .into_iter()
+        .filter(|event| {
+            let (Event::Enter(name) | Event::Leave(name)) = event;
+            [write, operator, parameter].contains(name)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            Event::Enter(write),
+            Event::Leave(write),
+            Event::Enter(write),
+            Event::Enter(parameter),
+            Event::Leave(parameter),
+            Event::Enter(parameter),
+            Event::Leave(parameter),
+            Event::Enter(parameter),
+            Event::Leave(parameter),
+            Event::Enter(operator),
+            Event::Leave(operator),
+            Event::Enter(operator),
+            Event::Leave(operator),
+            Event::Leave(write),
+        ],
+        "the name, constraint, default, unary and logical operators must be resolved inside the second tree write"
+    );
     Ok(())
 }

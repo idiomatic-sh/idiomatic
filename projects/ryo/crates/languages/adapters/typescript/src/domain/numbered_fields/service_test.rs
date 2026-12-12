@@ -62,7 +62,8 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            NumberedFieldsService.field_of_child(&family, ChildIndex(1))
+            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
+                .field_of_child(&family, ChildIndex(1))
         }
         Scenario::ReturnTypeAnnotation => {
             let kinds = [Kind::Node(Node::TSTypeAnnotation)];
@@ -75,7 +76,8 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from(": number"),
             };
-            NumberedFieldsService.field_of_child(&family, ChildIndex(0))
+            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
+                .field_of_child(&family, ChildIndex(0))
         }
     }
 }

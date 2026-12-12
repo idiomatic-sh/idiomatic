@@ -61,6 +61,8 @@ fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         PatternParse at "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts" => ("oxc.pattern_facts", "pattern_parse", "input.ts"),
         BindingIndex as BindingUse at "ryo_typescript::domain::bindings::service::BindingsService.indexed" => ("bindings.indexed", "binding_use", "input.ts"),
         BindingRead at "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts" => ("oxc.semantic_facts", "binding_read", "input.ts"),
+        OperatorField as SyntaxChild at "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of" => ("fields.operator_of", "syntax_child", "input.ts"),
+        TypeParameterField as SyntaxChild at "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter" => ("fields.type_parameter", "syntax_child", "input.ts"),
         SyntaxChild at "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree" => ("oxc.write_tree", "syntax_child", "input.ts"),
     );
     Ok(())

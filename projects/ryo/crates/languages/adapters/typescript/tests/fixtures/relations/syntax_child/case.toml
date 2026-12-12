@@ -13,19 +13,39 @@ roles = ["expected"]
 sha256 = "82474a5a5663a063acbbb8f6de43e4ab48d8175d02e94061d924c2287a2b158e"
 
 [components]
+"fields.type_parameter" = "src/domain/field_holding/service.rs"
+"fields.operator_of" = "src/domain/field_placing/service.rs"
 "oxc.write_tree" = "src/outbound/syntax/adapters/oxc_parser/writer/service.rs"
 
 [operations]
+"fields.type_parameter" = 1
+"fields.operator_of" = 1
 "oxc.write_tree" = 1
 
 [expected_outputs]
+"fields.type_parameter" = ["decoded-rows"]
+"fields.operator_of" = ["decoded-rows"]
 "oxc.write_tree" = ["decoded-rows"]
 
 [entry_clocks]
+"fields.type_parameter" = "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter"
+"fields.operator_of" = "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of"
 "oxc.write_tree" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
 
 [[points]]
 operation = "oxc.write_tree"
 point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fields.operator_of"
+point = "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fields.type_parameter"
+point = "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter"
 calls = 1
 counts = {}

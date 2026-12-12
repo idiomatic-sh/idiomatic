@@ -6,11 +6,14 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Offset};
 
 /// Scenarios exercising `FieldHoldingService::held`.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
+    /// Generic parameter with both a constraint and a default.
+    Parameter(ChildIndex),
     /// Program body child gets `Field::Body`.
     ProgramBody,
     /// Binary expression second operand gets `Field::Right`.
@@ -22,6 +25,24 @@ type Value = Field;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("type_parameter_name"),
+        word: Word::Succeeds,
+        input: || Scenario::Parameter(ChildIndex(0)),
+        expect: Expect::Value(Field::Name),
+    },
+    Case {
+        name: CaseName("type_parameter_constraint"),
+        word: Word::Succeeds,
+        input: || Scenario::Parameter(ChildIndex(2)),
+        expect: Expect::Value(Field::Constraint),
+    },
+    Case {
+        name: CaseName("type_parameter_default"),
+        word: Word::Succeeds,
+        input: || Scenario::Parameter(ChildIndex(4)),
+        expect: Expect::Value(Field::Default),
+    },
     Case {
         name: CaseName("program_child_gets_body_role"),
         word: Word::Succeeds,
@@ -38,6 +59,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(scenario: Scenario) -> Field {
     match scenario {
+        Scenario::Parameter(at) => {
+            let kinds = [
+                Kind::Node(Node::Identifier),
+                Kind::Token(Token::Keyword),
+                Kind::Node(Node::TSTypeReference),
+                Kind::Token(Token::Punctuator),
+                Kind::Node(Node::TSTypeReference),
+            ];
+            let starts = [0_u32, 2, 10, 12, 14].map(Offset::from);
+            let ends = [1_u32, 9, 11, 13, 15].map(Offset::from);
+            let family = ChildFamily {
+                holder: Node::TSTypeParameter,
+                kinds: &kinds,
+                starts: &starts,
+                ends: &ends,
+                source: NameText::from("T extends V = W"),
+            };
+            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+                &family,
+                at,
+                family.holder,
+                kinds[at.0],
+            )
+        }
+
         Scenario::ProgramBody => {
             let kinds = [Kind::Node(Node::ExpressionStatement)];
             let starts = [Offset::from(0_u32)];
@@ -49,7 +95,12 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("x"),
             };
-            FieldHoldingService.held(&family, ChildIndex(0), Node::Program, kinds[0])
+            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+                &family,
+                ChildIndex(0),
+                Node::Program,
+                kinds[0],
+            )
         }
         Scenario::BinaryRight => {
             let kinds = [Kind::Node(Node::Identifier), Kind::Node(Node::Literal)];
@@ -62,7 +113,12 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            FieldHoldingService.held(&family, ChildIndex(1), Node::BinaryExpression, kinds[1])
+            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+                &family,
+                ChildIndex(1),
+                Node::BinaryExpression,
+                kinds[1],
+            )
         }
     }
 }

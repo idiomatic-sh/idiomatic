@@ -13,7 +13,7 @@ use crate::domain::fields::interface::Fields as _;
 use crate::domain::fields::service::FieldsService;
 use crate::domain::fields::types::{ChildFamily, ChildIndex};
 use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
-use crate::domain::numbered_fields::interface::NumberedFields as _;
+use crate::domain::numbered_fields::interface::NumberedFields;
 use crate::domain::numbered_fields::service::NumberedFieldsService;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -74,17 +74,6 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
         &mut self.buffers.sibling_pieces
     }
 
-    /// Writes the projected `FlatArena` tree into `self.builder` using reusable sibling stacks.
-    fn tree(&mut self, arena: &FlatArena, root: NodeIndex, source: NameText<'_>) {
-        let mut state = WriteState {
-            tokens: TokenOrdinal(0_u32),
-            source,
-            buffers: self.buffers,
-            builder: self.builder,
-        };
-        write_numbered(arena, node_handle(root), FieldCode::from(0_u16), &mut state);
-    }
-
     /// Sets syntax acceptance on the file tree.
     pub(in super::super) fn accept(&mut self, acceptance: SyntaxAcceptance) {
         self.builder.set_syntax_acceptance(acceptance);
@@ -92,7 +81,9 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
 }
 
 /// Mutable traversal state threaded through `write_numbered` without extra arguments.
-struct WriteState<'src, 'b, 't, 'buf> {
+struct WriteState<'src, 'b, 't, 'buf, F> {
+    /// Field classifier for this file.
+    roles: F,
     /// Count of tokens written so far.
     tokens: TokenOrdinal,
     /// File source text for token spellings.
@@ -134,7 +125,7 @@ fn write_leaf(
     arena: &FlatArena,
     leaf_idx: LeafIndex,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_>,
+    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields>,
 ) {
     let Some(&leaf) = leaf_at(arena, leaf_idx) else {
         return;
@@ -170,7 +161,7 @@ fn write_numbered(
     arena: &FlatArena,
     handle: PieceHandle,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_>,
+    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields>,
 ) {
     let node_idx = match piece_ref(handle) {
         Some(PieceRef::Leaf(leaf_idx)) => {
@@ -245,7 +236,7 @@ fn write_numbered(
                     .unwrap_or_default(),
                 source: state.source,
             };
-            FieldsService.field_bits(NumberedFieldsService.field_of_child(&family, ChildIndex(at)))
+            FieldsService.field_bits(state.roles.field_of_child(&family, ChildIndex(at)))
         };
         if let Some(&raw) = state.buffers.sibling_pieces.get(piece_base + at) {
             write_numbered(arena, PieceHandle(raw.0), role, state);
@@ -285,7 +276,14 @@ impl<I: ryo_language::Instruments> TreeProjection for OxcPasses<I> {
                 stringify!(::),
                 stringify!(OxcPasses.write_tree)
             )));
-        out.tree(arena, root, source);
+        let mut state = WriteState {
+            tokens: TokenOrdinal(0_u32),
+            roles: NumberedFieldsService::new(&self.instruments),
+            source,
+            buffers: out.buffers,
+            builder: out.builder,
+        };
+        write_numbered(arena, node_handle(root), FieldCode::from(0_u16), &mut state);
         self.instruments.leave(mark, &[]);
     }
 }

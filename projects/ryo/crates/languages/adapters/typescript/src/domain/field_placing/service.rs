@@ -147,38 +147,12 @@ impl FieldPlacing for FieldPlacingService {
             .unwrap_or(Field::None)
     }
 
-    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
-        let operands = if matches!(
-            family.holder,
-            Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
-        ) {
-            Operands::Binary
-        } else if matches!(
-            family.holder,
-            Node::UnaryExpression | Node::UpdateExpression
-        ) {
-            Operands::Unary
-        } else {
-            return None;
-        };
-        let from = match operands {
-            Operands::Binary => family
-                .kinds
-                .iter()
-                .position(|each| matches!(each, Kind::Node(_)))?
-                .saturating_add(1),
-            Operands::Unary => 0,
-        };
-        (from..family.kinds.len())
-            .find(|&each| {
-                family.kinds.get(each).is_some_and(|kind| {
-                    matches!(kind, Kind::Token(_))
-                        && !matches!(kind, Kind::Token(Token::Block | Token::Line))
-                }) && !PARENTHESES
-                    .iter()
-                    .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
-            })
-            .map(ChildIndex)
+    type Finder<'i, I: ryo_language::Instruments + 'i> = super::types::OperatorFinder<'i, I>;
+    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::OperatorFinder { instruments }
     }
 
     fn returning(&self, holder: Node) -> Returning {
@@ -227,5 +201,57 @@ impl FieldPlacing for FieldPlacingService {
             .iter()
             .find(|each| self.after(family, at, each.marker) == Precedence::Preceded)
             .map_or(otherwise, |each| each.field)
+    }
+}
+
+/// Search past the first operand for binary expressions, skipping parentheses and comments.
+fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildIndex> {
+    let from = match operands {
+        Operands::Binary => family
+            .kinds
+            .iter()
+            .position(|each| matches!(each, Kind::Node(_)))?
+            .saturating_add(1),
+        Operands::Unary => 0,
+    };
+    (from..family.kinds.len())
+        .find(|&each| {
+            family.kinds.get(each).is_some_and(|kind| {
+                matches!(kind, Kind::Token(_))
+                    && !matches!(kind, Kind::Token(Token::Block | Token::Line))
+            }) && !PARENTHESES
+                .iter()
+                .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
+        })
+        .map(ChildIndex)
+}
+
+impl<I: ryo_language::Instruments> super::interface::FindOperators
+    for super::types::OperatorFinder<'_, I>
+{
+    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
+        let operands = if matches!(
+            family.holder,
+            Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
+        ) {
+            Operands::Binary
+        } else if matches!(
+            family.holder,
+            Node::UnaryExpression | Node::UpdateExpression
+        ) {
+            Operands::Unary
+        } else {
+            return None;
+        };
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OperatorFinder.operator_of)
+            )));
+        let operator = operator_token(family, operands);
+        self.instruments.leave(mark, &[]);
+        operator
     }
 }
