@@ -29,15 +29,16 @@ max_cold_1w_wall_s = 0.95
 max_cold_1w_rss_mb = 160.0
 
 [targets.fastapi]
-lang = "Python (Ruff 413)"
+lang = "Python (Ruff 418)"
 mode = "python"
 repo_rel = "corpora/fastapi/root/fastapi-8322a4445a3b25acd9b26b61192571b2d92f9bcd"
 files_rel = "redo-int/runs/g59latest63-fastapi.files"
 request_rel = "corpora/fastapi/runs/fastapi-request.json"
 oracle_rel = "redo-int/runs/g59latest63-fastapi.findings.jsonl"
 use_python_pack = true
-expected_rules = 413
-expected_findings = 2802
+expected_rules = 418
+archived_findings = 2802
+expected_findings = 3726
 require_exact_oracle = true
 # Wave-3 floors: cold 10w = 1.963s / 773.9 MB, warm 10w = 0.051s / 26.7 MB, cold 1w = 5.565s / 345.3 MB
 max_cold_10w_wall_s = 2.45
@@ -48,15 +49,16 @@ max_cold_1w_wall_s = 6.75
 max_cold_1w_rss_mb = 420.0
 
 [targets.django]
-lang = "Python (Ruff 413)"
+lang = "Python (Ruff 418)"
 mode = "python"
 repo_rel = "corpora/django/root/django-36b5f39d9372147f0e758f590e35ee2b2bc317dd"
 files_rel = "redo-int/runs/g59latest63-django.files"
 request_rel = "corpora/django/runs/django-request.json"
 oracle_rel = "redo-int/runs/g59latest63-django.findings.jsonl"
 use_python_pack = true
-expected_rules = 413
-expected_findings = 8659
+expected_rules = 418
+archived_findings = 8659
+expected_findings = 8986
 require_exact_oracle = true
 dedup_compare = true
 # Wave-3 floors: cold 10w = 4.631s / 2196.9 MB, warm 10w = 0.143s / 48.0 MB, cold 1w = 24.548s / 605.8 MB
@@ -68,15 +70,16 @@ max_cold_1w_wall_s = 29.50
 max_cold_1w_rss_mb = 730.0
 
 [targets.pandas]
-lang = "Python (Ruff 413)"
+lang = "Python (Ruff 418)"
 mode = "python"
 repo_rel = "corpora/pandas/root/pandas-366ccdfcd8ed1e5543bfb6d4ee0c9bc519898670"
 files_rel = "redo-int/runs/g59latest63-pandas.files"
 request_rel = "corpora/pandas/runs/pandas-request.json"
 oracle_rel = "redo-int/runs/g59latest63-pandas.findings.jsonl"
 use_python_pack = true
-expected_rules = 413
-expected_findings = 8708
+expected_rules = 418
+archived_findings = 8708
+expected_findings = 9375
 require_exact_oracle = true
 # Wave-3 floors: cold 10w = 5.255s / 2482.6 MB, warm 10w = 0.153s / 50.5 MB, cold 1w = 29.202s / 609.8 MB
 max_cold_10w_wall_s = 6.40
@@ -87,15 +90,16 @@ max_cold_1w_wall_s = 35.10
 max_cold_1w_rss_mb = 740.0
 
 [targets.dagster]
-lang = "Python (Ruff 413)"
+lang = "Python (Ruff 418)"
 mode = "python"
 repo_rel = "corpora/dagster/root/dagster-176cae912b6531813f718d44bb7f2a1e06aed52f"
 files_rel = "redo-int/runs/g59latest63-dagster.files"
 request_rel = "corpora/dagster/runs/dagster-request.json"
 oracle_rel = "one-engine/runs/dagster-ruff-adjudicated.findings.jsonl"
 use_python_pack = true
-expected_rules = 413
-expected_findings = 8806
+expected_rules = 418
+archived_findings = 8806
+expected_findings = 57328
 require_exact_oracle = false
 max_oracle_missing = 0
 max_oracle_extra = 2

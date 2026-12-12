@@ -71,7 +71,7 @@ def _build_1mb_line(prefix: str, item_template: str, sep: str, suffix: str, targ
 
 
 def generate_python_torture(root: Path) -> Path:
-    """Generate pathological Python fixtures for Ruff 413-rule torture."""
+    """Generate pathological Python fixtures for Ruff 418-rule torture."""
     py_dir = root / "python"
     py_dir.mkdir(parents=True, exist_ok=True)
 
