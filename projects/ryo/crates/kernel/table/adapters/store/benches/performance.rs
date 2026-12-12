@@ -36,14 +36,14 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<tables::AssembleReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::MaterializeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::PostingsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::transformations::DistinctReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::transformations::TranslateReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::DistinctReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::TranslateReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::PrepareReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::transformations::AnswersReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::transformations::ReceiveReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::AnswersReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::ReceiveReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::OwnedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::EncoderReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<tables::transformations::MatchReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::MatchReplay>(&subject_dir)?;
     suite.finish()
 }
 
