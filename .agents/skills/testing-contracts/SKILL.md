@@ -13,6 +13,8 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 | Integration | Exercise public workflows end to end. Use compile-fail cases for type restrictions and the pinned native tool for benchmark parity. |
 | Performance | Check allocation and operation counts, then compare CPU, wall time and peak memory on matched workloads. Confirm component gains end to end. |
 
-**Enforcement.** Tastemaker discovers participants from production placements and checks registration. CI runs the suite and checks executed identities and results. Verify the gate rejects an omitted member and a wrong result.
+**Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Mutate a value while preserving counts and prove the verifier rejects it.
+
+**Enforcement.** Tastemaker discovers production roles and checks each manifest. The runner rejects missing comparisons before reporting timings. CI compares output coverage to the PR base. A name alone cannot establish that a comparison is meaningful.
 
 **Local and CI.** Use the same commands, fixtures, oracles and thresholds. Filter locally while iterating. To reproduce a PR run, use its actual base with `asymptote check --root projects/ryo --groups pr-test --diff <base-ref>`. Compare timing runs on matched hardware.
