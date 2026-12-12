@@ -32,3 +32,88 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     clear_request(scratch);
     assert_eq!(scratch.root_matchers.len(), 0_usize);
 }
+
+#[test]
+fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults() {
+    use super::interface::PrefixExecution as _;
+    use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset};
+    use crate::prepare::concepts::prefix::types::{
+        MatcherPlan, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
+        PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    };
+    use crate::{NodeTable, OperatorFault, TextCarriage};
+    use ryo_tree::TreeWrite as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::test_worker::kernels(kit.clone());
+    let mut work = crate::test_worker::restore_graph(
+        &[(
+            &crate::OperatorCall::Base(0.into()),
+            &[crate::PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        instrumentation::Off,
+    )
+    .unwrap();
+    work.input.extent = crate::NativeExtent::Own;
+    work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
+    work.context.bytes.clear();
+    {
+        let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+        writer.enter_node(0.into(), 0.into(), 0.into());
+        writer.token(1.into(), 0.into(), 0.into(), 1.into());
+        writer.leave_node(1.into());
+        let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    }
+    let scratch = work.worker.as_mut().prefix_mut();
+    scratch.hit_positions.push(1.into());
+    scratch.states.push(MatcherFileState {
+        epoch: scratch.file_epoch,
+        status: MatcherEvalStatus::EmptyOwn,
+        hit_end: PrefixHitOffset(1),
+        ..Default::default()
+    });
+    let attempt = |state: &mut crate::test_worker::Work<instrumentation::Off>| {
+        owner.try_materialize(
+            &state.plan,
+            state.node,
+            &mut state.worker,
+            &state.input,
+            &mut state.context,
+        )
+    };
+    assert!(matches!(attempt(&mut work), Ok(None)));
+    let prefix = &mut work.plan.as_mut().prefix;
+    prefix.node_to_binding = Box::from([Some(PrefixNodeBinding {
+        matcher: PrefixMatcherId(0),
+        output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
+        dedup: PrefixDedup::None,
+        mode: PrefixMaterializeMode::Direct,
+    })]);
+    assert!(matches!(attempt(&mut work), Ok(None)));
+    work.plan.as_mut().prefix.matchers = Box::from([PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: None,
+        plan: MatcherPlan::SingleNode {
+            required_kinds: Box::default(),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Present,
+            needs_text: Presence::Present,
+            needs_span: Presence::Absent,
+        },
+    }]);
+    assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
+    work.worker.as_mut().prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    assert!(matches!(
+        attempt(&mut work),
+        Err(OperatorFault::InvalidSpan)
+    ));
+    let snapshot = kit
+        .snapshot()
+        .expect("prefix attempts close on every outcome");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix::service::try_materialize"];
+    assert_eq!(point.calls, 3);
+    for name in ["Empty", "Fallback", "Failed"] {
+        assert_eq!(point.outcomes[name], 1);
+    }
+}
