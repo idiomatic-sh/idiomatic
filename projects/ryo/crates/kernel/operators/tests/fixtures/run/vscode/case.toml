@@ -25,6 +25,9 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 
+[components]
+stop-project = "src/stops/service.rs"
+
 [operations]
 catalog-project-shape = 1
 prepare-union = 1
