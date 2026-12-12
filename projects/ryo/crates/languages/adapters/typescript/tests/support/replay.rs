@@ -51,6 +51,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SourceLocation => ("fill.source_location", "source_location", "input.ts"),
         Annotates => ("fill.annotates", "annotates", "input.ts"),
         Assigns => ("fill.assigns", "assigns", "input.ts"),
         BindingRead => ("fill.binding_read", "binding_read", "input.ts"),

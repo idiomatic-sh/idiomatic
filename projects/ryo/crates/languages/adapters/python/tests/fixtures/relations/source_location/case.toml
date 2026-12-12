@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a9d1d79491b855d73c629dbf4245e21b21a228dacf0263c9a3ed1e191bc2362d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "a58fe09e8baba4233a1e1526c416bbbd2b0b30be03d191f273562a9b0eab35bf"
+
+[components]
+"fill.source_location" = "src/inbound/use_cases/walk/readers/source_location/composition.rs"
+
+[operations]
+"fill.source_location" = 1
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_python::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill"
+calls = 1
+counts = {}

@@ -17,11 +17,18 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "dc762a785d56d0c1dd1da2eb57531ac6ce72f289d41bdb7c5103740a142475c1"
 
+[[files]]
+path = "key.name.txt"
+roles = ["input"]
+sha256 = "4e0b4526513c74fb9bfe9f62e084caf386bb94041b452a8bca114207fe27de2c"
+
 [components]
+"fill.binding_read.key" = "src/domain/relations/collections/relations/binding_read/item.rs"
 "fill.binding_read.aiter.py" = "src/domain/relations/collections/relations/binding_read/item.rs"
 "fill.binding_read.py" = "src/domain/relations/collections/relations/binding_read/item.rs"
 
 [operations]
+"fill.binding_read.key" = 1
 "fill.binding_read.aiter.py" = 1
 "fill.binding_read.py" = 1
 
@@ -36,3 +43,15 @@ operation = "fill.binding_read.py"
 point = "ryo_python::domain::relations::collections::relations::binding_read::item::BindingReadItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_read.key"
+point = "ryo_python::domain::relations::collections::relations::binding_read::item::BindingReadItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.key"
+point = "ryo_python::domain::relations::collections::relations::binding_read::item::BindingReadItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

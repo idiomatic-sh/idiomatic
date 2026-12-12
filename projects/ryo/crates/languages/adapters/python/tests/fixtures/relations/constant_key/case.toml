@@ -12,10 +12,17 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "0fd33fb1daea79daf7a775d65b6ea56e4af04f531bfaedb0573d8a8b1741e3b8"
 
+[[files]]
+path = "key.id.txt"
+roles = ["input"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
 [components]
+"fill.constant_key.key" = "src/domain/relations/collections/relations/constant_key/item.rs"
 "fill.constant_key" = "src/domain/relations/collections/relations/constant_key/item.rs"
 
 [operations]
+"fill.constant_key.key" = 1
 "fill.constant_key" = 1
 
 [[points]]
@@ -23,3 +30,15 @@ operation = "fill.constant_key"
 point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

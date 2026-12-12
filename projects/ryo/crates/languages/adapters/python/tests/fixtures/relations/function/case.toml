@@ -12,10 +12,17 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "fa8a0be3f20326bd0d251e7d72b7b4c593d92b5e403d8fbd2af668e2b4693080"
 
+[[files]]
+path = "key.id.txt"
+roles = ["input"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
+
 [components]
+"fill.function.key" = "src/domain/relations/collections/relations/function/item.rs"
 "fill.function" = "src/domain/relations/collections/relations/function/item.rs"
 
 [operations]
+"fill.function.key" = 1
 "fill.function" = 1
 
 [[points]]
@@ -23,3 +30,15 @@ operation = "fill.function"
 point = "ryo_python::domain::relations::collections::relations::function::item::FunctionItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.function.key"
+point = "ryo_python::domain::relations::collections::relations::function::item::FunctionItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.function.key"
+point = "ryo_python::domain::relations::collections::relations::function::item::FunctionItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

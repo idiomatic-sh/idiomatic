@@ -12,6 +12,11 @@ from pathlib import Path
 
 import tomllib
 
+if __package__:
+    from .provider_key_replays import dispatched_key, verify_complete
+else:
+    from provider_key_replays import dispatched_key, verify_complete
+
 
 def verify_report(operation, expected, stdout, single_points=None):
     """Require a finished, successful suite and a measured answer for each capture."""
@@ -166,6 +171,7 @@ def main() -> None:
             and artifact["executable"]
         ]
         (binary,) = binaries
+        keys_by_source = defaultdict(dict)
         for operation, expected in operations.items():
             # Cargo sets this working directory when it runs a bench itself.
             result = subprocess.run(
@@ -186,10 +192,19 @@ def main() -> None:
                 verify_report(
                     operation, expected, result.stdout, single_points[operation]
                 )
-            except ValueError as error:
+                key = dispatched_key(result.stdout)
+                if key is not None:
+                    keys_by_source[sources[operation]][operation] = key
+            except (ValueError, KeyError) as error:
                 failures.append(f"{package['name']}/{operation}: {error}")
                 continue
             checked += 1
+        if not args.case:
+            for source, keyed in keys_by_source.items():
+                try:
+                    verify_complete(source, keyed)
+                except ValueError as error:
+                    failures.append(f"{package['name']}/{error}")
     if failures:
         sys.exit("\n".join(failures))
     if not checked:
