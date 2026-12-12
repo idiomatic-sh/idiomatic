@@ -22,7 +22,7 @@ use crate::domain::node::service::NodeService;
 use crate::domain::qualification::interface::{Qualification as _, WriteQualification as _};
 use crate::domain::qualification::service::QualificationService;
 use crate::domain::qualification::types::Builtin;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::interface::{UnresolvedNames as _, UnresolvedOrigins as _};
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -40,7 +40,6 @@ use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_MODULE, LOCAL, NOT_APPLICABLE, UNRESOLVED,
 };
-use crate::domain::unresolved_names::types::Unresolved;
 
 use super::constants::{self as implicit, BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use ryo_language::{
@@ -160,50 +159,6 @@ fn import_path(names: &NameTable, origin: &ImportOrigin, path: &mut QualifiedPat
     if let Some(text) = ModelNamesService.text_of(names, written) {
         path.0.push_str(<&str>::from(text));
     }
-}
-
-/// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
-/// one.
-fn qualified_name_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
-    labels: ProvenanceWords,
-    path: &mut QualifiedPath,
-    at: Position,
-) -> Option<QualifiedNameRow> {
-    let lexical = &read.model.lexical;
-    if !matches!(
-        ModelLexicalService.entry(&lexical.class, at),
-        NodeClass::Name | NodeClass::Attribute
-    ) || ModelLexicalService.entry(&lexical.usage, at) != NameUse::Load
-    {
-        return None;
-    }
-    let provenance = LexicalFactsService.qualify(read.model, at, path);
-    let (label, since) = match provenance {
-        NameProvenance::Import => (labels.import, NOT_APPLICABLE),
-        NameProvenance::Builtin(since) => (labels.builtin, since),
-        NameProvenance::Local => (labels.local, NOT_APPLICABLE),
-        NameProvenance::Unresolved => (labels.unresolved, NOT_APPLICABLE),
-        NameProvenance::Ambiguous => (labels.ambiguous, NOT_APPLICABLE),
-    };
-    let has_path = matches!(
-        provenance,
-        NameProvenance::Import | NameProvenance::Builtin(_)
-    );
-    Some(QualifiedNameRow {
-        id: LexicalFactsService.node(read, at),
-        path: if has_path {
-            ModelNamesService.word(words, NameText::from(path.0.as_ref()))
-        } else {
-            UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin)
-        },
-        provenance: label,
-        since_major: since.major,
-        since_minor: since.minor,
-        file: read.file,
-        span: LexicalFactsService.span_at(read, at),
-    })
 }
 
 /// The `lexical_facts` concept's implementation.
@@ -477,6 +432,53 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
         }
         self.instruments.leave(mark, &[]);
     }
+    /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
+    /// one.
+    fn qualified_name_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        labels: ProvenanceWords,
+        path: &mut QualifiedPath,
+        at: Position,
+    ) -> Option<QualifiedNameRow> {
+        let lexical = &read.model.lexical;
+        if !matches!(
+            ModelLexicalService.entry(&lexical.class, at),
+            NodeClass::Name | NodeClass::Attribute
+        ) || ModelLexicalService.entry(&lexical.usage, at) != NameUse::Load
+        {
+            return None;
+        }
+        let provenance = LexicalFactsService.qualify(read.model, at, path);
+        let (label, since) = match provenance {
+            NameProvenance::Import => (labels.import, NOT_APPLICABLE),
+            NameProvenance::Builtin(since) => (labels.builtin, since),
+            NameProvenance::Local => (labels.local, NOT_APPLICABLE),
+            NameProvenance::Unresolved => (labels.unresolved, NOT_APPLICABLE),
+            NameProvenance::Ambiguous => (labels.ambiguous, NOT_APPLICABLE),
+        };
+        let has_path = matches!(
+            provenance,
+            NameProvenance::Import | NameProvenance::Builtin(_)
+        );
+        Some(QualifiedNameRow {
+            id: LexicalFactsService.node(read, at),
+            path: if has_path {
+                ModelNamesService.word(words, NameText::from(path.0.as_ref()))
+            } else {
+                UnresolvedNamesService
+                    .origins(&self.instruments)
+                    .unknown_path()
+            },
+            provenance: label,
+            since_major: since.major,
+            since_minor: since.minor,
+            file: read.file,
+            span: LexicalFactsService.span_at(read, at),
+        })
+    }
+
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
@@ -523,7 +525,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
                 }
             };
             for at in positions(read) {
-                if let Some(row) = qualified_name_row(read, words, labels, &mut path, at) {
+                if let Some(row) = self.qualified_name_row(read, words, labels, &mut path, at) {
                     rows.write(row);
                 }
             }

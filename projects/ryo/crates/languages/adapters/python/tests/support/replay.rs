@@ -754,6 +754,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         BuiltinVersions as ImplicitSymbol at "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows" => ("rows.builtin_versions", "implicit_symbol", "input.py"),
         BraceSummary as BraceFormatParse at "ryo_python::outbound::brace_format::adapters::ruff_literal_braceformat::adapter::BraceFormatRuffLiteralBraceformatAdapter.parse" => ("brace.adapter", "brace_format_parse", "input.facets.py", "brace_format_parse/facets.py"),
         BraceFields as BraceFormatField at "ryo_python::outbound::brace_format::adapters::ruff_literal_braceformat::service::BraceGrammar.parse" => ("brace.grammar", "brace_format_field", "input.facets.py", "brace_format_field/facets.py"),
+        UnknownOrigin as QualifiedName at "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path" => ("names.unknown_origin", "qualified_name", "input.py"),
         BytesLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows" => ("rows.bytes_literal", "bytes_literal", "input.py"),
         BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),

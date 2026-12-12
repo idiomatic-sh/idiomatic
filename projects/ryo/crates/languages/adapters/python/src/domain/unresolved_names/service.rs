@@ -25,7 +25,30 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
 pub(crate) struct UnresolvedNamesService;
 
 impl UnresolvedNames for UnresolvedNamesService {
+    type Origins<'i, I: ryo_language::Instruments + 'i> = super::types::OriginSymbols<'i, I>;
+    fn origins<'i, I>(&self, instruments: &'i I) -> Self::Origins<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::OriginSymbols { instruments }
+    }
+
     fn unknown(&self, reason: Unresolved) -> Symbol {
         TermsService.unknown_symbol(reason_code(reason))
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::UnresolvedOrigins
+    for super::types::OriginSymbols<'_, I>
+{
+    fn unknown_path(&self) -> Symbol {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OriginSymbols.unknown_path)
+            )),
+            || UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin),
+        )
     }
 }

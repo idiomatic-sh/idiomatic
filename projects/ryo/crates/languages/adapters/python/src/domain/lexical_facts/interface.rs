@@ -1,6 +1,6 @@
 //! The `lexical_facts` concept's interface.
 
-use super::types::NameProvenance;
+use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_names::types::{FactWords, NameCode};
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::QualifiedPath;
@@ -98,6 +98,17 @@ pub(crate) trait WriteLexicalFacts {
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess;
+
+    /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
+    /// one.
+    fn qualified_name_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        labels: ProvenanceWords,
+        path: &mut QualifiedPath,
+        at: Position,
+    ) -> Option<QualifiedNameRow>;
 
     /// Writes one row per name or attribute expression that is read.
     fn qualified_name_rows<V>(
