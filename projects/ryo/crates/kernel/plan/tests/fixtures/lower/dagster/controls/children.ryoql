@@ -1,0 +1,18 @@
+import observation_matches from "python/ruff/suppress-matches";
+import call_syntax from "python/ruff/calls";
+import line_located from "python/ruff/candidate-locations";
+let calls = call_syntax();
+let functions = select parent, child from "semantic-child" where field = "func";
+let qualified = select id from "qualified-name" where matches(path, "^logging\.(?:debug|info|warn|warning|error|critical|log|exception)$");
+let matching_calls = select l.parent as id from functions as l join qualified as r on l.child = r.id;
+let reportable = select l.id as id, l.file as file, l.span as span from calls as l join matching_calls as r on l.id = r.id;
+let candidate_locations = line_located(candidates=reportable);
+let suppression_candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from reportable as l join "source-location" as r on l.id = r.id;
+let suppression_found = observation_matches(candidates=suppression_candidates, code="LOG015");
+let violations = antijoin(left=reportable, right=suppression_found, left-on=[id], right-on=[id]);
+let ruf100_used = select directive,file,concat("","LOG015") as code from suppression_found where scope<2;
+observe ruf100_used as noqa_matches;
+let dependencies = select source, target from "source-dependency";
+let wide = select l.id as id, l.file as file, l.span as span, r.target as target from violations as l join dependencies as r on l.file = r.source;
+let children = select w.file as file, w.span as span, e.child as child from wide as w join "syntax-child" as e on w.id = e.parent;
+emit children subject file key(child);

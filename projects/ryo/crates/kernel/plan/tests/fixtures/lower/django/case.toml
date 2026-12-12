@@ -12,6 +12,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.keyed-demand" = "src/partition/concepts/demand/service.rs"
 "plan.project-crossing" = "src/partition/concepts/filters/service.rs"
 "plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
@@ -29,6 +30,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.keyed-demand" = 1
 "plan.project-crossing" = 1
 "plan.dependency-cut" = 1
 "plan.rule-cut" = 1
@@ -50,6 +52,12 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.kind_check" = 2
 "plan.typing" = 3
 
+# The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
+[[files]]
+path = "controls/children.ryoql"
+roles = ["input"]
+sha256 = "870a481a335619a357a6d7139c730c6f924c02f01bb1b12a5568fa5cbdc330f9"
+
 [[files]]
 path = "controls/dependency.ryoql"
 roles = ["input"]
@@ -63,7 +71,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2fa0f664f6b7d8dafe47607cd625fd29173327097cb863cab2869eda35b9704c"
+sha256 = "b08164e8f1d194f4202a9bfbf401693a946122ddbc551667edd9c36a948afee2"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -594,8 +602,15 @@ point = "ryo_plan::partition::concepts::filters::service::project_crossing"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.keyed-demand"
+point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains"
+calls = 1
+counts = {}
+
 # The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.keyed-demand" = ["parent-column-demand"]
 "plan.project-crossing" = ["dependency-crossing"]
 "plan.dependency-cut" = ["dependency-crossing"]
 "plan.rule-cut" = ["primary-rule", "primary-partition"]

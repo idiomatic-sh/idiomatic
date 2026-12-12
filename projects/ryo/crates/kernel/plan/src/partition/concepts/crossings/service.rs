@@ -11,7 +11,7 @@ use crate::partition::concepts::columns::service::{
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::crossings::types::SubjectUse;
 use crate::partition::concepts::demand::service::{
-    collect_ancestor_domains, collect_keyed_domains, collect_reach_domains,
+    CrossingDemand, collect_ancestor_domains, collect_reach_domains,
 };
 use crate::partition::concepts::filters::service::CrossingFilters;
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
@@ -23,6 +23,8 @@ use std::collections::BTreeSet;
 /// Determine the cut and the dependencies that cross the file boundary.
 #[derive(Debug)]
 pub(crate) struct RuleCuts<I> {
+    /// Infer node bounds on inputs consumed across the cut.
+    demand: CrossingDemand<I>,
     /// Projection and key analysis for each crossing.
     filters: CrossingFilters<I>,
     /// Shared with the enclosing partition service.
@@ -33,6 +35,7 @@ impl<I: Instruments> RuleCuts<I> {
     /// Bind the recorder once for the lifetime of the planner.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
+            demand: CrossingDemand::new(instruments.clone()),
             filters: CrossingFilters::new(instruments.clone()),
             instruments,
         }
@@ -83,7 +86,9 @@ impl<I: Instruments> RuleCuts<I> {
                     return RuleCut::ProjectOnly;
                 }
                 let cross_readers = collect_cross_readers(steps, local, &reached);
-                let keyed = collect_keyed_domains(steps, rule, local, &reached, &input_set);
+                let keyed = self
+                    .demand
+                    .collect_keyed_domains(steps, rule, local, &reached, &input_set);
                 let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
                 let reach = collect_reach_domains(steps, rule, local, &reached, &input_set);
                 let subjects = compute_subject_scopes(steps, rule, &input_set);

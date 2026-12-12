@@ -18,3 +18,4 @@ KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=0	empty_unknown_kind=
 TYPING	accepted=2	refused=1
 UNKNOWN_KIND	0	word=identifier-token	languages=0
 CROSSING	step=160	shape=id,file,span	retained=1,2	subject=1
+KEYED	column=0	step=160	origin=0	keys=0

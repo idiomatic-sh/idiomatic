@@ -212,17 +212,7 @@ fn prepare_crossing(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
 ) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
-    use crate::suites::kind_check::PrepSyntaxEnv;
-    use ryo_ryoql::{Parse as _, ParseService, QueryText, RuleText, SyntaxService};
-    let mut inputs = load_inputs(capture)?;
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
-    let source = text(capture, "controls/dependency.ryoql")?;
-    let root = RuleText::Written(QueryText::from(source.to_owned()));
-    let programs = parser.rules(&[&root]);
-    inputs.pack.rules.truncate(1);
-    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
-        rule.program = program;
-    }
+    let inputs = crossing_inputs(capture, "controls/dependency.ryoql")?;
     Ok(Preparation {
         prepared: LowerInput {
             service: service(kit),
@@ -320,5 +310,97 @@ impl ReplayCase<ryo_replay::RecordingKit> for ProjectCrossingReplay {
         Self::Prepared: 'a,
     {
         verify_crossing(expected, &actual, checks);
+    }
+}
+
+/// Replace only the primary root, preserving all linked fragments and declarations.
+fn crossing_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
+    use crate::suites::kind_check::PrepSyntaxEnv;
+    use ryo_ryoql::{Parse as _, ParseService, QueryText, RuleText, SyntaxService};
+    let mut inputs = load_inputs(capture)?;
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let source = text(capture, path)?;
+    let root = RuleText::Written(QueryText::from(source.to_owned()));
+    let programs = parser.rules(&[&root]);
+    inputs.pack.rules.truncate(1);
+    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
+        rule.program = program;
+    }
+    Ok(inputs)
+}
+
+/// Restore inputs and independent archive rows for the demand workload.
+fn prepare_demand(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    Ok(Preparation {
+        prepared: LowerInput {
+            service: service(kit),
+            inputs: crossing_inputs(capture, "controls/children.ryoql")?,
+        },
+        expected: expected_lines(capture, "KEYED\t")?,
+    })
+}
+
+/// Check the demand workload outside the measured call.
+fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    let mut found = Vec::new();
+    if let [rule] = actual.rules.as_slice()
+        && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+    {
+        for crossing in &cut.crossing {
+            if let [parent, child, ..] = ryo_table::table::service::columns(&crossing.shape)
+                && parent.name.as_ref() == "parent"
+                && child.name.as_ref() == "child"
+                && let ryo_plan::CrossingBound::KeyedBy {
+                    column,
+                    nodes:
+                        ryo_plan::NodeDemand::Column {
+                            step,
+                            column: origin,
+                            keys,
+                        },
+                } = &crossing.bound
+            {
+                found.push(format!(
+                    "KEYED\tcolumn={}\tstep={}\torigin={}\tkeys={}",
+                    u32::from(*column),
+                    usize::from(*step),
+                    u32::from(*origin),
+                    keys.len()
+                ));
+            }
+        }
+    }
+    matches_rows(checks, "parent-column-demand", expected, &found);
+}
+
+/// Prove which parent rows a cross-file join can consume.
+pub(crate) struct KeyedDemandReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for KeyedDemandReplay {
+    const OPERATION: OperationId = OperationId::new("plan.keyed-demand");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_demand(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::demand::service::collect_keyed_domains"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_demand(expected, &actual, checks);
     }
 }
