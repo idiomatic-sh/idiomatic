@@ -13,7 +13,10 @@ SUBJECT = (
 
 
 def output(owner=OWNER, checker=CHECKER, subject=SUBJECT):
-    return f"test {owner} ... ok\n---- {owner} stdout ----\nCONTRACT\t{checker}\t{subject}\n"
+    return f"CONTRACT\t{owner}\t{checker}\t{subject}\n"
+
+
+PASSED = f"test {OWNER} ... ok"
 
 
 def test_discovers_new_production_adapter_even_without_tests(tmp_path):
@@ -23,11 +26,11 @@ def test_discovers_new_production_adapter_even_without_tests(tmp_path):
         (directory / name / "adapter.rs").touch()
     assert placements(tmp_path) == EXPECTED | {("cache", "disk")}
     with pytest.raises(ValueError, match="disk"):
-        verify("demo", placements(tmp_path), output())
+        verify("demo", placements(tmp_path), PASSED, output())
 
 
 def test_matches_opaque_concrete_generic_and_repeated_checks():
-    verify("demo", EXPECTED, output() + output())
+    verify("demo", EXPECTED, PASSED, output() + output())
 
 
 @pytest.mark.parametrize(
@@ -44,14 +47,18 @@ def test_matches_opaque_concrete_generic_and_repeated_checks():
         output(subject=SUBJECT.replace("memory", "disk")),
         output(subject=SUBJECT.replace("demo", "sibling")),
         output(subject=SUBJECT.replace("CacheMemoryAdapter", "OtherAdapter")),
-        output().replace("... ok", "... ignored"),
-        output().replace("... ok", "... FAILED"),
         output(subject=f"demo::Wrapper<{SUBJECT}>"),
         output(subject="demo::outbound::cache::fixtures::fake::Memory"),
-        f"---- {OWNER} stdout ----\n" + output(owner="other::succeeds"),
-        f"---- {OWNER} stdout ----\nCONTRACT\t{CHECKER}\n",
+        output(owner="other::succeeds"),
+        f"CONTRACT\t{OWNER}\t{CHECKER}\n",
     ],
 )
 def test_rejects_missing_disabled_misrouted_or_incomplete_evidence(text):
     with pytest.raises(ValueError):
-        verify("demo", EXPECTED, text)
+        verify("demo", EXPECTED, PASSED, text)
+
+
+@pytest.mark.parametrize("status", ["ignored", "FAILED", "filtered out"])
+def test_receipt_requires_passing_test(status):
+    with pytest.raises(ValueError, match="passing test"):
+        verify("demo", EXPECTED, f"test {OWNER} ... {status}", output())
