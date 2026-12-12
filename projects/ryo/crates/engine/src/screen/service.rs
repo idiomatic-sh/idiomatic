@@ -302,9 +302,6 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
         self.price.arrange(&mut program);
 
-        let bind_clauses_start = self
-            .instruments
-            .enter(ScreenPoint::PrepareBindClauses.into());
         let derived = self.compiler.derive_binding_requirements(
             programs,
             requirements,
@@ -312,9 +309,6 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             &clause_bindings,
             target,
         );
-        let bind_clause_counts = in_count(Count::from(derived.entries.len()));
-        self.instruments
-            .leave(bind_clauses_start, &bind_clause_counts);
 
         let bind_atoms_start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
         let prepared_clauses = bind_clause_atoms(&derived, bound, target, words);

@@ -471,3 +471,28 @@ pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Cou
     state.edges = compile_lazy_edges(&state.domains);
     state.syntax_only = compute_syntax_only(&state.domains);
 }
+
+/// Compact the reachable portion of a scheduled witness program.
+#[derive(Clone, Debug)]
+pub(crate) struct WitnessCompactor<I> {
+    /// Recorder shared with the pricing service.
+    instruments: I,
+}
+
+impl<I> WitnessCompactor<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder at screen construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Compact reachable instructions and build the lazy edges used by evaluation.
+    pub(crate) fn compact(&self, program: &mut WitnessProgram, costs: &[Count]) {
+        self.instruments.measure(
+            crate::screen::types::ScreenPoint::PrepareCompact.into(),
+            || compact_and_optimize(program, costs),
+        );
+    }
+}

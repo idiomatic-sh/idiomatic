@@ -4,9 +4,9 @@ use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
     OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS,
     POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE, POINT_PREPARE_BIND_ATOMS,
-    POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_LIVE, POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS,
-    POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
-    POINT_SCREEN_CONTENTS,
+    POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_COMPACT, POINT_PREPARE_LIVE, POINT_PREPARE_PATTERN,
+    POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS, POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS,
+    POINT_SCREEN_CHECKS, POINT_SCREEN_CONTENTS,
 };
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::WitnessProgram;
@@ -41,6 +41,10 @@ pub(crate) enum ScreenPoint {
     PrepareRoots,
     /// Witness test-pricing arrangement (`PriceService::arrange`).
     PrepareArrange,
+    /// Reachability compaction after scheduling.
+    PrepareCompact,
+    /// Compile or retrieve a compiled pattern.
+    PreparePattern,
     /// Content-clause requirement derivation during preparation.
     PrepareBindClauses,
     /// Content-clause atom interning during preparation.
@@ -69,6 +73,8 @@ impl From<ScreenPoint> for PointName {
                 const { point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
             }
             ScreenPoint::PrepareRoots => const { point_literal(POINT_PREPARE_ROOTS) },
+            ScreenPoint::PrepareCompact => const { point_literal(POINT_PREPARE_COMPACT) },
+            ScreenPoint::PreparePattern => const { point_literal(POINT_PREPARE_PATTERN) },
             ScreenPoint::PrepareArrange => const { point_literal(POINT_PREPARE_ARRANGE) },
             ScreenPoint::PrepareBindClauses => const { point_literal(POINT_PREPARE_BIND_CLAUSES) },
             ScreenPoint::PrepareBindAtoms => const { point_literal(POINT_PREPARE_BIND_ATOMS) },

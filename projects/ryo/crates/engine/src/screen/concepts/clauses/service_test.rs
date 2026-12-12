@@ -288,6 +288,7 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let analyzer = ExactAnalyzer::new(
         CatalogService,
         ryo_operators::OperatorCatalogService::new(Off),
+        Off,
     );
     analyzer
         .collect_word_clauses(
