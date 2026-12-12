@@ -10,6 +10,10 @@
 #[path = "../tests/support/load/queries.rs"]
 pub(crate) mod load_queries;
 
+/// Replay persisted programs through the ordinary cache-enabled port.
+#[path = "../tests/support/load/pack.rs"]
+mod pack;
+
 /// Shared observations for the disk and memory corpus adapters.
 #[path = "../tests/support/corpus/walk.rs"]
 pub(crate) mod corpus_walk;
@@ -167,6 +171,12 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<DecodeReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RouteReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<LoadReplay<RecordingKit>>(&dir)?;
+    let persisted = ryo_replay::Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted"),
+    );
+    suite.run::<pack::PackReplay<pack::LoadMiss>>(&persisted)?;
+    suite.run::<pack::PackReplay<pack::LoadHit>>(&persisted)?;
+    suite.run::<pack::PackReplay<pack::GroupKey>>(&persisted)?;
     suite.run_corpus_matrix::<MemoryReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<ExactBudgetReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<ExactBudgetReplay<true>>(&dir)?;

@@ -231,25 +231,48 @@ fn hash_language(hasher: &mut blake3::Hasher, lang: &LinkedLanguage) {
     }
 }
 
-/// Compute the deterministic 32-byte `blake3` [`PackGroupKey`] for `(build, group)`.
-#[must_use = "use the computed PackGroupKey to address and verify on-disk .ryopack files"]
-pub(crate) fn compute_group_key(build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
-    let mut hasher = blake3::Hasher::new();
-    let _hasher = hasher.update(&PACK_FILE_HEADER);
-    hash_str(&mut hasher, KeyText(build.as_ref()));
-    hash_len(&mut hasher, Count::from(group.packs.len()));
-    for pack in group.packs {
-        hash_pack(&mut hasher, pack);
+/// Computes persisted cache addresses with the recorder chosen by the load adapter's caller.
+#[derive(Debug)]
+pub(crate) struct PackKeyService<I> {
+    /// Shared load instrumentation.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> PackKeyService<I> {
+    /// Bind the recorder when the cache is configured.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    hash_len(&mut hasher, Count::from(group.hosted.len()));
-    for rel in group.hosted {
-        hash_hosted(&mut hasher, rel);
+
+    /// Compute the deterministic 32-byte `blake3` [`PackGroupKey`] for `(build, group)`.
+    #[must_use = "use the computed PackGroupKey to address and verify on-disk .ryopack files"]
+    pub(crate) fn compute_group_key(
+        &self,
+        build: &PackBuildIdentity,
+        group: &LoadGroup<'_>,
+    ) -> PackGroupKey {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::compute_group_key)).into(),
+            || {
+                let mut hasher = blake3::Hasher::new();
+                let _hasher = hasher.update(&PACK_FILE_HEADER);
+                hash_str(&mut hasher, KeyText(build.as_ref()));
+                hash_len(&mut hasher, Count::from(group.packs.len()));
+                for pack in group.packs {
+                    hash_pack(&mut hasher, pack);
+                }
+                hash_len(&mut hasher, Count::from(group.hosted.len()));
+                for rel in group.hosted {
+                    hash_hosted(&mut hasher, rel);
+                }
+                hash_len(&mut hasher, Count::from(group.languages.len()));
+                for lang in group.languages {
+                    hash_language(&mut hasher, lang);
+                }
+                PackGroupKey(*hasher.finalize().as_bytes())
+            },
+        )
     }
-    hash_len(&mut hasher, Count::from(group.languages.len()));
-    for lang in group.languages {
-        hash_language(&mut hasher, lang);
-    }
-    PackGroupKey(*hasher.finalize().as_bytes())
 }
 
 /// Format `key` as a lowercase 64-character hexadecimal filename stem.

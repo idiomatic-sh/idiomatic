@@ -1,0 +1,79 @@
+corpus_revision = "d217ea4c4f2a99af6d1b6b3c18180d59304bd993"
+engine_revision = "d217ea4c4f2a99af6d1b6b3c18180d59304bd993"
+producer = "Cold pack and group address captured from miss_writes_pack_and_hit_restores_without_recompiling with build-v1, rule_a and the sample syntax vocabulary."
+
+[[files]]
+path = "input.ryoql"
+roles = ["input"]
+sha256 = "339170fff3807f1aabe21cb94d001b3dee35a0de758a109e6e3423cbd8598d63"
+
+[[files]]
+path = "frame.capture"
+roles = ["input", "expected"]
+sha256 = "c51dc2c77984267ceab0ab756b5a5bb81f1a802be07b78ae67b19a3cf721b7d1"
+
+[[files]]
+path = "key.txt"
+roles = ["expected"]
+sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
+
+[components]
+"query.load.miss" = "src/outbound/load/adapters/programs/adapter.rs"
+"query.load.hit" = "src/outbound/load/adapters/programs/adapter.rs"
+"query.pack.key" = "src/outbound/load/adapters/programs/concepts/pack_key/service.rs"
+
+[operations]
+"query.load.miss" = 1
+"query.load.hit" = 1
+"query.pack.key" = 1
+
+[entry_clocks]
+"query.load.miss" = "load.groups"
+"query.load.hit" = "load.groups"
+"query.pack.key" = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+
+[[points]]
+operation = "query.load.miss"
+point = "load.groups"
+calls = 1
+counts = { groups = 1 }
+outcomes = { loaded = 1 }
+
+[[points]]
+operation = "query.load.miss"
+point = "load.group"
+calls = 1
+counts = {}
+outcomes = { miss = 1 }
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.hit"
+point = "load.groups"
+calls = 1
+counts = { groups = 1 }
+outcomes = { loaded = 1 }
+
+[[points]]
+operation = "query.load.hit"
+point = "load.group"
+calls = 1
+counts = {}
+outcomes = { hit = 1 }
+
+[[points]]
+operation = "query.load.hit"
+point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.key"
+point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+calls = 1
+counts = {}

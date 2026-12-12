@@ -1,6 +1,6 @@
-//! Sensitivity and determinism tests for [`compute_group_key`].
+//! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
 
-use super::service::{compute_group_key, group_key_hex};
+use super::service::{PackKeyService, group_key_hex};
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{RuleId, RuleRole, WrittenText};
@@ -88,10 +88,15 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
         languages: &lang_a,
     };
 
-    let k_base = compute_group_key(&build_a, &base_group);
-    assert_eq!(k_base, compute_group_key(&build_a, &base_group));
+    let kit = instrumentation::recording::Recorder::default();
+    let keys = PackKeyService::new(kit.clone());
+    let k_base = keys.compute_group_key(&build_a, &base_group);
+    let snapshot = kit.snapshot().expect("closed key computation");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"];
+    assert_eq!(point.calls, 1_u64);
+    assert_eq!(k_base, keys.compute_group_key(&build_a, &base_group));
     assert_eq!(group_key_hex(k_base).0.len(), 64_usize);
-    assert_ne!(k_base, compute_group_key(&build_b, &base_group));
+    assert_ne!(k_base, keys.compute_group_key(&build_b, &base_group));
 
     let packs_mod_b = [LoadPack {
         modules: &mod_b,
@@ -99,7 +104,7 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        compute_group_key(
+        keys.compute_group_key(
             &build_a,
             &LoadGroup {
                 packs: &packs_mod_b,
@@ -118,7 +123,7 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        compute_group_key(
+        keys.compute_group_key(
             &build_a,
             &LoadGroup {
                 packs: &packs_text_b,
@@ -137,7 +142,7 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        compute_group_key(
+        keys.compute_group_key(
             &build_a,
             &LoadGroup {
                 packs: &packs_param_b,
@@ -176,10 +181,11 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         hosted: &hosted_a,
         languages: &lang_a,
     };
-    let k_base = compute_group_key(&build, &base_group);
+    let keys = PackKeyService::new(instrumentation::Off);
+    let k_base = keys.compute_group_key(&build, &base_group);
     assert_ne!(
         k_base,
-        compute_group_key(
+        keys.compute_group_key(
             &build,
             &LoadGroup {
                 hosted: &hosted_b,
@@ -189,7 +195,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
     );
     assert_ne!(
         k_base,
-        compute_group_key(
+        keys.compute_group_key(
             &build,
             &LoadGroup {
                 languages: &lang_b,
