@@ -128,13 +128,25 @@ impl<P, I> TableService<P, I> {
 }
 
 impl<P: ColumnPool, I: Instruments> TableService<P, I> {
-    /// Wraps computed or retained columns in a `WorkerTable`.
+    /// Wraps computed columns in a `WorkerTable`.
     #[must_use = "discarding the table handle drops its pooled columns"]
     pub(crate) fn wrap_owned(
         &self,
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
+    ) -> WorkerTable<P, I> {
+        self.wrap_owned_with_retained(shape, rows, columns, Count::from(0))
+    }
+
+    /// Wraps computed or retained columns in a `WorkerTable`, carrying `retained_cells` for pool release.
+    #[must_use = "discarding the table handle drops its owned columns"]
+    pub(crate) fn wrap_owned_with_retained(
+        &self,
+        shape: Shape,
+        rows: RowCount,
+        columns: Vec<Vec<CellWord>>,
+        retained_cells: Count,
     ) -> WorkerTable<P, I> {
         let width = Count::from(shape_columns(&shape).len());
         let indexes = self.context.indexes.new_kept(width);
@@ -146,6 +158,7 @@ impl<P: ColumnPool, I: Instruments> TableService<P, I> {
                 rows,
                 columns,
                 indexes,
+                retained_cells,
             }),
             context: Rc::clone(&self.context),
         }))

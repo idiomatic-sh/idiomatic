@@ -2,29 +2,36 @@
 
 use super::constants::{
     CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, EXACT_SKIP_PREFIX, GIT_DIRECTORY,
-    MAX_READ_FILE_BYTES, NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, OBSERVED_ENTRIES_CACHE,
-    PATH_ESCAPES_ROOT_MESSAGE,
+    NON_UTF8_PATH_MESSAGE, NOT_REGULAR_FILE_MESSAGE, PATH_ESCAPES_ROOT_MESSAGE,
 };
 use super::types::{
-    DescentDecision, ObservedEntriesCache, ReadStability, UnreadableWalkEntry, WalkItem, WalkedRoot,
+    DescentDecision, ObservedEntriesCache, ObservedEntriesState, ReadStability,
+    UnreadableWalkEntry, WalkItem, WalkedRoot,
 };
-use crate::outbound::corpus::constants::{CANNOT_READ_FILE, ROOT_NOT_DIRECTORY};
+use crate::outbound::corpus::constants::{
+    CANNOT_READ_FILE, MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY,
+};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
+#[cfg(test)]
+use crate::outbound::corpus::types::ObservationLimit;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin,
-    FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, OriginatingRoot, OwnedCorpusEntry,
-    OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories, Stamp, StampedEntry,
-    StatOutcome,
+    CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
+    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
+    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState,
+    SkippedDirectories, Stamp, StampedEntry, StatOutcome,
 };
 use ignore::{WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read as _};
 use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::{PoisonError, mpsc};
+#[cfg(test)]
+use std::sync::Mutex;
+use std::sync::{MutexGuard, PoisonError, mpsc};
 use std::time::UNIX_EPOCH;
 
 /// Disk-backed corpus adapter over one root, optional overlay files, and directory exclusions.
@@ -34,6 +41,9 @@ pub(crate) struct CorpusIgnoreAdapter<I> {
     root: RootPath,
     /// Overlay files served ahead of disk for reads, stats, and executable checks.
     beside: Vec<CorpusFile>,
+    /// O(1) index mapping overlay path to its last-occurrence index in `beside`
+    /// (matching `CorpusInventory` last-wins overlay resolution).
+    beside_by_path: FxHashMap<FilePath, EntryIndex>,
     /// Directories skipped during walked discovery.
     skipped: SkippedDirectories,
     /// Bounded per-corpus memo of physical `observe_entry` disk probes.
@@ -51,14 +61,64 @@ impl<I> CorpusIgnoreAdapter<I> {
         skipped: SkippedDirectories,
         instruments: I,
     ) -> Self {
+        let mut beside_by_path = FxHashMap::with_capacity_and_hasher(beside.len(), FxBuildHasher);
+        for (idx, file) in beside.iter().enumerate() {
+            let _: Option<EntryIndex> = beside_by_path.insert(file.path.clone(), EntryIndex(idx));
+        }
         Self {
             root,
             beside,
+            beside_by_path,
             skipped,
             observed_cache: ObservedEntriesCache::default(),
             instruments,
         }
     }
+
+    /// Builds a disk corpus adapter with an explicit observation cache cap (for tests).
+    #[cfg(test)]
+    pub(super) fn with_observation_limit(
+        root: RootPath,
+        beside: Vec<CorpusFile>,
+        skipped: SkippedDirectories,
+        instruments: I,
+        limit: ObservationLimit,
+    ) -> Self {
+        let mut adapter = Self::new(root, beside, skipped, instruments);
+        adapter.observed_cache = ObservedEntriesCache {
+            state: Mutex::new(ObservedEntriesState::default()),
+            limit,
+        };
+        adapter
+    }
+
+    /// Reports whether physical observation recording stayed complete or hit its configured cap.
+    #[cfg(test)]
+    pub(super) fn observation_status(&self) -> ObservationStatus {
+        self.lock_observed_cache().status
+    }
+
+    /// Acquires the observed-entries mutex, recovering cleanly from poison.
+    fn lock_observed_cache(&self) -> MutexGuard<'_, ObservedEntriesState> {
+        self.observed_cache
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Looks up the active overlay file matching `path` in O(1) time.
+    fn lookup_beside(&self, path: &FilePath) -> Option<&CorpusFile> {
+        let &EntryIndex(idx) = self.beside_by_path.get(path)?;
+        self.beside.get(idx)
+    }
+}
+
+/// Builds a single `EntriesOut` instrumentation measurement count.
+fn entries_out(value: CountAmount) -> [MeasurementCount; 1] {
+    [MeasurementCount {
+        name: CorpusCount::EntriesOut.into(),
+        value,
+    }]
 }
 
 /// Converts a platform-native relative path into canonical `/`-separated `FilePath` form,
@@ -155,62 +215,6 @@ fn modified_nanos(meta: &Metadata) -> Nanoseconds {
     Nanoseconds::from(u64::try_from(since.as_nanos()).unwrap_or(u64::MAX))
 }
 
-/// Extracts status-change time in nanoseconds since the Unix epoch on Unix hosts.
-#[cfg(unix)]
-fn changed_nanos(meta: &Metadata) -> Nanoseconds {
-    use super::constants::NANOS_PER_SECOND;
-    use std::os::unix::fs::MetadataExt as _;
-
-    let seconds = u64::try_from(meta.ctime()).unwrap_or(0_u64);
-    let nanos = u64::try_from(meta.ctime_nsec()).unwrap_or(0_u64);
-    Nanoseconds::from(
-        seconds
-            .saturating_mul(NANOS_PER_SECOND)
-            .saturating_add(nanos),
-    )
-}
-
-/// Returns zero status-change time on non-Unix hosts.
-#[cfg(not(unix))]
-fn changed_nanos(_meta: &Metadata) -> Nanoseconds {
-    Nanoseconds::from(0_u64)
-}
-
-/// Extracts device and inode identity on Unix hosts.
-#[cfg(unix)]
-fn file_identity(meta: &Metadata) -> FileIdentity {
-    use std::os::unix::fs::MetadataExt as _;
-
-    FileIdentity {
-        device: DeviceNumber::from(meta.dev()),
-        inode: InodeNumber::from(meta.ino()),
-    }
-}
-
-/// Returns zero device and inode identity on non-Unix hosts.
-#[cfg(not(unix))]
-fn file_identity(_meta: &Metadata) -> FileIdentity {
-    FileIdentity {
-        device: DeviceNumber::from(0_u64),
-        inode: InodeNumber::from(0_u64),
-    }
-}
-
-/// Extracts POSIX mode bits on Unix hosts.
-#[cfg(unix)]
-fn disk_mode(meta: &Metadata) -> DiskMode {
-    use crate::outbound::corpus::types::PermissionBits;
-    use std::os::unix::fs::PermissionsExt as _;
-
-    DiskMode::Posix(PermissionBits::from(meta.permissions().mode()))
-}
-
-/// Reports unsupported POSIX mode bits on non-Unix hosts.
-#[cfg(not(unix))]
-fn disk_mode(_meta: &Metadata) -> DiskMode {
-    DiskMode::Unsupported
-}
-
 /// Extracts POSIX executable permission state on Unix hosts.
 #[cfg(unix)]
 fn executable_permission(meta: &Metadata) -> FileExecutable {
@@ -230,14 +234,47 @@ fn executable_permission(_meta: &Metadata) -> FileExecutable {
     FileExecutable::Unsupported
 }
 
-/// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot.
+/// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot on Unix hosts.
+#[cfg(unix)]
+fn disk_stamp(meta: &Metadata) -> Stamp {
+    use super::constants::NANOS_PER_SECOND;
+    use crate::outbound::corpus::types::PermissionBits;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    let ctime_sec = u64::try_from(meta.ctime()).unwrap_or(0_u64);
+    let ctime_ns = u64::try_from(meta.ctime_nsec()).unwrap_or(0_u64);
+    let changed = Nanoseconds::from(
+        ctime_sec
+            .saturating_mul(NANOS_PER_SECOND)
+            .saturating_add(ctime_ns),
+    );
+    Stamp {
+        origin: FileOrigin::Disk {
+            identity: FileIdentity {
+                device: DeviceNumber::from(meta.dev()),
+                inode: InodeNumber::from(meta.ino()),
+            },
+            modified: modified_nanos(meta),
+            changed,
+            mode: DiskMode::Posix(PermissionBits::from(meta.permissions().mode())),
+        },
+        size: FileSize::from(meta.len()),
+        executable: executable_permission(meta),
+    }
+}
+
+/// Builds a disk [`Stamp`] from one filesystem [`Metadata`] snapshot on non-Unix hosts.
+#[cfg(not(unix))]
 fn disk_stamp(meta: &Metadata) -> Stamp {
     Stamp {
         origin: FileOrigin::Disk {
-            identity: file_identity(meta),
+            identity: FileIdentity {
+                device: DeviceNumber::from(0_u64),
+                inode: InodeNumber::from(0_u64),
+            },
             modified: modified_nanos(meta),
-            changed: changed_nanos(meta),
-            mode: disk_mode(meta),
+            changed: Nanoseconds::from(0_u64),
+            mode: DiskMode::Unsupported,
         },
         size: FileSize::from(meta.len()),
         executable: executable_permission(meta),
@@ -466,6 +503,17 @@ fn unreadable_error(path: &FilePath, reason: ReadFailure) -> CorpusError {
     }
 }
 
+/// Enforces the [`MAX_READ_FILE_BYTES`] refusal ceiling without allocating or panicking.
+pub(super) fn check_read_size_ceiling(path: &FilePath, size: FileSize) -> Result<(), CorpusError> {
+    if size.0 > MAX_READ_FILE_BYTES {
+        return Err(CorpusError::TooLarge {
+            path: path.clone(),
+            size,
+        });
+    }
+    Ok(())
+}
+
 /// Validates path containment, checks metadata before opening (rejecting non-regular files such as
 /// FIFOs and enforcing [`MAX_READ_FILE_BYTES`]), and verifies stability with a post-read `fstat`.
 fn read_disk_file(
@@ -486,25 +534,15 @@ fn read_disk_file(
             ReadFailure::from(NOT_REGULAR_FILE_MESSAGE.to_owned()),
         ));
     }
-    if pre_meta.len() > MAX_READ_FILE_BYTES {
-        return Err(CorpusError::TooLarge {
-            path: path.clone(),
-            size: FileSize::from(pre_meta.len()),
-        });
-    }
+    check_read_size_ceiling(path, FileSize::from(pre_meta.len()))?;
     let file = File::open(&full).map_err(|error| io_path_error(path, &error))?;
     let mut bytes = Vec::new();
     let cap = MAX_READ_FILE_BYTES.saturating_add(1_u64);
     let _read_len: usize = std::io::Read::take(&file, cap)
         .read_to_end(&mut bytes)
         .map_err(|error| unreadable_error(path, ReadFailure::from(error.to_string())))?;
-    let observed_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if observed_len > MAX_READ_FILE_BYTES {
-        return Err(CorpusError::TooLarge {
-            path: path.clone(),
-            size: FileSize::from(observed_len),
-        });
-    }
+    let observed_len = FileSize::from(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    check_read_size_ceiling(path, observed_len)?;
     let meta = file
         .metadata()
         .map_err(|error| unreadable_error(path, ReadFailure::from(error.to_string())))?;
@@ -515,8 +553,7 @@ fn read_disk_file(
         ));
     }
     let stamp = disk_stamp(&meta);
-    if read_is_stable(FileSize::from(observed_len), &stamp, expected_stamp) != ReadStability::Stable
-    {
+    if read_is_stable(observed_len, &stamp, expected_stamp) != ReadStability::Stable {
         return Err(CorpusError::Unstable { path: path.clone() });
     }
     Ok(FileVersion {
@@ -539,26 +576,19 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                 let walk_start = self.instruments.enter(CorpusPoint::InventoryWalk.into());
                 let walked_res = walk_root(&self.root, &self.skipped);
                 let walk_count = walked_res.as_ref().map_or(0_u64, |walked| {
-                    u64::try_from(
+                    let count = walked
+                        .available
+                        .len()
+                        .saturating_add(walked.unreadable.len());
+                    u64::try_from(count).unwrap_or(u64::MAX)
+                });
+                self.instruments
+                    .leave(walk_start, &entries_out(CountAmount::from(walk_count)));
+                walked_res.map(|mut walked| {
+                    if !self.beside_by_path.is_empty() {
                         walked
                             .available
-                            .len()
-                            .saturating_add(walked.unreadable.len()),
-                    )
-                    .unwrap_or(u64::MAX)
-                });
-                self.instruments.leave(
-                    walk_start,
-                    &[MeasurementCount {
-                        name: CorpusCount::EntriesOut.into(),
-                        value: CountAmount::from(walk_count),
-                    }],
-                );
-                walked_res.map(|mut walked| {
-                    if !self.beside.is_empty() {
-                        walked.available.retain(|entry| {
-                            self.beside.iter().all(|given| given.path != entry.path)
-                        });
+                            .retain(|entry| !self.beside_by_path.contains_key(&entry.path));
                     }
                     let mut inputs = Vec::<CorpusInput>::from(walked);
                     inputs.extend(overlay_inputs(&self.beside));
@@ -567,32 +597,15 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                 })
             }
         };
-        match result {
-            Ok((inventory, count)) => {
-                self.instruments
-                    .outcome(CorpusPoint::Inventory.into(), CorpusOutcome::Ok.into());
-                self.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CorpusCount::EntriesOut.into(),
-                        value: CountAmount::from(count),
-                    }],
-                );
-                Ok(inventory)
-            }
-            Err(error) => {
-                self.instruments
-                    .outcome(CorpusPoint::Inventory.into(), CorpusOutcome::Error.into());
-                self.instruments.leave(
-                    start,
-                    &[MeasurementCount {
-                        name: CorpusCount::EntriesOut.into(),
-                        value: CountAmount::from(0_u64),
-                    }],
-                );
-                Err(error)
-            }
-        }
+        let (outcome, count, out) = match result {
+            Ok((inventory, total)) => (CorpusOutcome::Ok, total, Ok(inventory)),
+            Err(error) => (CorpusOutcome::Error, 0_u64, Err(error)),
+        };
+        self.instruments
+            .outcome(CorpusPoint::Inventory.into(), outcome.into());
+        self.instruments
+            .leave(start, &entries_out(CountAmount::from(count)));
+        out
     }
 
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
@@ -601,10 +614,19 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
             CorpusEntry::Listed(path) => (path, None),
             CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
-        let result = if let Some(given) = self.beside.iter().find(|given| given.path == *path) {
-            Ok(FileVersion {
-                bytes: given.bytes.clone(),
-                stamp: given_stamp(given),
+        let result = if let Some(given) = self.lookup_beside(path) {
+            let observed_len =
+                FileSize::from(u64::try_from(given.bytes.as_ref().len()).unwrap_or(u64::MAX));
+            let stamp = given_stamp(given);
+            check_read_size_ceiling(path, observed_len).and_then(|()| {
+                if read_is_stable(observed_len, &stamp, expected_stamp) == ReadStability::Stable {
+                    Ok(FileVersion {
+                        bytes: given.bytes.clone(),
+                        stamp,
+                    })
+                } else {
+                    Err(CorpusError::Unstable { path: path.clone() })
+                }
             })
         } else {
             read_disk_file(&self.root, path, expected_stamp)
@@ -670,7 +692,7 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
 
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Stat.into());
-        let result = if let Some(given) = self.beside.iter().find(|given| given.path == *path) {
+        let result = if let Some(given) = self.lookup_beside(path) {
             Ok(FileStat::Found(StampedEntry {
                 path: given.path.clone(),
                 stamp: given_stamp(given),
@@ -685,16 +707,13 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
                 })),
                 Ok(meta) => Ok(FileStat::NotAFile(FileSize::from(meta.len()))),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(FileStat::Missing),
-                Err(error) => Err(CorpusError::Unreadable {
-                    path: path.clone(),
-                    reason: ReadFailure::from(error.to_string()),
-                }),
+                Err(error) => Err(unreadable_error(path, ReadFailure::from(error.to_string()))),
             }
         } else {
-            Err(CorpusError::Unreadable {
-                path: path.clone(),
-                reason: ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
-            })
+            Err(unreadable_error(
+                path,
+                ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
+            ))
         };
         let outcome = match &result {
             Ok(FileStat::Found(_)) => StatOutcome::Found,
@@ -710,7 +729,7 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
 
     fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
         let start = self.instruments.enter(CorpusPoint::Executable.into());
-        let result = if let Some(given) = self.beside.iter().find(|given| given.path == *path) {
+        let result = if let Some(given) = self.lookup_beside(path) {
             Ok(given.executable)
         } else if let Some(full) =
             resolve_within_root(Path::new(self.root.as_ref()), Path::new(path.as_ref()))
@@ -733,28 +752,24 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
 
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
-        let cached = {
-            let guard = self
-                .observed_cache
-                .entries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.get(path).copied()
-        };
+        let cached = self.lock_observed_cache().entries.get(path).copied();
         let state = if let Some(hit) = cached {
             hit
         } else {
             // Probe filesystem outside the lock so cross-file workers do not serialize on metadata I/O.
             let probed = probe_disk_entry(&self.root, path);
-            let mut guard = self
-                .observed_cache
-                .entries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if guard.len() < OBSERVED_ENTRIES_CACHE {
-                let _: Option<ObservedEntryState> = guard.insert(path.to_path_buf(), probed);
+            let mut guard = self.lock_observed_cache();
+            if let Some(&existing) = guard.entries.get(path) {
+                existing
+            } else {
+                if guard.entries.len() < self.observed_cache.limit.0 {
+                    let _: Option<ObservedEntryState> =
+                        guard.entries.insert(path.to_path_buf(), probed);
+                } else {
+                    guard.status = ObservationStatus::Capped;
+                }
+                probed
             }
-            probed
         };
         self.instruments.outcome(
             CorpusPoint::ObserveEntry.into(),
@@ -767,27 +782,18 @@ impl<I: Instruments> CorpusPort for CorpusIgnoreAdapter<I> {
     fn observed(&self, mut visit: impl FnMut(&Path, ObservedEntryState)) {
         let start = self.instruments.enter(CorpusPoint::Observed.into());
         let count = {
-            let guard = self
-                .observed_cache
-                .entries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let mut keys: Vec<&PathBuf> = guard.keys().collect();
+            let guard = self.lock_observed_cache();
+            let mut keys: Vec<&PathBuf> = guard.entries.keys().collect();
             keys.sort_unstable();
             let total = u64::try_from(keys.len()).unwrap_or(u64::MAX);
             for key in keys {
-                if let Some(&state) = guard.get(key) {
+                if let Some(&state) = guard.entries.get(key) {
                     visit(key.as_path(), state);
                 }
             }
             total
         };
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CorpusCount::EntriesOut.into(),
-                value: CountAmount::from(count),
-            }],
-        );
+        self.instruments
+            .leave(start, &entries_out(CountAmount::from(count)));
     }
 }

@@ -637,20 +637,25 @@ impl LoadPort for MatrixLoad {
     }
 }
 
-struct MatrixEnv<C, G, S, R = SessionReportFake, Ca = CacheFake>(
-    core::marker::PhantomData<(C, G, S, R, Ca)>,
+struct MatrixEnv<C, G, S, R = SessionReportFake, Ca = CacheFake, Sc = MatrixScan>(
+    core::marker::PhantomData<(C, G, S, R, Ca, Sc)>,
 );
 
-impl<C, G, S, R, Ca> PipelineEnv for MatrixEnv<C, G, S, R, Ca>
+impl<C, G, S, R, Ca, Sc> PipelineEnv for MatrixEnv<C, G, S, R, Ca, Sc>
 where
     C: CorpusPort + 'static,
     G: PathGlobsPort + 'static,
     S: SchedulerPort + 'static,
     R: SessionReportPort + 'static,
     Ca: crate::outbound::cache::interface::CachePort + 'static,
+    Sc: Scan<
+            Store = FakeStore,
+            Host = RequestHosts,
+            Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>,
+        > + 'static,
 {
     type CrossFile = MatrixCrossFile;
-    type Scan = MatrixScan;
+    type Scan = Sc;
     type Language = MatrixLanguage;
     type Load = MatrixLoad;
     type Corpus = C;
@@ -1910,8 +1915,8 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
     assert_eq!(discard_reads.load(Ordering::SeqCst), 1_usize);
     assert_eq!(discard_report.unread.len(), 1_usize);
 
-    // CachePersistence::Active: admission reads once to digest (call 0 succeeds), worker scan reads
-    // on cache miss (call 1 fails Unstable) -> surfaced as unread and NOT published to cache.
+    // CachePersistence::Active: unified stat-only admission performs ZERO upfront reads; worker
+    // reads once on cache miss (call 0 fails Unstable) -> surfaced as unread and NOT published.
     let active_reads = Arc::new(AtomicUsize::new(0_usize));
     let active_cache = CacheFake::new();
     let active_rec = Recorder::default();
@@ -1926,7 +1931,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
             load: MatrixLoad::default(),
             corpus: SecondReadUnstableCorpus {
                 reads: Arc::clone(&active_reads),
-                fail_on_call: 1_usize,
+                fail_on_call: 0_usize,
             },
             path_globs: globset_globs(active_rec.clone()),
             cache: active_cache.clone(),
@@ -1940,7 +1945,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
         .execute(vec![disk_req])
         .remove(0_usize)
         .expect("ok");
-    assert_eq!(active_reads.load(Ordering::SeqCst), 2_usize);
+    assert_eq!(active_reads.load(Ordering::SeqCst), 1_usize);
     assert_eq!(active_report.unread.len(), 1_usize);
     assert!(
         active_cache.read().expect("read").scopes.is_empty(),
@@ -1954,6 +1959,21 @@ enum SecondReadDivergence {
     Mutated,
 }
 
+fn synthetic_disk_origin() -> FileOrigin {
+    use crate::outbound::corpus::types::{
+        DeviceNumber, DiskMode, FileIdentity, InodeNumber, Nanoseconds,
+    };
+    FileOrigin::Disk {
+        identity: FileIdentity {
+            device: DeviceNumber::from(1_u64),
+            inode: InodeNumber::from(42_u64),
+        },
+        modified: Nanoseconds::from(1_000_u64),
+        changed: Nanoseconds::from(1_000_u64),
+        mode: DiskMode::Unsupported,
+    }
+}
+
 struct SecondReadDivergingCorpus {
     reads: Arc<AtomicUsize>,
     mode: SecondReadDivergence,
@@ -1965,7 +1985,7 @@ impl CorpusPort for SecondReadDivergingCorpus {
             OwnedCorpusEntry::Stamped(StampedEntry {
                 path: FilePath::from("src.txt".to_owned()),
                 stamp: Stamp {
-                    origin: FileOrigin::Given,
+                    origin: synthetic_disk_origin(),
                     size: FileSize::from(4_u64),
                     executable: FileExecutable::PosixNotExecutable,
                 },
@@ -1988,21 +2008,27 @@ impl CorpusPort for SecondReadDivergingCorpus {
                 SecondReadDivergence::Mutated => Ok(FileVersion {
                     bytes: OwnedFileBytes::from(&b"DIFF"[..]),
                     stamp: Stamp {
-                        origin: FileOrigin::Given,
+                        origin: synthetic_disk_origin(),
                         size: FileSize::from(4_u64),
                         executable: FileExecutable::PosixNotExecutable,
                     },
                 }),
             };
         }
-        Ok(FileVersion {
-            bytes: OwnedFileBytes::from(&b"body"[..]),
-            stamp: Stamp {
-                origin: FileOrigin::Given,
-                size: FileSize::from(4_u64),
-                executable: FileExecutable::PosixNotExecutable,
-            },
-        })
+        match self.mode {
+            SecondReadDivergence::Deleted => Err(CorpusError::Missing {
+                path,
+                reason: ReadFailure::from("deleted after admission".to_owned()),
+            }),
+            SecondReadDivergence::Mutated => Ok(FileVersion {
+                bytes: OwnedFileBytes::from(&b"DIFF5"[..]),
+                stamp: Stamp {
+                    origin: synthetic_disk_origin(),
+                    size: FileSize::from(5_u64),
+                    executable: FileExecutable::PosixNotExecutable,
+                },
+            }),
+        }
     }
 
     fn root(&self) -> RootState {
@@ -2017,7 +2043,7 @@ impl CorpusPort for SecondReadDivergingCorpus {
         Ok(FileStat::Found(StampedEntry {
             path: path.clone(),
             stamp: Stamp {
-                origin: FileOrigin::Given,
+                origin: synthetic_disk_origin(),
                 size: FileSize::from(4_u64),
                 executable: FileExecutable::PosixNotExecutable,
             },
@@ -2069,7 +2095,7 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
             .execute(vec![disk_req.clone()])
             .remove(0_usize)
             .expect("ok");
-        assert_eq!(reads.load(Ordering::SeqCst), 2_usize);
+        assert_eq!(reads.load(Ordering::SeqCst), 1_usize);
         assert_eq!(report.unread.len(), 1_usize);
         assert!(
             cache.read().expect("read").scopes.is_empty(),
@@ -2079,11 +2105,123 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
 }
 
 #[test]
+fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
+    let dir = TempDir::new().expect("tempdir");
+    let file_path = dir.path().join("src.txt");
+    fs::write(&file_path, b"hello world\n").expect("write src.txt");
+
+    let shared_cache = CacheFake::new();
+    let run_once = |cache: CacheFake| {
+        let rec = Recorder::default();
+        let scans = Arc::new(AtomicUsize::new(0_usize));
+        let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+        let svc = PipelineService::<MatrixEnv<_, _, SchedulerFake>>::new(PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::clone(&scans),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad::default(),
+            corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
+            path_globs: globset_globs(rec.clone()),
+            cache,
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: rec.clone(),
+        });
+        let mut req = matrix_request(Vec::new());
+        req.corpus = Corpus::Disk(CorpusListing::Walked);
+        req.root = dir.path().to_path_buf();
+        let report = svc.execute(vec![req]).remove(0_usize).expect("ok");
+        let snap = rec.snapshot().expect("balanced spans");
+        let read_calls: u64 = snap
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get("query.query.read"))
+            .map(|pt| pt.calls)
+            .sum();
+        (report, scans.load(Ordering::SeqCst), read_calls)
+    };
+
+    // Cold run: stat-admit performs 0 upfront reads; worker reads file ONCE.
+    let (cold_report, cold_scans, cold_reads) = run_once(shared_cache.clone());
+    assert_eq!(cold_scans, 1_usize);
+    assert_eq!(
+        cold_reads, 1_u64,
+        "cold miss must read each disk file exactly once"
+    );
+    assert_eq!(cold_report.rows.len(), 1_usize);
+
+    // Warm run: identical stat/stamp hits cache with 0 reads and 0 scans.
+    let (warm_report, warm_scans, warm_reads) = run_once(shared_cache.clone());
+    assert_eq!(warm_scans, 0_usize, "warm hit must skip worker scan");
+    assert_eq!(warm_reads, 0_u64, "warm hit must not read disk file bytes");
+    assert_eq!(warm_report.rows, cold_report.rows);
+
+    // Edited file: stamp changes -> cache miss, reads file ONCE, updates report.
+    fs::write(&file_path, b"hello updated world!\n").expect("update src.txt");
+    let (edited_report, edited_scans, edited_reads) = run_once(shared_cache);
+    assert_eq!(edited_scans, 1_usize, "edited file must invalidate cache");
+    assert_eq!(
+        edited_reads, 1_u64,
+        "edited file miss must read exactly once"
+    );
+    assert_ne!(edited_report.rows, cold_report.rows);
+
+    // Same-size FileOrigin::Given corpus entries must hash their actual content so Active cache
+    // never serves stale findings when bytes change at identical length and permissions.
+    let given_cache = CacheFake::new();
+    let run_given = |body: &[u8]| {
+        let rec = Recorder::default();
+        let scans = Arc::new(AtomicUsize::new(0_usize));
+        let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::clone(&scans),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad::default(),
+            corpus: CorpusFake::from_files(vec![CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from("mem.txt".to_owned()),
+                bytes: OwnedFileBytes::from(body),
+            }]),
+            path_globs: globset_globs(rec.clone()),
+            cache: given_cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: rec,
+        });
+        let mut req = matrix_request(Vec::new());
+        req.corpus = Corpus::Disk(CorpusListing::Walked);
+        let report = svc.execute(vec![req]).remove(0_usize).expect("given ok");
+        (report, scans.load(Ordering::SeqCst))
+    };
+    let (given_first, first_scans) = run_given(b"hello");
+    assert_eq!(first_scans, 1_usize);
+    let (given_same, same_scans) = run_given(b"hello");
+    assert_eq!(
+        same_scans, 0_usize,
+        "identical Given bytes must hit Active cache"
+    );
+    assert_eq!(given_same.rows, given_first.rows);
+    let (given_diff, diff_scans) = run_given(b"HELLO");
+    assert_eq!(
+        diff_scans, 1_usize,
+        "same-size different Given bytes must NOT collide in Active cache"
+    );
+    assert_eq!(given_diff.rows.len(), 1_usize);
+}
+
+#[test]
 fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches() {
     use crate::domain::answer_codec::service::digest_bytes;
     use crate::domain::answer_codec::types::{EncodedSlice, ExecutableFlagTag, FileModeBits};
     use crate::domain::route::types::{ByteLength, FileIndex};
-    use crate::outbound::cache::types::CachePersistence;
     use ryo_engine::{CrossFileSource as _, ExecutablePermission, ProjectSource};
     use ryo_language::SourcePath;
 
@@ -2100,7 +2238,7 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
                 entry: OwnedCorpusEntry::Stamped(StampedEntry {
                     path: path.clone(),
                     stamp: Stamp {
-                        origin: FileOrigin::Given,
+                        origin: synthetic_disk_origin(),
                         size: FileSize::from(4_u64),
                         executable: FileExecutable::PosixNotExecutable,
                     },
@@ -2115,13 +2253,17 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
         }];
         let obs = DiskObservationLog::default();
         let scope = ProjectSearchScope::default();
+        let scanned_digests = BTreeMap::from([(
+            FileIndex::from(0_usize),
+            digest_bytes(EncodedSlice(b"body")),
+        )]);
         let project = super::service::PhysicalProject {
             corpus: &corpus,
             search_scope: &scope,
             observations: &obs,
             slot_files: &held_files,
             disk_access: super::types::DiskAccess::Permitted,
-            persistence: CachePersistence::Active,
+            scanned_digests: &scanned_digests,
         };
         let got = project.read_bytes(SourcePath::from("src.txt"));
         assert_eq!(got, ProjectSource::Unavailable);
@@ -2212,5 +2354,114 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
     assert!(
         recovered.is_some(),
         "permit must be released on drop even after panic"
+    );
+}
+
+#[derive(Clone, Debug)]
+struct OverBudgetScan;
+
+impl ScanWorkers for OverBudgetScan {
+    type Locate = LocateService<Recorder>;
+    type Store = FakeStore;
+    type Host = RequestHosts;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Shared<'p>
+        = ()
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = MatrixScratch
+    where
+        Self: 's;
+
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+    }
+
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        MatrixScratch
+    }
+}
+
+impl Scan for OverBudgetScan {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        _scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        _cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        for enabled in file.rules.rules {
+            findings.rules.push(RuleOutcome {
+                binding: enabled.binding,
+                answer: RuleAnswer::Refused(ryo_engine::FileRefusal::OverBudget),
+            });
+        }
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+
+    fn visit_file<O, R>(
+        &self,
+        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: ryo_language::TypedReader,
+    {
+        ScanResult {
+            counters: ScanCounters::default(),
+            status: Ok(()),
+        }
+    }
+}
+
+#[test]
+fn refuses_over_budget_without_panic_or_cache_publish() {
+    let rec = Recorder::default();
+    let cache = CacheFake::new();
+    let svc = PipelineService::<
+        MatrixEnv<CorpusFake, _, SchedulerFake, SessionReportFake, CacheFake, OverBudgetScan>,
+    >::new(PipelineParts {
+        scan: OverBudgetScan,
+        cross_file: MatrixCrossFile,
+        language: MatrixLanguage,
+        load: MatrixLoad::default(),
+        corpus: CorpusFake::from_files(Vec::new()),
+        path_globs: globset_globs(rec.clone()),
+        cache: cache.clone(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        instruments: rec,
+    });
+    let err = svc
+        .execute(vec![matrix_request(vec![("a.txt", "hello")])])
+        .remove(0_usize)
+        .expect_err("FileRefusal::OverBudget must fail closed through PipelineService");
+    assert!(
+        matches!(&err, PipelineError::Execution { reason } if !reason.as_ref().is_empty()),
+        "expected PipelineError::Execution for OverBudget refusal, got {err:?}"
+    );
+    assert!(
+        cache.read().expect("cache read").scopes.is_empty(),
+        "OverBudget refusal must never publish to cache"
     );
 }

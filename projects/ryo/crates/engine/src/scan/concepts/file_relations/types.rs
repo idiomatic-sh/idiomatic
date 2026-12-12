@@ -214,6 +214,15 @@ where
     pub dst_absent: AbsentWord,
 }
 
+/// Materialized host table shape and sendable packed block returned by `fill_shared_host_tables`.
+#[derive(Debug)]
+pub(crate) struct PackedHostTable<P> {
+    /// Declared host relation schema.
+    pub shape: Shape,
+    /// Sendable packed host table block read in place across workers.
+    pub packed: P,
+}
+
 /// Mutable dictionaries and translation cache borrowed during fill validation.
 pub(crate) struct FillWordState<'a> {
     /// Per-file source dictionary written by the provider.

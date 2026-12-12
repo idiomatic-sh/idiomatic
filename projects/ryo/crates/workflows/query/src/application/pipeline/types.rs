@@ -382,6 +382,32 @@ pub(super) enum HeldSource {
     Unavailable,
 }
 
+/// Whether a post-read file stamp agreed with the admission-time stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StampMatch {
+    /// Observed stamp matched admission (or no stamp was recorded).
+    Matched,
+    /// Observed stamp differed from admission.
+    Changed,
+}
+
+/// Whether worker reads should compute per-file content digests for cross-file lazy verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DigestRecording {
+    /// Compute and retain per-file content digests in parallel.
+    Record,
+    /// Skip content digesting when no cross-file rules are present.
+    Skip,
+}
+
+/// Content digest computed in parallel by a worker when reading a deferred disk file.
+pub(super) struct WorkerFileDigest {
+    /// Canonical file index within the slot.
+    pub(super) file_index: FileIndex,
+    /// Content digest of the scanned file bytes for cross-file lazy read verification.
+    pub(super) content: ContentDigest,
+}
+
 /// Worker-time read failure observed when streaming a [`HeldSource::OnDisk`] file during scanning.
 pub(super) struct WorkerReadFailure {
     /// Canonical file index within the slot.
@@ -450,7 +476,7 @@ pub(super) struct HeldFile {
     pub(super) mode_bits: FileModeBits,
     /// Executable tag (`0` = no, `1` = yes, `2` = unknown/unsupported).
     pub(super) executable_tag: ExecutableFlagTag,
-    /// Content digest of bytes (empty slice digest if absent).
+    /// Content digest of resident bytes or deterministic stamp digest for deferred disk files.
     pub(super) content: ContentDigest,
 }
 
@@ -584,6 +610,8 @@ pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
     pub(super) handovers: Vec<Handover<S>>,
     /// Worker-time read failures observed when reading deferred disk files.
     pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
+    /// Per-file content digests computed in parallel by workers for cross-file read verification.
+    pub(super) file_digests: BTreeMap<FileIndex, ContentDigest>,
 }
 
 /// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
@@ -610,6 +638,8 @@ pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     pub(super) reads: Count,
     /// Worker-time read failures observed for deferred disk sources.
     pub(super) read_failures: Vec<WorkerReadFailure>,
+    /// Per-file content digests computed by this worker for cross-file read verification.
+    pub(super) file_digests: Vec<WorkerFileDigest>,
 }
 
 /// Synchronized concurrency state for [`GiantFileGate`].

@@ -87,5 +87,8 @@ pub(crate) const CANNOT_READ_FILE: &str = "cannot read the file";
 /// Refusal text when a root path is not a directory during a walked inventory.
 pub(crate) const ROOT_NOT_DIRECTORY: &str = "it is a file, not a directory";
 
+/// Maximum byte length readable into four-byte engine offsets (`u32::MAX`).
+pub(crate) const MAX_READ_FILE_BYTES: u64 = 4_294_967_295_u64;
+
 /// Refusal text when an in-memory corpus has no entry for a requested path.
 pub(crate) const FILE_NOT_IN_CORPUS: &str = "file not found in memory corpus";

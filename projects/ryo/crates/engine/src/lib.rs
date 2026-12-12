@@ -45,7 +45,7 @@ pub use scan::concepts::fact_access::types::NoFactSource;
 pub use scan::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker};
 pub use scan::concepts::file_lend::types::WorkerFile;
 pub use scan::concepts::file_relations::interface::HostTables;
-pub use scan::concepts::file_visit::types::{FrozenScan, ScanScratch};
+pub use scan::concepts::file_visit::types::{FrozenScan, ScanScratch, SharedScan};
 pub use scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
     RuleOutcome, ScanCounters, ScanResult,

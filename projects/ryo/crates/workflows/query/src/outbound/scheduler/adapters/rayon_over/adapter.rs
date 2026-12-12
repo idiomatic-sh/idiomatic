@@ -13,14 +13,44 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 
-/// RAII guard that sets a shared abort flag if a worker unwinds via panic, stopping sibling
-/// workers from pulling additional jobs from the queue.
-struct AbortOnUnwind<'a>(&'a AtomicBool);
+/// Arming state for [`AbortOnUnwind`] so normal completion disarms explicitly without relying on
+/// `std::thread::panicking()` (which can be true if `spread` is invoked during an outer `Drop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AbortGuardState {
+    /// Job is still executing; dropping in this state means the job unwound and must abort siblings.
+    Armed,
+    /// Job returned normally; drop is a no-op.
+    Disarmed,
+}
+
+/// RAII guard that sets a shared abort flag if a worker job unwinds before disarming, stopping
+/// sibling workers from pulling additional jobs from the queue.
+struct AbortOnUnwind<'a> {
+    /// Shared abort flag observed by sibling workers.
+    aborted: &'a AtomicBool,
+    /// Whether normal completion has disarmed this guard.
+    state: AbortGuardState,
+}
+
+impl<'a> AbortOnUnwind<'a> {
+    /// Arms a new unwind guard targeting `aborted`.
+    const fn arm(aborted: &'a AtomicBool) -> Self {
+        Self {
+            aborted,
+            state: AbortGuardState::Armed,
+        }
+    }
+
+    /// Marks the guarded job completed normally so dropping this guard will not set `aborted`.
+    const fn disarm(&mut self) {
+        self.state = AbortGuardState::Disarmed;
+    }
+}
 
 impl Drop for AbortOnUnwind<'_> {
     fn drop(&mut self) {
-        if thread::panicking() {
-            self.0.store(true, Ordering::Relaxed);
+        if self.state == AbortGuardState::Armed {
+            self.aborted.store(true, Ordering::Release);
         }
     }
 }
@@ -140,9 +170,8 @@ where
                 let work_ref = &work;
                 let aborted_ref = &aborted;
                 scope.spawn(move |_| {
-                    let _abort_guard = AbortOnUnwind(aborted_ref);
                     loop {
-                        if aborted_ref.load(Ordering::Relaxed) {
+                        if aborted_ref.load(Ordering::Acquire) {
                             break;
                         }
                         let next = queue_ref
@@ -156,7 +185,9 @@ where
                         let _job_guard = SpanGuard::enter(instruments, SchedulerPoint::Job);
                         let _off_owner_guard = (thread::current().id() != caller_thread)
                             .then(|| SpanGuard::enter(instruments, SchedulerPoint::OffOwnerJob));
+                        let mut abort_guard = AbortOnUnwind::arm(aborted_ref);
                         let value = work_ref(number, job);
+                        abort_guard.disarm();
                         bucket.push((index, value));
                     }
                 });

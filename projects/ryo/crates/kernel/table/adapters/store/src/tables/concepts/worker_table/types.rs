@@ -11,7 +11,7 @@ use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::RoomStamp;
 use instrumentation::Instruments;
-use ryo_table::{CellWord, RowCount, Shape, WordMap};
+use ryo_table::{CellWord, Count, RowCount, Shape, WordMap};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -64,6 +64,8 @@ pub(crate) struct OwnedInner {
     pub columns: Vec<Vec<CellWord>>,
     /// Lazily-built column indexes.
     pub indexes: KeptIndexes,
+    /// Retained cell capacity charged to `ColumnPool::take_retained` (`0` for pooled tables).
+    pub retained_cells: Count,
 }
 
 /// Storage backing one `WorkerTable`.
@@ -127,8 +129,15 @@ impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
             match storage {
                 TableStorage::Owned(mut owned) => {
                     let columns = core::mem::take(&mut owned.columns);
-                    if !columns.is_empty() || columns.capacity() > 0 {
+                    let retained = owned.retained_cells;
+                    if usize::from(retained) > 0 {
+                        context
+                            .pool
+                            .give_retained(retained, PoolColumns::from_vec(columns));
+                    } else if !columns.is_empty() || columns.capacity() > 0 {
                         context.pool.give(PoolColumns::from_vec(columns));
+                    } else {
+                        // Empty unretained column vector needs no pool return.
                     }
                 }
                 TableStorage::Filled(filled_rc) => {

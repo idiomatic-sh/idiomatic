@@ -1,51 +1,159 @@
 //! In-memory `CorpusPort` adapter over caller-supplied files and `GivenProjectInventory`.
 
-use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR, UNKNOWN_OBSERVATIONS};
-use super::types::{PrefixRelation, UnknownObservations};
-use crate::outbound::corpus::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS};
+use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR};
+use super::types::UnknownObservations;
+#[cfg(test)]
+use super::types::UnknownObservationsState;
+use crate::outbound::corpus::constants::{
+    CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES,
+};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
+#[cfg(test)]
+use crate::outbound::corpus::types::ObservationLimit;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, FileExecutable, FileOrigin, FileSize, FileStat, FileVersion,
-    OriginatingRoot, OwnedCorpusEntry, ReadFailure, ReadOutcome, RootState, Stamp, StampedEntry,
-    StatOutcome,
+    CorpusOutcome, CorpusPoint, EntryIndex, FileExecutable, FileOrigin, FileSize, FileStat,
+    FileVersion, ObservationStatus, OriginatingRoot, OwnedCorpusEntry, ReadFailure, ReadOutcome,
+    RootState, Stamp, StampedEntry, StatOutcome,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_language::{
     FilePath, GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness,
 };
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+#[cfg(test)]
+use std::sync::Mutex;
 use std::sync::PoisonError;
 
 /// In-memory corpus adapter serving caller-supplied files without any filesystem I/O.
 #[derive(Debug)]
 pub(crate) struct CorpusMemoryAdapter<I> {
-    /// Supplied files in caller order (duplicates preserved).
+    /// Supplied files in caller order (duplicates preserved for `inventory`).
     files: Vec<CorpusFile>,
-    /// Supplied project inventory governing `observe_entry`.
-    project_inventory: GivenProjectInventory,
+    /// O(1) index mapping canonical file path to last-occurrence index in `files`
+    /// (matching `CorpusInventory` last-wins overlay resolution).
+    by_path: FxHashMap<FilePath, EntryIndex>,
+    /// O(1) index of ancestor directory prefixes derived from `files`.
+    file_dirs: FxHashSet<FilePath>,
+    /// O(1) index of explicit `GivenProjectInventory` entries (first occurrence wins).
+    inventory_entries: FxHashMap<FilePath, ObservedEntryState>,
+    /// O(1) index of ancestor directory prefixes derived from present inventory entries.
+    inventory_dirs: FxHashSet<FilePath>,
+    /// Completeness policy of the supplied `GivenProjectInventory`.
+    inventory_completeness: ProjectInventoryCompleteness,
     /// Bounded record of lookups answered `ObservedEntryState::Unknown`.
     unknown_observations: UnknownObservations,
     /// Measuring kit injected at construction.
     instruments: I,
 }
 
+/// Inserts every strict ancestor directory prefix of `path` into `dirs`.
+fn insert_ancestor_dirs(path: &FilePath, dirs: &mut FxHashSet<FilePath>) {
+    let raw = path.as_ref();
+    if !raw.is_empty() {
+        let _: bool = dirs.insert(FilePath::from(String::new()));
+    }
+    for (idx, _) in raw.match_indices(CANONICAL_SEPARATOR) {
+        if let Some(prefix) = raw.get(..idx) {
+            let _: bool = dirs.insert(FilePath::from(prefix.to_owned()));
+        }
+    }
+}
+
 impl<I> CorpusMemoryAdapter<I> {
-    /// Builds an in-memory corpus adapter with zero filesystem calls.
+    /// Builds an in-memory corpus adapter with zero filesystem calls and O(1) path indices.
     #[must_use = "use the constructed memory corpus adapter as a CorpusPort"]
     pub(crate) fn new(
         files: Vec<CorpusFile>,
         project_inventory: GivenProjectInventory,
         instruments: I,
     ) -> Self {
+        let mut by_path = FxHashMap::with_capacity_and_hasher(files.len(), FxBuildHasher);
+        let mut file_dirs = FxHashSet::default();
+        for (idx, file) in files.iter().enumerate() {
+            let _: Option<EntryIndex> = by_path.insert(file.path.clone(), EntryIndex(idx));
+            insert_ancestor_dirs(&file.path, &mut file_dirs);
+        }
+        let mut inventory_entries =
+            FxHashMap::with_capacity_and_hasher(project_inventory.entries.len(), FxBuildHasher);
+        let mut inventory_dirs = FxHashSet::default();
+        for entry in project_inventory.entries {
+            if matches!(
+                entry.state,
+                ObservedEntryState::File
+                    | ObservedEntryState::Directory
+                    | ObservedEntryState::Other
+            ) {
+                insert_ancestor_dirs(&entry.path, &mut inventory_dirs);
+            }
+            let _: &mut ObservedEntryState =
+                inventory_entries.entry(entry.path).or_insert(entry.state);
+        }
         Self {
             files,
-            project_inventory,
+            by_path,
+            file_dirs,
+            inventory_entries,
+            inventory_dirs,
+            inventory_completeness: project_inventory.completeness,
             unknown_observations: UnknownObservations::default(),
             instruments,
         }
     }
+
+    /// Builds an in-memory corpus adapter with an explicit unknown-observation cap (for tests).
+    #[cfg(test)]
+    pub(super) fn with_observation_limit(
+        files: Vec<CorpusFile>,
+        project_inventory: GivenProjectInventory,
+        instruments: I,
+        limit: ObservationLimit,
+    ) -> Self {
+        let mut adapter = Self::new(files, project_inventory, instruments);
+        adapter.unknown_observations = UnknownObservations {
+            state: Mutex::new(UnknownObservationsState::default()),
+            limit,
+        };
+        adapter
+    }
+
+    /// Reports whether unknown observation recording stayed complete or hit its configured cap.
+    #[cfg(test)]
+    pub(super) fn observation_status(&self) -> ObservationStatus {
+        self.unknown_observations
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status
+    }
+
+    /// Looks up the active supplied file matching `path` in O(1) time.
+    fn lookup(&self, path: &FilePath) -> Option<&CorpusFile> {
+        let &EntryIndex(idx) = self.by_path.get(path)?;
+        self.files.get(idx)
+    }
+}
+
+/// Validates size-ceiling and stamp-stability invariants for an in-memory read identically to disk.
+pub(super) fn validate_memory_read(
+    path: &FilePath,
+    observed_len: FileSize,
+    actual_stamp: &Stamp,
+    expected_stamp: Option<&Stamp>,
+    max_read_bytes: FileSize,
+) -> Result<(), CorpusError> {
+    if observed_len > max_read_bytes {
+        return Err(CorpusError::TooLarge {
+            path: path.clone(),
+            size: observed_len,
+        });
+    }
+    if expected_stamp.is_some_and(|expected| expected != actual_stamp) {
+        return Err(CorpusError::Unstable { path: path.clone() });
+    }
+    Ok(())
 }
 
 /// Computes the given-file stamp without fabricating disk identity or timestamps.
@@ -71,24 +179,6 @@ fn normalize_lookup_path(raw: &Path) -> Option<FilePath> {
     ))
 }
 
-/// Returns whether `candidate` lies strictly beneath `dir_prefix`.
-fn is_directory_prefix(dir_prefix: &FilePath, candidate: &FilePath) -> PrefixRelation {
-    let prefix = dir_prefix.as_ref();
-    let raw_candidate = candidate.as_ref();
-    let inside = if prefix.is_empty() {
-        !raw_candidate.is_empty()
-    } else {
-        raw_candidate
-            .strip_prefix(prefix)
-            .is_some_and(|tail| tail.starts_with(CANONICAL_SEPARATOR))
-    };
-    if inside {
-        PrefixRelation::Inside
-    } else {
-        PrefixRelation::Outside
-    }
-}
-
 /// Maps an [`ObservedEntryState`] to its closed [`CorpusOutcome`] label.
 const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
     match state {
@@ -100,43 +190,24 @@ const fn observed_outcome(state: ObservedEntryState) -> CorpusOutcome {
     }
 }
 
-/// Evaluates `observe_entry` against supplied files and `GivenProjectInventory` without disk I/O.
-fn resolve_memory_observation(
-    files: &[CorpusFile],
-    inventory: &GivenProjectInventory,
+/// Evaluates `observe_entry` against indexed supplied files and `GivenProjectInventory` in O(1).
+fn resolve_memory_observation<I>(
+    adapter: &CorpusMemoryAdapter<I>,
     normalized: &FilePath,
 ) -> ObservedEntryState {
-    let mut file_dir_prefix = false;
-    for file in files {
-        if &file.path == normalized {
-            return ObservedEntryState::File;
-        }
-        if is_directory_prefix(normalized, &file.path) == PrefixRelation::Inside {
-            file_dir_prefix = true;
-        }
+    if adapter.by_path.contains_key(normalized) {
+        return ObservedEntryState::File;
     }
-    if file_dir_prefix {
+    if adapter.file_dirs.contains(normalized) {
         return ObservedEntryState::Directory;
     }
-
-    let mut inv_dir_prefix = false;
-    for entry in &inventory.entries {
-        if &entry.path == normalized {
-            return entry.state;
-        }
-        if matches!(
-            entry.state,
-            ObservedEntryState::File | ObservedEntryState::Directory | ObservedEntryState::Other
-        ) && is_directory_prefix(normalized, &entry.path) == PrefixRelation::Inside
-        {
-            inv_dir_prefix = true;
-        }
+    if let Some(&state) = adapter.inventory_entries.get(normalized) {
+        return state;
     }
-    if inv_dir_prefix {
+    if adapter.inventory_dirs.contains(normalized) {
         return ObservedEntryState::Directory;
     }
-
-    match inventory.completeness {
+    match adapter.inventory_completeness {
         ProjectInventoryCompleteness::CompleteWithinDeclaredScope => ObservedEntryState::Missing,
         ProjectInventoryCompleteness::Partial => ObservedEntryState::Unknown,
     }
@@ -185,15 +256,26 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
 
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Read.into());
-        let path = match entry {
-            CorpusEntry::Listed(path) => path,
-            CorpusEntry::Stamped(stamped) => &stamped.path,
+        let (path, expected_stamp) = match entry {
+            CorpusEntry::Listed(path) => (path, None),
+            CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
-        let result = match self.files.iter().find(|file| file.path == *path) {
-            Some(file) => Ok(FileVersion {
-                bytes: file.bytes.clone(),
-                stamp: given_stamp(file),
-            }),
+        let result = match self.lookup(path) {
+            Some(file) => {
+                let observed_len = u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX);
+                let stamp = given_stamp(file);
+                validate_memory_read(
+                    path,
+                    FileSize::from(observed_len),
+                    &stamp,
+                    expected_stamp,
+                    FileSize::from(MAX_READ_FILE_BYTES),
+                )
+                .map(|()| FileVersion {
+                    bytes: file.bytes.clone(),
+                    stamp,
+                })
+            }
             None => Err(CorpusError::Missing {
                 path: path.clone(),
                 reason: ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned()),
@@ -225,7 +307,7 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
         let start = self
             .instruments
             .enter(CorpusPoint::MissingContribution.into());
-        let (failure, outcome) = if self.files.iter().any(|file| file.path == *path) {
+        let (failure, outcome) = if self.by_path.contains_key(path) {
             (
                 ReadFailure::from(CANNOT_READ_FILE.to_owned()),
                 CorpusOutcome::Opened,
@@ -244,7 +326,7 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
 
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Stat.into());
-        let file_stat = match self.files.iter().find(|file| file.path == *path) {
+        let file_stat = match self.lookup(path) {
             Some(file) => FileStat::Found(StampedEntry {
                 path: file.path.clone(),
                 stamp: given_stamp(file),
@@ -264,7 +346,7 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
 
     fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
         let start = self.instruments.enter(CorpusPoint::Executable.into());
-        let result = match self.files.iter().find(|file| file.path == *path) {
+        let result = match self.lookup(path) {
             Some(file) => Ok(file.executable),
             None => Err(ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())),
         };
@@ -281,19 +363,21 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
         let state = match normalize_lookup_path(path) {
-            Some(normalized) => {
-                resolve_memory_observation(&self.files, &self.project_inventory, &normalized)
-            }
+            Some(normalized) => resolve_memory_observation(self, &normalized),
             None => ObservedEntryState::Unknown,
         };
         if state == ObservedEntryState::Unknown {
             let mut guard = self
                 .unknown_observations
-                .paths
+                .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if guard.len() < UNKNOWN_OBSERVATIONS {
-                let _: bool = guard.insert(path.to_path_buf());
+            if !guard.paths.contains(path) {
+                if guard.paths.len() < self.unknown_observations.limit.0 {
+                    let _: bool = guard.paths.insert(path.to_path_buf());
+                } else {
+                    guard.status = ObservationStatus::Capped;
+                }
             }
         }
         self.instruments.outcome(
@@ -309,10 +393,10 @@ impl<I: Instruments> CorpusPort for CorpusMemoryAdapter<I> {
         let count = {
             let guard = self
                 .unknown_observations
-                .paths
+                .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let mut keys: Vec<&PathBuf> = guard.iter().collect();
+            let mut keys: Vec<&PathBuf> = guard.paths.iter().collect();
             keys.sort_unstable();
             let total = u64::try_from(keys.len()).unwrap_or(u64::MAX);
             for key in keys {

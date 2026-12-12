@@ -158,6 +158,100 @@ fn a_retained_table_takes_no_pooled_column() {
 }
 
 #[test]
+fn open_retained_accounts_against_pool_budget_evicts_excess_and_restores_on_drop() {
+    let pool = ColumnPoolService::new(Off);
+    let stores = Stores::new(pool.clone(), Off);
+    let mut store = stores.worker(WorkerShare(Count::from(8)));
+    let limit = POOL_CELLS / 8;
+    let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let prepared = store.prepare(&shape);
+
+    // Fill idle pool close to the 1/8 worker limit using valid pooled-cap chunks.
+    let chunk = limit / 4;
+    pool.give(PoolColumns::from_vec(vec![
+        Vec::with_capacity(chunk),
+        Vec::with_capacity(chunk),
+        Vec::with_capacity(chunk),
+    ]));
+    assert_eq!(pool.current_pooled_cells(), CellBudget(chunk * 3));
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+
+    // Opening a retained writer charges its exact cells against the pool budget and evicts excess idle cells.
+    let retained_rows = chunk;
+    let mut retained = store.write_retained(&prepared, RowCount::from(retained_rows));
+    assert_eq!(
+        pool.current_retained_cells(),
+        CellBudget(retained_rows * 2),
+        "retained writer must account both columns in pool.retained_cells"
+    );
+    assert!(
+        pool.current_pooled_cells().0 + pool.current_retained_cells().0 <= limit,
+        "pooled + retained cells must stay within the thread's pool budget"
+    );
+    // Writing 1 row into an oversized retained writer compacts on finish() and reconciles the charge
+    // down to actual compact capacity without double-counting into idle pooled cells.
+    retained.row(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
+    let pooled_before_finish = pool.current_pooled_cells();
+    let table = retained.finish();
+    assert!(
+        pool.current_retained_cells().0 > 0 && pool.current_retained_cells().0 < retained_rows * 2,
+        "compacted retained finish must reconcile retained_cells down to compact capacity"
+    );
+    assert_eq!(
+        pool.current_pooled_cells(),
+        pooled_before_finish,
+        "compacted retained finish must not return retained buffers into idle pooled_cells"
+    );
+    store.release(table);
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+
+    // Zero-room retained writer grown via row() reconciles actual grown capacity at finish().
+    let mut grown = store.write_retained(&prepared, RowCount::from(0));
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+    for idx in 0_u64..128_u64 {
+        grown.row(&[CellWord::from(idx), CellWord::from(idx + 1)]);
+    }
+    let grown_table = grown.finish();
+    assert!(
+        pool.current_retained_cells().0 >= 256,
+        "grown retained table must account its actual final capacity against pool budget"
+    );
+    // While retained table is live, pool.give cannot exceed limit - retained_cells.
+    pool.give(PoolColumns::from_vec(vec![
+        Vec::with_capacity(chunk),
+        Vec::with_capacity(chunk),
+        Vec::with_capacity(chunk),
+        Vec::with_capacity(chunk),
+    ]));
+    assert!(
+        pool.current_pooled_cells().0 + pool.current_retained_cells().0 <= limit,
+        "pool.give must respect remaining budget after retained allocations"
+    );
+    store.release(grown_table);
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+
+    // Installing caller columns via TableWrite::column on a retained writer reconciles capacity immediately.
+    let mut installed = store.write_retained(&prepared, RowCount::from(8));
+    assert_eq!(pool.current_retained_cells(), CellBudget(16));
+    let mut col_a = Vec::with_capacity(512);
+    col_a.push(CellWord::from(10_u64));
+    let mut col_b = Vec::with_capacity(512);
+    col_b.push(CellWord::from(20_u64));
+    installed.column(col_a);
+    installed.column(col_b);
+    assert_eq!(pool.current_retained_cells(), CellBudget(1024));
+    let installed_table = installed.finish();
+    store.release(installed_table);
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+
+    // Dropping an unfinished retained writer also credits retained_cells back to 0.
+    let abandoned = store.write_retained(&prepared, RowCount::from(64));
+    assert_eq!(pool.current_retained_cells(), CellBudget(128));
+    drop(abandoned);
+    assert_eq!(pool.current_retained_cells(), CellBudget(0));
+}
+
+#[test]
 fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     let pool = ColumnPoolService::new(Off);
     let initial_share = pool.share(WorkerShare(Count::from(1)));

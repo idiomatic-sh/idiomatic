@@ -58,3 +58,58 @@ fn propagates_memory_read_failure_as_tool_message() {
         "memory read failure must propagate diagnostic text"
     );
 }
+
+#[test]
+fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
+    // Exact equality fits; +1 byte exceeds.
+    let at_cap = ResidentBudget::new(
+        MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1024_u64)),
+        MemoryBytes::from(1024_u64),
+        Recorder::default(),
+    );
+    assert_eq!(
+        at_cap.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Fits)
+    );
+
+    let over_by_one = ResidentBudget::new(
+        MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(1025_u64)),
+        MemoryBytes::from(1024_u64),
+        Recorder::default(),
+    );
+    assert_eq!(
+        over_by_one.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Exceeds)
+    );
+
+    // Zero budget fits only at 0 resident bytes and refuses any non-zero usage including u64::MAX.
+    let zero_at_zero = ResidentBudget::new(
+        MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(0_u64)),
+        MemoryBytes::from(0_u64),
+        Recorder::default(),
+    );
+    assert_eq!(
+        zero_at_zero.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Fits)
+    );
+
+    let zero_at_one = ResidentBudget::new(
+        MemoryFake::with_bytes(MemoryBytes::from(0_u64), MemoryBytes::from(1_u64)),
+        MemoryBytes::from(0_u64),
+        Recorder::default(),
+    );
+    assert_eq!(
+        zero_at_one.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Exceeds)
+    );
+
+    let at_max = ResidentBudget::new(
+        MemoryFake::with_bytes(MemoryBytes::from(1024_u64), MemoryBytes::from(u64::MAX)),
+        MemoryBytes::from(u64::MAX - 1_u64),
+        Recorder::default(),
+    );
+    assert_eq!(
+        at_max.check(RuleOrdinal::from(0_u32)),
+        Ok(BudgetCheck::Exceeds)
+    );
+}

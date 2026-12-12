@@ -4,14 +4,17 @@
 //! (`FileVisitService::open_core`), worker scratch lifecycle, locator helpers, and demand resolution.
 
 use super::types::{
-    FileDemand, FrozenScan, GroupKey, GroupWorkerState, InitialRefusal, PreparedGroup,
-    ReleaseSchedule, ScanScratch, ScanScratchCore, ScanScratchSplit, SelectionKey, WorkerLocator,
+    FileDemand, FrozenScan, GroupKey, GroupSharedHosts, GroupWorkerState, InitialRefusal,
+    PreparedGroup, ReleaseSchedule, ScanScratch, ScanScratchCore, ScanScratchSplit, SelectionKey,
+    SharedHostTable, SharedHostTables, SharedScan, WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
+#[cfg(test)]
 use crate::scan::concepts::file_relations::service::fill_job_host_tables;
+use crate::scan::concepts::file_relations::service::fill_shared_host_tables;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
@@ -35,9 +38,12 @@ use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
 use ryo_relations::{Catalog, Expansions, NameRef, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
-use ryo_table::{ByteSpan, CellWord, Count, ReservedWords, StoreFactory, Tables, WorkerShare};
+use ryo_table::{
+    ByteSpan, CellWord, Count, PackTables, ReservedWords, StoreFactory, Tables, WorkerShare,
+};
 use ryo_tree::{FileTree, KindBits, Line, LineColumn, Locate, Place, PlaceBytes, Presence};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 impl<L> WorkerLocator<L>
 where
@@ -245,6 +251,62 @@ fn prepare_target_vocab<'p>(
     }
 }
 
+/// Collected binding inputs, dense binding ordinals, and referenced host sources for one group.
+struct GroupBindingInputs {
+    /// Worker rules passed to `Bind::bind`.
+    worker_rules: Vec<WorkerRule>,
+    /// Mapping from canonical [`BindingPlace`] to dense group [`BindingNumber`].
+    place_to_binding: FxHashMap<BindingPlace, BindingNumber>,
+    /// Unique admitted rule ordinals in first-occurrence order.
+    admitted_rules: Vec<RuleOrdinal>,
+    /// Host sources referenced by bindings in this group.
+    host_sources: Vec<HostSource>,
+}
+
+/// Collects dense bindings, admitted rule ordinals, and referenced host sources for one group.
+fn collect_group_bindings<H>(
+    places: &[BindingPlace],
+    inputs: &ScanInputs<'_, H>,
+) -> GroupBindingInputs {
+    let mut worker_rules = Vec::with_capacity(places.len());
+    let mut place_to_binding = FxHashMap::default();
+    let mut admitted_rules = Vec::new();
+    let mut seen_rules = BTreeSet::new();
+    let mut host_sources = Vec::new();
+    for (dense_idx, &place) in places.iter().enumerate() {
+        let binding_num = BindingNumber(Count::from(dense_idx));
+        let _old = place_to_binding.insert(place, binding_num);
+        if let Some(binding) = inputs.bindings.get(usize::from(place.0)) {
+            if seen_rules.insert(binding.rule) {
+                admitted_rules.push(binding.rule);
+            }
+            if !binding.hosted.is_empty() {
+                host_sources.extend(binding.hosted.iter().copied());
+            }
+            worker_rules.push(WorkerRule {
+                rule: binding.rule,
+                given: binding.given.to_vec(),
+                binding: binding_num,
+                slice: binding.slice,
+            });
+        }
+    }
+    GroupBindingInputs {
+        worker_rules,
+        place_to_binding,
+        admitted_rules,
+        host_sources,
+    }
+}
+
+/// Result of preparing one compatible `(load, target)` group along with optional shared hosts.
+struct PreparedGroupWithHosts<P> {
+    /// Immutable prepared group metadata and frozen dictionary.
+    group: PreparedGroup,
+    /// Optional once-materialized shared host tables interned into `group.dictionary`.
+    hosts: Option<GroupSharedHosts<P>>,
+}
+
 /// Constructed sub-service owning call-preparation and worker-opening collaborators.
 #[derive(Debug)]
 pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, I> {
@@ -297,57 +359,46 @@ where
     }
 
     /// Prepares one compatible `(load, target)` group: seeds its dictionary, reserves unknown
-    /// reasons, interns kind and fixed field words, binds admitted rules, prepares screens, and freezes.
+    /// reasons, interns kind and fixed field words, binds admitted rules, prepares screens,
+    /// optionally materializes shared host tables once into the group dictionary, and freezes.
     fn prepare_group<H>(
         &self,
         key: GroupKey,
         places: &[BindingPlace],
         inputs: &ScanInputs<'_, H>,
         catalog: &CatalogSnapshot,
-    ) -> Option<PreparedGroup> {
+        host_fill: impl FnOnce(
+            &[HostSource],
+            &mut ryo_symbols::Dictionary,
+        ) -> Option<GroupSharedHosts<<St::Store as PackTables>::Packed>>,
+    ) -> Option<PreparedGroupWithHosts<<St::Store as PackTables>::Packed>> {
         let bind_start = self.instruments.enter(ScanPoint::ScanBind.into());
         let load = inputs.loads.get(usize::from(key.load))?;
         let mut dict = ryo_symbols::intern::service::seeded(ryo_programs::symbols(load.programs));
-        let absent_id = ryo_programs::absent_word(load.programs);
-        let absent = AbsentWord::Known(absent_id);
+        let absent = AbsentWord::Known(ryo_programs::absent_word(load.programs));
         let mut vocab = prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
-
-        let mut worker_rules = Vec::with_capacity(places.len());
-        let mut place_to_binding = FxHashMap::default();
-        let mut admitted_rules: Vec<RuleOrdinal> = Vec::new();
-        let mut seen_rules = BTreeSet::new();
-        for (dense_idx, &place) in places.iter().enumerate() {
-            let binding_num = BindingNumber(Count::from(dense_idx));
-            let _old = place_to_binding.insert(place, binding_num);
-            if let Some(binding) = inputs.bindings.get(usize::from(place.0)) {
-                if seen_rules.insert(binding.rule) {
-                    admitted_rules.push(binding.rule);
-                }
-                worker_rules.push(WorkerRule {
-                    rule: binding.rule,
-                    given: binding.given.to_vec(),
-                    binding: binding_num,
-                    slice: binding.slice,
-                });
-            }
-        }
+        let collected = collect_group_bindings(places, inputs);
 
         let bound = self.bind.bind(
             load.programs,
             BindRequest {
                 language: vocab.bind_lang,
-                bindings: &worker_rules,
+                bindings: &collected.worker_rules,
                 kind_words: vocab.kind_words.as_slice(),
             },
             &mut dict,
         );
-        self.populate_walk_input_relations(&bound, places, &place_to_binding, &mut vocab.walk);
-
+        self.populate_walk_input_relations(
+            &bound,
+            places,
+            &collected.place_to_binding,
+            &mut vocab.walk,
+        );
         let screens = self.prepare_screens.prepare_screens(
             load.programs,
             load.requirements,
             &bound,
-            &admitted_rules,
+            &collected.admitted_rules,
             vocab.screen_target,
             &mut dict,
         );
@@ -357,7 +408,7 @@ where
         let mut crossings = CrossingRegistry::default();
         let mut requirement_bindings = 0_usize;
         for &place in places {
-            if let Some(&binding_num) = place_to_binding.get(&place) {
+            if let Some(&binding_num) = collected.place_to_binding.get(&place) {
                 match ryo_programs::reads(&bound, binding_num) {
                     Ok(_) => {
                         requirement_bindings += 1_usize;
@@ -380,26 +431,34 @@ where
             build_upfront_relation_index(catalog, &vocab.walk, &bound, Count::from(places.len()));
         let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
         let requirement_programs = screens.requirement_programs();
+        let shared_hosts = if collected.host_sources.is_empty() {
+            None
+        } else {
+            host_fill(&collected.host_sources, &mut dict)
+        };
         let frozen_dict = ryo_symbols::intern::service::freeze(dict);
         self.instruments.leave(bind_start, &[]);
-        Some(PreparedGroup {
-            bound,
-            screens,
-            dictionary: frozen_dict,
-            absent,
-            reserved_ids: vocab.reserved_ids.into_boxed_slice(),
-            kind_words: vocab.kind_words,
-            fixed_field_words: vocab.fixed_field_words,
-            text_kinds: vocab.text_kinds.into_boxed_slice(),
-            walk: vocab.walk,
-            place_to_binding,
-            refusals,
-            cut_places,
-            crossings,
-            upfront_index,
-            release_schedule,
-            requirement_bindings: Count::from(requirement_bindings),
-            requirement_programs,
+        Some(PreparedGroupWithHosts {
+            group: PreparedGroup {
+                bound,
+                screens,
+                dictionary: frozen_dict,
+                absent,
+                reserved_ids: vocab.reserved_ids.into_boxed_slice(),
+                kind_words: vocab.kind_words,
+                fixed_field_words: vocab.fixed_field_words,
+                text_kinds: vocab.text_kinds.into_boxed_slice(),
+                walk: vocab.walk,
+                place_to_binding: collected.place_to_binding,
+                refusals,
+                cut_places,
+                crossings,
+                upfront_index,
+                release_schedule,
+                requirement_bindings: Count::from(requirement_bindings),
+                requirement_programs,
+            },
+            hosts: shared_hosts,
         })
     }
 
@@ -466,6 +525,7 @@ where
     }
 
     /// Runs owner-side call preparation across all `inputs.targets`, partitioned by load.
+    #[cfg(test)]
     #[must_use = "Lend the returned FrozenScan to every worker opened for this call."]
     pub(crate) fn share<'p, H>(&self, inputs: ScanInputs<'p, H>) -> FrozenScan<'p, H> {
         let share_start = self.instruments.enter(ScanPoint::Share.into());
@@ -491,7 +551,9 @@ where
                     load,
                     language: target.language,
                 };
-                if let Some(group) = self.prepare_group(key, &places, &inputs, &snapshot) {
+                if let Some(PreparedGroupWithHosts { group, .. }) =
+                    self.prepare_group(key, &places, &inputs, &snapshot, |_, _| None)
+                {
                     total_bindings += usize::from(group.requirement_bindings);
                     total_programs += usize::from(group.requirement_programs);
                     total_bound_proofs += usize::from(group.screens.certified_roots());
@@ -515,6 +577,115 @@ where
                 requirement_bindings: Count::from(total_bindings),
                 requirement_programs: Count::from(total_programs),
                 bound_proofs: Count::from(total_bound_proofs),
+            },
+        }
+    }
+
+    /// Runs owner-side call preparation and materializes immutable shared host tables once per
+    /// prepared group so workers lend them without duplicating `HostTables::fill` work.
+    #[must_use = "Lend the returned SharedScan to every worker opened for this call."]
+    pub(crate) fn share_with_hosts<'p, H>(
+        &self,
+        inputs: ScanInputs<'p, H>,
+    ) -> SharedScan<'p, H, <St::Store as PackTables>::Packed>
+    where
+        H: HostTables,
+    {
+        let share_start = self.instruments.enter(ScanPoint::Share.into());
+        let snapshot = CatalogSnapshot::capture(&self.catalog);
+        let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
+        let mut target_languages: FxHashSet<FileLanguage> = FxHashSet::default();
+        let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
+        let mut host_groups: BTreeMap<
+            GroupKey,
+            Arc<GroupSharedHosts<<St::Store as PackTables>::Packed>>,
+        > = BTreeMap::new();
+        let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
+        let mut share_store: Option<St::Store> = None;
+        let mut total_bindings = 0_usize;
+        let mut total_programs = 0_usize;
+        let mut total_bound_proofs = 0_usize;
+
+        for target in inputs.targets {
+            let _inserted = target_languages.insert(target.language);
+            let mut by_load: BTreeMap<Count, Vec<BindingPlace>> = BTreeMap::new();
+            for &place in target.bindings {
+                let idx = usize::from(place.0);
+                if let Some(binding) = inputs.bindings.get(idx) {
+                    by_load.entry(binding.load).or_default().push(place);
+                }
+            }
+            for (load, places) in by_load {
+                let key = GroupKey {
+                    load,
+                    language: target.language,
+                };
+                let prepared =
+                    self.prepare_group(key, &places, &inputs, &snapshot, |group_sources, dict| {
+                        let store = share_store
+                            .get_or_insert_with(|| self.stores.worker(WorkerShare(Count::from(1))));
+                        let packed =
+                            fill_shared_host_tables(group_sources, inputs.hosted, store, dict);
+                        let mapped = packed
+                            .into_iter()
+                            .map(|(src, res)| {
+                                let _seen = filled_sources.insert(src);
+                                (
+                                    src,
+                                    res.map(|entry| SharedHostTable {
+                                        shape: entry.shape,
+                                        packed: entry.packed,
+                                    }),
+                                )
+                            })
+                            .collect();
+                        Some(GroupSharedHosts(mapped))
+                    });
+                if let Some(PreparedGroupWithHosts {
+                    group,
+                    hosts: shared_hosts,
+                }) = prepared
+                {
+                    total_bindings += usize::from(group.requirement_bindings);
+                    total_programs += usize::from(group.requirement_programs);
+                    total_bound_proofs += usize::from(group.screens.certified_roots());
+                    cut_bindings.extend(group.cut_places.iter().copied());
+                    let _old = groups.insert(key, group);
+                    if let Some(tables) = shared_hosts {
+                        let _old_hosts = host_groups.insert(key, Arc::new(tables));
+                    }
+                }
+            }
+        }
+
+        let ungrouped_refusals = self.collect_ungrouped_host_refusals(
+            inputs.bindings,
+            inputs.hosted,
+            &filled_sources,
+            &mut share_store,
+        );
+        drop(share_store);
+
+        self.instruments.leave(share_start, &[]);
+        SharedScan {
+            frozen: FrozenScan {
+                bindings: inputs.bindings,
+                languages: inputs.languages,
+                paths: inputs.paths,
+                hosted: inputs.hosted,
+                catalog: snapshot,
+                groups,
+                target_languages,
+                cut_bindings,
+                open_counters: OpenCounters {
+                    requirement_bindings: Count::from(total_bindings),
+                    requirement_programs: Count::from(total_programs),
+                    bound_proofs: Count::from(total_bound_proofs),
+                },
+            },
+            host_tables: SharedHostTables {
+                groups: host_groups,
+                ungrouped_refusals,
             },
         }
     }
@@ -557,6 +728,7 @@ where
 
     /// Opens a worker's [`ScanScratchCore`]: clones the locator, seeds group dictionaries and buffers,
     /// and fills only the [`HostSource`] tables referenced by `rules`.
+    #[cfg(test)]
     #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]
     pub(crate) fn open_core<'s, 'p, H>(
         &self,
@@ -615,6 +787,110 @@ where
             open_counters: shared.state().open_counters,
         }
     }
+
+    /// Opens a worker's [`ScanScratchCore`] lending immutable host tables materialized once during
+    /// [`Self::share_with_hosts`] without re-running `HostTables::fill` or copying host cells.
+    #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]
+    pub(crate) fn open_core_with_hosts<'s, 'p, H>(
+        &self,
+        shared: &'s SharedScan<'p, H, <St::Store as PackTables>::Packed>,
+        share: WorkerShare,
+        rules: JobRules<'s>,
+    ) -> ScanScratchCore<'s, St::Store, L, H>
+    where
+        'p: 's,
+        H: HostTables,
+    {
+        let frozen = &shared.frozen;
+        let seed_start = self.instruments.enter(ScanPoint::OpenSeeded.into());
+        let rel_count = Count::from(frozen.state().catalog.all.len());
+        let mut seeded_groups = Vec::with_capacity(frozen.state().groups.len());
+        for (&key, group) in &frozen.state().groups {
+            let buffers = ryo_operators::run::service::open(&self.stores, share);
+            let mut base_dict = ryo_symbols::intern::service::seeded(&group.dictionary);
+            let reserved = self.build_reserved_words(group, &mut base_dict);
+            seeded_groups.push(SeededGroup {
+                key,
+                buffers,
+                base_dict,
+                reserved,
+            });
+        }
+        self.instruments.leave(seed_start, &[]);
+
+        let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
+        let mut host_buffers = ryo_operators::run::service::open(&self.stores, share);
+        let opened_hosts = attach_shared_worker_hosts(
+            frozen,
+            &shared.host_tables,
+            rules,
+            rel_count,
+            seeded_groups,
+            &mut host_buffers,
+        );
+        self.instruments.leave(host_start, &[]);
+
+        let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
+        let reader_store = self.stores.worker(share);
+        let empty_tree = FileTree::default();
+        let visit_tree = FileTree::default();
+        self.instruments.leave(tree_start, &[]);
+
+        ScanScratchCore {
+            shared: frozen,
+            locator: WorkerLocator::new(self.locate.clone()),
+            reader_store,
+            host_buffers,
+            host_refusals: opened_hosts.host_refusals,
+            group_host_tables: opened_hosts.group_host_tables,
+            empty_hosts: BTreeMap::new(),
+            groups: opened_hosts.groups,
+            empty_tree,
+            visit_tree,
+            visit_symbols: ryo_language::Symbols::default(),
+            file_field_words: WordSlice::default(),
+            position_words: Vec::new(),
+            last_distinct_pairs: Count::from(0_usize),
+            last_literal_positions: Count::from(0_usize),
+            open_counters: frozen.state().open_counters,
+        }
+    }
+
+    /// Materializes host sources referenced only by ungrouped bindings once to capture any refusals.
+    fn collect_ungrouped_host_refusals<H>(
+        &self,
+        bindings: &[crate::scan::types::ScanBinding],
+        hosted: &[H],
+        filled_sources: &FxHashSet<HostSource>,
+        share_store: &mut Option<St::Store>,
+    ) -> BTreeMap<HostSource, FileRefusal>
+    where
+        H: HostTables,
+    {
+        let mut ungrouped_sources: Vec<HostSource> = Vec::new();
+        for binding in bindings {
+            for &src in &binding.hosted {
+                if !filled_sources.contains(&src) {
+                    ungrouped_sources.push(src);
+                }
+            }
+        }
+        let mut ungrouped_refusals = BTreeMap::new();
+        if !ungrouped_sources.is_empty() {
+            let store =
+                share_store.get_or_insert_with(|| self.stores.worker(WorkerShare(Count::from(1))));
+            let mut scratch_dict =
+                ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            let extra =
+                fill_shared_host_tables(&ungrouped_sources, hosted, store, &mut scratch_dict);
+            for (src, res) in extra {
+                if let Err(err) = res {
+                    let _entry = ungrouped_refusals.entry(src).or_insert(err);
+                }
+            }
+        }
+        ungrouped_refusals
+    }
 }
 
 /// Seeded per-group buffers and unfrozen dictionary assembled before filling group host tables.
@@ -647,6 +923,7 @@ where
 
 /// Fills job-referenced host tables into each prepared group's base dictionary before freezing it,
 /// guaranteeing exact `TextId` alignment across all files scanned by this worker.
+#[cfg(test)]
 fn open_worker_host_tables<S, H>(
     shared: &FrozenScan<'_, H>,
     rules: JobRules<'_>,
@@ -738,6 +1015,112 @@ where
                     let _entry = host_refusals.entry(src).or_insert(err);
                 }
             }
+        }
+    }
+    OpenedWorkerHosts {
+        groups,
+        host_refusals,
+        group_host_tables,
+    }
+}
+
+/// Attaches once-materialized [`SharedHostTables`] to one worker's groups via zero-copy
+/// `Tables::population` views without repeating `HostTables::fill` or copying cells.
+fn attach_shared_worker_hosts<S, H>(
+    shared: &FrozenScan<'_, H>,
+    shared_hosts: &SharedHostTables<S::Packed>,
+    rules: JobRules<'_>,
+    rel_count: Count,
+    seeded_groups: Vec<SeededGroup<S>>,
+    host_buffers: &mut ryo_operators::FileBuffers<S>,
+) -> OpenedWorkerHosts<S>
+where
+    S: Tables,
+{
+    let mut host_sources_by_load: BTreeMap<Count, Vec<HostSource>> = BTreeMap::new();
+    let mut all_host_sources: Vec<HostSource> = Vec::new();
+    for &place in rules.0 {
+        let idx = usize::from(place.0);
+        if let Some(binding) = shared.state().bindings.get(idx)
+            && !binding.hosted.is_empty()
+        {
+            host_sources_by_load
+                .entry(binding.load)
+                .or_default()
+                .extend(binding.hosted.iter().copied());
+            all_host_sources.extend(binding.hosted.iter().copied());
+        }
+    }
+    let mut groups: BTreeMap<GroupKey, GroupWorkerState<S>> = BTreeMap::new();
+    let mut host_refusals = BTreeMap::new();
+    let mut group_host_tables = BTreeMap::new();
+    let mut attached_sources: FxHashSet<HostSource> = FxHashSet::default();
+    for SeededGroup {
+        key,
+        buffers,
+        base_dict,
+        reserved,
+    } in seeded_groups
+    {
+        let group_sources = host_sources_by_load
+            .get(&key.load)
+            .map_or(&[][..], Vec::as_slice);
+        if !group_sources.is_empty()
+            && let Some(shared_group) = shared_hosts.groups.get(&key)
+        {
+            let mut tables: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
+            for &src in group_sources {
+                if tables.contains_key(&src) {
+                    continue;
+                }
+                let Some(entry) = shared_group.0.get(&src) else {
+                    continue;
+                };
+                let _inserted = attached_sources.insert(src);
+                let res = match entry {
+                    Ok(shared_table) => {
+                        let prepared =
+                            ryo_operators::run::service::prepare(host_buffers, &shared_table.shape);
+                        ryo_operators::run::service::population(
+                            host_buffers,
+                            &prepared,
+                            &[&shared_table.packed],
+                        )
+                        .map_err(FileRefusal::Table)
+                    }
+                    Err(err) => Err(err.clone()),
+                };
+                if let Err(err) = &res {
+                    let _entry = host_refusals.entry(src).or_insert_with(|| err.clone());
+                }
+                let _old = tables.insert(src, res);
+            }
+            if !tables.is_empty() {
+                let _old_tables = group_host_tables.insert(key, tables);
+            }
+        }
+        let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
+        let dictionary = ryo_symbols::intern::service::layer(&base_frozen);
+        let _old = groups.insert(
+            key,
+            GroupWorkerState {
+                buffers,
+                dictionary,
+                fact_cache: FileFactCache::new(rel_count),
+                file_word_cache: WordTranslationCache::default(),
+                named_word_cache: WordTranslationCache::default(),
+                reserved,
+                answer_words: AnswerWords::new(),
+                screen_scratch: ScreenScratch::default(),
+                lines_interned: Presence::Absent,
+            },
+        );
+    }
+    for src in all_host_sources {
+        if !attached_sources.contains(&src)
+            && let Some(err) = shared_hosts.ungrouped_refusals.get(&src)
+        {
+            let _entry = host_refusals.entry(src).or_insert_with(|| err.clone());
         }
     }
     OpenedWorkerHosts {
@@ -1081,7 +1464,7 @@ fn compute_slot_coloring(
         hash ^= u64::from(slot.0);
         hash = hash.wrapping_mul(0x0100_0000_01b3_u64);
     }
-    ryo_operators::FrameColoring::Colored(std::sync::Arc::new(ryo_operators::SlotColoring {
+    ryo_operators::FrameColoring::Colored(Arc::new(ryo_operators::SlotColoring {
         fingerprint: ryo_operators::ColoringFingerprint(hash),
         node_to_slot: node_to_slot.into_boxed_slice(),
         slot_count,

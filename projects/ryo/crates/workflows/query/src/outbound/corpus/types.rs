@@ -87,6 +87,24 @@ impl fmt::Display for FileSize {
     }
 }
 
+/// Zero-based index into a corpus adapter's supplied file list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct EntryIndex(pub usize);
+
+/// Maximum number of distinct path observations retained by a corpus adapter cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ObservationLimit(pub usize);
+
+/// Whether observation recording stayed within its configured capacity bound.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum ObservationStatus {
+    /// Every distinct observation was recorded without reaching the cap.
+    #[default]
+    Complete,
+    /// At least one distinct observation arrived after reaching the cap.
+    Capped,
+}
+
 /// Zero-based position of a file in a sorted corpus listing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ListedNumber(pub u32);

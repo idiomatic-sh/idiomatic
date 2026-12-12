@@ -1,6 +1,6 @@
 //! In-memory fake implementation of `CorpusPort` for unit tests.
 
-use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS};
+use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusPort;
 use super::super::types::{
@@ -105,15 +105,28 @@ impl CorpusPort for CorpusFake {
     }
 
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
-        let path = match entry {
-            CorpusEntry::Listed(path) => path,
-            CorpusEntry::Stamped(stamped) => &stamped.path,
+        let (path, expected_stamp) = match entry {
+            CorpusEntry::Listed(path) => (path, None),
+            CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
         match self.files.get(path) {
-            Some(file) => Ok(FileVersion {
-                bytes: file.bytes.clone(),
-                stamp: Self::stamp_for(file),
-            }),
+            Some(file) => {
+                let observed_len = u64::try_from(file.bytes.as_ref().len()).unwrap_or(u64::MAX);
+                if observed_len > MAX_READ_FILE_BYTES {
+                    return Err(CorpusError::TooLarge {
+                        path: path.clone(),
+                        size: FileSize::from(observed_len),
+                    });
+                }
+                let stamp = Self::stamp_for(file);
+                if expected_stamp.is_some_and(|expected| *expected != stamp) {
+                    return Err(CorpusError::Unstable { path: path.clone() });
+                }
+                Ok(FileVersion {
+                    bytes: file.bytes.clone(),
+                    stamp,
+                })
+            }
             None => Err(CorpusError::Missing {
                 path: path.clone(),
                 reason: ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned()),

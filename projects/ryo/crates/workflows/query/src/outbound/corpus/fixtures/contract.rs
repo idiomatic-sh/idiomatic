@@ -3,8 +3,8 @@
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusPort;
 use super::super::types::{
-    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileStat, OriginatingRoot,
-    OwnedCorpusEntry, PathList, RootState,
+    CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
+    OriginatingRoot, OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
 };
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
 use std::path::Path;
@@ -87,9 +87,54 @@ fn check_metadata_and_observations(adapter: &impl CorpusPort) {
     let stat_found = adapter
         .stat(&one_path)
         .expect("stat on seeded file succeeds");
-    assert!(
-        matches!(&stat_found, FileStat::Found(entry) if entry.path == one_path),
-        "stat on seeded file must return Found, got {stat_found:?}"
+    let FileStat::Found(stamped_one) = stat_found else {
+        panic!("stat on seeded file must return Found, got {stat_found:?}");
+    };
+    assert_eq!(stamped_one.path, one_path);
+
+    // Reading with the matching stat stamp must succeed and return identical bytes.
+    let stamped_read = adapter
+        .read(CorpusEntry::Stamped(&stamped_one))
+        .expect("stamped read with matching stamp succeeds");
+    assert_eq!(stamped_read.bytes.as_ref(), version.bytes.as_ref());
+    assert_eq!(stamped_read.stamp, stamped_one.stamp);
+
+    // Reading with a mismatched size or executable flag must fail closed with CorpusError::Unstable.
+    let wrong_size = StampedEntry {
+        path: one_path.clone(),
+        stamp: Stamp {
+            size: FileSize::from(u64::from(stamped_one.stamp.size).saturating_add(1_u64)),
+            ..stamped_one.stamp
+        },
+    };
+    assert_eq!(
+        adapter
+            .read(CorpusEntry::Stamped(&wrong_size))
+            .expect_err("mismatched stamp size must answer Unstable"),
+        CorpusError::Unstable {
+            path: one_path.clone()
+        }
+    );
+    let flipped_exec = match stamped_one.stamp.executable {
+        FileExecutable::PosixExecutable => FileExecutable::PosixNotExecutable,
+        FileExecutable::PosixNotExecutable
+        | FileExecutable::Unknown
+        | FileExecutable::Unsupported => FileExecutable::PosixExecutable,
+    };
+    let wrong_exec = StampedEntry {
+        path: one_path.clone(),
+        stamp: Stamp {
+            executable: flipped_exec,
+            ..stamped_one.stamp
+        },
+    };
+    assert_eq!(
+        adapter
+            .read(CorpusEntry::Stamped(&wrong_exec))
+            .expect_err("mismatched executable flag must answer Unstable"),
+        CorpusError::Unstable {
+            path: one_path.clone()
+        }
     );
     assert_eq!(
         adapter

@@ -16,6 +16,15 @@ pub(crate) enum WriteState {
     Finished,
 }
 
+/// Whether a `WorkerWriter` draws from the reusable column pool or owns retained capacity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetentionMode {
+    /// Ordinary pooled writer whose columns recycle directly through `ColumnPool::give`.
+    Pooled,
+    /// Retained writer whose capacity is charged against `ColumnPool` retained accounting.
+    Retained,
+}
+
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
 #[derive(Debug)]
 pub struct WorkerWriter<P: ColumnPool, I> {
@@ -37,6 +46,10 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     pub(super) context: Rc<WorkerContext<P, I>>,
     /// Open vs finished lifecycle state for `Drop`.
     pub(super) state: WriteState,
+    /// Pooled vs retained lifecycle policy for column installation, finishing, and drop.
+    pub(super) retention: RetentionMode,
+    /// Retained cell capacity currently charged to `ColumnPool` (`0` for pooled writers).
+    pub(super) retained_cells: Count,
 }
 
 impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
@@ -45,8 +58,17 @@ impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
             return;
         }
         let columns = core::mem::take(&mut self.columns);
-        if !columns.is_empty() || columns.capacity() > 0 {
-            self.context.pool.give(PoolColumns::from_vec(columns));
+        match self.retention {
+            RetentionMode::Retained => {
+                self.context
+                    .pool
+                    .give_retained(self.retained_cells, PoolColumns::from_vec(columns));
+            }
+            RetentionMode::Pooled => {
+                if !columns.is_empty() || columns.capacity() > 0 {
+                    self.context.pool.give(PoolColumns::from_vec(columns));
+                }
+            }
         }
     }
 }
