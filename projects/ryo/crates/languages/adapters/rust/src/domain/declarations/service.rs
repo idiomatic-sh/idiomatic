@@ -276,19 +276,6 @@ fn identity(declaration: &Declaration, at: ryo_language::Position) -> ryo_langua
     }
 }
 
-/// The name of what a declaration is, in Rust's own words: its refinement.
-fn refined(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    declaration: &Declaration,
-) -> ryo_language::Symbol {
-    interned(
-        tree,
-        symbols,
-        RefinementsService.refinement_name(declaration.declared),
-    )
-}
-
 /// Where a declaration's name is written.
 #[must_use = "discarding the returned value drops computed data"]
 fn declaration_span(declaration: &Declaration) -> ryo_language::ByteSpan {
@@ -389,15 +376,6 @@ impl Declarations for DeclarationsService {
         identity(declaration, at)
     }
 
-    fn refined(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        declaration: &Declaration,
-    ) -> ryo_language::Symbol {
-        refined(tree, symbols, declaration)
-    }
-
     fn declaration_span(&self, declaration: &Declaration) -> ryo_language::ByteSpan {
         declaration_span(declaration)
     }
@@ -478,6 +456,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                 stringify!(DeclarationWriter.defines_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
+        let refinements = RefinementsService::new(self.instruments);
         let wanted = [
             kind_bits(Kind::Node(Node::Struct)),
             kind_bits(Kind::Node(Node::Enum)),
@@ -509,7 +488,11 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             }
             match DeclarationsService.declaration(&tree, symbols, at) {
                 Some(declared) => {
-                    let refinement = DeclarationsService.refined(&tree, symbols, &declared);
+                    let refinement = interned(
+                        &tree,
+                        symbols,
+                        refinements.refinement_name(declared.declared),
+                    );
                     let owner = ScopesService.owner(&tree, at);
                     rows.write(DefinesRow {
                         id: ryo_language::CellsService

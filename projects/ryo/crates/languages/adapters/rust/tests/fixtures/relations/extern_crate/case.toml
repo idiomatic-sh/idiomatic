@@ -1,0 +1,31 @@
+corpus_revision = "03c4bafc2a21d20e89444ad195edc6b748c3c4c4"
+engine_revision = "03c4bafc2a21d20e89444ad195edc6b748c3c4c4"
+producer = "Hand-authored external crate import. The first declaration follows the file root, with the alloc name at columns 14 to 19 exclusive."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "75e246ff03e7d8d618f21ad40eeb93f1bf4050c37c044aa88e1fe8fe945f2c86"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "5522ab378e538e5d385e1b85246d476007f6145f293a3b1eb70b22ae332f2b38"
+
+[components]
+"refinements.name" = "src/domain/refinements/service.rs"
+
+[operations]
+"refinements.name" = 1
+
+[entry_clocks]
+"refinements.name" = "ryo_rust::domain::refinements::service::RefinementsService.refinement_name"
+
+[expected_outputs]
+"refinements.name" = ["decoded-rows"]
+
+[[points]]
+operation = "refinements.name"
+point = "ryo_rust::domain::refinements::service::RefinementsService.refinement_name"
+calls = 1
+counts = {}

@@ -70,6 +70,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Input) -> Value {
+    let log = LeafLog::default();
+    let reader = RefinementsService::new(&log);
     let words: Vec<&'static str> = match scenario {
         Scenario::Declarations => [
             Declared::Function,
@@ -98,17 +100,52 @@ fn subject(scenario: Input) -> Value {
             Declared::Label,
         ]
         .into_iter()
-        .map(|declared| <&str>::from(RefinementsService.refinement_name(declared)))
+        .map(|declared| <&str>::from(reader.refinement_name(declared)))
         .collect(),
         Scenario::Parameters => [RECEIVER, POSITIONAL, VARIADIC]
             .into_iter()
             .flat_map(|(kind, word)| [<&str>::from(kind), word])
             .collect(),
     };
+    let expected_calls = match scenario {
+        Scenario::Declarations => words.len(),
+        Scenario::Parameters => 0,
+    };
+    assert_eq!(
+        log.0.load(std::sync::atomic::Ordering::Relaxed),
+        expected_calls,
+        "one selected leaf per declaration"
+    );
     Box::leak(words.into_boxed_slice())
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// The reader must offer each lookup to the selecting worker, without an unconditional span.
+#[derive(Clone, Debug, Default)]
+struct LeafLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Instruments for LeafLog {
+    type Start = ();
+    fn enter(&self, _point: ryo_language::PointName) {
+        panic!("unexpected unconditional refinement clock")
+    }
+    fn leave(&self, (): Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        panic!("unexpected unconditional refinement completion")
+    }
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+    fn measure_leaf<T>(&self, point: ryo_language::PointName, operation: impl FnOnce() -> T) -> T {
+        assert_eq!(
+            point,
+            ryo_language::PointName::from(
+                "ryo_rust::domain::refinements::service::RefinementsService.refinement_name"
+            ),
+            "refinement lookup point"
+        );
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        operation()
+    }
 }

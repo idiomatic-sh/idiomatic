@@ -42,14 +42,6 @@ pub(crate) trait Declarations {
         at: ryo_language::Position,
     ) -> ryo_language::Position;
 
-    /// The name of what a declaration is, in Rust's own words: its refinement.
-    fn refined(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        declaration: &Declaration,
-    ) -> ryo_language::Symbol;
-
     /// Where a declaration's name is written.
     fn declaration_span(&self, declaration: &Declaration) -> ryo_language::ByteSpan;
 

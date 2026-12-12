@@ -24,6 +24,10 @@ fixture_module!(
 );
 fixture_module!(comment, "../fixtures/relations/comment/expected.rs");
 fixture_module!(decorates, "../fixtures/relations/decorates/expected.rs");
+fixture_module!(
+    extern_crate,
+    "../fixtures/relations/extern_crate/expected.rs"
+);
 fixture_module!(defines, "../fixtures/relations/defines/expected.rs");
 fixture_module!(
     expression_shape,
@@ -128,4 +132,9 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
 #[must_use = "returns expected rows for the mention named relation fixture"]
 pub(crate) fn mention_expected() -> Expected {
     mention::expected()
+}
+
+/// One declaration with different shared and Rust names.
+pub(crate) fn extern_crate_expected() -> Expected {
+    extern_crate::expected()
 }

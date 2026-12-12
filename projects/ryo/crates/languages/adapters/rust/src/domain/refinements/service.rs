@@ -1,4 +1,4 @@
-//! The `refinements` service: free functions named by verb. What Rust declares keeps its own
+//! What Rust declares keeps its own
 //! distinction in a row beside the shared kind, and this says which word it is.
 
 use super::collections::refinements::associated_function::item::AssociatedFunctionItem;
@@ -59,12 +59,30 @@ fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
     })
 }
 
-/// Stateless service implementing `Refinements`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RefinementsService;
+/// Resolve each declaration through its writer's worker.
+#[derive(Debug)]
+pub(crate) struct RefinementsService<'i, I> {
+    /// The worker selected at the composition root.
+    instruments: &'i I,
+}
 
-impl super::interface::Refinements for RefinementsService {
+impl<'i, I> RefinementsService<'i, I> {
+    /// Borrow the declaration writer's worker for this file.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Refinements for RefinementsService<'_, I> {
+    #[inline]
     fn refinement_name(&self, declared: Declared) -> ryo_language::NameText<'static> {
-        refinement_name(declared)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RefinementsService.refinement_name)
+            )),
+            || refinement_name(declared),
+        )
     }
 }

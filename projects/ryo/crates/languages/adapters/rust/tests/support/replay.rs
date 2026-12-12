@@ -13,7 +13,15 @@ impl RowProvider for Provider {
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         ryo_rust::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
-    fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+    fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if let Some(shown) = file {
+            return match (selection, shown) {
+                (Relation::Defines, "extern_crate/input.rs") => {
+                    Ok(super::relations::extern_crate_expected().rows)
+                }
+                _ => Err(ReplayError::new("missing grouped Rust relation oracle")),
+            };
+        }
         catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
@@ -236,6 +244,9 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
 
 /// Select each file writer independently of the provider item that requests it.
 fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        ExternCrate as Defines at "ryo_rust::domain::refinements::service::RefinementsService.refinement_name" => ("refinements.name", "extern_crate", "input.rs"),
+    );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Inherits at "ryo_rust::domain::implementations::service::ImplementationNames.index" => ("implementations.index", "inherits", "input.rs"),
     );
