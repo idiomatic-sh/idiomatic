@@ -32,3 +32,11 @@ pub(crate) struct WriteSpec<'a> {
     /// Active open file word.
     pub file: CellWord,
 }
+
+/// Compiled matcher selected for deferred evaluation.
+pub(crate) struct PendingMatcher<'a> {
+    /// Program owning the matcher.
+    pub program: &'a SyntaxPrefixProgram,
+    /// Index within that program.
+    pub matcher_id: crate::prepare::concepts::prefix::types::PrefixMatcherId,
+}

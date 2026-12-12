@@ -10,6 +10,7 @@ use crate::prepare::constants::{
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::Producer;
 use crate::prepare::types::{BoundSource, StepScope, StopDeps, StopFlags, TreeForm};
+use crate::run::concepts::prefix::interface::PrefixExecution as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
@@ -117,9 +118,7 @@ impl<I: Instruments> StopsService<I> {
             return StopAnswer::Empty;
         }
         if try_prefix
-            && crate::run::concepts::prefix::service::is_known_empty(
-                program, node, buffers, inputs, resources,
-            ) == Presence::Present
+            && self.is_known_empty(program, node, buffers, inputs, resources) == Presence::Present
         {
             return StopAnswer::Empty;
         }

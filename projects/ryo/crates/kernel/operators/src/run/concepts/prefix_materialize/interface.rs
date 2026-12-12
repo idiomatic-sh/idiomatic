@@ -17,6 +17,18 @@ use ryo_table::RowCount;
 use ryo_table::Tables;
 /// Materialize and deduplicate tables directly from syntax matches.
 pub(crate) trait PrefixTables {
+    /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
+    fn resolve_pending_state<S>(
+        &self,
+        matcher: super::types::PendingMatcher<'_>,
+        extent: NativeExtent,
+        state: MatcherFileState,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Option<MatcherFileState>
+    where
+        S: Tables;
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     fn deduplicate_table<S>(
         &self,

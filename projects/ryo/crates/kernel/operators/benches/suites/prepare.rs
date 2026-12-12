@@ -696,6 +696,13 @@ pub(crate) fn syntax_replays(
     let union = Capture::manifest(&directory.join("prefix-union"));
     let edge = Capture::manifest(&directory.join("prefix-edge"));
     register!(
+        HitReplay,
+        EvaluatePattern,
+        edge,
+        "run.evaluate-pattern",
+        "ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"
+    );
+    register!(
         PrefixReplay,
         JoinPrefix,
         edge,
