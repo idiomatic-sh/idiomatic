@@ -14,6 +14,12 @@ python3 tools/perf/e2e-gate/e2e-gate.py --fast
 # Full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo; 1w + 10w cold + warm):
 python3 tools/perf/e2e-gate/e2e-gate.py --full
 
+# 1-file incremental edit gate (polars, typescript, dagster, vscode, tastemaker-on-ryo; non-mutating beside overlay + warm .ryopack):
+python3 tools/perf/e2e-gate/e2e-gate.py --incremental
+
+# Full-corpus 1-file edit mode (invalidates whole-scope findings.bin while reusing .ryopack):
+python3 tools/perf/e2e-gate/e2e-gate.py --incremental --incremental-scope full --target polars
+
 # Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:
 python3 tools/perf/e2e-gate/e2e-gate.py --fast --bmf
 
