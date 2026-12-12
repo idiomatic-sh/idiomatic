@@ -14,9 +14,9 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::{NativeExtent, NodeTable, RunPhase};
+use crate::stops::concepts::sets::interface::KindExclusion as _;
 use crate::stops::concepts::sets::service::{
-    absent_field, absent_field_items, absent_field_set, absent_kind, absent_kind_items,
-    absent_kind_set, physical_column, symbol_set_contains,
+    absent_field, absent_field_items, absent_field_set, physical_column, symbol_set_contains,
 };
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
@@ -45,6 +45,14 @@ struct FactProbe<'a> {
 pub struct StopsService<I> {
     /// Observer supplied by the composition root.
     functions: crate::compare::service::ScalarFunctions<I>,
+}
+impl<I: Instruments> crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for StopsService<I>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        self.functions.instruments()
+    }
 }
 impl<I: Instruments> StopsService<I> {
     /// Observe each stop decision through the same worker recorder.
@@ -136,7 +144,7 @@ impl<I: Instruments> StopsService<I> {
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
         let known_empty = (has_stop_flag(flags, STOP_FLAG_KIND) == Presence::Present
             && select.is_some_and(|test| {
-                excludes_kinds(program, buffers, bound, inputs, test) == StopAnswer::Empty
+                self.excludes_kinds(program, buffers, bound, inputs, test) == StopAnswer::Empty
             }))
             || (has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
@@ -722,56 +730,5 @@ fn condition(bound: &crate::prepare::types::BoundNode) -> Option<&crate::compare
         | crate::kernels::concepts::recipe::types::BoundOperation::Ranks(_)
         | crate::kernels::concepts::recipe::types::BoundOperation::Columns(_)
         | crate::kernels::concepts::recipe::types::BoundOperation::Rows(_) => None,
-    }
-}
-
-/// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
-fn excludes_kinds<S>(
-    program: &PreparedProgram,
-    buffers: &FileBuffers<S>,
-    bound: &crate::prepare::types::BoundNode,
-    inputs: &impl PlanInputs<S>,
-    test: &crate::compare::types::Scalar,
-) -> StopAnswer
-where
-    S: Tables,
-{
-    use crate::compare::types::Scalar;
-    use ryo_table::CellKind::Symbol;
-    match test {
-        Scalar::And(left, right) => match excludes_kinds(program, buffers, bound, inputs, left) {
-            StopAnswer::Empty => StopAnswer::Empty,
-            StopAnswer::Proceed => excludes_kinds(program, buffers, bound, inputs, right),
-        },
-        Scalar::Or(left, right) => match excludes_kinds(program, buffers, bound, inputs, left) {
-            StopAnswer::Proceed => StopAnswer::Proceed,
-            StopAnswer::Empty => excludes_kinds(program, buffers, bound, inputs, right),
-        },
-        Scalar::Compare(Comparator::Equal, left, right) => match (left.as_ref(), right.as_ref()) {
-            (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
-            | (Scalar::Value(Symbol, word), Scalar::Column(source, column, Symbol)) => {
-                absent_kind(program, buffers, bound, inputs, *source, *column, *word)
-            }
-            _ => StopAnswer::Proceed,
-        },
-        Scalar::Member(left, items, crate::compare::types::Membership::Inside)
-            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
-        {
-            absent_kind_items(program, buffers, bound, inputs, *source, *column, items)
-        }
-        Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
-            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
-        {
-            absent_kind_set(program, buffers, bound, inputs, *source, *column, set)
-        }
-        Scalar::Column(..)
-        | Scalar::Value(..)
-        | Scalar::Compare(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::MemberSet(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => StopAnswer::Proceed,
     }
 }

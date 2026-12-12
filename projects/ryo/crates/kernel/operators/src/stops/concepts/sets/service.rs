@@ -1,7 +1,7 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
 
 use crate::compare::service::MembershipHit;
-use crate::compare::types::{Scalar, SymbolSet};
+use crate::compare::types::{Comparator, Scalar, SymbolSet};
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
@@ -35,7 +35,7 @@ pub(crate) fn physical_column(
 }
 
 /// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
-pub(crate) fn absent_kind<S>(
+fn absent_kind<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
@@ -73,7 +73,7 @@ where
 }
 
 /// Check in a single `kinds_present()` pass whether every word in `set` is absent from the tree.
-pub(crate) fn absent_kind_set<S>(
+fn absent_kind_set<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
@@ -116,7 +116,7 @@ where
 }
 
 /// Check in a single `kinds_present()` pass whether every literal symbol in `items` is absent.
-pub(crate) fn absent_kind_items<S>(
+fn absent_kind_items<S>(
     program: &PreparedProgram,
     buffers: &FileBuffers<S>,
     bound: &BoundNode,
@@ -222,5 +222,85 @@ where
         StopAnswer::Proceed
     } else {
         StopAnswer::Empty
+    }
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::KindExclusion for Owner
+{
+    fn excludes_kinds<S>(
+        &self,
+        program: &PreparedProgram,
+        buffers: &FileBuffers<S>,
+        bound: &BoundNode,
+        inputs: &impl PlanInputs<S>,
+        test: &Scalar,
+    ) -> StopAnswer
+    where
+        S: Tables,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::excludes_kinds)).into();
+        let start = kit.enter(point);
+        let decision = kind_decision(program, buffers, bound, inputs, test);
+        kit.outcome(
+            point,
+            match decision {
+                StopAnswer::Empty => crate::stops::constants::EMPTY.into(),
+                StopAnswer::Proceed => crate::stops::constants::PROCEED.into(),
+            },
+        );
+        kit.leave(start, &[]);
+        decision
+    }
+}
+
+/// Evaluate positive kind equality, disjunction, or set membership leaves against `kinds_present()`.
+fn kind_decision<S>(
+    program: &PreparedProgram,
+    buffers: &FileBuffers<S>,
+    bound: &BoundNode,
+    inputs: &impl PlanInputs<S>,
+    test: &Scalar,
+) -> StopAnswer
+where
+    S: Tables,
+{
+    match test {
+        Scalar::And(left, right) => match kind_decision(program, buffers, bound, inputs, left) {
+            StopAnswer::Empty => StopAnswer::Empty,
+            StopAnswer::Proceed => kind_decision(program, buffers, bound, inputs, right),
+        },
+        Scalar::Or(left, right) => match kind_decision(program, buffers, bound, inputs, left) {
+            StopAnswer::Proceed => StopAnswer::Proceed,
+            StopAnswer::Empty => kind_decision(program, buffers, bound, inputs, right),
+        },
+        Scalar::Compare(Comparator::Equal, left, right) => match (left.as_ref(), right.as_ref()) {
+            (Scalar::Column(source, column, Symbol), Scalar::Value(Symbol, word))
+            | (Scalar::Value(Symbol, word), Scalar::Column(source, column, Symbol)) => {
+                absent_kind(program, buffers, bound, inputs, *source, *column, *word)
+            }
+            _ => StopAnswer::Proceed,
+        },
+        Scalar::Member(left, items, crate::compare::types::Membership::Inside)
+            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+        {
+            absent_kind_items(program, buffers, bound, inputs, *source, *column, items)
+        }
+        Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
+            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+        {
+            absent_kind_set(program, buffers, bound, inputs, *source, *column, set)
+        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => StopAnswer::Proceed,
     }
 }
