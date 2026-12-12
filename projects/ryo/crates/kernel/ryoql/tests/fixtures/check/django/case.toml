@@ -10,12 +10,14 @@ workload = "Django Ruff gate (413 rules, Python 3.10). LOG009 and 12 imported so
 request_sha256 = "919b6bfc8ebd409a0bb1b451e87bb6d56195c38920289aaf0e6d60739489d3ef"
 findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
 [components]
+"ryoql.input-columns" = "src/observation_inputs/service.rs"
 "ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/syntax/service.rs"
 "ryoql.summary" = "src/check/service.rs"
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.input-columns" = 1
 "ryoql.parse.rules" = 1
 "ryoql.syntax.read" = 1
 "ryoql.summary" = 1
@@ -226,7 +228,7 @@ counts = {}
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "3b02086e0874c0ed91a0bec0c5f22eb8da5e36b0d32998053f66751b401c90d9"
+sha256 = "076866fba3c5c002bdf0ca18134e90149c10535e7aac1172a82cb42f20fa3762"
 
 [[points]]
 operation = "ryoql.binding"
@@ -941,7 +943,14 @@ calls = 1
 counts = { rows_in = 2, rows_out = 2 }
 outcomes = { parsed = 2 }
 
+[[points]]
+operation = "ryoql.input-columns"
+point = "ryo_ryoql::observation_inputs::service::validate_local_input"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.input-columns" = ["duplicate-column"]
 "ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.summary" = ["relation-summary", "operator-summary"]

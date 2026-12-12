@@ -807,3 +807,4 @@ observation_inputs	E902	invalid observation inputs: observation input `function`
 validation	E902	no relation named `unregistered-capture-source` (from `E902` at byte 0)
 program_text	E902	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
 locate	python/ruff/noqa-line-map	118	140
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`

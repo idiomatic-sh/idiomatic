@@ -12,12 +12,14 @@ request_sha256 = "357df7c74b7f416261c186f9d71d57a133b8a94ebe00a6069db5bb9e1e9cc5
 findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
 
 [components]
+"ryoql.input-columns" = "src/observation_inputs/service.rs"
 "ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/syntax/service.rs"
 "ryoql.summary" = "src/check/service.rs"
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.input-columns" = 1
 "ryoql.parse.rules" = 1
 "ryoql.syntax.read" = 1
 "ryoql.summary" = 1
@@ -139,7 +141,7 @@ sha256 = "2982e2b72a352abc04c244b65ca1aab6cf7a12775ca6afd0b94ce875e56d5ddb"
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "01be1d6fbad9cc2c2617751735de4b6ba5be5d386ad117afa8374c4cd3ebae60"
+sha256 = "d9c24094f8a05512912bfdcfda7a7f8aa15ce70101e32efc99e5ef362ba8b1cc"
 
 [[files]]
 path = "named-schema.capture"
@@ -947,7 +949,14 @@ calls = 1
 counts = { rows_in = 2, rows_out = 2 }
 outcomes = { parsed = 2 }
 
+[[points]]
+operation = "ryoql.input-columns"
+point = "ryo_ryoql::observation_inputs::service::validate_local_input"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.input-columns" = ["duplicate-column"]
 "ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.summary" = ["relation-summary", "operator-summary"]

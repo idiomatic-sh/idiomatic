@@ -1,7 +1,7 @@
 //! Bound input admission proved with typed declarations and real `CheckService`.
 
 use super::errors::ObservationInputsError;
-use super::service::validate_local_input;
+use super::service::LocalInputs;
 use crate::cases::{catalog, checker, request};
 use crate::{
     BoundObservationInput, Check as _, CheckError, ObservationBindingName, ObservationColumn,
@@ -66,8 +66,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
     let mut seen = BTreeSet::new();
+    let owner = LocalInputs::new(&Off);
     for entry in &inputs {
-        validate_local_input(&mut seen, &[], &hosted, entry)?;
+        owner.validate_local_input(&mut seen, &[], &hosted, entry)?;
     }
     Ok(())
 }
@@ -140,5 +141,33 @@ fn duplicate_column() {
     let error = &subject(Input::DuplicateColumn).expect_err("original case is refused");
     assert!(
         matches!(error, ObservationInputsError::Column { input, column } if <&str>::from(crate::check::service::observation_binding_name_text(input)) == "observed" && column.as_ref() == "id")
+    );
+}
+
+#[test]
+fn checker_records_local_validation_and_preserves_catalog_precedence() {
+    let kit = instrumentation::recording::Recorder::default();
+    let check = checker(kit.clone());
+    for (name, columns) in [("function", &["id", "id"]), ("observed", &["id", "id"])] {
+        let mut raw = request(crate::cases::ROOT, &catalog(&[]));
+        raw.observations.push(declaration(name, columns));
+        let CheckError::ObservationInputs { message } =
+            check.check(raw).expect_err("invalid declaration")
+        else {
+            panic!("expected input validation error")
+        };
+        let expected = if name == "function" {
+            "observation input `function` repeats or shadows an existing source"
+        } else {
+            "observation input `observed` has a blank or repeated column `id`"
+        };
+        assert_eq!(message.to_string(), expected);
+    }
+    let snapshot = kit.snapshot().expect("balanced refusals");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryoql.check.inputs"].calls, 2);
+    assert_eq!(
+        points["ryo_ryoql::observation_inputs::service::validate_local_input"].calls,
+        1
     );
 }

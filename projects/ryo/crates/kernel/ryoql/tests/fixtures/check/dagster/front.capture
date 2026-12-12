@@ -833,3 +833,4 @@ observation_inputs	RUF200	invalid observation inputs: observation input `functio
 validation	RUF200	no relation named `unregistered-capture-source` (from `RUF200` at byte 0)
 program_text	RUF200	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
 locate	python/ruff/noqa-line-map	118	140
+input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`

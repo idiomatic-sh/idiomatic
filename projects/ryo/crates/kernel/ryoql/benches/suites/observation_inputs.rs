@@ -55,3 +55,57 @@ impl<I: Instruments> ReplayCase<I> for ObservationInputsReplay<I> {
         );
     }
 }
+
+/// Verify the local duplicate column refusal after the catalog admits a fresh name.
+pub(crate) struct ColumnsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ColumnsReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.input-columns");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut data = restore(
+            capture,
+            kit.at_point("ryo_ryoql::observation_inputs::service::validate_local_input"),
+            "input-columns",
+        )?;
+        let mut request = data
+            .prepared
+            .requests
+            .pop()
+            .ok_or_else(|| ReplayError::new("missing control root"))?;
+        let column = ryo_ryoql::ObservationColumn {
+            name: "id".to_owned().into(),
+            kind: ryo_table::CellKind::Node,
+        };
+        request.observations.push(ryo_ryoql::BoundObservationInput {
+            name: "observed".to_owned().into(),
+            columns: vec![column.clone(), column],
+            scope: ryo_operators::StepScope::PerFile,
+        });
+        data.prepared.requests = vec![request];
+        Ok(data)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let rows = actual
+            .into_iter()
+            .map(|result| match result {
+                Err(error @ ryo_ryoql::CheckError::ObservationInputs { .. }) => {
+                    format!("input-columns\t{error}")
+                }
+                Err(error) => format!("unexpected refusal: {error}"),
+                Ok(_) => String::from("unexpected acceptance"),
+            })
+            .collect::<Vec<_>>();
+        super::check::matches_rows(checks, "duplicate-column", expected, &rows);
+    }
+}

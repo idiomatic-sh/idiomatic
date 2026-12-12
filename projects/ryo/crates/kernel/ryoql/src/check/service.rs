@@ -19,7 +19,7 @@ use crate::expanding::service::{
 use crate::linking::errors::LinkingError;
 use crate::linking::service::{located, source_id, trace_site};
 use crate::observation_inputs::errors::ObservationInputsError;
-use crate::observation_inputs::service::validate_local_input;
+use crate::observation_inputs::service::LocalInputs;
 use crate::operation_shapes::service::{is_input, record_unique_relation, shape_for};
 use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
@@ -206,7 +206,12 @@ impl<E: CheckEnv> CheckService<E> {
                     name: input.name.clone(),
                 });
             }
-            validate_local_input(&mut seen_bindings, named, hosted, input)?;
+            LocalInputs::new(&self.instruments).validate_local_input(
+                &mut seen_bindings,
+                named,
+                hosted,
+                input,
+            )?;
         }
         Ok(())
     }
