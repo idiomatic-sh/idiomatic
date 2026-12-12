@@ -1,0 +1,31 @@
+corpus_revision = "9d64c9fc852749f1d0b6913ba5721bccc0abab94"
+engine_revision = "9d64c9fc852749f1d0b6913ba5721bccc0abab94"
+producer = "Rust syntax_tree conformance input with independently authored ordered element, spelling and span rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "21417f01282e0fdeac7f36de5b3393e9bd09e0ba1e80d6cb225de98fe1f311d0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "980623ccad63391ace070ad28758a0276957e52629220e1fa787f26487664c1a"
+
+[components]
+"ra.stream_file" = "src/outbound/syntax/adapters/ra_ap_syntax/writer/service.rs"
+
+[operations]
+"ra.stream_file" = 1
+
+[expected_outputs]
+"ra.stream_file" = ["decoded-rows"]
+
+[entry_clocks]
+"ra.stream_file" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file"
+
+[[points]]
+operation = "ra.stream_file"
+point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file"
+calls = 1
+counts = {}

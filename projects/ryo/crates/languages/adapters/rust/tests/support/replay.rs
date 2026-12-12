@@ -86,6 +86,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SemanticSyntax at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments" => ("ra.expand_arguments", "semantic_syntax", "input.rs"),
+        SyntaxTree at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file" => ("ra.stream_file", "syntax_tree", "input.rs"),
         SyntaxChild at "ryo_rust::domain::fields::service::FieldClassifier.classify" => ("fields.classify", "syntax_child", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

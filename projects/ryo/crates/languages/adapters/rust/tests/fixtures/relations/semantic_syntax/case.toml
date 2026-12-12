@@ -1,0 +1,31 @@
+corpus_revision = "9d64c9fc852749f1d0b6913ba5721bccc0abab94"
+engine_revision = "9d64c9fc852749f1d0b6913ba5721bccc0abab94"
+producer = "Rust semantic_syntax conformance input with independently authored ordered element, spelling and span rows."
+
+[[files]]
+path = "input.rs"
+roles = ["input"]
+sha256 = "ec247159f7bcf6c090a5dd03993cdf925d0a4540a49c396162d08f57c8452d91"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "b9682eaabc7ca46dd18331e6ee6a3c5f80f8d69b137eac4aae3fc04ddfc593f0"
+
+[components]
+"ra.expand_arguments" = "src/outbound/syntax/adapters/ra_ap_syntax/arguments/service.rs"
+
+[operations]
+"ra.expand_arguments" = 1
+
+[expected_outputs]
+"ra.expand_arguments" = ["decoded-rows"]
+
+[entry_clocks]
+"ra.expand_arguments" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments"
+
+[[points]]
+operation = "ra.expand_arguments"
+point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments"
+calls = 1
+counts = {}

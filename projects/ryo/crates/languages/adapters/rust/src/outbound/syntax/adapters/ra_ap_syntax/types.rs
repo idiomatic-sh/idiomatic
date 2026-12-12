@@ -152,3 +152,10 @@ pub(crate) struct Walker {
     /// The text an argument list is parsed from, kept between calls.
     pub buffer: ArgumentList,
 }
+
+/// Parser passes sharing the adapter's single instrument kit.
+#[derive(Debug)]
+pub(super) struct RustPasses<I> {
+    /// The root's statically selected instruments.
+    pub(super) instruments: I,
+}
