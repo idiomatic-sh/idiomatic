@@ -1,5 +1,6 @@
 # Ryo E2E Parity, Performance & Peak RSS Gate
 
+[Enforcement and performance plan](PLAN.md)
 Automated end-to-end regression gate verifying exact oracle finding parity, bounded unknowns, zero errors/unread, warm-cache determinism, wall-time budgets, and Peak RSS budgets against cached real-world repositories across Python, Rust, TypeScript, and 9-language relational Tastemaker packs.
 
 ## Usage
