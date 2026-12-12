@@ -51,6 +51,8 @@ pub(crate) enum LanguagePoint {
     Consume,
     /// Building per-element token words for syntax-tree queries.
     TokenWords,
+    /// Submitting one written set of relation columns to a table sink.
+    SubmitColumns,
     /// Writing per-file project notes.
     Notes,
     /// Filling one catalog relation for a file.
@@ -126,6 +128,9 @@ impl From<LanguagePoint> for PointName {
             #[cfg(test)]
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
+            LanguagePoint::SubmitColumns => {
+                const { point_literal(constants::POINT_SUBMIT_COLUMNS) }
+            }
             LanguagePoint::TokenWords => const { point_literal(constants::POINT_TOKEN_WORDS) },
             LanguagePoint::Notes => const { point_literal(constants::POINT_NOTES) },
             LanguagePoint::Fill(relation) => fill_point_name(relation),

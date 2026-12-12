@@ -646,7 +646,55 @@ impl ReplayCase<RecordingKit> for FillReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        FillInput::prepare(Self::OPERATION, capture, &kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let FillInput(file, words, demand, kit, store, shape) = state;
+        let mut sink = store.write_filled(shape);
+        let mut source = ConnectionService.file_source::<ConnWalk, _>(file, kit);
+        let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
+        (answer, store.filled(sink))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "fill-extent",
+            (actual.0 == FactAnswer::Answered(ryo_language::FillExtent::Asked))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("unexpected token-link fill extent")),
+        );
+        checks.check(
+            "link-columns",
+            actual
+                .1
+                .is_ok_and(|table| {
+                    usize::from(table.width()) == expected.len()
+                        && (0_u32..).zip(expected).all(|(column, words)| {
+                            usize::from(table.rows()) == words.len()
+                                && (0_u32..).zip(words).all(|(row, &word)| {
+                                    u64::from(
+                                        table
+                                            .cell(RowNumber::from(row), ColumnNumber::from(column)),
+                                    ) == word
+                                })
+                        })
+                })
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("token-link columns differ")),
+        );
+    }
+}
+
+impl FillInput {
+    /// Prepare the same file demand with the selected production owner.
+    fn prepare(
+        operation: OperationId,
+        capture: &Capture,
+        kit: &RecordingKit,
+    ) -> Result<Preparation<Self, Vec<Vec<u64>>>, ReplayError> {
+        check_operation_count(capture, operation, 1)?;
         let file = decode_capture(capture)?
             .files
             .into_iter()
@@ -686,49 +734,36 @@ impl ReplayCase<RecordingKit> for FillReplay {
                 state,
                 words,
                 demand,
-                kit.at_point("language.fill.token_link"),
+                kit.at_point(operation.into()),
                 store,
                 shape,
             ),
             expected,
         })
     }
+}
+
+/// Measure only publication of the written relation columns.
+pub(crate) struct ColumnReplay;
+impl ReplayCase<RecordingKit> for ColumnReplay {
+    const OPERATION: OperationId = OperationId::new("language.columns.submit");
+    type Prepared = FillInput;
+    type Expected = Vec<Vec<u64>>;
+    type Output<'a> = (FactAnswer, Result<TestTable, TableError>);
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        FillInput::prepare(Self::OPERATION, capture, &kit)
+    }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let FillInput(file, words, demand, kit, store, shape) = state;
-        let mut sink = store.write_filled(shape);
-        let mut source = ConnectionService.file_source::<ConnWalk, _>(file, kit);
-        let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
-        (answer, store.filled(sink))
+        FillReplay::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "fill-extent",
-            (actual.0 == FactAnswer::Answered(ryo_language::FillExtent::Asked))
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("unexpected token-link fill extent")),
-        );
-        checks.check(
-            "link-columns",
-            actual
-                .1
-                .is_ok_and(|table| {
-                    usize::from(table.width()) == expected.len()
-                        && (0_u32..).zip(expected).all(|(column, words)| {
-                            usize::from(table.rows()) == words.len()
-                                && (0_u32..).zip(words).all(|(row, &word)| {
-                                    u64::from(
-                                        table
-                                            .cell(RowNumber::from(row), ColumnNumber::from(column)),
-                                    ) == word
-                                })
-                        })
-                })
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("token-link columns differ")),
-        );
+        FillReplay::verify(expected, actual, checks);
     }
 }
 

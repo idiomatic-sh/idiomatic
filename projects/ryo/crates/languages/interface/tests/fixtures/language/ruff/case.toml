@@ -40,12 +40,14 @@ roles = ["expected"]
 sha256 = "38800adf3915c6a1cccb012c32f9e81504c9ffffb6c7ed05f09a45bf7d8fa096"
 
 [components]
+"language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
 "language.fill.token_link" = "src/connection/service.rs"
 "language.walk" = "src/walk/concepts/numbered/service.rs"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.columns.submit" = 1
 "language.project_entries" = 1
 "language.fill.token_link" = 1
 "language.walk" = 1
@@ -73,6 +75,12 @@ point = "language.fill.token_link"
 calls = 12
 counts = { rows = 53 }
 outcomes = { written = 12 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.columns.submit"
+calls = 12
+counts = { rows = 53 }
 
 [[points]]
 operation = "language.connection.fill_and_read"
@@ -168,6 +176,12 @@ counts = { rows = 47 }
 outcomes = { written = 6 }
 
 [[points]]
+operation = "language.walk.visit_batch"
+point = "language.columns.submit"
+calls = 6
+counts = { rows = 47 }
+
+[[points]]
 operation = "language.project.resolve_manifests"
 point = "language.project.file_entries"
 calls = 4
@@ -215,12 +229,19 @@ counts = { rows = 12 }
 outcomes = { written = 1 }
 
 [[points]]
+operation = "language.columns.submit"
+point = "language.columns.submit"
+calls = 1
+counts = { rows = 12 }
+
+[[points]]
 operation = "language.project_entries"
 point = "language.project_entries"
 calls = 1
 counts = { entries = 4 }
 
 [expected_outputs]
+"language.columns.submit" = ["fill-extent", "link-columns"]
 "language.project_entries" = ["distinct-sorted-paths"]
 "language.fill.token_link" = ["fill-extent", "link-columns"]
 "language.walk" = ["visit-completed", "path-notes", "numbered-elements"]

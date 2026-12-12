@@ -46,6 +46,9 @@ pub(super) const POINT_WALK_FINISHED: &[u8] = b"language.walk.finished";
 /// Wire name for `LanguagePoint::Consume`.
 pub(super) const POINT_CONSUME: &[u8] = b"language.consume";
 
+/// Wire name for `LanguagePoint::SubmitColumns`.
+pub(super) const POINT_SUBMIT_COLUMNS: &[u8] = b"language.columns.submit";
+
 /// Wire name for `LanguagePoint::TokenWords`.
 pub(super) const POINT_TOKEN_WORDS: &[u8] = b"language.token_words";
 

@@ -54,6 +54,10 @@ fn language_points_map_to_stable_names() {
             LanguagePoint::TokenWords,
             point_literal(b"language.token_words"),
         ),
+        (
+            LanguagePoint::SubmitColumns,
+            point_literal(b"language.columns.submit"),
+        ),
         (LanguagePoint::Notes, point_literal(b"language.notes")),
         (
             LanguagePoint::Fill(Relation::SyntaxError),

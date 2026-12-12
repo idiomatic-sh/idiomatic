@@ -229,7 +229,7 @@ macro_rules! fill_arm {
                     W::$module(self.instruments, self.file, self.words, self.demand, rows)
                 }
             }
-            return crate::connection::concepts::filler_writer::service::ColumnFill::new($out)
+            return crate::connection::concepts::filler_writer::service::ColumnFill::new($out,$instruments)
                 .run::<Item, WIDTH>(Arm::<$walk, _> {
                     instruments: $instruments,
                     file: $file,

@@ -1,9 +1,10 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
 use super::types::{FillResult, FillerWriter};
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
-use instrumentation::CountAmount;
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows};
 use ryo_table::{CellWord, TableFill};
 
@@ -17,15 +18,17 @@ where
 }
 
 /// Service owning a borrowed `TableFill` sink to drive monomorphized column-buffered relation fills.
-pub(crate) struct ColumnFill<'o, F: TableFill + ?Sized> {
+pub(crate) struct ColumnFill<'o, F: TableFill + ?Sized, I: Instruments> {
+    /// Worker kit shared with the enclosing file source.
+    instruments: &'o I,
     /// Target column-oriented table sink receiving spares and submitted columns.
     out: &'o mut F,
 }
 
-impl<'o, F: TableFill + ?Sized> ColumnFill<'o, F> {
+impl<'o, F: TableFill + ?Sized, I: Instruments> ColumnFill<'o, F, I> {
     /// Constructs a column-buffered fill driver bound to `out`.
-    pub(crate) fn new(out: &'o mut F) -> Self {
-        Self { out }
+    pub(crate) fn new(out: &'o mut F, instruments: &'o I) -> Self {
+        Self { instruments, out }
     }
 
     /// Runs a relation fill with a monomorphized `FillerWriter` (zero indirect calls per row),
@@ -85,6 +88,9 @@ impl<'o, F: TableFill + ?Sized> ColumnFill<'o, F> {
                 }
             }
             Fill::Written(extent) => {
+                let start = self
+                    .instruments
+                    .enter(PointName::from(LanguagePoint::SubmitColumns));
                 let row_count = if let Some(columns) = taken {
                     let written = columns
                         .first()
@@ -101,14 +107,19 @@ impl<'o, F: TableFill + ?Sized> ColumnFill<'o, F> {
                     }
                     0_u64
                 };
+                let rows = CountAmount::from(row_count);
+                self.instruments.leave(
+                    start,
+                    &[MeasurementCount {
+                        name: CountName::from(LanguageCount::Rows),
+                        value: rows,
+                    }],
+                );
                 let answer = match partial {
                     Some(evidence) => FactAnswer::Partial(evidence),
                     None => FactAnswer::Answered(extent),
                 };
-                FillResult {
-                    answer,
-                    rows: CountAmount::from(row_count),
-                }
+                FillResult { answer, rows }
             }
         }
     }

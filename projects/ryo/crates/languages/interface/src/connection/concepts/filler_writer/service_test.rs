@@ -21,6 +21,8 @@ const POINT_FILL_COLUMN: PointName = point_literal(b"store.fill.column");
 
 #[derive(Clone, Default)]
 struct FillProbe {
+    submissions: Arc<AtomicUsize>,
+    rows: Arc<AtomicUsize>,
     takes: Arc<AtomicUsize>,
     columns: Arc<AtomicUsize>,
 }
@@ -36,7 +38,7 @@ impl FillProbe {
 }
 
 impl Instruments for FillProbe {
-    type Start = ();
+    type Start = (PointName, usize);
 
     fn enter(&self, point: PointName) -> Self::Start {
         if point == POINT_FILL_TAKE {
@@ -45,9 +47,27 @@ impl Instruments for FillProbe {
         if point == POINT_FILL_COLUMN {
             let _prev = self.columns.fetch_add(1_usize, Ordering::SeqCst);
         }
+        (point, self.columns())
     }
 
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+    fn leave(&self, (point, before): Self::Start, counts: &[MeasurementCount]) {
+        if point == point_literal(b"language.columns.submit") {
+            assert_eq!(
+                self.columns() - before,
+                7,
+                "one submission contains exactly the seven columns"
+            );
+            let [count] = counts else {
+                panic!("expected one count")
+            };
+            assert_eq!(count.name, instrumentation::count_literal(b"rows"));
+            let _previous = self.rows.fetch_add(
+                usize::try_from(u64::from(count.value)).expect("fixture row count fits"),
+                Ordering::SeqCst,
+            );
+            let _previous_submissions = self.submissions.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
@@ -157,8 +177,11 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::TwoRowsPartialFirst);
+    let finished =
+        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::TwoRowsPartialFirst);
 
+    assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
+    assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
     assert_eq!(u64::from(finished.rows), 2_u64, "reports two written rows");
     assert_eq!(probe.takes(), 7_usize, "takes once per catalog column");
     assert_eq!(probe.columns(), 7_usize, "submits once per catalog column");
@@ -194,7 +217,13 @@ fn filler_writer_preserves_columns_and_partials() {
 
     let mut reverse_sink = store.write_filled(&prepared);
     let reverse =
-        ColumnFill::new(&mut reverse_sink).run::<SyntaxError, 7>(FillCase::PartialAtFirst);
+        ColumnFill::new(&mut reverse_sink, &probe).run::<SyntaxError, 7>(FillCase::PartialAtFirst);
+    assert_eq!(
+        probe.submissions.load(Ordering::SeqCst),
+        2,
+        "an empty written fill still submits all columns"
+    );
+    assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
@@ -212,24 +241,30 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::Absent);
+    let result = ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::Absent);
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
         "absent returns Refused with the exact cause"
     );
     assert_eq!(probe.takes(), 0_usize, "absent fill takes zero spares");
+    assert_eq!(
+        probe.submissions.load(Ordering::SeqCst),
+        0,
+        "refusal submits no columns"
+    );
     assert_eq!(probe.columns(), 0_usize, "absent fill submits zero columns");
 }
 
 #[test]
 fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let probe = FillProbe::default();
-    let mut store = open_worker(probe);
+    let mut store = open_worker(probe.clone());
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = ColumnFill::new(&mut sink).run::<SyntaxError, 7>(FillCase::RepeatedPartials);
+    let result =
+        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::RepeatedPartials);
 
     assert_eq!(
         result.answer,
