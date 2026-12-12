@@ -73,22 +73,7 @@ impl<I: Instruments> ReplayCase<I> for SyntaxReplay<I> {
         for (id, result) in actual {
             match result {
                 Ok(program) => {
-                    roots.push(format!(
-                        "ROOT\t{id}\t{}\t{}\t{}\t{}\t{}",
-                        program.steps.len(),
-                        program.imports.len(),
-                        program.parameters.len(),
-                        program.observations.len(),
-                        program.emit.step.0
-                    ));
-                    steps.extend(program.steps.iter().map(|step| {
-                        format!(
-                            "STEP\t{id}\t{}\t{}\t{}",
-                            step.name.0,
-                            usize::from(step.span.start),
-                            usize::from(step.span.end)
-                        )
-                    }));
+                    record_root(id, &program, &mut roots, &mut steps);
                 }
                 Err(error) => roots.push(format!("{id}: {error}")),
             }
@@ -96,6 +81,31 @@ impl<I: Instruments> ReplayCase<I> for SyntaxReplay<I> {
         matches_rows(checks, "parsed-roots", &expected.0, &roots);
         matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
     }
+}
+
+/// Render all root and step fields compared with the original parser observations.
+pub(crate) fn record_root(
+    id: &ryo_ryoql::QuerySourceId,
+    program: &WrittenProgram,
+    roots: &mut Vec<String>,
+    steps: &mut Vec<String>,
+) {
+    roots.push(format!(
+        "ROOT\t{id}\t{}\t{}\t{}\t{}\t{}",
+        program.steps.len(),
+        program.imports.len(),
+        program.parameters.len(),
+        program.observations.len(),
+        program.emit.step.0
+    ));
+    steps.extend(program.steps.iter().map(|step| {
+        format!(
+            "STEP\t{id}\t{}\t{}\t{}",
+            step.name.0,
+            usize::from(step.span.start),
+            usize::from(step.span.end)
+        )
+    }));
 }
 
 /// Measure the public syntax read operation per original input.

@@ -37,6 +37,7 @@ fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["ryoql.syntax.read"].calls, 2);
     let admission = &points["ryoql.parse.rules"];
+    assert_eq!(admission.calls, 1);
     assert_eq!(
         (admission.counts["rows_in"], admission.counts["rows_out"]),
         (3, 1)

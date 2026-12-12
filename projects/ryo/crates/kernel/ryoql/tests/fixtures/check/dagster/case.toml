@@ -12,11 +12,13 @@ request_sha256 = "357df7c74b7f416261c186f9d71d57a133b8a94ebe00a6069db5bb9e1e9cc5
 findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
 
 [components]
+"ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/syntax/service.rs"
 "ryoql.summary" = "src/check/service.rs"
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.parse.rules" = 1
 "ryoql.syntax.read" = 1
 "ryoql.summary" = 1
 "ryoql.locate" = 1
@@ -938,7 +940,15 @@ point = "ryoql.syntax.read"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.parse.rules"
+point = "ryoql.parse.rules"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { parsed = 2 }
+
 [expected_outputs]
+"ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.summary" = ["relation-summary", "operator-summary"]
 "ryoql.locate" = ["comparison-location"]

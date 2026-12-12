@@ -109,3 +109,84 @@ pub(crate) fn parse_rules(
     bencher.bench_local(|| black_box(parser.rules(black_box(&batch))));
     Ok(())
 }
+
+/// A pair of rule texts in capture order and the reader that will admit them.
+pub(crate) struct RulesInput {
+    /// Production batch admission.
+    parser: ParseService<
+        SyntaxService<Environment<ryo_replay::ComponentKit>>,
+        ryo_replay::ComponentKit,
+    >,
+    /// Root source identities from the restored requests.
+    ids: [ryo_ryoql::QuerySourceId; 2],
+    /// Owned texts backing the borrowed batch.
+    rules: [RuleText; 2],
+}
+
+/// Time one batch parse and check both programs against their written declarations.
+pub(crate) struct RulesReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for RulesReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.parse.rules");
+    type Prepared = RulesInput;
+    type Expected = (Vec<String>, Vec<String>);
+    type Output<'a> = (
+        &'a [ryo_ryoql::QuerySourceId; 2],
+        Vec<ryo_ryoql::RuleProgram>,
+    );
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let kit = kit.at_point("ryoql.parse.rules");
+        let pair: [QueryRequest; 2] =
+            documents(capture)?
+                .try_into()
+                .map_err(|docs: Vec<QueryRequest>| {
+                    ReplayError::new(format!("expected two rule texts, got {}", docs.len()))
+                })?;
+        let ids = pair
+            .each_ref()
+            .map(|request| ryo_ryoql::syntax::service::root_id(&request.text).clone());
+        let rules = pair
+            .each_ref()
+            .map(|request| RuleText::Written(<&str>::from(root(&request.text)).to_owned().into()));
+        Ok(Preparation {
+            prepared: RulesInput {
+                parser: ParseService::new(SyntaxService::new(kit.clone()), kit),
+                ids,
+                rules,
+            },
+            expected: (expected(capture, "ROOT\t")?, expected(capture, "STEP\t")?),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        (&state.ids, state.parser.rules(&state.rules.each_ref()))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let (ids, results) = actual;
+        let mut roots = Vec::new();
+        let mut steps = Vec::new();
+        if results.len() != ids.len() {
+            roots.push(format!("unexpected batch size: {}", results.len()));
+        }
+        for (id, result) in ids.iter().zip(results) {
+            match result {
+                ryo_ryoql::RuleProgram::Parsed(parsed) => super::syntax::record_root(
+                    id,
+                    ryo_ryoql::parse::service::program(&parsed),
+                    &mut roots,
+                    &mut steps,
+                ),
+                ryo_ryoql::RuleProgram::Unread(error) => roots.push(format!(
+                    "{id}: {}",
+                    <&str>::from(ryo_ryoql::parse::service::text(&error))
+                )),
+            }
+        }
+        matches_rows(checks, "parsed-roots", &expected.0, &roots);
+        matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
+    }
+}
