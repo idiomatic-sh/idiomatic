@@ -79,7 +79,7 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
             }
             let result = kernels.finish_lazy(writer, outcome.clone());
             let trace = PORTS.take().expect("table release trace");
-            if written && outcome.is_err() {
+            if written && outcome == Err(OperatorFault::DuplicateOrder) {
                 assert!(matches!(trace.as_slice(), [PortCall::Release(_)]));
             } else {
                 assert_eq!(trace, Vec::<PortCall>::new());
