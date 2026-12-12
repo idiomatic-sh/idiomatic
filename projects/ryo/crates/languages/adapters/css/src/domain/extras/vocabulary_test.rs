@@ -1,6 +1,6 @@
-//! The `extras` service's cases: a comment is read, the rest only kept.
+//! The `extras` vocabulary cases: a comment is read, the rest only kept.
 
-use super::service::content;
+use super::fixtures::content;
 use super::types::{Content, Extra};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 

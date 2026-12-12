@@ -2,7 +2,7 @@
 
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
 use crate::domain::extras::constants::DECODING;
-use crate::domain::extras::service::content;
+use crate::domain::extras::fixtures::content;
 use crate::domain::extras::types::{Content, Extra};
 use crate::domain::nodes::constants::STRUCTURE;
 use crate::domain::nodes::types::Node;

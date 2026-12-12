@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(crate) mod constants;
 #[cfg(test)]
-pub(crate) mod service;
-#[cfg(test)]
-mod service_test;
+pub(crate) mod fixtures;
 pub(crate) mod types;
+#[cfg(test)]
+mod vocabulary_test;
