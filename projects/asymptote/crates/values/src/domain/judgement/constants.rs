@@ -4,6 +4,10 @@
 pub const TAIL_LINES: usize = 20;
 /// The most bytes of output a failure tail keeps, from its end.
 pub const TAIL_BYTES: usize = 8192;
+/// Label for the first stream of a mixed diagnostic.
+pub const STDERR_HEADER: &str = "[stderr]";
+/// Label for the second stream of a mixed diagnostic.
+pub const STDOUT_HEADER: &str = "[stdout]";
 /// The lines of failure body text kept per failing test case.
 pub const TEST_DETAIL_LINES: usize = 8;
 /// The most bytes of failure body text kept per failing test case, from its end.
