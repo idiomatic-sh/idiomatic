@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #675. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #683. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -29,6 +29,8 @@ This is the enforcement review for the open stack through #675. The [plan](PLAN.
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## What the later replay checks proved
+
+At #683, 692 of 767 placements have declarations. Go coordinates must match exact line and column rows. TypeScript checks pattern parsing, syntax and child edges separately. Independent clocks prevent the parser alone from satisfying the child edge check. Both providers check the manifest decision. These additions retain every previously covered placement.
 
 At #675, 687 of 767 placements have declarations. The workspace passed 824 independently selected operations and 60 workflows at `aa86c2d3f`. The new Go, TypeScript, Markdown and Python checks expose 16 operations at 15 additional placements. For instance, Python has separate positive and negative link decisions. Exact answers check the decision, a unit test checks whether linking ran, and the entry clock identifies the component responsible. A correct answer from an unrelated clock fails attribution.
 
