@@ -1,9 +1,9 @@
 //! Unit tests for `LowerService`: lowering, splitting, logical merging, judging, and observations.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, TestEventLog, check_events, check_query, check_query_with, count_enters,
-    count_leaves, find_rows, lower_service, pack_rule, parse_modules, recording_lower_service,
-    sample_kinds, single_pack, worker_rule,
+    ALPHA_ROOT_QUERY, LogEvent, TestEventLog, check_events, check_query, check_query_with,
+    count_enters, count_leaves, find_rows, lower_service, pack_rule, parse_modules,
+    recording_lower_service, sample_kinds, single_pack, worker_rule,
 };
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower as _;
@@ -175,8 +175,19 @@ fn lower_enters_its_points_and_exposes_logical_columns() {
         []
     );
     let events = log.events();
-    let expected = events.clone();
-    check_events(&events, &expected);
+    let [first, .., last] = events.as_slice() else {
+        panic!("expected an enclosing lower call");
+    };
+    check_events(
+        &[first.clone(), last.clone()],
+        &[
+            LogEvent::Enter("plan.lower".to_owned()),
+            LogEvent::Leave {
+                point: "plan.lower".to_owned(),
+                counts: vec![("rows_in".to_owned(), 2), ("rows_out".to_owned(), 2)],
+            },
+        ],
+    );
     assert_eq!(
         (
             count_enters(&events, "plan.lower"),
