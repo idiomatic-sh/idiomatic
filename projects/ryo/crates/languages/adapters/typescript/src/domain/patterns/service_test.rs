@@ -48,7 +48,7 @@ fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> Pattern
         nesting: PatternNesting::Nested,
         parent_kind,
     };
-    PatternsService.role(&element)
+    PatternsService::new(&crate::fixtures::contract::QuietKit).role(&element)
 }
 
 #[test]

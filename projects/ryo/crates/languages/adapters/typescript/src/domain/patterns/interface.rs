@@ -7,6 +7,30 @@ use ryo_language::Symbol;
 
 /// Operations over lazily parsed regular-expression pattern elements.
 pub(crate) trait Patterns {
+    /// Project all `pattern_parse` rows of one file.
+    fn pattern_parse_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
+    );
+
+    /// Project all `pattern_syntax` rows of one file.
+    fn pattern_syntax_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
+    );
+
+    /// Project all `pattern_child` rows of one file.
+    fn pattern_child_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
+    );
+
     /// Source spelling of `element` interned into `symbols`.
     fn text(
         &self,

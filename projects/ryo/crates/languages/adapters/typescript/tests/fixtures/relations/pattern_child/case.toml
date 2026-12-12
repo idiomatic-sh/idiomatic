@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "e4e7bfb75bcde88d77dcc39232940321bb017252c8a50f444b50437072b3dc26"
 
 [components]
+"rows.pattern_child" = "src/domain/patterns/service.rs"
 "fill.pattern_child" = "src/domain/relations/collections/relations/pattern_child/item.rs"
 
 [operations]
+"rows.pattern_child" = 1
 "fill.pattern_child" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.pattern_child" = ["decoded-rows"]
 "fill.pattern_child" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.pattern_child" = "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows"
+
+[[points]]
+operation = "rows.pattern_child"
+point = "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.pattern_child"
+point = "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows"
+calls = 1
+counts = {}

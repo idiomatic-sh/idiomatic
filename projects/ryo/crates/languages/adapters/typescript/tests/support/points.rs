@@ -342,6 +342,7 @@ fn check_writer_rounds() -> Result<(), String> {
     ];
     check_writer_batches(writers, cases)?;
     check_syntax_readers()?;
+    check_pattern_readers()?;
     let declarations = [
         (
             Relation::Scope,
@@ -379,6 +380,37 @@ fn check_writer_rounds() -> Result<(), String> {
                 [4, 1, 2, 2, 1],
             ),
             ("", [1, 0, 0, 0, 0]),
+        ],
+    )
+}
+
+/// A carrier with one root and eight edges, then a file without patterns.
+fn check_pattern_readers() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::PatternParse,
+            PointName::from(
+                "ryo_typescript::domain::patterns::service::PatternsService.pattern_parse_rows",
+            ),
+        ),
+        (
+            Relation::PatternSyntax,
+            PointName::from(
+                "ryo_typescript::domain::patterns::service::PatternsService.pattern_syntax_rows",
+            ),
+        ),
+        (
+            Relation::PatternChild,
+            PointName::from(
+                "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows",
+            ),
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            ("const a = /a|[b-c]/;", [1, 9, 8]),
+            ("const a = 7;", [0, 0, 0]),
         ],
     )
 }

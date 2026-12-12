@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "e78f9638c17bcd8a93f93d8e031f1054cb3a25d62aea1b6fe3ca7ac344fefa10"
 
 [components]
+"rows.pattern_syntax" = "src/domain/patterns/service.rs"
 "fill.pattern_syntax" = "src/domain/relations/collections/relations/pattern_syntax/item.rs"
 
 [operations]
+"rows.pattern_syntax" = 1
 "fill.pattern_syntax" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.pattern_syntax" = ["decoded-rows"]
 "fill.pattern_syntax" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.pattern_syntax" = "ryo_typescript::domain::patterns::service::PatternsService.pattern_syntax_rows"
+
+[[points]]
+operation = "rows.pattern_syntax"
+point = "ryo_typescript::domain::patterns::service::PatternsService.pattern_syntax_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.pattern_syntax"
+point = "ryo_typescript::domain::patterns::service::PatternsService.pattern_syntax_rows"
+calls = 1
+counts = {}
