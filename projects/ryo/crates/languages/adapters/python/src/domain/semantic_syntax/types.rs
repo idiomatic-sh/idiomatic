@@ -28,3 +28,10 @@ pub(crate) enum TypeContext {
     /// Quoted text remains an ordinary runtime value.
     Value,
 }
+
+/// Writes one batch with the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct EmbeddedExpressionWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}

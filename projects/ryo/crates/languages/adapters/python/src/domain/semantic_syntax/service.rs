@@ -2,9 +2,17 @@
 use super::constants::{
     ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
 };
+use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
 use super::interface::SemanticSyntax;
 use super::types::{TypeContext, TypingForm};
+use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::service::NodeService;
+use ryo_language::TreeRead as _;
 
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use ryo_language::Position;
 
@@ -164,6 +172,16 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
 pub(crate) struct SemanticSyntaxService;
 
 impl SemanticSyntax for SemanticSyntaxService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> =
+        super::types::EmbeddedExpressionWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::EmbeddedExpressionWriter { instruments }
+    }
+
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
             return TypingForm::Generic;
@@ -207,5 +225,63 @@ impl SemanticSyntax for SemanticSyntaxService {
         } else {
             TypeContext::Value
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
+    for super::types::EmbeddedExpressionWriter<'_, I>
+{
+    fn embedded_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        memo: &mut FixedWords,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
+    ) {
+        /// One row of the relation.
+        type Row = <ryo_language::EmbeddedExpression as ryo_language::RelationsItem>::Row;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(EmbeddedExpressionWriter.embedded_rows)
+            )));
+        let segments = syntax.tree.segments;
+        for segment in segments {
+            let span = (syntax.table).span_of(segment.root);
+            rows.write(Row {
+                root: ryo_language::Cells::node_id(
+                    &ryo_language::CellsService,
+                    syntax.file,
+                    segment.root,
+                ),
+                host: ryo_language::Cells::node_id(
+                    &ryo_language::CellsService,
+                    syntax.file,
+                    NodeService.table_id(segments, segment.host),
+                ),
+                context: ModelNamesService.fixed_word(
+                    words,
+                    memo,
+                    ryo_language::NameText::from(DEFERRED_CONTEXT),
+                ),
+                mapping: ModelNamesService.fixed_word(
+                    words,
+                    memo,
+                    ryo_language::NameText::from(match segment.mapping {
+                        ryo_language::EmbeddedMapping::Exact(_) => EXACT_MAPPING,
+                        ryo_language::EmbeddedMapping::WholeHost => HOST_MAPPING,
+                    }),
+                ),
+                file: syntax.file,
+                span: ryo_language::ByteSpan {
+                    start: span.start,
+                    end: span.end,
+                },
+            });
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

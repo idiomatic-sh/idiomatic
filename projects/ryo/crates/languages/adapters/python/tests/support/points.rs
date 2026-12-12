@@ -646,6 +646,15 @@ pub(crate) fn run() {
         &language,
         &log,
         [(
+            Relation::EmbeddedExpression,
+            "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
+        )],
+        [("x: 'T'\ny: 'U'\n", [2]), ("x = 'plain'\n", [0])],
+    );
+    exercise_batches(
+        &language,
+        &log,
+        [(
             Relation::QualifiedName,
             "ryo_python::domain::model_names::service::NameBatch.fixed_words",
         )],
