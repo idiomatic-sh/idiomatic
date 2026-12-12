@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #715. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #737. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -29,6 +29,10 @@ This is the enforcement review for the open stack through #715. The [plan](PLAN.
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## What the later replay checks proved
+
+At #737, Tastemaker and the source inventory agree on 14 missing service declarations. Separately, the local harness passed 897 component selections and 60 workflows at `d5a635ed7`. GitHub had queued the #737 run at the snapshot. The shared behavior audit remains open.
+
+The composition root still chooses instruments. #725 lets a replay select one nested operation without forcing ordinary observers to time each scalar. The recorder rejects absent and duplicate dispatch. #727 makes the worker a constructor input for file handling in all nine providers. A suffix lookalike exercises the negative branch. The Rust note test counts index builds separately from assignments so one build cannot hide repeated work.
 
 At #715, Tastemaker and the source inventory agree on the 35 remaining replay gaps. All 874 selected component operations and 60 workflows passed locally. The 65 ignored port parameters and nine default fallbacks are separate findings. The behavior audit and benchmark comparisons also remain open.
 
