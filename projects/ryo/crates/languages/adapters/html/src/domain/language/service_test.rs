@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
-use super::service::reads;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use ryo_language::{Recognition, SourcePath};
 
 /// A path.
@@ -35,7 +35,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates whether `path` is recognized as HTML.
 fn subject(path: Input) -> Value {
-    reads(SourcePath::from(path)) == Recognition::Reads
+    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(SourcePath::from(path))
+        == Recognition::Reads
 }
 
 #[test]

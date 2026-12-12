@@ -5,7 +5,7 @@
 use super::fixtures;
 use super::fixtures::support::fake_contract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::service::reads;
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
@@ -173,7 +173,11 @@ fn subject(ask: Input) -> Result<Value, Failure> {
     let root = RootPath::from(String::new());
     let manifests: Vec<ManifestFile> = files
         .iter()
-        .filter(|(path, _)| reads(SourcePath::from(*path)) == Recognition::Declines)
+        .filter(|(path, _)| {
+            LanguageService::new(crate::fixtures::contract::QuietKit)
+                .recognizes(SourcePath::from(*path))
+                == Recognition::Declines
+        })
         .map(|(path, text)| ManifestFile {
             path: FilePath::from((*path).to_owned()),
             text: ManifestText::from((*text).to_owned()),

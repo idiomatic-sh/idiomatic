@@ -1,10 +1,10 @@
 //! Unit tests for the `language` concept: file recognition and supported relation lookup.
 
-use super::service::reads;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use ryo_language::{Recognition, SourcePath};
 
-/// Scenarios exercising `language::service::reads`.
+/// Scenarios exercising `LanguageService::recognizes`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// A `.rs` source path is recognized.
@@ -43,7 +43,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `reads` for one scenario.
 fn subject(scenario: Scenario) -> Recognition {
     match scenario {
-        Scenario::RustSource(path) => reads(SourcePath::from(path)),
+        Scenario::RustSource(path) => LanguageService::new(crate::fixtures::contract::QuietKit)
+            .recognizes(SourcePath::from(path)),
     }
 }
 

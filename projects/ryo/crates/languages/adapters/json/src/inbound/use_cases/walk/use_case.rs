@@ -7,7 +7,7 @@ use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::service::{dialect, reads};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::nodes::types::Node;
@@ -31,6 +31,8 @@ pub(crate) struct WalkPorts<S, I>
 where
     I: Instruments,
 {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// Finishes the writer and borrows the file's view and scratch storage.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
@@ -191,7 +193,7 @@ where
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        reads(path)
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -228,7 +230,7 @@ where
                 .enter(PointName::from(JsonPoint::WalkSyntax));
             self.ports.syntax.read(
                 SyntaxSource(bytes),
-                dialect(request.path),
+                self.ports.language.dialect(request.path),
                 &mut scratch.decodings,
                 &mut scratch.open,
                 tree,

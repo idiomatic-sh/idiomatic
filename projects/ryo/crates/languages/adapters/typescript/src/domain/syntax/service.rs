@@ -77,3 +77,13 @@ pub(crate) fn exactness_of(
         Some(Err(_)) | None => Flag::Lowered,
     }
 }
+
+/// Whether a file is TypeScript, from the text of its `Program`'s syntax flag.
+#[must_use = "returns whether the syntax flag is raised"]
+pub(crate) fn syntax_flag(flag: NameText<'_>) -> Flag {
+    if <&str>::from(flag) == super::constants::RAISED_FLAG {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}

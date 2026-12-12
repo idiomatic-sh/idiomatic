@@ -5,6 +5,7 @@ use super::service::{
     record_reading,
 };
 use crate::domain::fact_notes::types::Note;
+use crate::domain::language::interface::Language as _;
 use crate::domain::links::interface::Links as _;
 use crate::domain::links::service::LinksService;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
@@ -380,7 +381,7 @@ where
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || crate::domain::language::service::primary_role(path, self.manifests()),
+            || self.ports.language.primary_role(path, self.manifests()),
         )
     }
 

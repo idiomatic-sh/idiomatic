@@ -14,6 +14,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     HtmlWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: swc_html_parser(QuietKit),
             instruments: QuietKit,

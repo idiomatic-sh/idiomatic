@@ -7,7 +7,7 @@ use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk, PendingCarry};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::service::reads;
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -29,6 +29,8 @@ pub(crate) struct WalkPorts<S, I>
 where
     I: Instruments,
 {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// Finishes the writer and borrows the file's view and scratch storage.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
@@ -206,7 +208,7 @@ where
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        reads(path)
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {

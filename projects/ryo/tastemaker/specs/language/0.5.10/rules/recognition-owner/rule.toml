@@ -1,0 +1,61 @@
+description = "The provider's LanguageService owns path recognition. The operation takes a receiver and a single path."
+why = "Recognition runs repeatedly on a linked provider. The provider supplies collaborators once when constructing LanguageService, so recognition callers only supply the path."
+
+query = '''
+let files = select file, span from "syntax-tree" where kind = "source-file";
+let owners = select file from "defines" where kind = "struct" and name = "LanguageService";
+let implementations = select file, id from "defines" where kind = "implementation" and glob_any(name, "*Language for LanguageService*");
+let owned = select r."id" as "id", r."file" as "file" from owners as l join implementations as r on l."file" = r."file";
+let lists = select id from "syntax-tree" where kind = "assoc-item-list";
+let impl-kids = select l."file" as "file", r."child" as "child" from owned as l join "syntax-child" as r on l."id" = r."parent";
+let bodies = select l."file" as "file", r."id" as "id" from impl-kids as l join lists as r on l."child" = r."id";
+let items = select l."file" as "file", r."child" as "child" from bodies as l join "syntax-child" as r on l."id" = r."parent";
+let methods = select id from "defines" where name = "recognizes" and glob_any(kind, "{function,method}");
+let operations = select l."file" as "file", r."id" as "id" from items as l join methods as r on l."child" = r."id";
+let children = select l."file" as "file", r."child" as "child" from operations as l join "syntax-child" as r on l."id" = r."parent";
+let params = select id from "syntax-tree" where kind = "param-list";
+let signatures = select l."file" as "file", r."id" as "id" from children as l join params as r on l."child" = r."id";
+let args = select l."file" as "file", l."id" as "list", r."child" as "child" from signatures as l join "syntax-child" as r on l."id" = r."parent";
+let receivers = select l."list" as "list" from args as l join "syntax-tree" as r on l."child" = r."id" where r."kind" = "self-param";
+let inputs = select l."file" as "file", l."list" as "list", l."child" as "id" from args as l join "syntax-tree" as r on l."child" = r."id" where r."kind" = "param";
+let extra = select l."list" as "list" from inputs as l join inputs as r on l."list" = r."list" where l."id" != r."id";
+let single = antijoin(left=inputs, right=extra, left-on=["list"], right-on=["list"]);
+let valid = select l."file" as "file" from single as l join receivers as r on l."list" = r."list";
+let missing = antijoin(left=files, right=valid, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "expected LanguageService to implement Language::recognizes with a receiver and one path"
+help = "Bind instruments when constructing LanguageService. Implement recognizes(&self, path) on that owner."
+
+[given]
+include = ['**/service.rs']
+
+[[scenarios]]
+id = 'bound-service'
+scenario = 'The owner implements a path-only operation.'
+given.files.'src/service.rs' = '''
+struct LanguageService<I> { instruments: I }
+impl<I> Language for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath) -> Recognition { Recognition::Reads }
+}
+'''
+
+[[scenarios]]
+id = 'no-owner'
+scenario = 'A free function has no service owner.'
+given.files.'src/service.rs' = 'fn recognizes(path: SourcePath) -> Recognition { Recognition::Reads }'
+then.findings = [{ path = 'src/service.rs', line = 1 }]
+
+[[scenarios]]
+id = 'collaborator-argument'
+scenario = 'An injected kit cannot arrive with a query.'
+given.files.'src/service.rs' = '''
+struct LanguageService<I> { instruments: I }
+impl<I> Language for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath, instruments: &I) -> Recognition { Recognition::Reads }
+}
+'''
+then.findings = [{ path = 'src/service.rs', line = 1 }]

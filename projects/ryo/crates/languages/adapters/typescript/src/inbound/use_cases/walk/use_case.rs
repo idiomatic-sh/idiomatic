@@ -8,7 +8,7 @@ use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::service::{reading_of, reads, recognized};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
@@ -85,6 +85,8 @@ pub(crate) struct WalkPorts<S, E, N, I>
 where
     I: Instruments,
 {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// Opens the shared tree for all lazy relation views.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// The parser that reads TypeScript text into the tree.
@@ -189,7 +191,7 @@ where
     );
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if reads(path) == Recognition::Reads
+        if self.ports.language.recognizes(path) == Recognition::Reads
             || self.ports.embedded.claims(path) == Recognition::Reads
         {
             Recognition::Reads
@@ -330,11 +332,14 @@ where
             found
         };
         if let Some(blocks) = stretches.as_deref()
-            && recognized(reads(request.path), Some(blocks)) != Recognition::Reads
+            && self.ports.language.recognized(request.path, Some(blocks)) != Recognition::Reads
         {
             return Err(WalkError::Unsupported);
         }
-        let scripting = reading_of(request.path, request.source, stretches.as_deref());
+        let scripting =
+            self.ports
+                .language
+                .reading_of(request.path, request.source, stretches.as_deref());
         let (script_bytes, dialect) = match &scripting {
             Scripting::Own(dialect) => (request.source, *dialect),
             Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),

@@ -1,0 +1,51 @@
+corpus_revision = "881bdd06d9e06c8b5053bc0fae772c5ee74921a4"
+engine_revision = "881bdd06d9e06c8b5053bc0fae772c5ee74921a4"
+producer = "Provider native path recognition through the linked walk, with one accepted path and one declined path."
+
+[[files]]
+path = "accepted.txt"
+roles = ["input"]
+sha256 = "29da642b60810afc6e4bf3449bb79e9d7eefb1bdb064ff96869661fbb8c93f2c"
+
+[[files]]
+path = "declined.txt"
+roles = ["input"]
+sha256 = "03b492dee3b9c6ba2c9537f2d7fe403c84eeeaee2562d6cc24cad5c7f8177679"
+
+[[files]]
+path = "reads.txt"
+roles = ["expected"]
+sha256 = "32452ed6bf1063d9d15b12a25dc61c983af79056a8bbaf8b02928b58b0b77937"
+
+[[files]]
+path = "declines.txt"
+roles = ["expected"]
+sha256 = "09e62bd483747bb1c22b467f479ea723f327edd93a8e61fe9615cb35fd5c447c"
+
+[components]
+"language.declines" = "src/domain/language/service.rs"
+"language.recognizes" = "src/domain/language/service.rs"
+
+[operations]
+"language.declines" = 1
+"language.recognizes" = 1
+
+[entry_clocks]
+"language.declines" = "ryo_go::domain::language::service::LanguageService.recognizes"
+"language.recognizes" = "ryo_go::domain::language::service::LanguageService.recognizes"
+
+[expected_outputs]
+"language.declines" = ["path-classification"]
+"language.recognizes" = ["path-classification"]
+
+[[points]]
+operation = "language.recognizes"
+point = "ryo_go::domain::language::service::LanguageService.recognizes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.declines"
+point = "ryo_go::domain::language::service::LanguageService.recognizes"
+calls = 1
+counts = {}

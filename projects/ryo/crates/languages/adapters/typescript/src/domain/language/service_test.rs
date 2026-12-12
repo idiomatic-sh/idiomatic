@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
-use super::service::{dialect, reading_of, reads, recognized};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::syntax::types::{Dialect, Scripting, Stretch, Written};
 
 /// What a row asks of a path.
@@ -174,11 +174,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Input) -> Value {
+    let language = LanguageService::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::Reads(path) => Answer::Reads(
-            reads(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads,
+            language.recognizes(ryo_language::SourcePath::from(path))
+                == ryo_language::Recognition::Reads,
         ),
-        Scenario::Dialect(path) => Answer::Dialect(dialect(ryo_language::SourcePath::from(path))),
+        Scenario::Dialect(path) => {
+            Answer::Dialect(language.dialect(ryo_language::SourcePath::from(path)))
+        }
         Scenario::Blocks(path, written) => {
             let bytes = [b' '; 64];
             let blocks: Vec<Stretch<'_>> = written
@@ -190,9 +194,9 @@ fn subject(scenario: Input) -> Value {
                     written: *written,
                 })
                 .collect();
-            let reads = recognized(reads(ryo_language::SourcePath::from(path)), Some(&blocks))
+            let reads = language.recognized(ryo_language::SourcePath::from(path), Some(&blocks))
                 == ryo_language::Recognition::Reads;
-            let read_as = match reading_of(
+            let read_as = match language.reading_of(
                 ryo_language::SourcePath::from(path),
                 ryo_language::ByteSlice::from(&bytes[..]),
                 Some(&blocks),

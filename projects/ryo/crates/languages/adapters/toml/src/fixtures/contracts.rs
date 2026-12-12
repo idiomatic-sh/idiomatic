@@ -13,6 +13,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     TomlWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: toml_parser(QuietKit),
             instruments: QuietKit,

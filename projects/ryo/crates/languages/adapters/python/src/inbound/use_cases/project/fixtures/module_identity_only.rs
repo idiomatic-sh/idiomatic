@@ -64,6 +64,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         crate::outbound::module_context::factory::filesystem(QuietKit),
     );
     let contract = ProjectContract::new(ProjectPorts {
+        language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),
         },

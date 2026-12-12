@@ -52,6 +52,7 @@ pub(crate) fn fake_walk()
 -> TypeScriptWalk<WalkPorts<SyntaxFake, EmptyEmbeddedReaders, NotesFake, WalkQuietInstruments>> {
     TypeScriptWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,

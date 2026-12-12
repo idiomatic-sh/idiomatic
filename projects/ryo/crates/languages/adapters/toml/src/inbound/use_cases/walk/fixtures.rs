@@ -64,6 +64,7 @@ where
 {
     TomlWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
@@ -76,6 +77,7 @@ where
 pub(crate) fn failing_walk() -> TomlWalk<WalkPorts<FailingSyntax, QuietKit>> {
     TomlWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: FailingSyntax,
             instruments: QuietKit,

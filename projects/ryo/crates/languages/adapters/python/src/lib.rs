@@ -118,6 +118,7 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
             notes: WalkNotes {
@@ -131,6 +132,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },
@@ -176,6 +178,7 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
             notes: WalkNotes {
@@ -189,6 +192,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },

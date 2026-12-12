@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
-use super::service::{dialect, reads};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::syntax::types::Dialect;
 use ryo_language::{Recognition, SourcePath};
 
@@ -102,8 +102,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies `path` as declined, strict JSON, or JSONC.
 fn subject(path: Input) -> Value {
+    let language = LanguageService::new(crate::fixtures::contract::QuietKit);
     let source_path = SourcePath::from(path);
-    match (reads(source_path), dialect(source_path)) {
+    match (
+        language.recognizes(source_path),
+        language.dialect(source_path),
+    ) {
         (Recognition::Declines, Dialect::Strict | Dialect::Jsonc) => "declined",
         (Recognition::Reads, Dialect::Strict) => "strict",
         (Recognition::Reads, Dialect::Jsonc) => "jsonc",

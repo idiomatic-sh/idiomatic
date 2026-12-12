@@ -14,6 +14,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     JsonWalk {
         ports: WalkPorts {
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: jsonc_parser(QuietKit),
             instruments: QuietKit,

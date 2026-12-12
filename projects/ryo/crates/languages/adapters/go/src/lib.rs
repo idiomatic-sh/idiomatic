@@ -57,6 +57,7 @@ where
 {
     GoWalk {
         ports: WalkPorts {
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(instruments.clone()),
             notes: WalkNotes {

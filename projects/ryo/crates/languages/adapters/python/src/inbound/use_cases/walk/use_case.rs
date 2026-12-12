@@ -3,7 +3,7 @@
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::language::service::reads;
+use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
@@ -102,6 +102,8 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: LanguageService<I>,
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.
@@ -348,7 +350,7 @@ where
     }
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        reads(path)
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {

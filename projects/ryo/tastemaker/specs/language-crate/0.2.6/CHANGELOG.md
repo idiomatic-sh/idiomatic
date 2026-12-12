@@ -1,0 +1,27 @@
+# 0.2.6
+
+Apply the language service ownership contract at provider composition.
+
+# 0.2.5
+
+Require complete port and adapter layouts, including their interfaces and shared contracts.
+
+# 0.2.4
+
+Require every outbound adapter to run its own port contract directly from an active test.
+
+# 0.2.3
+
+Apply language 0.5.9 to every provider. Each executable vocabulary service still needs independent replay coverage.
+
+# 0.2.2
+
+Require independent operation coverage of both entry points of every specialized keyed relation fill.
+
+# 0.2.1
+
+Place constant refinement declarations and admit development-only replay tooling.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.
