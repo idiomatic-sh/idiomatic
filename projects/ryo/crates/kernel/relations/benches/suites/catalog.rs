@@ -271,6 +271,15 @@ pub(crate) fn catalog_host_cell_kind(bencher: divan::Bencher<'_, '_>, size: u32)
         ryo_relations::HostKind::Number,
         ryo_relations::HostKind::Text,
     ];
+    // Verify the query-facing view against each hosted kind before timing the catalog.
+    let reader = CatalogReader::new(CatalogService, instrumentation::Off);
+    for kind in inputs {
+        assert_eq!(
+            reader.host_kind(kind),
+            CatalogService.host_cell_kind(kind),
+            "hosted kind changed in the query projection"
+        );
+    }
     let workload = scheduled(inputs.as_ref(), size);
     bencher.bench_local(|| {
         for input in workload.inputs() {
@@ -315,5 +324,61 @@ where
     Scheduled {
         block: values.iter().copied().cycle().take(width).collect(),
         repetitions: 0..count / u32::from(BASE_INPUTS),
+    }
+}
+
+use ryo_relations::catalog::interface::ResolveCatalog as _;
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::catalog::types::SourceLookup;
+use ryo_replay::{ComponentKit, RecordingKit};
+
+/// Resolve the requested relation, scope and tree reading.
+pub(crate) struct ResolveReplay;
+impl ReplayCase<RecordingKit> for ResolveReplay {
+    const OPERATION: OperationId = OperationId::new("relations.catalog.resolve");
+    type Prepared = (CatalogReader<CatalogService, ComponentKit>, String);
+    type Expected = String;
+    type Output<'a> = SourceLookup;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let single = |file| {
+            let mut rows = lines(capture, file)?;
+            check_length(capture, Self::OPERATION, 1)?;
+            let value = rows
+                .next()
+                .ok_or_else(|| ReplayError::new("missing source record"))?;
+            if rows.next().is_some() || value.is_empty() {
+                return Err(ReplayError::new("expected one nonempty source record"));
+            }
+            Ok(value.to_owned())
+        };
+        Ok(Preparation {
+            prepared: (
+                CatalogReader::new(CatalogService, kit.at_point("relations.catalog.resolve")),
+                single("input.capture")?,
+            ),
+            expected: single("sources.capture")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.resolve(state.1.as_str().into())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verdict(
+            checks,
+            "resolved-sources",
+            match actual {
+                SourceLookup::Found(shape) => {
+                    format!("{:?} {:?} {:?}", shape.relation, shape.scope, shape.reading)
+                        == *expected
+                }
+                SourceLookup::Missing => false,
+            },
+        );
     }
 }

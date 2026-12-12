@@ -7,14 +7,13 @@ use crate::lower::types::{
 };
 use crate::partition::service::PartitionService;
 use crate::passes::service::PassesService;
-use crate::typing::types::{
-    ClosedWordSet, NativeEdges, TypedColumn, TypedStep, TypedStepCount, TypingState,
-};
+use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypedStepCount, TypingState};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::{
     CompareService, OperatorCall, OperatorCatalogService, RelationInput, RowsArguments,
     RuleOrdinal, StepScope,
 };
+use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{
     Catalog as _, CatalogService, Description as _, DescriptionService, HostedRelation,
     KindVocabularies, KindVocabulary, KindWord, LanguageName, NameRef, RelationLookup,
@@ -243,7 +242,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
         let fields = host
             .columns
             .iter()
-            .map(|col| TypedColumn {
+            .map(|col| ColumnDescription {
                 name: ColumnName::from(col.name.as_ref().to_owned()),
                 kind: CatalogService.host_cell_kind(col.kind),
                 words: Vocabulary::Open,
@@ -266,7 +265,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
         let RelationLookup::Found(rel) = CatalogService.relation_named(name) else {
             continue;
         };
-        let fields: Vec<TypedColumn> = CatalogService
+        let fields: Vec<ColumnDescription> = CatalogService
             .columns(rel)
             .iter()
             .map(|&col| {
@@ -278,7 +277,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
                         words: TermsService.words_of(block),
                     });
                 }
-                TypedColumn {
+                ColumnDescription {
                     name: ColumnName::from(col_name.to_owned()),
                     kind: CatalogService.kind(col),
                     words,

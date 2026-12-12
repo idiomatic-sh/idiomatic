@@ -7,7 +7,7 @@ use crate::terms::types::Vocabulary;
 
 /// What is said of a relation beyond its shape: class, folder, provenance, promise, notes and vocabularies. Read by
 /// screen (`class_of`), project (`needs_notes`), the language and programs (the promise), per request or at link.
-pub trait Description {
+pub trait Description: DescribeColumns {
     /// The relation's class (code, document, manifest, ..), which screen groups by.
     fn class_of(&self, relation: Relation) -> Class;
     /// The folder the relation's item lives in.
@@ -29,4 +29,15 @@ pub trait Description {
     fn needs_notes(&self, relation: Relation) -> RelationNotes;
     /// Whether the column's symbols are open names or words of a closed block.
     fn vocabulary_of(&self, column: Column) -> Vocabulary;
+}
+
+/// Produce an owned schema from the catalog's field stream.
+pub trait DescribeColumns {
+    /// Keep declaration order and resolve the vocabulary of every field.
+    fn describe(
+        &self,
+        fields: impl ExactSizeIterator<Item = crate::catalog::types::CatalogField>,
+    ) -> Vec<super::types::ColumnDescription>
+    where
+        Self: Sized;
 }

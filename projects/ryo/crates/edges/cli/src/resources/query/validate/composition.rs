@@ -9,6 +9,8 @@ use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::check::service::CheckEnv;
@@ -46,8 +48,12 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
     type Operators = OperatorCatalogService<I>;
     type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, VocabularyReader<I>, I>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, I>,
+        DescriptionReader<DescriptionService, I>,
+        VocabularyReader<I>,
+        I,
+    >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -81,8 +87,8 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
+            CatalogReader::new(CatalogService, kit.clone()),
+            DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             kit.clone(),
         ),

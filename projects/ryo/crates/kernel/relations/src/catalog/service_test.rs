@@ -484,3 +484,45 @@ fn new_catalog_relations_expose_expected_metadata_and_columns() {
         assert_eq!(actual_columns, case.columns);
     }
 }
+
+#[test]
+fn bound_sources_keep_scope_tree_strategy_and_misses_distinct() {
+    use super::interface::ResolveCatalog as _;
+    use super::service::CatalogReader;
+    use super::types::{RelationShape, SourceLookup};
+    use crate::description::types::HostKind;
+    let kit = instrumentation::recording::Recorder::default();
+    let sources = CatalogReader::new(CatalogService, kit.clone());
+    assert_eq!(
+        sources.resolve("syntax-child".into()),
+        SourceLookup::Found(RelationShape {
+            relation: Relation::SyntaxChild,
+            scope: RowScope::File,
+            reading: TreeReading::Edges
+        })
+    );
+    assert_eq!(
+        sources.resolve("package-dependency".into()),
+        SourceLookup::Found(RelationShape {
+            relation: Relation::PackageDependency,
+            scope: RowScope::Project,
+            reading: TreeReading::Filled
+        })
+    );
+    assert_eq!(
+        sources.resolve("package-dependenc".into()),
+        SourceLookup::Missing
+    );
+    assert_eq!(
+        sources.host_kind(HostKind::Text),
+        ryo_table::CellKind::Symbol
+    );
+    assert_eq!(
+        sources.declared_fields(Relation::PackageDependency).len(),
+        16
+    );
+    let snapshot = kit.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["relations.catalog.resolve"].calls, 3);
+}

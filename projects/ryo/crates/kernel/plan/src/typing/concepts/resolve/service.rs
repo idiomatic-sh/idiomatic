@@ -4,9 +4,10 @@ use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::{bad_arg, find_arg};
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
-    ArgumentFault, NativeEdges, RelationLookupKey, SlotName, TypedColumn, TypedStep, TypingState,
+    ArgumentFault, NativeEdges, RelationLookupKey, SlotName, TypedStep, TypingState,
 };
 use ryo_operators::StepScope;
+use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{RelationName, Vocabulary};
 use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{
@@ -67,7 +68,7 @@ pub(crate) fn resolve_relation_step(
         let fields = named
             .columns
             .iter()
-            .map(|col| TypedColumn {
+            .map(|col| ColumnDescription {
                 name: col.name.clone(),
                 kind: col.kind,
                 words: Vocabulary::Open,
@@ -96,7 +97,7 @@ pub(crate) fn resolve_relation_step(
         let fields = obs
             .columns
             .iter()
-            .map(|col| TypedColumn {
+            .map(|col| ColumnDescription {
                 name: col.name.clone(),
                 kind: col.kind,
                 words: Vocabulary::Open,

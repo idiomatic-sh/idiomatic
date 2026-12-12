@@ -132,3 +132,73 @@ pub(crate) const fn checked_spelling<const N: usize>(
         Err(_) => super::constants::EMPTY_NAME,
     }
 }
+
+use super::interface::ResolveCatalog;
+use super::types::{CatalogField, LookupPoint, RelationShape, SourceLookup};
+
+impl<C: Catalog> ResolveCatalog for C {
+    fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
+        let RelationLookup::Found(relation) = self.relation_named(name) else {
+            return SourceLookup::Missing;
+        };
+        SourceLookup::Found(RelationShape {
+            relation,
+            scope: self.scope_of(relation),
+            reading: self.tree_reading(relation),
+        })
+    }
+    fn declared_fields(&self, relation: Relation) -> &'static [Column] {
+        self.columns(relation)
+    }
+    fn field(&self, column: Column) -> CatalogField {
+        CatalogField {
+            column,
+            name: self.column_name(column),
+            kind: self.kind(column),
+        }
+    }
+    fn host_kind(&self, kind: HostKind) -> CellKind {
+        self.host_cell_kind(kind)
+    }
+}
+
+impl From<LookupPoint> for instrumentation::PointName {
+    fn from(point: LookupPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Resolve named relations on the query worker.
+#[derive(Debug, Clone, Copy)]
+pub struct CatalogReader<C, I> {
+    /// Source of schema declarations.
+    catalog: C,
+    /// Worker instrumentation selected at composition.
+    instruments: I,
+}
+
+impl<C: Catalog, I: instrumentation::Instruments> CatalogReader<C, I> {
+    /// Bind the typed catalog and its worker.
+    pub const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+}
+
+impl<C: Catalog, I: instrumentation::Instruments> ResolveCatalog for CatalogReader<C, I> {
+    fn resolve(&self, name: NameRef<'_>) -> SourceLookup {
+        self.instruments
+            .measure(LookupPoint::Resolve.into(), || self.catalog.resolve(name))
+    }
+    fn declared_fields(&self, relation: Relation) -> &'static [Column] {
+        self.catalog.declared_fields(relation)
+    }
+    fn field(&self, column: Column) -> CatalogField {
+        self.catalog.field(column)
+    }
+    fn host_kind(&self, kind: HostKind) -> CellKind {
+        self.catalog.host_kind(kind)
+    }
+}

@@ -65,6 +65,8 @@ use ryo_query::{
     RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError, SchedulerPort,
     SessionReportPort, SkippedDirectories, WorkerCount,
 };
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
@@ -975,8 +977,8 @@ impl<K: Instruments> RunComposer<K> {
                 self.kit.clone(),
             ),
             typing: ryo_plan::TypingService::new(
-                CatalogService,
-                DescriptionService,
+                CatalogReader::new(CatalogService, self.kit.clone()),
+                DescriptionReader::new(DescriptionService, self.kit.clone()),
                 VocabularyReader::new(self.kit.clone()),
                 self.kit.clone(),
             ),

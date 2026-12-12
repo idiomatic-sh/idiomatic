@@ -10,15 +10,16 @@ use crate::typing::concepts::select::service::{
 use crate::typing::errors::TypingError;
 use crate::typing::interface::Typing;
 use crate::typing::types::{
-    ClosedWordSet, ColumnKey, LocatedFault, NativeEdges, TypedColumn, TypedQuery, TypedStep,
-    TypedStepCount, TypingState,
+    ClosedWordSet, ColumnKey, LocatedFault, NativeEdges, TypedQuery, TypedStep, TypedStepCount,
+    TypingState,
 };
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{StepCount, StepScope};
-use ryo_relations::{
-    Catalog, Description, NameRef, RelationLookup, RelationName, RowScope, Terms, TreeReading,
-    Vocabulary, WordBlock,
-};
+use ryo_relations::catalog::interface::ResolveCatalog;
+use ryo_relations::catalog::types::SourceLookup;
+use ryo_relations::description::interface::DescribeColumns;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::{NameRef, RelationName, RowScope, Terms, TreeReading, Vocabulary, WordBlock};
 use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{written_literal_text, written_relation_text};
 use ryo_ryoql::{
@@ -99,8 +100,8 @@ pub struct TypingService<C, D, T, I> {
 
 impl<C, D, T, I> TypingService<C, D, T, I>
 where
-    C: Catalog,
-    D: Description,
+    C: ResolveCatalog,
+    D: DescribeColumns,
     T: Terms,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
@@ -121,9 +122,9 @@ where
             let fields = host
                 .columns
                 .iter()
-                .map(|col| TypedColumn {
+                .map(|col| ColumnDescription {
                     name: ColumnName::from(col.name.as_ref().to_owned()),
-                    kind: self.catalog.host_cell_kind(col.kind),
+                    kind: self.catalog.host_kind(col.kind),
                     words: Vocabulary::Open,
                 })
                 .collect();
@@ -161,34 +162,28 @@ where
         if catalog_steps.contains_key(&key) {
             return;
         }
-        let RelationLookup::Found(rel) = self.catalog.relation_named(name) else {
+        let SourceLookup::Found(shape) = self.catalog.resolve(name) else {
             return;
         };
-        let fields: Vec<TypedColumn> = self
-            .catalog
-            .columns(rel)
-            .iter()
-            .map(|&col| {
-                let col_name: &str = self.catalog.column_name(col).into();
-                let words = self.description.vocabulary_of(col);
-                if let Vocabulary::Closed(block) = words {
-                    let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
-                        owner: self.terms.owner_of(block),
-                        words: self.terms.words_of(block),
-                    });
-                }
-                TypedColumn {
-                    name: ColumnName::from(col_name.to_owned()),
-                    kind: self.catalog.kind(col),
-                    words,
-                }
-            })
-            .collect();
-        let scope = match self.catalog.scope_of(rel) {
+        let fields = self.description.describe(
+            self.catalog
+                .declared_fields(shape.relation)
+                .iter()
+                .map(|&column| self.catalog.field(column)),
+        );
+        for field in &fields {
+            if let Vocabulary::Closed(block) = field.words {
+                let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
+                    owner: self.terms.owner_of(block),
+                    words: self.terms.words_of(block),
+                });
+            }
+        }
+        let scope = match shape.scope {
             RowScope::File => StepScope::PerFile,
             RowScope::Project => StepScope::CrossFile,
         };
-        let native_edges = if self.catalog.tree_reading(rel) == TreeReading::Edges {
+        let native_edges = if shape.reading == TreeReading::Edges {
             NativeEdges::Native
         } else {
             NativeEdges::Other
@@ -207,8 +202,8 @@ where
 
 impl<C, D, T, I> Typing for TypingService<C, D, T, I>
 where
-    C: Catalog + Send + Sync,
-    D: Description + Send + Sync,
+    C: ResolveCatalog + Send + Sync,
+    D: DescribeColumns + Send + Sync,
     T: Terms + Send + Sync,
     I: Instruments,
 {

@@ -127,3 +127,59 @@ impl core::fmt::Display for crate::description::types::HostRelationName {
         core::fmt::Display::fmt(self.as_ref(), f)
     }
 }
+
+use super::interface::DescribeColumns;
+use super::types::{ColumnDescription, DescriptionPoint};
+use crate::catalog::types::CatalogField;
+
+impl<D: Description> DescribeColumns for D {
+    fn describe(
+        &self,
+        fields: impl ExactSizeIterator<Item = CatalogField>,
+    ) -> Vec<ColumnDescription> {
+        fields
+            .map(|field| ColumnDescription {
+                name: ryo_table::ColumnName::from(<&str>::from(field.name).to_owned()),
+                kind: field.kind,
+                words: self.vocabulary_of(field.column),
+            })
+            .collect()
+    }
+}
+
+impl From<DescriptionPoint> for instrumentation::PointName {
+    fn from(point: DescriptionPoint) -> Self {
+        Self::from(<&'static str>::from(point))
+    }
+}
+
+/// Resolve a complete column schema on the query worker.
+#[derive(Debug, Clone, Copy)]
+pub struct DescriptionReader<D, I> {
+    /// Vocabulary metadata for each field.
+    description: D,
+    /// Worker instrumentation selected at composition.
+    instruments: I,
+}
+
+impl<D: Description, I: instrumentation::Instruments> DescriptionReader<D, I> {
+    /// Bind the metadata source and its worker.
+    pub const fn new(description: D, instruments: I) -> Self {
+        Self {
+            description,
+            instruments,
+        }
+    }
+}
+
+impl<D: Description, I: instrumentation::Instruments> DescribeColumns for DescriptionReader<D, I> {
+    fn describe(
+        &self,
+        fields: impl ExactSizeIterator<Item = CatalogField>,
+    ) -> Vec<ColumnDescription> {
+        self.instruments
+            .measure(DescriptionPoint::Columns.into(), || {
+                self.description.describe(fields)
+            })
+    }
+}

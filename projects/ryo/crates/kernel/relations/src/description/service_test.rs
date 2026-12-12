@@ -77,3 +77,66 @@ fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
     assert_eq!(vocabulary.fields[0].as_ref(), "body");
     assert_eq!(vocabulary.fixed[0].as_ref(), "self");
 }
+
+#[test]
+fn bound_description_preserves_order_types_and_both_dependency_blocks() {
+    use super::interface::DescribeColumns as _;
+    use super::service::DescriptionReader;
+    use crate::catalog::interface::ResolveCatalog as _;
+    use ryo_table::CellKind;
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = DescriptionReader::new(DescriptionService, kit.clone());
+    let columns = reader.describe(
+        CatalogService
+            .declared_fields(Relation::PackageDependency)
+            .iter()
+            .map(|&column| CatalogService.field(column)),
+    );
+    assert_eq!(columns.len(), 16);
+    assert_eq!(
+        columns
+            .iter()
+            .map(|field| field.name.as_ref())
+            .collect::<Vec<_>>(),
+        [
+            "source",
+            "target",
+            "binding",
+            "package",
+            "kind",
+            "condition",
+            "optional",
+            "origin",
+            "requirement",
+            "exact",
+            "branch",
+            "tag",
+            "revision",
+            "interpreter",
+            "catalog",
+            "replacement"
+        ]
+    );
+    for (index, column) in columns.iter().enumerate() {
+        assert_eq!(
+            column.kind,
+            match index {
+                0 | 1 => CellKind::File,
+                6 | 9 => CellKind::Flag,
+                _ => CellKind::Symbol,
+            }
+        );
+        assert_eq!(
+            column.words,
+            match index {
+                4 => Vocabulary::Closed(WordBlock::Dependency),
+                7 => Vocabulary::Closed(WordBlock::Origin),
+                _ => Vocabulary::Open,
+            }
+        );
+    }
+    let snapshot = kit.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["relations.description.columns"].calls, 1);
+}

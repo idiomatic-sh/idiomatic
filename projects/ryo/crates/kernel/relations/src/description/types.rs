@@ -185,3 +185,22 @@ impl AsRef<str> for RelationName {
         &self.0
     }
 }
+
+/// An owned column declaration with its vocabulary.
+#[derive(Clone, Debug)]
+pub struct ColumnDescription {
+    /// Column name.
+    pub name: ryo_table::ColumnName,
+    /// Storage cell kind.
+    pub kind: ryo_table::CellKind,
+    /// Whether the declared column admits only a closed block of words.
+    pub words: crate::terms::types::Vocabulary,
+}
+
+/// Ordered projection of a schema's complete field descriptions.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum DescriptionPoint {
+    /// Resolve spelling, kind and vocabulary for every column.
+    #[strum(serialize = "relations.description.columns")]
+    Columns,
+}

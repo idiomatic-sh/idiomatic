@@ -10,10 +10,11 @@ use crate::typing::constants::{
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     Article, ColumnKey, JoinSideAlias, KindCompat, OperandKind, OperandMatch, SideColumn,
-    TypedColumn, TypingState,
+    TypingState,
 };
 use ryo_operators::SourceAlias;
 use ryo_relations::Vocabulary;
+use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{written_literal_text, written_parameter_text};
 use ryo_ryoql::{
     Condition, Filter, ParameterType, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
@@ -24,7 +25,7 @@ use ryo_table::{CellKind, Count};
 pub(crate) fn check_conditions(
     state: &TypingState<'_>,
     conditions: &[Condition],
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
 ) -> Result<(), TypingError> {
@@ -50,7 +51,7 @@ pub(crate) fn check_conditions(
 fn check_filter(
     state: &TypingState<'_>,
     filter: &Filter,
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
 ) -> Result<(), TypingError> {
@@ -131,7 +132,7 @@ fn check_filter(
 fn check_closed_word(
     state: &TypingState<'_>,
     filter: &Filter,
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
 ) -> Result<(), TypingError> {
@@ -177,7 +178,7 @@ fn check_closed_word(
 pub(crate) fn type_operand(
     state: &TypingState<'_>,
     operand: &WrittenOperand,
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
 ) -> Result<OperandKind, TypingError> {
@@ -216,7 +217,7 @@ pub(crate) fn type_operand(
 pub(crate) fn type_applied(
     state: &TypingState<'_>,
     applied: &WrittenApplied,
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
 ) -> Result<OperandKind, TypingError> {

@@ -14,10 +14,11 @@ use crate::typing::errors::TypingError;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ArgPresence, ArgWord, ColumnKey, ColumnPresence, JoinSideAlias, KindCompat, OpName, SideColumn,
-    SlotName, TypedColumn, UniqueArgError,
+    SlotName, UniqueArgError,
 };
 use ryo_operators::{SourceAlias, StepScope};
 use ryo_relations::Vocabulary;
+use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, word_text_text,
     written_literal_text,
@@ -29,10 +30,10 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) fn resolve_col_ref<'f>(
     span: QuerySpan,
     col_ref: &ColumnReference,
-    fields: &'f [TypedColumn],
+    fields: &'f [ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
-) -> Result<&'f TypedColumn, TypingError> {
+) -> Result<&'f ColumnDescription, TypingError> {
     if let SourceAlias::Written(alias) = &col_ref.alias {
         let alias_key = JoinSideAlias(alias.as_ref());
         if !known_aliases.is_empty() {
@@ -83,7 +84,7 @@ pub(crate) const fn kinds_equal_compatible(left: CellKind, right: CellKind) -> K
 /// Refuse cross-file operations keyed on spans without a file or node column.
 pub(crate) fn check_span_only_key(
     input_scope: StepScope,
-    keys: &[TypedColumn],
+    keys: &[ColumnDescription],
     span: QuerySpan,
 ) -> Result<(), TypingError> {
     if input_scope == StepScope::CrossFile
@@ -96,7 +97,7 @@ pub(crate) fn check_span_only_key(
 }
 
 /// Report whether any column holds `File` or `Node`.
-pub(crate) fn has_file_or_node(fields: &[TypedColumn]) -> ColumnPresence {
+pub(crate) fn has_file_or_node(fields: &[ColumnDescription]) -> ColumnPresence {
     if fields
         .iter()
         .any(|col| matches!(col.kind, CellKind::File | CellKind::Node))
@@ -108,7 +109,7 @@ pub(crate) fn has_file_or_node(fields: &[TypedColumn]) -> ColumnPresence {
 }
 
 /// Report whether any column holds `Span`.
-pub(crate) fn has_span(fields: &[TypedColumn]) -> ColumnPresence {
+pub(crate) fn has_span(fields: &[ColumnDescription]) -> ColumnPresence {
     if fields.iter().any(|col| col.kind == CellKind::Span) {
         ColumnPresence::Present
     } else {
@@ -117,7 +118,7 @@ pub(crate) fn has_span(fields: &[TypedColumn]) -> ColumnPresence {
 }
 
 /// Compute output scope from combined input scope and keying columns.
-pub(crate) fn scope_from_keys(input_scope: StepScope, keys: &[TypedColumn]) -> StepScope {
+pub(crate) fn scope_from_keys(input_scope: StepScope, keys: &[ColumnDescription]) -> StepScope {
     if input_scope == StepScope::PerFile
         && (has_file_or_node(keys) == ColumnPresence::Present
             || has_span(keys) == ColumnPresence::Present)
@@ -137,9 +138,9 @@ pub(crate) const fn join_scopes(left: StepScope, right: StepScope) -> StepScope 
     }
 }
 
-/// Construct an open-vocabulary [`TypedColumn`].
-pub(crate) fn open_col(name: ArgWord, kind: CellKind) -> TypedColumn {
-    TypedColumn {
+/// Construct an open-vocabulary [`ColumnDescription`].
+pub(crate) fn open_col(name: ArgWord, kind: CellKind) -> ColumnDescription {
+    ColumnDescription {
         name: ColumnName::from(name.0),
         kind,
         words: Vocabulary::Open,
@@ -156,10 +157,10 @@ pub(crate) fn alias_text(alias: &SourceAlias) -> Option<JoinSideAlias<'_>> {
 
 /// Find a column by name or return [`TypingError::UnknownColumn`].
 pub(crate) fn find_column<'f>(
-    fields: &'f [TypedColumn],
+    fields: &'f [ColumnDescription],
     name: ColumnKey<'_>,
     span: QuerySpan,
-) -> Result<&'f TypedColumn, TypingError> {
+) -> Result<&'f ColumnDescription, TypingError> {
     fields
         .iter()
         .find(|col| col.name.as_ref() == name.0)
@@ -171,7 +172,7 @@ pub(crate) fn find_column<'f>(
 
 /// Refuse adding a column whose name already exists in `fields`.
 pub(crate) fn ensure_new_column(
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     name: ColumnKey<'_>,
     span: QuerySpan,
 ) -> Result<(), TypingError> {

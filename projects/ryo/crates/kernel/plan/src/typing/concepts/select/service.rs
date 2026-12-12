@@ -15,10 +15,11 @@ use crate::typing::constants::{
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ColumnKey, FieldIndex, JoinSideAlias, KindCompat, NativeEdges, OperandKind, RelationLookupKey,
-    SideColumn, TypeWord, TypedColumn, TypedStep, TypingState,
+    SideColumn, TypeWord, TypedStep, TypingState,
 };
 use ryo_operators::StepScope;
 use ryo_relations::Vocabulary;
+use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_name_text};
 use ryo_ryoql::{
     ArgumentValue, Columns, FragmentContract, Joining, ParameterType, QueryOrigin,
@@ -127,10 +128,10 @@ pub(crate) fn type_select(
 fn project_select(
     state: &TypingState<'_>,
     columns: &Columns,
-    fields: &[TypedColumn],
+    fields: &[ColumnDescription],
     sides: &[SideColumn<'_>],
     known_aliases: &[JoinSideAlias<'_>],
-) -> Result<Vec<TypedColumn>, TypingError> {
+) -> Result<Vec<ColumnDescription>, TypingError> {
     match columns {
         Columns::Every => Ok(fields.to_vec()),
         Columns::Listed(listed) => {
@@ -152,7 +153,7 @@ fn project_select(
                             Renaming::Renamed(rename) => rename.clone(),
                             Renaming::Unchanged => ColumnName::from(String::new()),
                         };
-                        out.push(TypedColumn {
+                        out.push(ColumnDescription {
                             name: col_name,
                             kind: CellKind::Symbol,
                             words: Vocabulary::Open,
@@ -170,7 +171,7 @@ fn project_select(
                             Renaming::Renamed(rename) => rename.clone(),
                             Renaming::Unchanged => ColumnName::from(String::new()),
                         };
-                        out.push(TypedColumn {
+                        out.push(ColumnDescription {
                             name: col_name,
                             kind,
                             words: Vocabulary::Open,
@@ -255,7 +256,7 @@ pub(crate) fn check_fragment_output(
 
 /// Check a relation signature against actual typed columns.
 fn check_relation_signature(
-    actual: &[TypedColumn],
+    actual: &[ColumnDescription],
     expected: &RelationSignature,
     origin: QueryOrigin,
 ) -> Result<(), TypingError> {

@@ -28,8 +28,9 @@ use crate::typing::constants::OP_SELECT;
 use crate::typing::errors::TypingError;
 use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
-    ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedColumn, TypedStep, TypingState,
+    ColumnKey, KindCompat, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
+use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::{argument_name_text, operation_name_text};
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::{CellKind, ColumnName};
@@ -211,9 +212,9 @@ fn type_ordered_or_join(
 /// Parse the `output` map of `as-of`, `ordered-match`, or `join` into projected columns.
 fn parse_join_output_map(
     call: &Call,
-    left_fields: &[TypedColumn],
-    right_fields: &[TypedColumn],
-) -> Result<Vec<TypedColumn>, TypingError> {
+    left_fields: &[ColumnDescription],
+    right_fields: &[ColumnDescription],
+) -> Result<Vec<ColumnDescription>, TypingError> {
     let ArgumentValue::Map(entries) = &find_arg(call, SlotName(ARG_OUTPUT))?.value else {
         return Err(bad_arg(
             call,

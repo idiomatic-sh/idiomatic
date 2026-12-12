@@ -3,6 +3,8 @@
 //! and one shared `SchedulerPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::description::service::DescriptionReader;
 use std::sync::Arc;
 
 use instrumentation::Instruments;
@@ -160,8 +162,12 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
     type Operators = OperatorCatalogService<I>;
     type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, VocabularyReader<I>, I>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, I>,
+        DescriptionReader<DescriptionService, I>,
+        VocabularyReader<I>,
+        I,
+    >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -455,8 +461,8 @@ where
         expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), kit.clone()),
         typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
+            CatalogReader::new(CatalogService, kit.clone()),
+            DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             kit.clone(),
         ),

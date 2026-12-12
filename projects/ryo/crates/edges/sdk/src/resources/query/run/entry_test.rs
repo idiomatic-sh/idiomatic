@@ -45,6 +45,8 @@ use ryo_query::{
     RefusalPort as _, RepositorySource, RowLimit, RowsError, RunRequest, SchedulerError,
     SchedulerPort, SourceLanguage, WorkerCount,
 };
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::{
     CatalogService, Description as _, DescriptionService, FileId, Provenance, RowWriter,
 };
@@ -849,8 +851,8 @@ fn check_headings_spec_parity() -> RunVerdict {
                 kit,
             ),
             typing: ryo_plan::TypingService::new(
-                CatalogService,
-                DescriptionService,
+                CatalogReader::new(CatalogService, kit),
+                DescriptionReader::new(DescriptionService, kit),
                 ryo_relations::terms::service::VocabularyReader::new(kit),
                 kit,
             ),

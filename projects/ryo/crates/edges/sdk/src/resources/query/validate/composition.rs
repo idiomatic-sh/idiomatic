@@ -16,6 +16,8 @@ use ryo_plan::LowerService;
 use ryo_plan::lower::service::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_relations::catalog::service::CatalogReader;
+use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, FieldWord, FixedName, KindVocabularies, KindVocabulary,
@@ -149,8 +151,8 @@ where
             kit.clone(),
         ),
         typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
+            CatalogReader::new(CatalogService, kit.clone()),
+            DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             kit.clone(),
         ),

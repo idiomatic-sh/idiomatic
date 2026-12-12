@@ -1,0 +1,44 @@
+corpus_revision = "ab18f19f89f65eb88d7f5605519d0ee247a6ffa1"
+engine_revision = "ab18f19f89f65eb88d7f5605519d0ee247a6ffa1"
+producer = "Hand-transcribed from the package-dependency declaration and its published vocabulary blocks."
+workload = "Resolve a project source and project its complete field list."
+schema = "The source has identity, scope and tree reading. Columns list spelling, storage kind and vocabulary in wire order."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "a6e94ab6e96cb2a6bede1a6c878169bba314037861ec3df027e9859b6c0e2ecc"
+
+[[files]]
+path = "sources.capture"
+roles = ["expected"]
+sha256 = "6d782ff29452723a34f52f2357a1a593742f6b817ef25c3b4145ba07da772676"
+
+[[files]]
+path = "columns.capture"
+roles = ["expected"]
+sha256 = "1984be8cb6ae3b8e4fdba0e0cfe8c2acc01ac6e51f2cac7e3ce9c5ede8c2a18d"
+
+[components]
+"relations.catalog.resolve" = "src/catalog/service.rs"
+"relations.description.columns" = "src/description/service.rs"
+
+[operations]
+"relations.catalog.resolve" = 1
+"relations.description.columns" = 1
+
+[[points]]
+operation = "relations.catalog.resolve"
+point = "relations.catalog.resolve"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "relations.description.columns"
+point = "relations.description.columns"
+calls = 1
+counts = {}
+
+[expected_outputs]
+"relations.catalog.resolve" = ["resolved-sources"]
+"relations.description.columns" = ["ordered-column-descriptions"]

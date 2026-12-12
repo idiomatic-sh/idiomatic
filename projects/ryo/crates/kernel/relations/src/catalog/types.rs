@@ -360,3 +360,42 @@ pub enum OptionalCapability {
     /// The `filesystem_line` relation.
     FilesystemLine,
 }
+
+/// Placement and static reading strategy of a resolved catalog relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationShape {
+    /// Catalog identity used for its columns.
+    pub relation: Relation,
+    /// Scope of the declared rows.
+    pub scope: RowScope,
+    /// Which tree data, if any, supply this relation.
+    pub reading: TreeReading,
+}
+
+/// One static field before its closed vocabulary has been resolved.
+#[derive(Clone, Copy, Debug)]
+pub struct CatalogField {
+    /// Column identity for metadata lookup.
+    pub column: Column,
+    /// Borrowed spelling in the catalog.
+    pub name: NameRef<'static>,
+    /// Physical type of the cell.
+    pub kind: ryo_table::CellKind,
+}
+
+/// Complete lookup of a source name and its static scope and reading.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum LookupPoint {
+    /// Resolve a relation name, including a miss.
+    #[strum(serialize = "relations.catalog.resolve")]
+    Resolve,
+}
+
+/// Resolution of a source name in the built-in catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceLookup {
+    /// The relation and the scope of its rows.
+    Found(RelationShape),
+    /// The name is not a built-in source.
+    Missing,
+}

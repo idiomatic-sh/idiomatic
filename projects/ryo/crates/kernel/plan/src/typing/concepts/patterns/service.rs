@@ -13,10 +13,11 @@ use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
-    TypedColumn, TypedStep, TypingState, UniqueArgError,
+    TypedStep, TypingState, UniqueArgError,
 };
 use regex_syntax::hir::{Hir, HirKind};
 use ryo_operators::StepScope;
+use ryo_relations::description::types::ColumnDescription;
 use ryo_ryoql::syntax::service::written_literal_text;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::CellKind;
@@ -176,7 +177,7 @@ pub(crate) fn type_replace(
 
 /// Validate uniqueness and append output columns for `source-matches`.
 fn append_source_matches_outputs(
-    fields: &mut Vec<TypedColumn>,
+    fields: &mut Vec<ColumnDescription>,
     call: &Call,
     outputs: SourceMatchesOutputs,
 ) -> Result<(), TypingError> {

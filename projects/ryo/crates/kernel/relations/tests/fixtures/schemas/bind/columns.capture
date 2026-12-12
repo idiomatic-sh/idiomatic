@@ -1,0 +1,16 @@
+source File Open
+target File Open
+binding Symbol Open
+package Symbol Open
+kind Symbol Closed(Dependency)
+condition Symbol Open
+optional Flag Open
+origin Symbol Closed(Origin)
+requirement Symbol Open
+exact Flag Open
+branch Symbol Open
+tag Symbol Open
+revision Symbol Open
+interpreter Symbol Open
+catalog Symbol Open
+replacement Symbol Open

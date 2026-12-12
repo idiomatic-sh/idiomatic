@@ -2,7 +2,8 @@
 
 use crate::typing::errors::TypingError;
 use ryo_operators::{StepCount, StepScope};
-use ryo_relations::{RelationName, Vocabulary, WordBlock};
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::{RelationName, WordBlock};
 use ryo_ryoql::{Attribution, CheckedQuery, ParameterType, QuerySpan, StepName};
 use ryo_table::{CellKind, ColumnName, NameText};
 use std::collections::HashMap;
@@ -188,24 +189,13 @@ pub(crate) struct ArgWord(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CaptureGroup<'a>(pub &'a str);
 
-/// One typed column tracked during `judge`.
-#[derive(Clone, Debug)]
-pub(crate) struct TypedColumn {
-    /// Column name.
-    pub name: ColumnName,
-    /// Storage cell kind.
-    pub kind: CellKind,
-    /// Closed vocabulary metadata (for `UnknownWord` checks).
-    pub words: Vocabulary,
-}
-
 /// Typed output of a single lowered statement or source.
 #[derive(Clone, Debug)]
 pub(crate) struct TypedStep {
     /// Optional local step name and identity.
     pub name: Option<StepName>,
     /// Output columns in order.
-    pub fields: Vec<TypedColumn>,
+    pub fields: Vec<ColumnDescription>,
     /// Whether the step is per-file or cross-file.
     pub scope: StepScope,
     /// Whether this source is a native syntax-child edge relation (for `SiblingOverTree`).

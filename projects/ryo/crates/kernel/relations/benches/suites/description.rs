@@ -136,3 +136,73 @@ pub(crate) fn description_vocabulary_of(bencher: divan::Bencher<'_, '_>, size: u
         }
     });
 }
+
+use ryo_relations::RelationLookup;
+use ryo_relations::catalog::interface::ResolveCatalog as _;
+use ryo_relations::description::interface::DescribeColumns as _;
+use ryo_relations::description::service::DescriptionReader;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_replay::{ComponentKit, RecordingKit};
+
+/// Resolve the declared storage and vocabulary of every requested field.
+pub(crate) struct ColumnsReplay;
+impl ReplayCase<RecordingKit> for ColumnsReplay {
+    const OPERATION: OperationId = OperationId::new("relations.description.columns");
+    type Prepared = (
+        DescriptionReader<DescriptionService, ComponentKit>,
+        Relation,
+    );
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<ColumnDescription>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_length(capture, Self::OPERATION, 1)?;
+        let name = lines(capture, "input.capture")?
+            .next()
+            .ok_or_else(|| ReplayError::new("missing schema source"))?;
+        let RelationLookup::Found(relation) =
+            ryo_relations::CatalogService.relation_named(name.into())
+        else {
+            return Err(ReplayError::new("unknown schema source"));
+        };
+        let expected = lines(capture, "columns.capture")?
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if expected.is_empty() {
+            return Err(ReplayError::new("empty column reference"));
+        }
+        Ok(Preparation {
+            prepared: (
+                DescriptionReader::new(
+                    DescriptionService,
+                    kit.at_point("relations.description.columns"),
+                ),
+                relation,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.describe(
+            ryo_relations::CatalogService
+                .declared_fields(state.1)
+                .iter()
+                .map(|&column| ryo_relations::CatalogService.field(column)),
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verdict(
+            checks,
+            "ordered-column-descriptions",
+            actual
+                .iter()
+                .map(|field| format!("{} {:?} {:?}", field.name.as_ref(), field.kind, field.words))
+                .eq(expected.iter().map(String::as_str)),
+        );
+    }
+}

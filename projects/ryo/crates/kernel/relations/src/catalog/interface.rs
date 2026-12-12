@@ -8,7 +8,7 @@ use crate::description::types::HostKind;
 
 /// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
 /// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
-pub trait Catalog {
+pub trait Catalog: ResolveCatalog {
     /// Every relation of the catalog, in declaration order (78).
     fn all(&self) -> &'static [Relation];
     /// The relation's name as rule text writes it.
@@ -102,4 +102,16 @@ pub trait Catalog {
     fn tree_reading(&self, relation: Relation) -> TreeReading;
     /// The table cell kind a host-declared column of kind `k` is stored as.
     fn host_cell_kind(&self, kind: HostKind) -> ryo_table::CellKind;
+}
+
+/// Catalog services used when binding declared and hosted schemas.
+pub trait ResolveCatalog {
+    /// Resolve a name to its relation, scope and tree reading.
+    fn resolve(&self, name: NameRef<'_>) -> super::types::SourceLookup;
+    /// Declared columns in schema order.
+    fn declared_fields(&self, relation: Relation) -> &'static [Column];
+    /// Resolve a column's spelling and storage kind.
+    fn field(&self, column: Column) -> super::types::CatalogField;
+    /// Map the public representation of a hosted cell to its storage kind.
+    fn host_kind(&self, kind: HostKind) -> ryo_table::CellKind;
 }
