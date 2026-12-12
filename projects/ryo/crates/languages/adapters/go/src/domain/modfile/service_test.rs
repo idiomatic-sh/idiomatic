@@ -32,7 +32,8 @@ fn subject(source: Input) -> Value {
     let mut out = GoTreeWriter {
         builder: &mut builder,
     };
-    ModfileService.read(ByteSlice::from(source.as_bytes()), &mut out);
+    ModfileService::new(crate::fixtures::contract::QuietKit)
+        .read(ByteSlice::from(source.as_bytes()), &mut out);
     let built = finished(&mut builder);
     (
         usize::from(built.node_count()),

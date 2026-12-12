@@ -48,6 +48,8 @@ where
 {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
+    /// Parser for module manifests.
+    pub(crate) modfile: ModfileService<I>,
     /// Finish the tree and borrow the per-file buffers.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
@@ -160,7 +162,9 @@ where
                 .instruments
                 .enter(PointName::from(GoPoint::WalkSyntax));
             if file_kind == GoFileKind::Module {
-                ModfileService.read(request.source, &mut GoTreeWriter { builder: tree });
+                self.ports
+                    .modfile
+                    .read(request.source, &mut GoTreeWriter { builder: tree });
             } else {
                 let bytes = <&[u8]>::from(request.source);
                 self.ports

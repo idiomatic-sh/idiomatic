@@ -47,6 +47,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
     GoWalk {
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),
+            modfile: crate::domain::modfile::service::ModfileService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
             syntax: tree_sitter_go(QuietKit),
             notes: WalkNotes {

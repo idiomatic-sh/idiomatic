@@ -87,6 +87,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Entry at "ryo_go::domain::modfile::service::ModfileService.read" => ("modfile.read", "entry", "input.go.mod", "entry/go.mod"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_go::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.go"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
