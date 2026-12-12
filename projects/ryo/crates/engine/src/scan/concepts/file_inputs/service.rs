@@ -798,3 +798,36 @@ impl<'f, F: FactAccess> Resources for FileResources<'_, 'f, F> {
         self.symbols
     }
 }
+
+/// Owns the transition between files sharing a worker's fact buffers.
+#[derive(Debug)]
+pub(crate) struct FactCacheReset<I> {
+    /// Recorder chosen by the screening pass.
+    instruments: I,
+}
+
+impl<I> FactCacheReset<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder at scan construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Release the previous tables and size an empty cache for the current catalog.
+    pub(crate) fn reset<S>(
+        &self,
+        cache: &mut FileFactCache<S>,
+        buffers: &mut FileBuffers<S>,
+        catalog_len: Count,
+    ) where
+        S: Tables,
+    {
+        self.instruments
+            .measure(crate::scan::types::ScanPoint::ScanResetFacts.into(), || {
+                cache.release_all(buffers);
+                *cache = FileFactCache::new(catalog_len);
+            });
+    }
+}

@@ -1318,3 +1318,34 @@ fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
         "every column including FileId and Symbol must be non-zero (proving no column was silently under-filled)"
     );
 }
+
+#[test]
+fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker() {
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut cache = FileFactCache::new(Count::from(1_usize));
+    let relation = CatalogService.all()[0];
+    cache.record_unavailable(relation);
+    cache.record_lazy_failure(relation);
+    let kit = instrumentation::recording::Recorder::default();
+    super::service::FactCacheReset::new(kit.clone()).reset(
+        &mut cache,
+        &mut buffers,
+        Count::from(3_usize),
+    );
+    assert_eq!(cache.partials_len(), Count::from(0_usize));
+    assert_eq!(cache.coverage(relation), RelationCoverage::Complete);
+    assert_eq!(cache.lazy_state(), LazyFillState::Clean);
+    assert_eq!(cache.lazy_failed_snapshot(), Vec::<Relation>::new());
+    assert!(cache.slot(Count::from(2_usize)).is_some());
+    assert!(cache.slot(Count::from(3_usize)).is_none());
+    let snapshot = kit.snapshot().expect("balanced reset");
+    let points = &snapshot
+        .threads
+        .values()
+        .next()
+        .expect("this thread")
+        .points;
+    assert_eq!(points["execute.scan.reset_facts"].calls, 1);
+}

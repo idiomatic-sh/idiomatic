@@ -239,3 +239,10 @@ single_dispatch!(
     "execute.scan.group_entries",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
+single_dispatch!(
+    ResetFacts,
+    scan::ScanReplay,
+    "engine.scan.scan.reset_facts",
+    "execute.scan.reset_facts",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);

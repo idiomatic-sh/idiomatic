@@ -107,6 +107,7 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::ShareCrossings, b"execute.share.crossings"),
         (ScanPoint::ShareUpfront, b"execute.share.upfront"),
         (ScanPoint::ScanGroupEntries, b"execute.scan.group_entries"),
+        (ScanPoint::ScanResetFacts, b"execute.scan.reset_facts"),
         (ScanPoint::Scan, b"execute.scan"),
         (ScanPoint::ScanBind, b"execute.scan.bind"),
         (ScanPoint::ScanDemand, b"execute.scan.demand"),
