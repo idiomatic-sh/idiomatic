@@ -260,3 +260,10 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
     /// Borrowed per-file notes codec composed once at link time.
     pub notes: &'f N,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

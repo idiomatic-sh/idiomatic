@@ -1,5 +1,7 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TomlWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -11,6 +13,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     TomlWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(QuietKit),
             syntax: toml_parser(QuietKit),
             instruments: QuietKit,
         },

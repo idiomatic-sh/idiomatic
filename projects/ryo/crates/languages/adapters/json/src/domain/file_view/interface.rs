@@ -1,11 +1,19 @@
 //! Contract for inspecting a walked JSON file's syntax tree, source text, and decoded strings.
 
-use super::types::{DecodedString, Decodings, ElementText, JsonSyntax};
+use super::types::{DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Position, Symbol};
 
 /// Operations over a walked JSON file view.
 pub(crate) trait FileView {
+    /// File completion bound to the provider's measuring kit.
+    type Opener<I: ryo_language::Instruments>: OpenFile;
+
+    /// Bind a handle for opening files throughout the linked provider's lifetime.
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The kind of the element `at`.
     fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind;
 
@@ -41,4 +49,15 @@ pub(crate) trait FileView {
         end: Offset,
         text: DecodedString<'_>,
     );
+}
+
+/// Opens a borrowed file view once syntax writing is complete.
+pub(crate) trait OpenFile {
+    /// Commit the syntax tree and bind the file's reusable side tables.
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut JsonScratch,
+    ) -> JsonFile<'f>;
 }

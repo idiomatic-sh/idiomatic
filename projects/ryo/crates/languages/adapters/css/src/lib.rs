@@ -7,6 +7,8 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -21,6 +23,7 @@ where
 {
     CssWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(instruments.clone()),
             syntax: cssparser(instruments.clone()),
             instruments,
         },

@@ -3,6 +3,8 @@
 use super::fixtures::fake_walk;
 use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
     FlowFacts, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
 };
@@ -518,6 +520,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(QuietKit),
             syntax,
             embedded: NoEmbedded,
             notes: NotesFake,

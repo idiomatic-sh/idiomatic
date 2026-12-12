@@ -65,3 +65,10 @@ pub(crate) struct WalkWords<'w> {
     /// Reusable buffer for assembling dotted names without per-call heap allocation.
     pub(crate) dotted: RefCell<&'w mut DottedBuffer>,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

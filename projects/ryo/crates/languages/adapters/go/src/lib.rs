@@ -9,6 +9,8 @@ mod types;
 
 pub use types::GoPoint;
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -53,6 +55,7 @@ where
 {
     GoWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(instruments.clone()),
             notes: postcard(),
             instruments,

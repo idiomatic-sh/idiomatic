@@ -49,6 +49,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "markdown.walk.syntax" => ("walk.syntax", "comment", "input.md"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "markdown.walk.finished" => ("walk.finished", "comment", "input.md"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.md"),
         Defines => ("fill.defines", "defines", "input.md"),
         Prose => ("fill.prose", "prose", "input.md"),

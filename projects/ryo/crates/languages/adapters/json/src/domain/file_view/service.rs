@@ -1,8 +1,9 @@
 //! Stateless service implementing `FileView` over a walked JSON file tree.
 
-use super::interface::FileView;
+use super::interface::{FileView, OpenFile};
 use super::types::{
-    ByteBounds, DecodedString, Decodings, ElementText, JsonSyntax, TextSliceBounds,
+    ByteBounds, DecodedString, Decodings, ElementText, FileViews, JsonFile, JsonScratch,
+    JsonSyntax, Modelled, TextSliceBounds,
 };
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -16,6 +17,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -83,5 +93,31 @@ impl FileView for FileViewService {
         let _: Option<TextSliceBounds> = decodings
             .places
             .insert(ByteBounds { start, end }, TextSliceBounds { from, to });
+    }
+}
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut JsonScratch,
+    ) -> JsonFile<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::JsonPoint::WalkFinished,
+        ));
+        let finished_tree = ryo_language::finished(writer);
+        let view = JsonFile {
+            syntax: JsonSyntax {
+                table: finished_tree,
+                text: request.source,
+                file: request.file,
+                decodings: &scratch.decodings,
+            },
+            model: &mut scratch.model,
+            modelled: Modelled::Waiting,
+        };
+        self.instruments.leave(start, &[]);
+        view
     }
 }

@@ -3,7 +3,9 @@
 //! the file over the language's fillers while the parse lives.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{Modelled, TomlFile, TomlScratch, TomlSyntax, TomlWalk};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{TomlScratch, TomlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::service::reads;
 use crate::domain::nodes::types::Node;
@@ -23,7 +25,12 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I> {
+pub(crate) struct WalkPorts<S, I>
+where
+    I: Instruments,
+{
+    /// Finishes the writer and borrows the file's view and scratch storage.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -246,26 +253,8 @@ where
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let finished_tree = {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(TomlPoint::WalkFinished));
-            let built = ryo_language::finished(tree);
-            self.ports.instruments.leave(start, &[]);
-            built
-        };
-        let mut file = TomlFile {
-            syntax: TomlSyntax {
-                table: finished_tree,
-                text: request.source,
-                file: request.file,
-                decodings: &scratch.decodings,
-            },
-            model: &mut scratch.model,
-            line_starts: &mut scratch.line_starts,
-            modelled: Modelled::Waiting,
-        };
+        let mut file = self.ports.views.open(tree, &request, scratch);
+        let finished_tree = file.syntax.table;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
         visit.visit(FileFacts {

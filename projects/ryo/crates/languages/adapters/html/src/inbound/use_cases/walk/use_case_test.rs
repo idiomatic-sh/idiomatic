@@ -333,13 +333,19 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             })
         }
         Given::DemandColumns => {
+            let kit = CountingKit {
+                selected: Some("html.walk.finished".into()),
+                ..CountingKit::default()
+            };
             let summary = fill_with(
-                &instance,
+                &crate::build_walk(kit.clone()),
                 SourcePath::from("sample.html"),
                 SyntaxSource(b"<!-- note -->"),
                 Relation::Comment,
                 all_columns(Count::from(5_usize)),
             )?;
+            assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+            assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {

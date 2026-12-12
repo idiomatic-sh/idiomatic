@@ -48,6 +48,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "json.walk.syntax" => ("walk.syntax", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "json.walk.finished" => ("walk.finished", "comment", "input.jsonc"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.jsonc"),
         Entry => ("fill.entry", "entry", "input.json"),
         Mapping => ("fill.mapping", "mapping", "input.json"),

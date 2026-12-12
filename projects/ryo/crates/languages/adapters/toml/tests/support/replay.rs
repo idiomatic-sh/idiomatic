@@ -48,6 +48,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "toml.walk.syntax" => ("walk.syntax", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "toml.walk.finished" => ("walk.finished", "comment", "input.toml"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.toml"),
         Entry => ("fill.entry", "entry", "input.toml"),
         Mapping => ("fill.mapping", "mapping", "input.toml"),

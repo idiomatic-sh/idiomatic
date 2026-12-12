@@ -368,7 +368,7 @@ impl<S, N, I> Fillers for GoWalk<WalkPorts<S, N, I>>
 where
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
-    I: Send + Sync + 'static,
+    I: ryo_language::Instruments,
 {
     type File<'f>
         = GoWalkFile<'f, N>
