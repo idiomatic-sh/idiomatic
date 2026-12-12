@@ -6,8 +6,9 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_extraction::interface::FactExtraction;
 use crate::domain::fact_extraction::service::FactExtractionService;
-use crate::domain::fields::interface::{FieldTree, Fields as _};
+use crate::domain::fields::interface::{ClassifyFields as _, Fields as _};
 use crate::domain::fields::service::FieldsService;
+use crate::domain::fields::types::{FieldClassifier, TokenBitWord};
 use crate::domain::file_view::types::{RustFile, RustWalk};
 use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
 use crate::domain::language::{interface::Language as _, service::LanguageService};
@@ -35,14 +36,10 @@ use ryo_language::{
     ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId, PropertyText,
     Recognition, Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
     SymbolTableService, Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _,
-    UnknownName, WalkError, WalkRequest, classify_written_fields,
+    UnknownName, WalkError, WalkRequest,
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
-
-/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TokenBitWord(pub(crate) u64);
 
 /// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,42 +127,6 @@ pub(crate) struct WalkFile<'f, N> {
     pub(crate) view: RustFile<'f>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
-}
-
-/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
-fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
-    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    let set = token_bits
-        .get(idx / 64_usize)
-        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
-    if set { Leaf::Token } else { Leaf::Node }
-}
-
-/// Adapter exposing a written `FileTree` plus `token_bits` as a `FieldTree` for in-place role
-/// classification.
-struct WrittenFieldTree<'a> {
-    /// Completed file tree structure.
-    tree: &'a FileTree,
-    /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
-    token_bits: &'a [TokenBitWord],
-}
-
-impl FieldTree for WrittenFieldTree<'_> {
-    fn parent(&self, at: Position) -> Position {
-        self.tree.parent_of(at)
-    }
-
-    fn kind(&self, at: Position) -> Kind {
-        kind_of(self.tree.kind_of(at))
-    }
-
-    fn leaf(&self, at: Position) -> Leaf {
-        is_token_bit(self.token_bits, at)
-    }
-
-    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
-        self.tree.children_of(at).iter().copied()
-    }
 }
 
 /// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
@@ -303,7 +264,7 @@ fn hydrate_segment(
         }
         let kind = tree.kind_of(pos);
         let span = tree.span_of(pos);
-        if is_token_bit(token_bits, pos) == Leaf::Token {
+        if FieldsService.leaf_at(token_bits, pos) == Leaf::Token {
             match tree.property_of(pos, PropertyId::from(0_u16)) {
                 PropertyText::Recorded(decoded) => {
                     BuildersService.decoded_token(
@@ -417,6 +378,8 @@ pub(crate) struct WalkPorts<S, N, I>
 where
     I: Instruments,
 {
+    /// Assigns grammar roles once the complete tree is available.
+    pub(crate) fields: FieldClassifier<I>,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Syntax parser adapter.
@@ -596,16 +559,7 @@ where
                 .instruments
                 .enter(PointName::from(RustPoint::WalkTree));
             if request.fields == FieldRequest::Wanted {
-                let token_bits = &scratch.token_bits;
-                classify_written_fields(tree, |table, at| {
-                    FieldsService.field_bits(FieldsService.field_of(
-                        &WrittenFieldTree {
-                            tree: table,
-                            token_bits,
-                        },
-                        at,
-                    ))
-                });
+                self.ports.fields.classify(tree, &scratch.token_bits);
             }
             self.ports.instruments.leave(
                 start,

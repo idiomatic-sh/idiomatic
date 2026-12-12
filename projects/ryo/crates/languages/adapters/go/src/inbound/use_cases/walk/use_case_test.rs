@@ -4,11 +4,13 @@
 use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::nodes::types::Node;
+use crate::domain::roles::{interface::Roles as _, types::AstField};
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -194,30 +196,42 @@ fn probe_linked_naming(
         crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (mut file_tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
-    let mut visited = false;
-    reader.visit(
-        ryo_language::VisitRequest {
-            request: WalkRequest {
-                path: SourcePath::from(path),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
-                fields: FieldRequest::Wanted,
+    let roles = crate::domain::roles::service::RolesService;
+    for (fields, field) in [
+        (FieldRequest::Wanted, AstField::Package),
+        (FieldRequest::Unwanted, AstField::None),
+    ] {
+        let mut visited = false;
+        reader.visit(
+            ryo_language::VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from(path),
+                    file: FileId::from(0_u32),
+                    source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
+                    fields,
+                },
+                naming,
+                notes: NoteRequest::Unwanted,
+                words: ryo_language::WordRequest::Unwanted,
             },
-            naming,
-            notes: NoteRequest::Unwanted,
-            words: ryo_language::WordRequest::Unwanted,
-        },
-        &mut file_tree,
-        &mut symbols,
-        &mut |_, _| {
-            visited = true;
-        },
-    )?;
-    if visited {
-        Ok("walked")
-    } else {
-        Ok("unexpected")
+            &mut file_tree,
+            &mut symbols,
+            &mut |file, _| {
+                assert_eq!(
+                    file.tree
+                        .children_of(ryo_language::Position::from(0_u32))
+                        .first()
+                        .map(|&at| file.tree.field_of(at)),
+                    Some(roles.field_bits(field))
+                );
+                visited = true;
+            },
+        )?;
+        if !visited {
+            return Ok("unexpected");
+        }
     }
+    Ok("walked")
 }
 
 /// Executes one `walk` behavioral scenario.

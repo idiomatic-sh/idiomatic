@@ -256,6 +256,7 @@ fn probe_error_closes_span() -> &'static str {
 fn probe_demand_columns() -> Result<&'static str, WalkError> {
     for point in [
         "rust.walk.syntax",
+        "ryo_rust::domain::fields::service::FieldClassifier.classify",
         "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
         "ryo_rust::inbound::use_cases::walk::service::function",
         "ryo_rust::domain::file_view::service::FileViewService.fill_relation",

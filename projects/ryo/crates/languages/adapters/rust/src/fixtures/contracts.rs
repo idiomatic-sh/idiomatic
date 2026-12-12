@@ -2,6 +2,7 @@
 
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
+use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
 use crate::domain::package_index::{
@@ -119,6 +120,7 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            fields: FieldsService.classifier(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {

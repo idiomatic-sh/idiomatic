@@ -1,16 +1,17 @@
 //! Implementation of `Fields`: says the grammar role of an element under its parent.
 
-use super::interface::{FieldTree, Fields};
+use super::interface::{ClassifyFields, FieldTree, Fields};
+use super::types::{FieldClassifier, TokenBitWord, WrittenFieldTree};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{is_token, kind, parent};
+use crate::domain::syntax::service::{is_token, kind, kind_of, parent};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ElementReads as _, ElementReadsService, FieldCode, NameText, Position, Tree,
-    field_code_from_le_bytes,
+    ElementReads as _, ElementReadsService, FieldCode, FileTreeWriter, NameText, Position, Tree,
+    TreeRead as _, field_code_from_le_bytes,
 };
 use strum::IntoEnumIterator as _;
 
@@ -116,6 +117,19 @@ field_codes! {
 }
 
 impl Fields for FieldsService {
+    type Classifier<I: ryo_language::Instruments> = FieldClassifier<I>;
+
+    fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FieldClassifier { instruments }
+    }
+
+    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
+        is_token_bit(token_bits, at)
+    }
+
     fn field_bits(&self, field: Field) -> FieldCode {
         field_code_of(field)
     }
@@ -527,4 +541,53 @@ fn binding_role(parent_node: Node, element: Kind, what: Category) -> Field {
         return Field::Qualifier;
     }
     Field::None
+}
+
+/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
+fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    let set = token_bits
+        .get(idx / 64_usize)
+        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
+    if set { Leaf::Token } else { Leaf::Node }
+}
+
+impl FieldTree for WrittenFieldTree<'_> {
+    fn parent(&self, at: Position) -> Position {
+        self.tree.parent_of(at)
+    }
+
+    fn kind(&self, at: Position) -> Kind {
+        kind_of(self.tree.kind_of(at))
+    }
+
+    fn leaf(&self, at: Position) -> Leaf {
+        is_token_bit(self.token_bits, at)
+    }
+
+    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
+        self.tree.children_of(at).iter().copied()
+    }
+}
+
+impl<I: ryo_language::Instruments> ClassifyFields for FieldClassifier<I> {
+    fn classify(&self, tree: &mut FileTreeWriter<'_>, token_bits: &[TokenBitWord]) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldClassifier.classify)
+            )));
+        ryo_language::classify_written_fields(tree, |table, at| {
+            FieldsService.field_bits(FieldsService.field_of(
+                &WrittenFieldTree {
+                    tree: table,
+                    token_bits,
+                },
+                at,
+            ))
+        });
+        self.instruments.leave(start, &[]);
+    }
 }

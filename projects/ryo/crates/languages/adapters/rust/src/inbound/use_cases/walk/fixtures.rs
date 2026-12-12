@@ -3,6 +3,7 @@
 
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
+use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -62,6 +63,7 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            fields: FieldsService.classifier(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: FailingSyntax,
             notes: WalkNotes {
@@ -91,6 +93,7 @@ impl SyntaxPort for FailingSyntax {
 pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
     RustWalk {
         ports: WalkPorts {
+            fields: FieldsService.classifier(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             syntax: FailingSyntax,
             notes: WalkNotes {
