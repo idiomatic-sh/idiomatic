@@ -12,6 +12,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.partition-rule" = "src/partition/service.rs"
 "plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
 "plan.query-pack" = "src/lower/concepts/judge/service.rs"
@@ -21,6 +22,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.partition-rule" = 1
 "plan.expand-pack" = 1
 "plan.query-pack" = 1
 "plan.reachable-steps" = 1
@@ -464,7 +466,14 @@ point = "plan.expansion"
 calls = 1
 counts = { rows_in = 2, rows_out = 180 }
 
+[[points]]
+operation = "plan.partition-rule"
+point = "plan.partition"
+calls = 1
+counts = { rows_in = 159, rows_out = 0 }
+
 [expected_outputs]
+"plan.partition-rule" = ["primary-rule", "primary-partition"]
 "plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]
 "plan.reachable-steps" = ["judge-steps-and-headings"]

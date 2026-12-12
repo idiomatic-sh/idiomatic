@@ -292,6 +292,23 @@ emit d subject \"source\" key(\"span\");";
         .filter(|ev| matches!(ev, LogEvent::Enter(name) if name == "plan.partition"))
         .count();
     assert_eq!(partition_enters, 2);
+    let recorded: Vec<_> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| {
+            if let LogEvent::Leave { point, counts } = event
+                && point == "plan.partition"
+            {
+                Some(counts)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![vec![("rows_in".to_owned(), 2), ("rows_out".to_owned(), 0)]; 2]
+    );
 }
 
 /// Partition wrapper verifying expansion read helpers during `Partition::cut`.

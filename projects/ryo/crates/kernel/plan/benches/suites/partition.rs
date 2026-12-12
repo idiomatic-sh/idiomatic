@@ -154,15 +154,17 @@ fn verify_partition(
     checks: &mut OracleChecks,
 ) {
     let unpacked = unpack_partitions(&expected.inputs, actual);
-    let mut found = Vec::with_capacity(unpacked.rules.len());
-    for rule in &unpacked.rules {
+    let found = partition_rows(&unpacked, &expected.inputs.rule_ids);
+    matches_rows(checks, check_name, &expected.rows, &found);
+}
+
+/// Format the admitted rule's cut, slicing decision and observed step scopes.
+pub(crate) fn partition_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
+    let mut found = Vec::with_capacity(plan.rules.len());
+    for rule in &plan.rules {
         let ordinal = u32::from(rule.rule);
         let index = usize::try_from(ordinal).unwrap_or(usize::MAX);
-        let name = expected
-            .inputs
-            .rule_ids
-            .get(index)
-            .map_or("unknown", String::as_str);
+        let name = rule_ids.get(index).map_or("unknown", String::as_str);
         let mut per_file = 0_usize;
         let mut cross_file = 0_usize;
         for scope in &rule.scopes {
@@ -177,7 +179,7 @@ fn verify_partition(
             format_slice(&rule.slice),
         ));
     }
-    matches_rows(checks, check_name, &expected.rows, &found);
+    found
 }
 
 impl<I> ReplayCase<I> for PartitionReplay<I>
