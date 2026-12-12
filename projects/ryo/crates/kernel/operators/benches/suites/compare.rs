@@ -157,6 +157,15 @@ trait ScalarCase {
     const POINT: Option<&'static str> = None;
 }
 
+/// Price interpreted pattern preparation and check both Unicode subjects.
+struct InterpretedGlob;
+impl ScalarCase for InterpretedGlob {
+    const FUNCTION: Function = Function::GlobAny;
+    const OPERATION: OperationId = OperationId::new("compare.interpreted-glob");
+    const POINT: Option<&'static str> =
+        Some("ryo_operators::compare::concepts::glob_pattern::service::prepare_pattern");
+}
+
 /// Price compiled brace alternatives against independent historical verdicts.
 struct GlobCompiler;
 impl ScalarCase for GlobCompiler {
@@ -356,6 +365,7 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+            suite.run::<PredicateReplay<InterpretedGlob>>(Capture::manifest(&root.join("glob_any")))?;
             suite.run::<PredicateReplay<GlobCompiler>>(Capture::manifest(&root.join("glob_compiled")))?;
             $(suite.run::<$case<$variant>>(Capture::manifest(&root.join(stringify!($directory))))?;)+
             Ok(())
