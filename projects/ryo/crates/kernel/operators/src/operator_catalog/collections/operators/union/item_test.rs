@@ -27,6 +27,7 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
     let result = union(
+        &instrumentation::Off,
         &mut Store::<false>::default(),
         &shape,
         &left.reader(),
