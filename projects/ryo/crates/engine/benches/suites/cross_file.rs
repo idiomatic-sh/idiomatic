@@ -9,10 +9,11 @@ use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileEnv,
-    CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes, Handover,
-    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
-    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
+    BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
+    CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
+    Handover, Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach,
+    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
+    UnboundedBudget,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -30,7 +31,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{Count, StoredRead as _};
+use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _};
 use ryo_tree::LocateService;
 use std::hint::black_box;
 use std::marker::PhantomData;
@@ -146,8 +147,92 @@ where
 }
 
 /// Observed totals `(rules, joined_rows, dependencies, reach_whole)` from one [`CrossFileReplay`] run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CrossFileObserved([u64; 4]);
+#[derive(Default)]
+pub(crate) struct CrossFileObserved([u64; 4], Option<CrossFileAnswers<BenchStore>>);
+
+/// `OnePerKey` keeps the lexicographically first token-link payload per member file.
+fn joined_rows(
+    fixture: &crate::corpus::EngineFixture,
+) -> Result<Vec<(String, [u64; 5])>, ReplayError> {
+    let mut rows = Vec::new();
+    for (index, file) in fixture.files.iter().enumerate() {
+        let ordinal = u32::try_from(index).map_err(|err| ReplayError::new(err.to_string()))?;
+        if fixture
+            .memberships
+            .iter()
+            .any(|&(_, member)| member == ordinal)
+            && let Some(&(start, end)) = file.links.iter().min()
+        {
+            // Published IDs index the answer dictionary, not the input file inventory.
+            let id = u64::try_from(rows.len()).map_err(|err| ReplayError::new(err.to_string()))?;
+            rows.push((
+                file.path.clone(),
+                [
+                    (id << u32::BITS) | u64::from(start),
+                    id,
+                    (u64::from(start) << u32::BITS) | u64::from(end),
+                    0,
+                    0,
+                ],
+            ));
+        }
+    }
+    Ok(rows)
+}
+
+/// Verify both original requests, including the result reused by repeat memoization.
+fn verify_join(
+    expected: &[(String, [u64; 5])],
+    actual: Option<CrossFileAnswers<BenchStore>>,
+) -> Result<(), ReplayError> {
+    let answers = actual.ok_or_else(|| ReplayError::new("cross-file run failed"))?;
+    if !answers.unread.is_empty() || answers.rules.len() != 2 || answers.dependencies.len() != 2 {
+        return Err(ReplayError::new(
+            "missing requests or unexpected unread files",
+        ));
+    }
+    for ((answer, deps), ordinal) in answers.rules.iter().zip(&answers.dependencies).zip(0_u32..) {
+        let request = RequestPlace::from(ordinal);
+        if answer.request != request
+            || answer.rule != RuleOrdinal::from(2)
+            || !answer.skipped.is_empty()
+            || !answer.partial.is_empty()
+            || deps.request != request
+            || !deps.consulted.is_empty()
+            || !deps.observed.is_empty()
+        {
+            return Err(ReplayError::new(format!(
+                "unexpected evidence for request {ordinal}"
+            )));
+        }
+        let RuleAnswer::Rows {
+            rows,
+            partial,
+            words,
+        } = &answer.answer
+        else {
+            return Err(ReplayError::new(format!(
+                "missing join for request {ordinal}"
+            )));
+        };
+        let dictionary = words.read();
+        if !partial.is_empty()
+            || usize::from(rows.width()) != 5
+            || usize::from(rows.rows()) != expected.len()
+            || !expected.iter().zip(0_u32..).all(|((path,wanted), index)| {
+                matches!(dictionary.path(rows.cell(RowNumber::from(index), ColumnNumber::from(1))),ryo_engine::AnswerWord::Known(text) if text.as_ref()==path) && *wanted
+                    == [0_u32, 1, 2, 3, 4].map(|column| {
+                        u64::from(rows.cell(RowNumber::from(index), ColumnNumber::from(column)))
+                    })
+            })
+        {
+            return Err(ReplayError::new(format!(
+                "wrong joined payload for request {ordinal}"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Prepared state `(service, programs, present_word, files, inventory)` for `CrossFileReplay`.
 pub(crate) struct CrossFilePrepared<I>(
@@ -270,12 +355,15 @@ where
             RuleAnswer::Empty { .. } | RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => 0,
         })
         .sum();
-    CrossFileObserved([
-        u64::try_from(answers.rules.len()).unwrap_or(u64::MAX),
-        joined,
-        u64::try_from(answers.dependencies.len()).unwrap_or(u64::MAX),
-        reach,
-    ])
+    CrossFileObserved(
+        [
+            u64::try_from(answers.rules.len()).unwrap_or(u64::MAX),
+            joined,
+            u64::try_from(answers.dependencies.len()).unwrap_or(u64::MAX),
+            reach,
+        ],
+        Some(answers),
+    )
 }
 
 /// Replay `CrossFileService` (`project_population`, `receive`, `cross_file`) across the four corpora.
@@ -286,7 +374,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.cross_file.receive_and_evaluate");
     type Prepared = CrossFilePrepared<I>;
-    type Expected = CrossFileObserved;
+    type Expected = ([u64; 4], Vec<(String, [u64; 5])>);
     type Output<'a>
         = CrossFileObserved
     where
@@ -298,6 +386,7 @@ where
         let fixture = decode_capture(capture)?;
         check_ops(capture, <Self as ReplayCase<I>>::OPERATION, 2)?;
         let exp = fixture.expected;
+        let rows = joined_rows(&fixture)?;
         Ok(Preparation {
             prepared: build_cross_file_state(
                 &fixture.present_word,
@@ -305,7 +394,7 @@ where
                 fixture.memberships,
                 kit,
             ),
-            expected: CrossFileObserved([exp[12], exp[13], exp[14], exp[15]]),
+            expected: ([exp[12], exp[13], exp[14], exp[15]], rows),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -325,6 +414,10 @@ where
             "cross-file-reach-whole",
         ];
         check_all(checks, &NAMES, &expected.0, &actual.0);
+        checks.check(
+            "cross-file-joined-answers",
+            verify_join(&expected.1, actual.1),
+        );
     }
 }
 

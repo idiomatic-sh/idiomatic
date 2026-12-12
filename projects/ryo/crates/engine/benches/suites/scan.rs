@@ -117,7 +117,7 @@ type PublishedRows = [Vec<[u64; 3]>; 3];
 
 /// Derive the two local projections directly from the capture, independently of
 /// the language walker, screen proofs, evaluator and table codecs.
-fn expected_rows(
+pub(super) fn expected_rows(
     file: &FixtureFile,
     ordinal: usize,
     literal: &[u8],
@@ -155,29 +155,33 @@ fn expected_rows(
 
 /// Check each binding separately, including empty and partial answers.
 fn verify_rows(
-    expected: &[PublishedRows],
+    expected: &[(String, PublishedRows)],
     actual: &[FileAnswers<BenchStore>],
 ) -> Result<(), ReplayError> {
     if expected.len() != actual.len() {
         return Err(ReplayError::new("missing or extra file answers"));
     }
-    for (file, (want, got)) in expected.iter().zip(actual).enumerate() {
+    for (file, ((path, want), got)) in expected.iter().zip(actual).enumerate() {
         if got.rules.len() != want.len() {
             return Err(ReplayError::new(format!(
                 "file {file}: wrong binding count"
             )));
         }
         for (binding, (rows_expected, outcome)) in want.iter().zip(&got.rules).enumerate() {
-            let matches =
-                match &outcome.answer {
-                    RuleAnswer::Empty { partial } => partial.is_empty() && rows_expected.is_empty(),
-                    RuleAnswer::Rows { rows, partial, .. } => {
-                        partial.is_empty()
+            let matches = match &outcome.answer {
+                RuleAnswer::Empty { partial } => partial.is_empty() && rows_expected.is_empty(),
+                RuleAnswer::Rows {
+                    rows,
+                    partial,
+                    words,
+                } => {
+                    let dictionary = words.read();
+                    partial.is_empty()
                             && !rows_expected.is_empty()
                             && usize::from(rows.width()) == 5
                             && usize::from(rows.rows()) == rows_expected.len()
                             && rows_expected.iter().zip(0_u32..).all(|(wanted, index)| {
-                                *wanted
+                                matches!(dictionary.path(rows.cell(RowNumber::from(index), ColumnNumber::from(1))),ryo_engine::AnswerWord::Known(text) if text.as_ref()==path) && *wanted
                                     == [0_u32, 1, 2].map(|column| {
                                         u64::from(rows.cell(
                                             RowNumber::from(index),
@@ -185,9 +189,9 @@ fn verify_rows(
                                         ))
                                     })
                             })
-                    }
-                    RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => false,
-                };
+                }
+                RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => false,
+            };
             if !matches || outcome.binding != BindingPlace(Count::from(binding)) {
                 return Err(ReplayError::new(format!(
                     "file {file} binding {binding}: projected rows disagree with capture tokens"
@@ -428,7 +432,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.scan.visit_and_publish");
     type Prepared = ScanPrepared<I>;
-    type Expected = ([u64; 7], Vec<PublishedRows>);
+    type Expected = ([u64; 7], Vec<(String, PublishedRows)>);
     type Output<'a>
         = ScanObserved
     where
@@ -448,7 +452,10 @@ where
             .files
             .iter()
             .enumerate()
-            .map(|(index, file)| expected_rows(file, index, fixture.present_word.as_bytes()))
+            .map(|(index, file)| {
+                expected_rows(file, index, fixture.present_word.as_bytes())
+                    .map(|rows| (file.path.clone(), rows))
+            })
             .collect::<Result<_, _>>()?;
         Ok(Preparation {
             prepared: build_scan_state(&fixture.present_word, fixture.files, kit)?,
