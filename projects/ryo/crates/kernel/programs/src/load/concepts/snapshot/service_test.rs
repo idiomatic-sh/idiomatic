@@ -138,9 +138,20 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     let language = sample_language();
     let original = load_two_sample_rules(&loader, &language);
 
-    let snap = ProgramSnapshots::new(Off)
+    let kit = instrumentation::recording::Recorder::default();
+    let snap = ProgramSnapshots::new(kit.clone())
         .snapshot_programs(&original)
         .expect("snapshot succeeds");
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_programs::load::concepts::snapshot::service::snapshot_programs"].outcomes["Succeeded"],
+        1
+    );
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"].calls,
+        1
+    );
     assert_eq!(
         snap.plans.len(),
         1_usize,
@@ -237,12 +248,21 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         languages: &languages,
     });
     assert!(!refused_load.refused.is_empty());
+    let kit = instrumentation::recording::Recorder::default();
     assert_eq!(
-        ProgramSnapshots::new(Off)
+        ProgramSnapshots::new(kit.clone())
             .snapshot_programs(&refused_load.programs)
             .unwrap_err(),
         ProgramsSnapshotFault::HasRefusals
     );
+
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_programs::load::concepts::snapshot::service::snapshot_programs"].outcomes["Failed"],
+        1
+    );
+    assert_eq!(points.len(), 1);
 
     // Valid baseline load to mutate into invalid snapshots.
     let ok_id = rule_id("ok_rule");

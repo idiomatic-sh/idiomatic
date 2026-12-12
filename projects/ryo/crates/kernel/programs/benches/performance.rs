@@ -37,6 +37,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<suites::load::LoadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::bind::BindReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::load::SnapshotReplay>(&subject_dir)?;
     suite.finish()
 }
 

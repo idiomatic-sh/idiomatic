@@ -53,14 +53,17 @@ fn snap_catalogs(catalogs: &[CompactCatalog]) -> Vec<CompactCatalogSnapshot> {
 pub struct ProgramSnapshots<I> {
     /// Extracts plans using the load owner's recorder.
     plans: PreparedSnapshots<I>,
+    /// Recorder shared with the plan encoder.
+    instruments: I,
 }
 
 impl<I: instrumentation::Instruments> ProgramSnapshots<I> {
     /// Construct the plan snapshot service once per encoder.
     #[must_use = "Keep the service for program snapshots."]
-    pub const fn new(instruments: I) -> Self {
+    pub fn new(instruments: I) -> Self {
         Self {
-            plans: PreparedSnapshots::new(instruments),
+            plans: PreparedSnapshots::new(instruments.clone()),
+            instruments,
         }
     }
 
@@ -109,86 +112,92 @@ impl<I: instrumentation::Instruments> ProgramSnapshots<I> {
         &self,
         programs: &Programs,
     ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
-        let state = programs.as_ref();
-        if !state.refusals.is_empty() || state.catalogs.iter().any(|cat| !cat.unplanned.is_empty())
-        {
-            return Err(ProgramsSnapshotFault::HasRefusals);
-        }
-
-        let mut plans = Vec::new();
-        let shared_build = self.snap_shared_build(state.shared_build.as_ref(), &mut plans);
-        let shared_node_count = state
-            .shared_build
-            .as_ref()
-            .map(|shared| node_count(&shared.plan));
-
-        let admitted = state
-            .admitted
-            .iter()
-            .map(|record| {
-                let plan_id = if shared_node_count == Some(node_count(&record.plan)) {
-                    PlanPoolId(0_u32)
-                } else {
-                    let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
-                    plans.push(self.plans.snapshot_prepared(&record.plan));
-                    id
-                };
-                AdmittedRecordSnapshot {
-                    plan_id,
-                    rule_bases: record.bases.to_vec(),
-                    rule_hosted: record.hosted.to_vec(),
-                    rule_admission: record.admission,
-                    remapped_cut: match &record.cut {
-                        None => OptionalRuleCut::Absent,
-                        Some(cut) => OptionalRuleCut::Cut(cut.clone()),
-                    },
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::snapshot_programs)).into(),
+            || {
+                let state = programs.as_ref();
+                if !state.refusals.is_empty()
+                    || state.catalogs.iter().any(|cat| !cat.unplanned.is_empty())
+                {
+                    return Err(ProgramsSnapshotFault::HasRefusals);
                 }
-            })
-            .collect();
 
-        let catalogs = snap_catalogs(&state.catalogs);
+                let mut plans = Vec::new();
+                let shared_build = self.snap_shared_build(state.shared_build.as_ref(), &mut plans);
+                let shared_node_count = state
+                    .shared_build
+                    .as_ref()
+                    .map(|shared| node_count(&shared.plan));
 
-        let plan_index = state
-            .plan_index
-            .iter()
-            .map(|(&rule_ordinal, loc)| PlanLocationSnapshot {
-                rule_ordinal,
-                catalog_index: loc.catalog,
-                planned_index: loc.planned,
-            })
-            .collect();
+                let admitted = state
+                    .admitted
+                    .iter()
+                    .map(|record| {
+                        let plan_id = if shared_node_count == Some(node_count(&record.plan)) {
+                            PlanPoolId(0_u32)
+                        } else {
+                            let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
+                            plans.push(self.plans.snapshot_prepared(&record.plan));
+                            id
+                        };
+                        AdmittedRecordSnapshot {
+                            plan_id,
+                            rule_bases: record.bases.to_vec(),
+                            rule_hosted: record.hosted.to_vec(),
+                            rule_admission: record.admission,
+                            remapped_cut: match &record.cut {
+                                None => OptionalRuleCut::Absent,
+                                Some(cut) => OptionalRuleCut::Cut(cut.clone()),
+                            },
+                        }
+                    })
+                    .collect();
 
-        Ok(ProgramsSnapshot {
-            symbols: snapshot_frozen(&state.symbols),
-            absent: state.absent,
-            plans,
-            catalogs,
-            admitted_index: state
-                .admitted_index
-                .iter()
-                .map(|(&rule, &index)| RuleIndexEntry { rule, index })
-                .collect(),
-            admitted,
-            emit_index: state
-                .emit_index
-                .iter()
-                .map(|(&rule, &index)| RuleIndexEntry { rule, index })
-                .collect(),
-            emits: state.emits.clone(),
-            ordinary_coverage: state
-                .ordinary_coverage
-                .iter()
-                .map(|(&rule, &index)| RuleIndexEntry { rule, index })
-                .collect(),
-            slice_coverage: state
-                .slice_coverage
-                .iter()
-                .map(|(&rule, &index)| RuleIndexEntry { rule, index })
-                .collect(),
-            coverages: state.coverages.clone(),
-            plan_index,
-            shared_build,
-        })
+                let catalogs = snap_catalogs(&state.catalogs);
+
+                let plan_index = state
+                    .plan_index
+                    .iter()
+                    .map(|(&rule_ordinal, loc)| PlanLocationSnapshot {
+                        rule_ordinal,
+                        catalog_index: loc.catalog,
+                        planned_index: loc.planned,
+                    })
+                    .collect();
+
+                Ok(ProgramsSnapshot {
+                    symbols: snapshot_frozen(&state.symbols),
+                    absent: state.absent,
+                    plans,
+                    catalogs,
+                    admitted_index: state
+                        .admitted_index
+                        .iter()
+                        .map(|(&rule, &index)| RuleIndexEntry { rule, index })
+                        .collect(),
+                    admitted,
+                    emit_index: state
+                        .emit_index
+                        .iter()
+                        .map(|(&rule, &index)| RuleIndexEntry { rule, index })
+                        .collect(),
+                    emits: state.emits.clone(),
+                    ordinary_coverage: state
+                        .ordinary_coverage
+                        .iter()
+                        .map(|(&rule, &index)| RuleIndexEntry { rule, index })
+                        .collect(),
+                    slice_coverage: state
+                        .slice_coverage
+                        .iter()
+                        .map(|(&rule, &index)| RuleIndexEntry { rule, index })
+                        .collect(),
+                    coverages: state.coverages.clone(),
+                    plan_index,
+                    shared_build,
+                })
+            },
+        )
     }
 }
 

@@ -14,10 +14,12 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.snapshot" = "src/load/concepts/snapshot/service.rs"
 "programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
+"programs.snapshot" = 1
 "programs.load" = 1
 "programs.bind" = 1
 
@@ -134,6 +136,14 @@ calls = 2
 counts = {}
 outcomes = { accepted = 2 }
 
+[[points]]
+operation = "programs.snapshot"
+point = "ryo_programs::load::concepts::snapshot::service::snapshot_programs"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"programs.snapshot" = ["shared-plan-pool", "load-summary", "load-admitted-rules"]
 "programs.load" = ["load-summary", "load-admitted-rules"]
 "programs.bind" = ["bind-summary", "bind-rules", "bind-inputs"]
