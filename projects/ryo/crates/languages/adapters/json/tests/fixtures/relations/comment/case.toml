@@ -13,13 +13,24 @@ roles = ["expected"]
 sha256 = "ac14434b37b85e9184a0362c70ef961fb3e17bcc08a861121f767d03abeb4489"
 
 [components]
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"walk.syntax" = 1
 "fill.comment" = 1
 
 [[points]]
 operation = "fill.comment"
 point = "ryo_json::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"walk.syntax" = "json.walk.syntax"
+
+[[points]]
+operation = "walk.syntax"
+point = "json.walk.syntax"
 calls = 1
 counts = {}

@@ -36,6 +36,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "rust.walk.syntax" => ("walk.syntax", "comment", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.rs"),
         Annotates => ("fill.annotates", "annotates", "input.rs"),
         Assigns => ("fill.assigns", "assigns", "input.rs"),

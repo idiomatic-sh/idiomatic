@@ -65,3 +65,29 @@ fn an_empty_registry_fails_before_loading_inputs() {
     .expect_err("empty registry");
     assert!(error.to_string().contains("no registered unit cases"));
 }
+
+/// Isolating a point keeps its production origin even when another operation wraps it.
+#[test]
+fn selecting_a_nested_point_preserves_its_source_and_counts() {
+    use instrumentation::{Instruments as _, PointName};
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.at_point("nested");
+    kit.measure(PointName::from("outer"), || {
+        let start = kit.enter(PointName::from("nested"));
+        kit.measure(PointName::from("sibling"), || ());
+        kit.leave(start, &[]);
+    });
+    let snapshot = recorder.observations().expect("balanced recording");
+    assert_eq!(snapshot.first_entry, Some(file!()));
+    assert_eq!(snapshot.points.len(), 1);
+    assert_eq!(
+        snapshot.points[&crate::artifacts::RecordedName("nested".into())]
+            .counts
+            .calls
+            .0,
+        1
+    );
+    recorder.begin_sample();
+    kit.measure(PointName::from("sibling"), || ());
+    assert!(recorder.observations().expect("balanced").points.is_empty());
+}
