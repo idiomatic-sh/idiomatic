@@ -83,6 +83,7 @@ fixture_module!(
     string_literal,
     "../fixtures/relations/string_literal/expected.rs"
 );
+fixture_module!(invocation, "../fixtures/relations/invocation/expected.rs");
 fixture_module!(
     syntax_child,
     "../fixtures/relations/syntax_child/expected.rs"
@@ -144,6 +145,7 @@ pub(crate) fn catalog_fixtures() -> Vec<(Relation, &'static str, Expected)> {
         fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
         fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::SyntaxChild, syntax_child::expected()),
+        (Relation::SyntaxChild, "invocation", invocation::expected()),
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
     ]);
     cases

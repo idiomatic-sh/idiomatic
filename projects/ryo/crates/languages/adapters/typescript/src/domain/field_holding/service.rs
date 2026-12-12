@@ -275,9 +275,6 @@ const fn positional_type_and_call_roles(holder: Node) -> Option<&'static [Field]
     if matches!(holder, Node::TSTypeAliasDeclaration) {
         return Some(&[Field::Id, Field::TypeAnnotation]);
     }
-    if matches!(holder, Node::CallExpression | Node::NewExpression) {
-        return Some(&[Field::Callee, Field::Arguments]);
-    }
     if matches!(holder, Node::TaggedTemplateExpression) {
         return Some(&[Field::Tag, Field::Quasi]);
     }

@@ -23,6 +23,19 @@ impl<'i, I> NumberedFieldsService<'i, I> {
 }
 
 impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, I> {
+    fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NumberedFieldsService.invocation)
+            )));
+        let field = FieldPlacingService.placed_nth(family, at, &[Field::Callee, Field::Arguments]);
+        self.instruments.leave(start, &[]);
+        field
+    }
+
     fn field_of_child(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let Some(&child) = family.kinds.get(at.0) else {
             return Field::None;
@@ -54,6 +67,11 @@ impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, 
                 Field::SuperTypeArguments
             }
             Kind::Node(Node::TSTypeParameterInstantiation) => Field::TypeArguments,
+            Kind::Node(_)
+                if matches!(family.holder, Node::CallExpression | Node::NewExpression) =>
+            {
+                self.invocation(family, at)
+            }
             Kind::Node(_) => {
                 FieldHoldingService::new(self.instruments).held(family, at, family.holder, child)
             }

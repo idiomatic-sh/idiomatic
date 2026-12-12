@@ -593,7 +593,7 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Only expression operators and type parameter children trigger the two sibling scans.
+/// Each numbered field scan runs only for the corresponding child inside a tree write.
 fn check_field_projections() -> Result<(), String> {
     let log = PointLog::default();
     let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
@@ -607,9 +607,13 @@ fn check_field_projections() -> Result<(), String> {
     let parameter = PointName::from(
         "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter",
     );
+    let invocation = PointName::from(
+        "ryo_typescript::domain::numbered_fields::service::NumberedFieldsService.invocation",
+    );
     for source in [
         "const x = 1;",
         "function f<T extends V = W>(x:T){ return !x || x; }",
+        "new C<T>(x); f()",
     ] {
         let request = VisitRequest {
             request: WalkRequest {
@@ -636,7 +640,7 @@ fn check_field_projections() -> Result<(), String> {
         .into_iter()
         .filter(|event| {
             let (Event::Enter(name) | Event::Leave(name)) = event;
-            [write, operator, parameter].contains(name)
+            [write, operator, parameter, invocation].contains(name)
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -656,8 +660,16 @@ fn check_field_projections() -> Result<(), String> {
             Event::Enter(operator),
             Event::Leave(operator),
             Event::Leave(write),
+            Event::Enter(write),
+            Event::Enter(invocation),
+            Event::Leave(invocation),
+            Event::Enter(invocation),
+            Event::Leave(invocation),
+            Event::Enter(invocation),
+            Event::Leave(invocation),
+            Event::Leave(write),
         ],
-        "the name, constraint, default, unary and logical operators must be resolved inside the second tree write"
+        "type parameters and operators belong to the second write, two callees and one argument to the third"
     );
     Ok(())
 }
