@@ -189,6 +189,29 @@ fn check_file_demands() -> Result<(), String> {
         [1, 1, 1, 2],
     )?;
     check_batches(b"package p\n", go_names, [0; 4])?;
+    let lookups = [
+        (
+            Relation::Scope,
+            "ryo_go::domain::scopes::service::ScopeWriter.scope_rows",
+            "ryo_go::domain::relations::collections::relations::scope::item::ScopeItem.fill",
+        ),
+        (
+            Relation::Reference,
+            "ryo_go::domain::slots::service::SlotsService.reference_rows",
+            "ryo_go::domain::relations::collections::relations::reference::item::ReferenceItem.fill",
+        ),
+        (
+            Relation::Resolves,
+            "ryo_go::domain::specs::service::ResolutionWriter.resolves_rows",
+            "ryo_go::domain::relations::collections::relations::resolves::item::ResolvesItem.fill",
+        ),
+    ];
+    check_batches(
+        b"package p\ntype Local struct{}\nfunc f(x Local){ use(x) }\n",
+        lookups,
+        [2, 3, 1],
+    )?;
+    check_batches(b"package p\n", lookups, [1, 0, 0])?;
     Ok(())
 }
 
@@ -241,7 +264,7 @@ fn check_batches<const N: usize>(
                         Some(count),
                         "all sites for {relation:?}"
                     );
-                    // Node zero is the module, outside the selected sites.
+                    // A module key must still return every row for these whole-only readers.
                     let key = Demand::Key {
                         column: ColumnNumber::from(0_u32),
                         key: CellWord::from(0_u64),

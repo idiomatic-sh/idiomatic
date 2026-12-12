@@ -1,14 +1,17 @@
 //! Implementation of `Specs`.
 
 use super::interface::Specs;
+use super::types::ResolutionWriter;
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{before, kind, nodes, parent, token, tokens};
+use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
+use ryo_language::TreeRead as _;
 use ryo_language::{Cells as _, CellsService, Count, NodeId, Position, Symbol};
 
 /// Stateless service implementing `Specs`.
@@ -60,6 +63,14 @@ fn declares_type(
 }
 
 impl Specs for SpecsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = ResolutionWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ResolutionWriter { instruments }
+    }
+
     fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
         tokens(tree, parent(tree, spec)).find_map(|each| {
             if each.token == Token::Const {
@@ -172,5 +183,42 @@ impl Specs for SpecsService {
             }
         }
         CellsService.node_id(tree.file, above)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteResolutions for ResolutionWriter<'_, I> {
+    fn resolves_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ResolutionWriter.resolves_rows)
+            )));
+        for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Ident))) {
+            let Some(typed) = SpecsService.written_as_type(tree, at) else {
+                continue;
+            };
+            let Some(name) = GoNamesService.name_of(tree, words, typed) else {
+                continue;
+            };
+            let Some(definition) = SpecsService.binding_of(tree, words, at, name) else {
+                continue;
+            };
+            rows.write(ryo_language::ResolvesRow {
+                occurrence: node_cell(tree, at),
+                owner: SpecsService.holder(tree, at),
+                name,
+                definition: node_cell(tree, definition),
+                file: tree.file,
+                span: span_of(tree, at),
+            });
+        }
+        self.instruments.leave(start, &[]);
     }
 }

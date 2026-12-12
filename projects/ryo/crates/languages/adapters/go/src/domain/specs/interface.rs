@@ -6,6 +6,13 @@ use ryo_language::{NodeId, Position, Symbol};
 
 /// Operations for reading Go `ValueSpec`, `TypeSpec`, and `ImportSpec` declarations.
 pub(crate) trait Specs {
+    /// The file writer associated with these syntax readers.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteResolutions;
+    /// Borrow the enclosing worker's kit for a file batch.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Returns what the enclosing `GenDecl` of `spec` declares.
     fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares>;
     /// Iterates the names declared by a `ValueSpec`.
@@ -38,4 +45,15 @@ pub(crate) trait Specs {
     ) -> Option<Position>;
     /// Returns the owning `TypeSpec`, `FuncDecl`, or file `NodeId` enclosing `at`.
     fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId;
+}
+
+/// File-level resolves rows for the requested tree.
+pub(crate) trait WriteResolutions {
+    /// Stream resolves rows from one Go file.
+    fn resolves_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+    );
 }

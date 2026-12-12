@@ -55,10 +55,8 @@ fn subject(parent_kind: Input) -> Value {
         file: FileId::from(0_u32),
     };
     let ident = Position::from(1_u32);
-    (
-        SlotsService.slot_of(&tree, ident),
-        SlotsService.referencing(&tree, ident),
-    )
+    let slots = SlotsService::new(&crate::fixtures::contract::QuietKit);
+    (slots.slot_of(&tree, ident), slots.referencing(&tree, ident))
 }
 
 #[test]
