@@ -9,6 +9,7 @@ use super::types::{
 };
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_inputs::service::FactCacheReset;
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
@@ -182,6 +183,8 @@ pub struct ScreeningPassService<E>
 where
     E: ScreeningPassEnv,
 {
+    /// Clears fact state at each file boundary.
+    cache_reset: FactCacheReset<E::Instruments>,
     /// Partition file work before applying screens.
     grouper: FileEntryGrouper<E::Instruments>,
     /// Foreign screen service.
@@ -200,6 +203,7 @@ where
     #[must_use = "Pass ScreeningPassService into ScanService::new."]
     pub fn new(screen: E::Screen, symbols: E::Symbols, instruments: E::Instruments) -> Self {
         Self {
+            cache_reset: FactCacheReset::new(instruments.clone()),
             grouper: FileEntryGrouper::new(instruments.clone()),
             screen,
             symbols,
@@ -295,10 +299,11 @@ where
         S: Tables,
         F: FactAccess,
     {
-        worker_group
-            .fact_cache
-            .release_all(&mut worker_group.buffers);
-        worker_group.fact_cache = FileFactCache::new(catalog_len);
+        self.cache_reset.reset(
+            &mut worker_group.fact_cache,
+            &mut worker_group.buffers,
+            catalog_len,
+        );
         let vocab = if group.fixed_field_words.as_slice().is_empty() {
             FieldVocabulary::PerFile
         } else {

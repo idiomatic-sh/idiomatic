@@ -6,7 +6,7 @@ use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleMutable, RuleTarget,
 };
-use crate::scan::concepts::answers::service::{CertifiedLocationContext, publish_locations};
+use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
 use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
 use crate::scan::concepts::crossing_origins::service::{
     FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
@@ -347,6 +347,8 @@ enum ResolvedBound {
 
 /// Constructed sub-service owning per-rule dispatch and its [`RuleEvalService`] child.
 pub(crate) struct RuleDispatchService<Runner, Op, I> {
+    /// Publishes exact screen candidates.
+    publisher: LocationPublisher<I>,
     /// Per-rule operator evaluation sub-service.
     eval: RuleEvalService<Runner, Op, I>,
     /// Measuring adapter.
@@ -369,7 +371,11 @@ where
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
     pub(crate) fn new(runner: Runner, operators: Op, instruments: I) -> Self {
         let eval = RuleEvalService::new(runner, operators, instruments.clone());
-        Self { eval, instruments }
+        Self {
+            publisher: LocationPublisher::new(instruments.clone()),
+            eval,
+            instruments,
+        }
     }
 
     /// Evaluates one enabled rule, updating `state`'s findings, carry batches, frontiers, and counters.
@@ -596,7 +602,6 @@ where
         S: Tables,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
-        let pub_start = self.instruments.enter(ScanPoint::ScanPublish.into());
         let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
         let file_id: FileId = target.loop_ctx.file.file;
         let source_bytes: FileBytes<'_> = target.loop_ctx.source_bytes;
@@ -609,16 +614,13 @@ where
             paths: target.paths,
             tree: target.tree_ref,
         };
-        let res = publish_locations(answer_words, buffers, &ctx, |span| {
+        let res = self.publisher.publish(answer_words, buffers, &ctx, |span| {
             locate(span, source_bytes)
         });
-        self.instruments.leave(pub_start, &[]);
         match res {
             Ok(rows) if usize::from(rows.rows()) > 0_usize => {
                 inc_rule(&mut counters.certified);
                 inc_rule(&mut counters.productive);
-                self.instruments
-                    .outcome(ScanPoint::ScanPublish.into(), ScanOutcome::Certified.into());
                 RuleAnswer::Rows {
                     rows,
                     words: answer_words.clone(),
@@ -628,8 +630,6 @@ where
             Ok(_) => {
                 inc_rule(&mut counters.certified);
                 inc_rule(&mut counters.empty);
-                self.instruments
-                    .outcome(ScanPoint::ScanPublish.into(), ScanOutcome::Certified.into());
                 RuleAnswer::Empty {
                     partial: Vec::new(),
                 }

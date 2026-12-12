@@ -1,7 +1,7 @@
 //! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
 
 use super::service::{
-    CertifiedLocationContext, publish_locations, retain_candidates, subject_admitted,
+    CertifiedLocationContext, LocationPublisher, retain_candidates, subject_admitted,
 };
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
@@ -377,15 +377,28 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
         paths: &paths,
         tree: &tree,
     };
-    let answers = publish_locations(&words, &mut buffers, &ctx, |span| {
-        locate_test_span(&mut locator, b"abc", span)
-    })
-    .expect("certified");
+    let kit = instrumentation::recording::Recorder::default();
+    let publisher = LocationPublisher::new(kit.clone());
+    let answers = publisher
+        .publish(&words, &mut buffers, &ctx, |span| {
+            locate_test_span(&mut locator, b"abc", span)
+        })
+        .expect("certified");
     assert_eq!(answers.rows(), RowCount::from(1_usize));
 
     let bad_ctx = CertifiedLocationContext { paths: &[], ..ctx };
-    let err = publish_locations(&words, &mut buffers, &bad_ctx, |span| {
+    let err = publisher.publish(&words, &mut buffers, &bad_ctx, |span| {
         locate_test_span(&mut locator, b"abc", span)
     });
     assert!(matches!(err, Err(FileRefusal::Answer(_))));
+    let snapshot = kit.snapshot().expect("balanced on success and refusal");
+    let points = &snapshot
+        .threads
+        .values()
+        .next()
+        .expect("this thread")
+        .points;
+    let publication = points.get("execute.scan.publish").expect("publication");
+    assert_eq!(publication.calls, 2);
+    assert_eq!(publication.outcomes.get("certified"), Some(&1));
 }

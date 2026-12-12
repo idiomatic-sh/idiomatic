@@ -193,3 +193,6 @@ pub(crate) const WIRE_OUTCOME_PARTIAL: &[u8] = b"partial";
 
 /// No materialized emit table was available for row location.
 pub(crate) const WIRE_OUTCOME_NO_TABLE: &[u8] = b"no_table";
+
+/// Release the preceding file tables and reset lazy fill state for this group.
+pub(crate) const POINT_EXECUTE_SCAN_RESET_FACTS: &[u8] = b"execute.scan.reset_facts";

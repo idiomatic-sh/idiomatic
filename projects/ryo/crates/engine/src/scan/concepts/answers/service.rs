@@ -541,12 +541,54 @@ fn location_shape(columns: &[LocationColumn]) -> Shape {
     Shape::from(shape_cols)
 }
 
+/// Publishes answers certified by the screening pass.
+pub(crate) struct LocationPublisher<I> {
+    /// Recorder chosen by the rule dispatcher.
+    instruments: I,
+}
+
+impl<I> LocationPublisher<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the measurement adapter once per dispatcher.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Publishes a screen-certified `ExactCandidate` directly from proved tree positions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
+    pub(crate) fn publish<S>(
+        &self,
+        words: &AnswerWords,
+        buffers: &mut FileBuffers<S>,
+        ctx: &CertifiedLocationContext<'_>,
+        locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
+    ) -> Result<S::Answers, FileRefusal>
+    where
+        S: Tables,
+    {
+        let point = crate::scan::types::ScanPoint::ScanPublish.into();
+        let result = self.instruments.measure(point, || {
+            publish_locations(words, buffers, ctx, locate_span)
+        });
+        if result.is_ok() {
+            self.instruments
+                .outcome(point, crate::scan::types::ScanOutcome::Certified.into());
+        }
+        result
+    }
+}
+
 /// Publishes a screen-certified `ExactCandidate` directly from proved tree positions.
 ///
 /// # Errors
 ///
 /// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
-pub(crate) fn publish_locations<S>(
+fn publish_locations<S>(
     words: &AnswerWords,
     buffers: &mut FileBuffers<S>,
     ctx: &CertifiedLocationContext<'_>,
