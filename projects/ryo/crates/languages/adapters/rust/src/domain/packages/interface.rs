@@ -67,7 +67,7 @@ pub(crate) trait Packages {
     ) -> BTreeMap<RepoPath, ryo_language::FileId>;
 
     /// Why a dependency on a package that no workspace holds leaves the rows partly read.
-    fn unanalyzed_cause(&self, dependency: &Dependency) -> Cause;
+    fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause;
 }
 
 /// Perform one pass over the supplied paths and the repository answers available so far.

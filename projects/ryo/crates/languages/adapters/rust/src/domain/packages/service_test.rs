@@ -414,6 +414,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    let depender = RepoPath("app/Cargo.toml".into());
+    let target = RepoPath("support/Cargo.toml".into());
+    assert_eq!(
+        PackagesService.unanalyzed_cause(&depender, &target),
+        super::types::Cause::Unanalyzed { depender, target }
+    );
 }
 
 #[test]

@@ -27,8 +27,9 @@ ryo_language::reads! {
             when identity(PackagesService.is_unanalyzed(&located.packages, dependency)) {
                 // The rows missing are the ones the package depended on would write, about its own manifest.
                 Analysis::Unanalyzed => {
-                    given unread = dependency.target.as_ref().and_then(|target| located.listed.get(target)).copied()?;
-                    partial_at unread, PackagesService.unanalyzed_cause(dependency).to_string() => ryo_language::Missing::Any;
+                    given target = dependency.target.as_ref()?;
+                    given unread = located.listed.get(target).copied()?;
+                    partial_at unread, PackagesService.unanalyzed_cause(&dependency.source,target).to_string() => ryo_language::Missing::Any;
                 }
                 Analysis::Analyzed => {}
             }

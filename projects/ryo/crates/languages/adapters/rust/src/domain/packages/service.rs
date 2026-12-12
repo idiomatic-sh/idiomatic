@@ -367,15 +367,6 @@ fn numbered(
     listed.chain(unlisted).collect()
 }
 
-/// Why a dependency on a package that no workspace holds leaves the rows partly read.
-#[must_use = "discarding the returned value drops computed data"]
-fn unanalyzed_cause(dependency: &Dependency) -> Cause {
-    Cause::Unanalyzed {
-        depender: dependency.source.clone(),
-        target: dependency.target.clone().unwrap_or_default(),
-    }
-}
-
 /// Stateless service implementing `Packages`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PackagesService;
@@ -444,8 +435,11 @@ impl super::interface::Packages for PackagesService {
         numbered(files, packages)
     }
 
-    fn unanalyzed_cause(&self, dependency: &Dependency) -> Cause {
-        unanalyzed_cause(dependency)
+    fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause {
+        Cause::Unanalyzed {
+            depender: depender.clone(),
+            target: target.clone(),
+        }
     }
 }
 
