@@ -3,7 +3,6 @@ use super::schema::{KernelDispatch, PullKind, PullRequest};
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
-use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::traversal::service as traversal;
@@ -458,55 +457,6 @@ where
     }
 }
 
-/// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
-pub(crate) fn run_paired<'a, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    left: &S::Reader<'a>,
-    right: &S::Reader<'a>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Resources,
-{
-    match &node.call {
-        Call::AsOf(args) => sets::as_of(run, node, args, left, right),
-        Call::OrderedMatch(args) => sets::ordered_match(run, node, args, left, right),
-        Call::Base(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::Antijoin(_)
-        | Call::Union(_)
-        | Call::Intersection(_)
-        | Call::Difference(_)
-        | Call::SubtreeClass(_)
-        | Call::OrderedDfs(_)
-        | Call::Worklist(_)
-        | Call::Axis(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => Err(OperatorFault::WrongOperation),
-    }
-}
-
 /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
 fn run_axis<'r, D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -665,7 +615,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
         R: Resources,
     {
         match &node.call {
-            Call::Rows(_) => sets::rows(run, step),
+            Call::Rows(_) => self.rows(run, step),
             Call::Intersection(_) | Call::Difference(_) => {
                 let hit = if matches!(node.call, Call::Intersection(_)) {
                     RowHit::Hit

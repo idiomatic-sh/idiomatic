@@ -382,5 +382,13 @@ pub(crate) fn historical_worker_replays(
         "item.intersection",
         "intersection"
     );
+    worker_case!(AsOfReplay, AsOf, "item.as-of", "as-of");
+    worker_case!(
+        OrderedMatchReplay,
+        OrderedMatch,
+        "item.ordered-match",
+        "ordered-match"
+    );
+    worker_case!(RowsReplay, Rows, "item.rows", "rows");
     Ok(())
 }

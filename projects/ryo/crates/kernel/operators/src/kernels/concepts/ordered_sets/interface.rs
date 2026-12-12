@@ -3,8 +3,11 @@
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
+use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
+use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::resources::interface::Resources;
 use ryo_table::TableRead;
 use ryo_table::Tables;
 /// Run set operators against the current row store.
@@ -40,6 +43,48 @@ pub(crate) trait SetKernels {
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
         expected: ryo_table::RowHit,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables;
+    /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
+    fn run_paired<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources;
+    /// Pair rows at their nearest eligible positions.
+    fn as_of<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &AsOfArguments,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables;
+    /// Publish consumed pairs of ordered input rows.
+    fn ordered_match<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &OrderedMatchArguments,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources;
+    /// Write the rows encoded in the shared literal recipe.
+    fn rows<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        step: &StepRecipe,
     ) -> Result<(), OperatorFault>
     where
         S: Tables;

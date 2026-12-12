@@ -2,6 +2,7 @@
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::Side;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `ordered-match`: left and right rows of one key paired in the order of their order columns.
@@ -305,7 +306,7 @@ where
 }
 
 /// Join paired inputs in original group order and project the written output columns.
-pub(crate) fn run<Rows>(
+pub(in crate::operator_catalog) fn run<Rows>(
     left: &Input<'_, Rows>,
     right: &Input<'_, Rows>,
     output: &[OutputColumn],
@@ -394,3 +395,44 @@ where
 }
 
 item!(OrderedMatch, OrderedMatchArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::OrderedMatchKernel for Owner
+{
+    type Arguments = OrderedMatchArguments;
+    /// Consume later rows once per key in order.
+    fn write_ordered_match<T>(
+        &self,
+        arguments: &OrderedMatchArguments,
+        left: ShapedInput<'_, T>,
+        right: ShapedInput<'_, T>,
+        dictionary: &Dictionary,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        T: TableColumns,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                run(
+                    &Input {
+                        rows: left.rows,
+                        shape: left.shape,
+                        keys: &arguments.left_on,
+                        order: &arguments.left_order,
+                    },
+                    &Input {
+                        rows: right.rows,
+                        shape: right.shape,
+                        keys: &arguments.right_on,
+                        order: &arguments.right_order,
+                    },
+                    &arguments.output,
+                    Pairing::Consume(dictionary),
+                    None,
+                    out,
+                )
+            })
+    }
+}
