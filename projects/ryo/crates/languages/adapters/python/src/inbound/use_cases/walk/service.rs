@@ -8,7 +8,11 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::indent_region::service::IndentRegionService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::{PythonFile, PythonWalk, PythonWalkFile};
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::service::NodeService;
+use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::rendering::interface::Rendering as _;
 use crate::domain::rendering::service::RenderingService;
 use crate::domain::standard_library::interface::StandardLibrary as _;
@@ -40,18 +44,68 @@ use ryo_language::{
     TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
 };
 
+/// Passes a `PythonFile` directly into `run` (for `PythonWalk<()>`).
+fn with_direct<R>(file: &mut PythonFile<'_>, run: impl FnOnce(&mut PythonFile<'_>) -> R) -> R {
+    run(file)
+}
+
+/// Materializes the lazy `TypedIndex` (once per file) and borrows a `PythonFile` view for `run`,
+/// preserving `built` and `analysed` state transitions across filler calls.
+fn with_python_file<N, B, F, L, R>(
+    walk_file: &mut PythonWalkFile<'_, N, B, F, L>,
+    run: impl FnOnce(&mut PythonFile<'_>) -> R,
+) -> R {
+    let index = walk_file
+        .typed
+        .get_or_init(|| NodeService.index_ast(walk_file.ast));
+    let own = walk_file
+        .ast
+        .segments
+        .first()
+        .map_or(index.nodes.len(), |segment| {
+            usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
+        });
+    let mut view = PythonFile {
+        syntax: SyntaxFile {
+            table: walk_file.table,
+            nodes: index.nodes.get(..own).unwrap_or_default(),
+            tree: TypedTree {
+                segments: &walk_file.ast.segments,
+                parents: &walk_file.ast.parents,
+                ends: &walk_file.ast.ends,
+                nodes: &index.nodes,
+                annotations: walk_file.ast.annotations,
+                declarations: walk_file.ast.declarations,
+            },
+            text: walk_file.ast.text,
+            file: walk_file.file_id,
+            completeness: walk_file.ast.completeness,
+        },
+        target: walk_file.target,
+        model: walk_file.model,
+        built: walk_file.built,
+        analysed: walk_file.analysed,
+        buffers: walk_file.buffers,
+    };
+    let result = run(&mut view);
+    walk_file.built = view.built;
+    walk_file.analysed = view.analysed;
+    result
+}
+
 /// Generates whole-relation filler methods delegating through `ConnectionService.filled`.
 macro_rules! written {
-    ($file:ident => $extract:expr; $( $module:ident: $relation:ident => $item:path; )*) => {
+    ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                $file: &mut Self::File<'_>,
+                file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let target: &mut PythonFile<'_> = $extract;
-                ConnectionService.filled::<$item>(target, words, demand, rows)
+                $with(file, |target| {
+                    ConnectionService.filled::<$item>(target, words, demand, rows)
+                })
             }
         )*
     };
@@ -59,16 +113,17 @@ macro_rules! written {
 
 /// Generates keyed-relation filler methods delegating through `ConnectionService.filled_keyed`.
 macro_rules! keyed {
-    ($file:ident => $extract:expr; $( $module:ident: $relation:ident => $item:path; )*) => {
+    ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                $file: &mut Self::File<'_>,
+                file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let target: &mut PythonFile<'_> = $extract;
-                ConnectionService.filled_keyed::<$item>(target, words, demand, rows)
+                $with(file, |target| {
+                    ConnectionService.filled_keyed::<$item>(target, words, demand, rows)
+                })
             }
         )*
     };
@@ -268,23 +323,26 @@ pub(super) fn render_file(
     }
 }
 
-/// Shared completeness body for `PythonFile`.
-pub(super) fn completeness_of(file: &PythonFile<'_>) -> FileCompleteness {
+/// Shared completeness body.
+pub(super) fn completeness_of(completeness: Wholeness) -> FileCompleteness {
     FileCompleteness {
-        syntax: file.syntax.completeness.syntax,
-        lexical: file.syntax.completeness.lexical,
+        syntax: completeness.syntax,
+        lexical: completeness.lexical,
     }
 }
 
-/// Shared fill-completeness body for `PythonFile` without eagerly building deferred semantic parts.
+/// Shared fill-completeness body without eagerly building deferred semantic parts.
 ///
 /// Strictly flow-independent: checks only syntax completeness and standard-library target verification.
 /// Per-relation flow partiality (`FlowState::Incomplete`) is reported lazily via `rows.partial(...)`
 /// when a flow-dependent relation is actually filled.
-pub(super) fn fills_are_complete_of(file: &PythonFile<'_>) -> FillCompleteness {
-    let complete = file.syntax.completeness.syntax == SyntaxCompleteness::Complete
+pub(super) fn fills_are_complete_of(
+    completeness: Wholeness,
+    target: crate::domain::standard_library::types::TargetVersion,
+) -> FillCompleteness {
+    let complete = completeness.syntax == SyntaxCompleteness::Complete
         && StandardLibraryService.contains(
-            file.target,
+            target,
             ModulePath(crate::domain::language::constants::STDLIB_PROBE_MODULE),
         ) != StandardLibraryMembership::UnverifiedRelease;
     if complete {
@@ -334,9 +392,9 @@ pub(super) fn vocabulary_of() -> WalkVocabulary {
 
 /// Expands all pure (non-port) filled, keyed, and absent methods for a `Fillers` implementation.
 macro_rules! python_fillers_body {
-    ($file:ident => $extract:expr) => {
+    ($with:path) => {
         written! {
-            $file => $extract;
+            $with;
             annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
             assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem;
             static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
@@ -368,7 +426,7 @@ macro_rules! python_fillers_body {
         }
 
         keyed! {
-            $file => $extract;
+            $with;
             binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
             binding_shadow: BindingShadow => crate::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem;
             constant_key: ConstantKey => crate::domain::relations::collections::relations::constant_key::item::ConstantKeyItem;
@@ -393,7 +451,7 @@ impl Fillers for PythonWalk<()> {
     where
         Self: 'f;
 
-    python_fillers_body!(file => file);
+    python_fillers_body!(with_direct);
 
     absent! {
         brace_format_field: BraceFormatField => NotYetRead;
@@ -407,7 +465,7 @@ impl Fillers for PythonWalk<()> {
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        completeness_of(file)
+        completeness_of(file.syntax.completeness)
     }
 
     fn coverage(relation: Relation) -> Coverage {
@@ -415,7 +473,7 @@ impl Fillers for PythonWalk<()> {
     }
 
     fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(file)
+        fills_are_complete_of(file.syntax.completeness, file.target)
     }
 
     fn named(
@@ -478,7 +536,7 @@ where
     where
         Self: 'f;
 
-    python_fillers_body!(file => &mut file.file);
+    python_fillers_body!(with_python_file);
 
     fn brace_format_parse(
         file: &mut Self::File<'_>,
@@ -486,10 +544,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatParse as RelationsItem>::Row>,
     ) -> Fill {
-        BraceFormatReader {
-            port: file.brace_format,
-        }
-        .fill_parse(&mut file.file, words, rows);
+        let port = file.brace_format;
+        with_python_file(file, |target| {
+            BraceFormatReader { port }.fill_parse(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -499,10 +557,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatField as RelationsItem>::Row>,
     ) -> Fill {
-        BraceFormatReader {
-            port: file.brace_format,
-        }
-        .fill_field(&mut file.file, words, rows);
+        let port = file.brace_format;
+        with_python_file(file, |target| {
+            BraceFormatReader { port }.fill_field(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -512,10 +570,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
-        FormatReader {
-            port: file.format_syntax,
-        }
-        .fill_parse(&mut file.file, words, rows);
+        let port = file.format_syntax;
+        with_python_file(file, |target| {
+            FormatReader { port }.fill_parse(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -525,10 +583,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
-        FormatReader {
-            port: file.format_syntax,
-        }
-        .fill_field(&mut file.file, words, rows);
+        let port = file.format_syntax;
+        with_python_file(file, |target| {
+            FormatReader { port }.fill_field(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -538,10 +596,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
-        FormatSpecificationReader {
-            port: file.brace_format,
-        }
-        .fill_spec(&mut file.file, words, rows);
+        let port = file.brace_format;
+        with_python_file(file, |target| {
+            FormatSpecificationReader { port }.fill_spec(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -551,10 +609,10 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
-        LiteralExpressionReader {
-            port: file.literal_expression,
-        }
-        .fill_parse(&mut file.file, words, rows);
+        let port = file.literal_expression;
+        with_python_file(file, |target| {
+            LiteralExpressionReader { port }.fill_parse(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
@@ -564,10 +622,10 @@ where
         demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatSegment as RelationsItem>::Row>,
     ) -> Fill {
-        RawFormatReader {
-            port: file.format_syntax,
-        }
-        .fill_segment(&mut file.file, words, demand, rows)
+        let port = file.format_syntax;
+        with_python_file(file, |target| {
+            RawFormatReader { port }.fill_segment(target, words, demand, rows)
+        })
     }
 
     fn raw_format_field(
@@ -576,15 +634,15 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
-        RawFormatReader {
-            port: file.format_syntax,
-        }
-        .fill_field(&mut file.file, words, rows);
+        let port = file.format_syntax;
+        with_python_file(file, |target| {
+            RawFormatReader { port }.fill_field(target, words, rows);
+        });
         Fill::Written(FillExtent::Whole)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        completeness_of(&file.file)
+        completeness_of(file.ast.completeness)
     }
 
     fn coverage(relation: Relation) -> Coverage {
@@ -592,7 +650,7 @@ where
     }
 
     fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(&file.file)
+        fills_are_complete_of(file.ast.completeness, file.target)
     }
 
     fn named(
@@ -601,28 +659,36 @@ where
         // ignore: idiomatic.arch/no-dyn-trait - ryo_language::Fillers::named trait boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
-        let mut results = Vec::with_capacity(request.relations.len());
-        for (idx, relation) in request.relations.iter().enumerate() {
-            if **relation == INDENT_REGION {
-                if let Some(sink) = out.get_mut(idx) {
-                    results.push(Ok(IndentRegionService.fill(
-                        &mut file.file,
-                        request.words,
-                        *sink,
-                    )));
+        if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
+            return request
+                .relations
+                .iter()
+                .map(|_| Err(WalkError::Unsupported))
+                .collect();
+        }
+        with_python_file(file, |target| {
+            let mut results = Vec::with_capacity(request.relations.len());
+            for (idx, relation) in request.relations.iter().enumerate() {
+                if **relation == INDENT_REGION {
+                    if let Some(sink) = out.get_mut(idx) {
+                        results.push(Ok(IndentRegionService.fill(target, request.words, *sink)));
+                    } else {
+                        results.push(Err(WalkError::Unsupported));
+                    }
                 } else {
                     results.push(Err(WalkError::Unsupported));
                 }
-            } else {
-                results.push(Err(WalkError::Unsupported));
             }
-        }
-        results
+            results
+        })
     }
 
     fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
-        let note = FactNotesService.noted_walk(&file.file.syntax, tree, bytes);
-        file.notes.write(&note, out);
+        let notes = file.notes;
+        with_python_file(file, |target| {
+            let note = FactNotesService.noted_walk(&target.syntax, tree, bytes);
+            notes.write(&note, out);
+        });
     }
 
     fn render(
@@ -630,7 +696,9 @@ where
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        Ok(render_file(&mut file.file, &request, words))
+        Ok(with_python_file(file, |target| {
+            render_file(target, &request, words)
+        }))
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

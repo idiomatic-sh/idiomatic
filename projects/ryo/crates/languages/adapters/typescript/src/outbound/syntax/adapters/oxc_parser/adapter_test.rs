@@ -3,15 +3,14 @@
 use super::adapter::SyntaxOxcParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
-use crate::outbound::syntax::types::{
-    FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants,
-};
+use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use ryo_language::{Count, FileTree, TreeText as _, finished, writer};
 use std::path::Path;
 use strum::EnumCount as _;
@@ -25,8 +24,10 @@ enum Ask {
     PinnedStandard,
     /// Negative control: comparing a mismatched root reports a difference.
     WrongTreeIsADifference,
-    /// Pure syntax-only walk (`SemanticWant::Omitted`) still reports `oxc_semantic` early errors.
-    SemanticEarlyErrorRejectedOnSyntaxOnly,
+    /// Pure syntax walk skips `oxc_semantic`, while lazy `read_semantics` reports early errors.
+    SemanticEarlyErrorDeferredToLazyPass,
+    /// Standalone `read_semantics` and piggybacked `read_flow(..., Some)` produce identical facts.
+    PiggybackedSemanticsMatchesStandalone,
 }
 
 /// Adapter test input.
@@ -57,9 +58,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
-        name: CaseName("semantic_early_error_rejected_on_syntax_only_walk"),
+        name: CaseName("semantic_early_error_deferred_to_lazy_pass"),
         word: Word::Succeeds,
-        input: || Ask::SemanticEarlyErrorRejectedOnSyntaxOnly,
+        input: || Ask::SemanticEarlyErrorDeferredToLazyPass,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("piggybacked_semantics_matches_standalone"),
+        word: Word::Succeeds,
+        input: || Ask::PiggybackedSemanticsMatchesStandalone,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -128,35 +135,90 @@ fn subject(ask: Input) -> Value {
                 "negative control failed to report difference".to_owned()
             }
         }
-        Ask::SemanticEarlyErrorRejectedOnSyntaxOnly => {
+        Ask::SemanticEarlyErrorDeferredToLazyPass => {
             let mut tree = FileTree::default();
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
+            let mut scratch =
+                <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
                 Dialect::TypeScript,
                 &mut file_writer,
-                Wants {
-                    flow: FlowWant::Omitted,
-                    patterns: PatternWant::Omitted,
-                    semantics: SemanticWant::Omitted,
-                },
                 &mut buffers,
+                &mut scratch,
             );
             if let Err(err) = walked {
                 return format!("walk failed unexpectedly: {err:?}");
             }
             let finalized = finished(&mut file_writer);
-            let errors = usize::from(finalized.syntax_error_count());
-            if errors == 0_usize {
-                "syntax-only walk missed oxc_semantic duplicate-let early error".to_owned()
+            let parse_errors = usize::from(finalized.syntax_error_count());
+            if parse_errors != 0_usize {
+                return format!("syntax-only read unexpectedly ran oxc_semantic ({parse_errors})");
+            }
+            let mut semantics = SemanticFacts::default();
+            adapter.read_semantics(
+                SyntaxSource(source.as_bytes()),
+                Dialect::TypeScript,
+                finalized,
+                &mut scratch,
+                &mut semantics,
+            );
+            if semantics.diagnostics.is_empty() {
+                "lazy read_semantics missed oxc_semantic duplicate-let early error".to_owned()
             } else {
                 String::new()
             }
         }
+        Ask::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(&adapter),
+    }
+}
+
+/// Verifies standalone `read_semantics` and piggybacked `read_flow(..., Some)` produce equal facts.
+fn check_piggybacked_semantics(adapter: &SyntaxOxcParserAdapter) -> String {
+    let mut tree = FileTree::default();
+    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let mut file_writer = writer(&mut tree, kind_count);
+    let mut buffers = WalkBuffers::default();
+    let mut scratch =
+        <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+    let source =
+        "let dup = 1;\nlet dup = 2;\nfunction f(x: number) { const y = { x }; return y.x; }\n";
+    if let Err(err) = adapter.read(
+        SyntaxSource(source.as_bytes()),
+        Dialect::TypeScript,
+        &mut file_writer,
+        &mut buffers,
+        &mut scratch,
+    ) {
+        return format!("walk failed unexpectedly: {err:?}");
+    }
+    let finalized = finished(&mut file_writer);
+    let mut standalone = SemanticFacts::default();
+    adapter.read_semantics(
+        SyntaxSource(source.as_bytes()),
+        Dialect::TypeScript,
+        finalized,
+        &mut scratch,
+        &mut standalone,
+    );
+    let mut flow = FlowFacts::default();
+    let mut piggybacked = SemanticFacts::default();
+    adapter.read_flow(
+        SyntaxSource(source.as_bytes()),
+        Dialect::TypeScript,
+        finalized,
+        &mut scratch,
+        &mut flow,
+        Some(&mut piggybacked),
+    );
+    if standalone == piggybacked && !flow.blocks.is_empty() {
+        String::new()
+    } else {
+        format!("standalone semantics ({standalone:?}) diverged from piggybacked ({piggybacked:?})")
     }
 }
 

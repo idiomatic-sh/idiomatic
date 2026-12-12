@@ -7,7 +7,7 @@
 //!   `tests/fixtures/spelled/`, and verifies `unreachable_kinds.tsv` spelled-kind coverage.
 
 use super::contract::{
-    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
     load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
@@ -16,9 +16,9 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
     ManifestFile, ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position,
-    ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath, SourcePath,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -237,7 +237,6 @@ fn check_relation_fixtures(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut sink = ColumnSink::default();
 
     for fixture in catalog_fixtures() {
@@ -256,7 +255,6 @@ fn check_relation_fixtures(
         };
         let bytes = std::fs::read(&input_path)
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
-        let needs = [rel, Relation::SyntaxTree];
         let visit = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from(shown.as_str()),
@@ -266,9 +264,7 @@ fn check_relation_fixtures(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&needs),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
         reader
@@ -616,7 +612,6 @@ fn load_manifest_case<R>(
 where
     R: ryo_language::NumberedReader + ?Sized,
 {
-    let empty_project = EmptyProject::default();
     let mut rels = Vec::new();
     collect_files(root, root, &mut rels)?;
     rels.sort();
@@ -650,9 +645,7 @@ where
                     notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &empty_project,
+                words: WordRequest::Wanted,
             };
             reader
                 .visit(visit, tree, walk_symbols, &mut |file, _syms| {
@@ -783,7 +776,6 @@ fn check_corpus_suite_and_spelled(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
 
     let mut needs = answered.clone();
     needs.push(Relation::SyntaxTree);
@@ -810,9 +802,7 @@ fn check_corpus_suite_and_spelled(
                     notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Wanted,
                 },
-                needs: RelationNeeds(&needs),
-                named: &[],
-                project: &project,
+                words: WordRequest::Wanted,
             };
             reader
                 .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

@@ -4,16 +4,14 @@
 
 use super::table_fill::ColumnSink;
 use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree,
+    ByteSlice, Bytes, Demand, FactAnswer, FieldRequest, FileId, FilePath, FileTree,
     GivenProjectInventory, Instruments, LanguageNaming, ManifestFile, ManifestText,
-    MeasurementCount, NoteRequest, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectError, ProjectFileRows, ProjectInventoryCompleteness, ProjectRequest,
-    ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath, SourcePath, Symbols,
-    VisitRequest, WalkError, WalkRequest,
+    MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName, ProjectError,
+    ProjectFileRows, ProjectInventoryCompleteness, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use ryo_python::PythonPoint;
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// LIFO span token returned by `PointLog::enter`.
@@ -162,33 +160,11 @@ impl Instruments for PointLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Empty project bridge for standalone walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
-
 /// Exercises `WalkSyntax`, `WalkFinished`, and `WalkModel` telemetry points on `language`.
 fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &PointLog) {
     let mut reader = language.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let source =
         b"from __future__ import annotations\n\ndef f(x: 'int') -> 'str':\n    return str(x)\n";
     let request = VisitRequest {
@@ -200,9 +176,7 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
             notes: NoteRequest::Wanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&[Relation::Defines, Relation::Resolves]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
@@ -236,7 +210,7 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
         "expected strings count >= 1"
     );
     log.assert_balanced_and_reset("happy walk");
-    exercise_walk_error_points(&mut *reader, &mut tree, &mut symbols, &project, log);
+    exercise_walk_error_points(&mut *reader, &mut tree, &mut symbols, log);
 }
 
 /// Exercises error-path span balancing for parse-error and unsupported walk requests.
@@ -244,7 +218,6 @@ fn exercise_walk_error_points(
     reader: &mut dyn ryo_language::NumberedReader,
     tree: &mut FileTree,
     symbols: &mut Symbols,
-    project: &EmptyProject,
     log: &PointLog,
 ) {
     // Error path 1: parse-error Python source still pairs WalkSyntax and WalkFinished in LIFO order.
@@ -257,9 +230,7 @@ fn exercise_walk_error_points(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[Relation::SyntaxError]),
-        named: &[],
-        project,
+        words: WordRequest::Unwanted,
     };
     let broken_walked = reader.visit(broken_req, tree, symbols, &mut |_file, _syms| {});
     assert!(
@@ -298,9 +269,7 @@ fn exercise_walk_error_points(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project,
+        words: WordRequest::Unwanted,
     };
     let unsupported = reader.visit(unsupported_req, tree, symbols, &mut |_, _| {});
     assert_eq!(

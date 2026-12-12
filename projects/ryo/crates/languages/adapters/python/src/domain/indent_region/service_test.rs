@@ -50,9 +50,7 @@ fn subject(source: Input) -> Value {
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: ryo_language::RelationNeeds(&[]),
-        named: &named_refs,
-        project: &project,
+        words: ryo_language::WordRequest::Unwanted,
     };
     let mut column_count = 0_usize;
     let mut row_count = 0_usize;

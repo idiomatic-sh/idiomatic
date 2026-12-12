@@ -1,7 +1,7 @@
 //! The `node` service: implementation of `Node` over a walked file.
 
 use super::interface::Node;
-use super::types::{Numbered, SyntaxFile};
+use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
@@ -11,7 +11,10 @@ use crate::domain::syntax::service::{category_of, kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
-use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _};
+use ruff_python_ast::visitor::source_order::{
+    SourceOrderVisitor, TraversalSignal, walk_interpolated_string_element,
+};
+use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::{
     ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId,
     Intern as _, NameText, NodeId, Offset, Position, Symbol, TextBytes, TreeRead as _,
@@ -264,4 +267,88 @@ impl Node for NodeService {
                 self.table_id(file.tree.segments, place)
             })
     }
+
+    fn visit_element<'a, V>(&self, visitor: &mut V, element: &'a InterpolatedStringElement)
+    where
+        V: SourceOrderVisitor<'a>,
+    {
+        visit_element_inner(visitor, element);
+    }
+
+    fn collect_mod_nodes<'t>(
+        &self,
+        module: &'t ruff_python_ast::Mod,
+        nodes: &mut Vec<AnyNodeRef<'t>>,
+    ) {
+        let mut collector = NodeCollector { nodes };
+        collector.visit_mod(module);
+    }
+
+    fn collect_expr_nodes<'t>(
+        &self,
+        exprs: &'t [ruff_python_ast::ModExpression],
+        nodes: &mut Vec<AnyNodeRef<'t>>,
+    ) {
+        let mut collector = NodeCollector { nodes };
+        for expr in exprs {
+            collector.visit_expr(&expr.body);
+        }
+    }
+
+    fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t> {
+        let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
+        let mut collector = NodeCollector { nodes: &mut nodes };
+        if let Some(module) = &ast.module {
+            collector.visit_mod(module);
+        }
+        for expr in &ast.embedded {
+            collector.visit_expr(&expr.body);
+        }
+        debug_assert_eq!(
+            nodes.len(),
+            usize::from(ast.node_count),
+            "lazy NodeCollector traversal diverged from Walker node_count"
+        );
+        TypedIndex { nodes }
+    }
+}
+
+impl<'t> SourceOrderVisitor<'t> for NodeCollector<'t, '_> {
+    fn visit_interpolated_string_element(
+        &mut self,
+        interpolated_string_element: &'t InterpolatedStringElement,
+    ) {
+        visit_element_inner(self, interpolated_string_element);
+    }
+
+    fn enter_node(&mut self, node: AnyNodeRef<'t>) -> TraversalSignal {
+        self.nodes.push(node);
+        TraversalSignal::Traverse
+    }
+}
+
+/// Visits an element of an f-string or a t-string as the library does, with an interpolation's
+/// format spec entered as the `JoinedStr` node it represents.
+fn visit_element_inner<'a, V>(visitor: &mut V, element: &'a InterpolatedStringElement)
+where
+    V: SourceOrderVisitor<'a>,
+{
+    let InterpolatedStringElement::Interpolation(interpolation) = element else {
+        walk_interpolated_string_element(visitor, element);
+        return;
+    };
+    let node = AnyNodeRef::from(element);
+    if visitor.enter_node(node).is_traverse() {
+        visitor.visit_expr(&interpolation.expression);
+        if let Some(spec) = &interpolation.format_spec {
+            let spec_node = AnyNodeRef::from(spec.as_ref());
+            if visitor.enter_node(spec_node).is_traverse() {
+                for part in &spec.elements {
+                    visitor.visit_interpolated_string_element(part);
+                }
+            }
+            visitor.leave_node(spec_node);
+        }
+    }
+    visitor.leave_node(node);
 }

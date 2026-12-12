@@ -6,7 +6,7 @@
 //! - verifies every spelled kind in `vocabulary().kinds` is observed with text.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, record_spelled_kinds, span_cell,
+    Cell, QuietKit, all_columns, decode_columns, record_spelled_kinds, span_cell,
     verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
@@ -14,8 +14,8 @@ use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, RelationNeeds, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -206,8 +206,6 @@ fn read_catalog_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [relation, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -217,9 +215,7 @@ fn read_catalog_fixture(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
     reader
@@ -440,7 +436,6 @@ fn walk_pinned_fixtures(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut walked = 0_usize;
 
     for folder in ["suite", "corpus", "spelled", "allocation"] {
@@ -465,9 +460,7 @@ fn walk_pinned_fixtures(
                     notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Wanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &project,
+                words: WordRequest::Wanted,
             };
             reader
                 .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

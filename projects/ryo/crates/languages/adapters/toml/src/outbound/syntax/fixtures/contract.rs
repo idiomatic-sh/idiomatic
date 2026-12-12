@@ -1,7 +1,7 @@
 //! What every `syntax` adapter must pass, restated over `FileTree` and `FileTreeWriter`.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{DecodeRequest, SyntaxSource};
+use super::super::types::SyntaxSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
@@ -49,7 +49,6 @@ pub(crate) fn tree_of(adapter: &impl SyntaxPort, text: &[u8]) -> FileTree {
     let mut scratch = ParserScratch::default();
     let walked = adapter.read(
         SyntaxSource(text),
-        DecodeRequest::ScalarsAndKeys,
         &mut decodings,
         &mut scratch,
         &mut writer,

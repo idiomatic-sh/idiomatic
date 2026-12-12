@@ -14,15 +14,14 @@ use ryo_language::{
     AbsenceCause, ByteSlice, ByteSpan, Bytes, Catalog as _, Cells as _, CellsService, ColumnNumber,
     ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
     DiagnosticMetadata, DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree,
-    FileTreeWriter, FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
-    LanguageNaming, NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
-    Position, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
-    RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
-    TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _,
-    TypedReader as _, UnknownName, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
-    WalkVocabulary,
+    FileCompleteness, FileFacts, FileId, FileRelation, FileRows, FileTree, FileTreeWriter,
+    FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits, LanguageNaming,
+    NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, Offset, OptionalCapability, Position, ProjectUse, Recognition, Relation,
+    RenderOutcome, RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact,
+    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkEngine as _,
+    WalkError, WalkRequest, WalkVocabulary, WordRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::Dictionary;
@@ -30,24 +29,6 @@ use ryo_table::{Count, Shape, StoredRead as _, Tables as _};
 use ryo_tree::tree_write;
 use std::collections::HashMap;
 use std::hint::black_box;
-use std::path::Path;
-
-/// Empty `FileProject` passed to `TypedReader::visit`.
-struct EmptyProject(ProjectSearchScope);
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
 
 /// Per-file state held during one `BatchWalk::walk` visit.
 struct WalkFileState<'f> {
@@ -292,7 +273,6 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
@@ -460,8 +440,6 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                     let mut store = open_worker(Off);
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-                    let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);
-                    let project = EmptyProject(ProjectSearchScope::Undeclared);
                     let mut reader = walk.open_typed();
                     let mut tree = FileTree::default();
                     let mut symbols = Symbols::default();
@@ -484,9 +462,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                         let _visited = reader.visit(
                             VisitRequest {
                                 request,
-                                needs,
-                                named: &[],
-                                project: &project,
+                                words: WordRequest::Wanted,
                             },
                             &mut tree,
                             &mut symbols,
@@ -632,8 +608,6 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let mut store = open_worker(Off);
     let shape = store.prepare(&token_link_shape());
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-    let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::TokenLink]);
-    let project = EmptyProject(ProjectSearchScope::Undeclared);
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {
         let mut probe_tree = FileTree::default();
@@ -650,9 +624,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         let visit_res = boxed_reader.visit(
             VisitRequest {
                 request: probe_req,
-                needs,
-                named: &[],
-                project: &project,
+                words: WordRequest::Wanted,
             },
             &mut probe_tree,
             &mut probe_symbols,
@@ -693,9 +665,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             let _visited = reader.visit(
                 VisitRequest {
                     request,
-                    needs,
-                    named: &[],
-                    project: &project,
+                    words: WordRequest::Wanted,
                 },
                 &mut tree,
                 &mut symbols,

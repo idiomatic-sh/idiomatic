@@ -3,13 +3,11 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments,
-    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, NumberedReader,
-    ObservedEntries, ObservedEntryState, OutcomeName, PointName, ProjectSearchScope, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,
+    MeasurementCount, NoteRequest, NumberedReader, OutcomeName, PointName, Relation, SourcePath,
+    Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
-use std::path::Path;
 
 /// How many functions the generated file the growth check starts from declares.
 const SIZE: usize = 2_500;
@@ -35,27 +33,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` for per-file benchmark walks.
-#[derive(Debug, Default)]
-struct EmptyProject {
-    /// Default undeclared search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Reusable columnar sink for benchmark fills.
@@ -163,7 +140,6 @@ fn read<R>(
 ) where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let walk_req = WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
@@ -174,9 +150,7 @@ fn read<R>(
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(workload.answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut rows_total = 0_usize;
     let result = reader.visit(visit, tree, symbols, &mut |file, _syms| {

@@ -9,7 +9,7 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{
-    FileRelation, LanguageNaming, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    FileRelation, LanguageNaming, ProjectUse, Recognition, WalkRequest,
 };
 use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_table::Count;
@@ -59,7 +59,6 @@ pub trait WalkUseCase: Fillers {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

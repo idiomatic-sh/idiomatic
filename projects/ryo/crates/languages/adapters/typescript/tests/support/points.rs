@@ -1,13 +1,12 @@
 //! Instrumentation points integration checks: verifies every `TypescriptPoint` is entered and left
 //! in LIFO pairs across TypeScript, embedded Vue/Svelte, project resolution, and declined walks.
 
-use super::contract::EmptyProject;
 use super::tables_fake::Collect;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory, Instruments,
     LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries,
-    OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds,
-    Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkRequest,
+    OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_typescript::TypescriptPoint;
 use std::sync::{Arc, Mutex};
@@ -84,7 +83,6 @@ fn check_declined_walk_balanced<R>(
     reader: &mut R,
     tree: &mut FileTree,
     symbols: &mut Symbols,
-    project: &EmptyProject,
     log: &PointLog,
 ) -> Result<(), String>
 where
@@ -99,9 +97,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project,
+        words: WordRequest::Unwanted,
     };
     let declined = reader.visit(bad_visit, tree, symbols, &mut |_file, _syms| {});
     assert!(
@@ -122,7 +118,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let sources: [(&str, &[u8]); 3] = [
         ("src/index.ts", b"import { helper } from './helper';\nexport function run(): number { return helper(); }\n"),
         ("src/helper.ts", b"export function helper(): number { return 1; }\n"),
@@ -141,9 +136,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 notes: NoteRequest::Wanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&[Relation::Function]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
         let mut captured = Bytes::default();
         reader
@@ -204,6 +197,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             "expected TypescriptPoint {expected:?} to be entered during walks"
         );
     }
-    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &project, &log)?;
+    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
     Ok(())
 }

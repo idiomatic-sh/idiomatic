@@ -1071,7 +1071,7 @@ relations/semantic_syntax/input.ts	CallArgument	1	7c134e5791d350ea607ffdcb0a8d0c
 relations/semantic_syntax/input.ts	Resolves	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/semantic_syntax/input.ts	BindingRead	9	e9d4f2831c2db44cb70276ab3ea2ed57
 relations/semantic_syntax/input.ts	BindingUse	5	81413adf45d406a419cecd2555d21908
-relations/semantic_syntax/input.ts	ExpressionShape	0	c23cb06e3dc6a9ff4bbc717b2900193e
+relations/semantic_syntax/input.ts	ExpressionShape	148	996aecbcb19d3a48e5e203e411b0f813
 relations/semantic_syntax/input.ts	CompilerFeature	1	8fa30ed4c978bd1d14a6529d982d7bc1
 relations/semantic_syntax/input.ts	StaticImport	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/semantic_syntax/input.ts	StringLiteral	7	1a616361083e0cdafa451285a96f1b73
@@ -1288,7 +1288,7 @@ relations/syntax_tree/input.ts	CallArgument	1	f5a691afbd91145d4da1ab09db717930
 relations/syntax_tree/input.ts	Resolves	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/syntax_tree/input.ts	BindingRead	9	7d242c2acbf838a645f1e0f560d88ddc
 relations/syntax_tree/input.ts	BindingUse	5	12af8abfbd0a0f4a792406babdd18539
-relations/syntax_tree/input.ts	ExpressionShape	0	c23cb06e3dc6a9ff4bbc717b2900193e
+relations/syntax_tree/input.ts	ExpressionShape	148	6915f375e6a8540b5ef719d2783cd9f5
 relations/syntax_tree/input.ts	CompilerFeature	1	e5c4f89c526f37dc1b8b6353a6a7b05e
 relations/syntax_tree/input.ts	StaticImport	0	e3b0c44298fc1c149afbf4c8996fb924
 relations/syntax_tree/input.ts	StringLiteral	7	ff2e6783cae531cf8ee25950d289be74

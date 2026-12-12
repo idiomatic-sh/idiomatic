@@ -1,14 +1,15 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{FlowPresence, SyntaxSource, WalkBuffers, Wants};
+use super::super::types::{SyntaxSource, WalkBuffers};
+use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    FieldCode, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords, SyntaxAcceptance,
-    TreeWrite as _, WalkError, WordForm,
+    FieldCode, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
+    SyntaxAcceptance, TreeWrite as _, WalkError, WordForm,
 };
 
 /// Identifier classifier for `SyntaxFake`.
@@ -35,20 +36,25 @@ impl IdentifierTest for FakeIdentifierTest {
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
+    type Scratch = ();
+
     fn read(
         &self,
         text: SyntaxSource<'_>,
         _dialect: Dialect,
         builder: &mut FileTreeWriter<'_>,
-        _wants: Wants,
         buffers: &mut WalkBuffers,
+        _scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
+        buffers.semantics.references.clear();
+        buffers.semantics.redeclarations.clear();
+        buffers.semantics.diagnostics.clear();
         buffers.flow.blocks.clear();
         buffers.flow.edges.clear();
         buffers.flow.steps.clear();
         buffers.flow.members.clear();
-        buffers.has_flow = FlowPresence::Absent;
-        buffers.patterns.clear();
+        buffers.patterns.carriers.clear();
+        buffers.patterns.elements.clear();
         buffers.decoded.texts.0.clear();
         buffers.decoded.places.clear();
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
@@ -66,6 +72,51 @@ impl SyntaxPort for SyntaxFake {
         }
         builder.leave_node(end);
         Ok(())
+    }
+
+    fn read_semantics(
+        &self,
+        _text: SyntaxSource<'_>,
+        _dialect: Dialect,
+        _tree: &FileTree,
+        _scratch: &mut Self::Scratch,
+        out: &mut SemanticFacts,
+    ) {
+        out.references.clear();
+        out.redeclarations.clear();
+        out.diagnostics.clear();
+    }
+
+    fn read_flow(
+        &self,
+        _text: SyntaxSource<'_>,
+        _dialect: Dialect,
+        _tree: &FileTree,
+        _scratch: &mut Self::Scratch,
+        out: &mut FlowFacts,
+        semantics_out: Option<&mut SemanticFacts>,
+    ) {
+        out.blocks.clear();
+        out.edges.clear();
+        out.steps.clear();
+        out.members.clear();
+        if let Some(sem) = semantics_out {
+            sem.references.clear();
+            sem.redeclarations.clear();
+            sem.diagnostics.clear();
+        }
+    }
+
+    fn read_patterns(
+        &self,
+        _text: SyntaxSource<'_>,
+        _tree: &FileTree,
+        _decoded: &TokenSpellings,
+        _semantics: Option<&SemanticFacts>,
+        out: &mut PatternFacts,
+    ) {
+        out.carriers.clear();
+        out.elements.clear();
     }
 
     fn source_words(&self) -> SourceWords {

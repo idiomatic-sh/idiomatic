@@ -1,9 +1,7 @@
 //! Contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{
-    PythonSourceKind, ReportedSyntax, SyntaxRetention, SyntaxSource, WalkOptions,
-};
+use super::super::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::node::types::{WalkBuffers, Walked};
@@ -66,9 +64,7 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
         SyntaxSource(source.as_bytes()),
         WalkOptions {
             source_kind: PythonSourceKind::Python,
-            reported: ReportedSyntax::Every,
             emit_fields: FieldRequest::Wanted,
-            retention: SyntaxRetention::KeepAst,
         },
         &mut file_writer,
         buffers,

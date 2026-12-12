@@ -6,8 +6,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::{
-    Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, Dictionary, FactAnswer,
-    FactSource, FileFacts, FileTree, FileVisit, FillExtent, Relation, WalkError, clear,
+    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource, FileFacts, FileTree,
+    FileVisit, FillExtent, Relation, WalkError, clear,
 };
 
 /// Mode of a keyed-fill equivalence check.
@@ -134,7 +134,6 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
         Err(_error) => return Err(WalkError::Library),
     };
     let mut faults = Vec::new();
-    let all = CatalogService.all();
     for (path, bytes) in fixture_sources()
         .map_err(|_unread| WalkError::Library)?
         .into_iter()
@@ -151,7 +150,6 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
             &walk,
             "input.py",
             &bytes,
-            all,
             &mut table,
             &mut scratch,
             &mut checker,

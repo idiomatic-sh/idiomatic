@@ -14,7 +14,7 @@ use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, Instruments,
     LanguageNaming, MeasurementCount, NamedRequest, NoteRequest, OutcomeName, PointName, Relation,
-    RelationNeeds, SourcePath, SourceWords, Symbols, WalkError, WalkRequest,
+    SourcePath, SourceWords, Symbols, WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -158,13 +158,7 @@ where
         notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
-    walk.walk(
-        request,
-        RelationNeeds(&[relation]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

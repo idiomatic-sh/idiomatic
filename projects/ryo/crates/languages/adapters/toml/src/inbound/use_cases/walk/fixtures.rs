@@ -5,13 +5,13 @@ use crate::domain::file_view::types::{Decodings, ParserScratch, TomlWalk};
 use crate::fixtures::contract::{ColumnSink, EmptyProject, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{DecodeRequest, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Flag,
     Instruments, LanguageNaming, MeasurementCount, NamedRequest, NoteRequest, OutcomeName,
-    PointName, Relation, RelationNeeds, SourcePath, Symbols, WalkError, WalkRequest,
+    PointName, Relation, SourcePath, Symbols, WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,7 +46,6 @@ impl SyntaxPort for FailingSyntax {
     fn read(
         &self,
         _text: SyntaxSource<'_>,
-        _values: DecodeRequest,
         _decodings: &mut Decodings,
         _scratch: &mut ParserScratch,
         _builder: &mut FileTreeWriter<'_>,
@@ -154,13 +153,7 @@ where
         notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
-    walk.walk(
-        request,
-        RelationNeeds(&[relation]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

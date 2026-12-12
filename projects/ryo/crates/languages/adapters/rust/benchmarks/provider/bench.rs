@@ -6,8 +6,8 @@ use ryo_language::{
     FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, Instruments,
     LanguageConnection, LanguageNaming, MeasurementCount, NamedRequest, NoteRequest,
     NumberedReader, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectSearchScope, Relation, RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest,
-    WalkRequest,
+    ProjectSearchScope, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -178,9 +178,7 @@ fn read<R>(
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(workload.answered),
-        named: workload.named,
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut rows_total = 0_usize;
     let result = reader.visit(visit, tree, symbols, &mut |file, syms| {

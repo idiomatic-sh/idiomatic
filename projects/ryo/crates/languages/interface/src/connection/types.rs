@@ -5,7 +5,7 @@ use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
 use core::fmt;
-use ryo_relations::{AbsenceCause, FileId, Missing, NameRef, Relation};
+use ryo_relations::{AbsenceCause, FileId, Missing, NameRef};
 use ryo_symbols::Dictionary;
 use ryo_table::CellKind;
 use ryo_tree::FileTree;
@@ -77,6 +77,15 @@ pub enum FieldRequest {
     /// Populate field codes on tree elements.
     Wanted,
     /// Skip populating field codes.
+    Unwanted,
+}
+
+/// Whether the caller requests per-element token words populated during a file visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WordRequest {
+    /// Populate per-element token words for syntax-tree screening.
+    Wanted,
+    /// Skip populating per-element token words.
     Unwanted,
 }
 
@@ -156,10 +165,6 @@ pub enum FileRows {
     Partial(ToolMessage),
 }
 
-/// Relations needed by the active query set during a file walk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RelationNeeds<'a>(pub &'a [Relation]);
-
 /// One column of a language-declared named file-scope relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileColumn {
@@ -222,25 +227,10 @@ impl fmt::Debug for NamedRequest<'_, '_> {
 }
 
 /// Request passed to `TypedReader::visit` and `NumberedReader::visit`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisitRequest<'a> {
     /// Original walk request for the open file.
     pub request: WalkRequest<'a>,
-    /// Catalog relations needed by the active query set.
-    pub needs: RelationNeeds<'a>,
-    /// File-scope named relations requested for this walk.
-    pub named: &'a [&'a FileRelation],
-    /// Project observations borrowed for this file visit.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub project: &'a dyn FileProject,
-}
-
-impl fmt::Debug for VisitRequest<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(VisitRequest))
-            .field(stringify!(request), &self.request)
-            .field(stringify!(needs), &self.needs)
-            .field(stringify!(named), &self.named)
-            .finish_non_exhaustive()
-    }
+    /// Whether the caller wants per-element token words populated.
+    pub words: WordRequest,
 }

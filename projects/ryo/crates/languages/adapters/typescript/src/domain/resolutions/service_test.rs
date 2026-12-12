@@ -57,8 +57,9 @@ fn subject((): ()) -> Option<u32> {
         source: ByteSlice::from(&b"T"[..]),
         file: FileId::from(0_u32),
         model: &mut model,
+        semantics: None,
         flow: None,
-        patterns: &[],
+        patterns: None,
         decoded: &decoded,
     };
     ResolutionsService

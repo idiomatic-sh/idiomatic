@@ -109,7 +109,7 @@ use crate::domain::layout_facts::types::{FileLines, LinkIndex};
 use crate::domain::model::types::KeyTable;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{KeyClass, KeyWord};
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::spec_facts::types::OwnedField;
 use crate::domain::token_links::types::Opener;
 use ryo_language::{Position, ShapeWord};
@@ -143,8 +143,24 @@ pub(crate) struct PythonFile<'f> {
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
 pub(crate) struct PythonWalkFile<'f, N, B, F, L> {
-    /// The filler view of the walked file.
-    pub(crate) file: PythonFile<'f>,
+    /// Finalized engine node table.
+    pub(crate) table: &'f FileTree,
+    /// Stripped syntax AST lent for the duration of the visit.
+    pub(crate) ast: &'f WalkedAst<'f>,
+    /// File identifier for the run.
+    pub(crate) file_id: FileId,
+    /// Language version the file is read under.
+    pub(crate) target: TargetVersion,
+    /// Semantic model buffers lent from the worker.
+    pub(crate) model: &'f mut SemanticModel,
+    /// Parts of the semantic model built for this file.
+    pub(crate) built: Built,
+    /// Whole-file analyses built for this file.
+    pub(crate) analysed: Analysed,
+    /// Reusable filler buffers lent from the worker.
+    pub(crate) buffers: &'f mut FillBuffers,
+    /// Pre-order typed node index materialized lazily on the first filler that reads typed AST.
+    pub(crate) typed: std::cell::OnceCell<TypedIndex<'f>>,
     /// Borrowed per-file notes codec from the walk's ports.
     pub(crate) notes: &'f N,
     /// Borrowed brace-format parser adapter.

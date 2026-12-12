@@ -33,9 +33,7 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
             settings: self.settings,
             text,
             source_kind: options.source_kind,
-            reported: options.reported,
             emit_fields: options.emit_fields,
-            retention: options.retention,
         };
         super::walk::service::walked(&input, builder, buffers, on_walked)
     }

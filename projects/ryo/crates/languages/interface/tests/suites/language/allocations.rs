@@ -7,20 +7,18 @@ use crate::subject::{
     Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
     DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
     Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileFacts,
-    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
-    Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
-    LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, Recognition, Relation,
-    RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage,
-    TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
-    VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD,
+    NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation,
+    RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage, TreeImpact,
+    TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
-use std::path::Path;
 
 /// Number of paired warm-up iterations before measuring.
 const WARMUPS: usize = 3;
@@ -190,7 +188,7 @@ impl WalkUseCase for AllocatingLanguage {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, _needs: RelationNeeds<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
             library_parse(request.source, tree);
             let finished = ryo_tree::finished(tree);
             let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
@@ -198,16 +196,6 @@ impl WalkUseCase for AllocatingLanguage {
             visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
             Ok(())
         }
-    }
-}
-
-/// No-op `FileProject` double for single-file allocation walks.
-struct NoProject(ProjectSearchScope);
-impl FileProject for NoProject {
-    compact_methods! {
-        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
-        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
-        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
     }
 }
 
@@ -294,10 +282,8 @@ fn held(language: AllocatingLanguage) -> bool {
     let mut reader = numbered.open_typed();
     let mut store = open_worker(Off);
     let prepared = store.prepare(&catalog_shape(Relation::Function));
-    let project = NoProject(ProjectSearchScope::Undeclared);
     let (mut read_tree, mut baseline_tree, mut symbols) =
         (FileTree::default(), FileTree::default(), Symbols::default());
-    let needs = RelationNeeds(&[Relation::Function]);
     let request = WalkRequest {
         path: SourcePath::from("sample.double"),
         file: FileId::from(1_u32),
@@ -316,9 +302,7 @@ fn held(language: AllocatingLanguage) -> bool {
 
     let visit = VisitRequest {
         request,
-        needs,
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let warmed = measure_blocks(WARMUPS, || {
         let ok = reader

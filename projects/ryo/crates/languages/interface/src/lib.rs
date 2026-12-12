@@ -96,7 +96,7 @@ pub use connection::service::ConnectionService;
 pub use connection::types::{
     Coverage, FactAnswer, FieldRequest, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    PartialRows, ProjectUse, Recognition, RelationNeeds, VisitRequest, WalkRequest,
+    PartialRows, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 
 pub use project::concepts::linked::types::LinkedProject;

@@ -13,8 +13,8 @@ use crate::subject::{
     ManifestFile, ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows,
     ProjectRequest, ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation,
-    RelationNeeds, Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader,
-    UnknownName, UnknownReason, VisitRequest, WalkRequest,
+    Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName,
+    UnknownReason, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{
     FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
@@ -96,7 +96,6 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
     let project = NoProject::undeclared();
     let (mut reader, mut tree) = (connection.walk().open(), FileTree::default());
     let request = walk_req("src/main.fx", 1_u32, NoteRequest::Wanted);
-    let needs = RelationNeeds(&[Relation::SyntaxTree, Relation::Function, Relation::Comment]);
     let mut notes = Bytes::default();
     let mut on_file = |mut file: NumberedFile<'_>, syms: &mut Symbols| {
         assert_eq!(file.words.len(), 3_usize, "token words populated");
@@ -129,9 +128,7 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
         .visit(
             VisitRequest {
                 request,
-                needs,
-                named: &[tag],
-                project: &project,
+                words: WordRequest::Wanted,
             },
             &mut tree,
             symbols,
@@ -344,9 +341,7 @@ fn visit_fixed<R>(
         .visit(
             VisitRequest {
                 request: req,
-                needs: RelationNeeds(&[]),
-                named: &[],
-                project: &ctx.0,
+                words: WordRequest::Unwanted,
             },
             &mut ctx.1,
             &mut ctx.2,

@@ -3,7 +3,7 @@
 use super::super::interface::SyntaxPort;
 use super::super::types::{SyntaxSource, WalkOptions};
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree, Wholeness};
+use crate::domain::node::types::{WalkBuffers, Walked, WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -40,13 +40,13 @@ impl SyntaxPort for SyntaxFake {
         buffers.imports.clear();
         buffers.strings.clear();
         buffers.hosts.clear();
-        let mut walked = WalkedTree {
-            segments: buffers.segments,
-            parents: buffers.parents,
-            ends: buffers.ends,
-            nodes: Vec::new(),
-            imports: buffers.imports,
-            strings: buffers.strings,
+        let walked = WalkedAst {
+            module: None,
+            embedded: Vec::new(),
+            node_count: ryo_language::Count::from(0_usize),
+            parents: std::mem::take(&mut buffers.parents),
+            ends: std::mem::take(&mut buffers.ends),
+            segments: std::mem::take(&mut buffers.segments),
             annotations: BindingAnnotationTiming::Immediate,
             declarations: AnnotatedDeclarations::Unbound,
             text: NameText::from(source_text),
@@ -55,16 +55,11 @@ impl SyntaxPort for SyntaxFake {
                 lexical: SyntaxCompleteness::Complete,
             },
         };
-        on_walked(Walked::Whole(builder, &mut walked), &mut buffers.hosts);
-        WalkBuffers {
-            parents: walked.parents,
-            ends: walked.ends,
-            strings: walked.strings,
-            imports: walked.imports,
-            segments: walked.segments,
-            open_ends: buffers.open_ends,
-            hosts: buffers.hosts,
-        }
+        on_walked(Walked::Whole(builder, &walked), &mut buffers.hosts);
+        buffers.parents = walked.parents;
+        buffers.ends = walked.ends;
+        buffers.segments = walked.segments;
+        buffers
     }
 }
 

@@ -7,20 +7,16 @@ use super::super::arena::service::{
 };
 use super::super::constants::NO_INDEX;
 use super::super::types::{
-    ChildRange, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch, NodeIndex,
-    OxcDecoded, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex,
-    VisitDepth, VisitorStack,
+    ChildRange, CollectDecoded, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch,
+    NodeIndex, OxcDecoded, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex,
+    TrackNodes, VisitDepth, VisitorStack,
 };
-use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{
-    FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_VALUE, REDECLARATION_OF,
-    REFERENCE_DECLARATION, REFERENCE_FLAGS,
-};
+use crate::domain::syntax::constants::{FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::{FlowWant, SiblingHandle};
+use crate::outbound::syntax::types::SiblingHandle;
 use oxc_ast::AstKind;
 use oxc_ast::ast::FormalParameter;
 use oxc_semantic::{ReferenceId, Scoping};
@@ -70,7 +66,7 @@ pub(in super::super) fn annotate(arena: &mut FlatArena, piece: NodeIndex) {
 pub(in super::super) fn normalized<'buf>(
     projection: &mut VisitorStack<'buf>,
     visit: impl FnOnce(&mut VisitorStack<'buf>),
-    normalize: impl FnOnce(&mut FlatArena, FlowWant, NodeIndex),
+    normalize: impl FnOnce(&mut FlatArena, TrackNodes, NodeIndex),
 ) {
     let previous = projection
         .deferred
@@ -79,8 +75,8 @@ pub(in super::super) fn normalized<'buf>(
     projection.deferred = previous;
     if let Some(piece) = projection.open.pop() {
         let piece = NodeIndex(piece.0);
-        let flow = projection.flow;
-        normalize(&mut projection.arena, flow, piece);
+        let track_nodes = projection.track_nodes;
+        normalize(projection.arena, track_nodes, piece);
         attach(projection, piece);
     }
 }
@@ -139,8 +135,8 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
 
 /// Preserve source ordering while attaching a completed standard node or transparent wrapper without extra allocation.
 pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeIndex) {
-    sort_children(&mut projection.arena, piece, projection.sort_scratch);
-    let Some((kind, children)) = node_at(&projection.arena, piece).map(|node| {
+    sort_children(projection.arena, piece, projection.sort_scratch);
+    let Some((kind, children)) = node_at(projection.arena, piece).map(|node| {
         (
             node.kind,
             ChildRange {
@@ -154,9 +150,9 @@ pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeInd
     if let Some(&parent) = projection.open.last() {
         let parent = NodeIndex(parent.0);
         if matches!(kind, Kind::Node(_)) {
-            append_child(&mut projection.arena, parent, node_handle(piece));
+            append_child(projection.arena, parent, node_handle(piece));
         } else {
-            splice_children(&mut projection.arena, parent, children);
+            splice_children(projection.arena, parent, children);
         }
     } else if matches!(kind, Kind::Node(_)) {
         if projection.root.is_none() {
@@ -165,7 +161,7 @@ pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeInd
     } else {
         let mut cur = children.first;
         while let Some(target) = piece_ref(cur) {
-            let next = next_sibling(&projection.arena, cur);
+            let next = next_sibling(projection.arena, cur);
             if let PieceRef::Node(child_idx) = target
                 && projection.root.is_none()
             {
@@ -177,7 +173,11 @@ pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeInd
 }
 
 /// JSX names have their own standard identity even where Oxc uses an identifier child.
-pub(in super::super) fn jsx_names(arena: &mut FlatArena, _flow: FlowWant, piece: NodeIndex) {
+pub(in super::super) fn jsx_names(
+    arena: &mut FlatArena,
+    _track_nodes: TrackNodes,
+    piece: NodeIndex,
+) {
     let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
     while let Some(target) = piece_ref(cur) {
         let next = next_sibling(arena, cur);
@@ -235,7 +235,7 @@ fn split_decorators(arena: &mut FlatArena, piece: NodeIndex) -> DecoratorSplit {
 /// Bind annotations, decorators and default values to the standard parameter node.
 pub(in super::super) fn parameter(
     arena: &mut FlatArena,
-    flow: FlowWant,
+    track_nodes: TrackNodes,
     piece: NodeIndex,
     parameter: &FormalParameter<'_>,
 ) {
@@ -281,7 +281,7 @@ pub(in super::super) fn parameter(
                     next_sibling: PieceHandle(NO_INDEX),
                     ..argument
                 });
-                if flow == FlowWant::Needed {
+                if track_nodes == TrackNodes::Yes {
                     let pushed = match old_sem_id {
                         Some(id) => id,
                         None => SemanticNodeIndex(NO_INDEX),
@@ -311,7 +311,11 @@ pub(in super::super) fn parameter(
 }
 
 /// Expression-bodied arrows omit the parser's block and expression-statement wrappers.
-pub(in super::super) fn expression_body(arena: &mut FlatArena, _flow: FlowWant, piece: NodeIndex) {
+pub(in super::super) fn expression_body(
+    arena: &mut FlatArena,
+    _track_nodes: TrackNodes,
+    piece: NodeIndex,
+) {
     let mut prev = PieceHandle(NO_INDEX);
     let mut cur = node_at(arena, piece).map_or(PieceHandle(NO_INDEX), |node| node.first_child);
     let mut found = None;
@@ -452,19 +456,21 @@ pub(in super::super) fn meta_words(
         Span::new(span.start, meta_end),
         Span::new(property_start, span.end),
     ];
-    for (word, word_span) in words.into_iter().zip(spans) {
-        let range = push_decoded(&mut projection.arena, word);
-        projection.decoded.push(OxcDecoded {
-            span: word_span,
-            range,
-            token_kind: Token::Identifier,
-        });
+    if projection.collect_decoded == CollectDecoded::Yes {
+        for (word, word_span) in words.into_iter().zip(spans) {
+            let range = push_decoded(projection.arena, word);
+            projection.decoded.push(OxcDecoded {
+                span: word_span,
+                range,
+                token_kind: Token::Identifier,
+            });
+        }
     }
-    let flow = projection.flow;
+    let track_nodes = projection.track_nodes;
     spans.map(|word_span| {
         alloc_node(
-            &mut projection.arena,
-            flow,
+            projection.arena,
+            track_nodes,
             Kind::Node(Node::Identifier),
             word_span,
             PropIndex(NO_INDEX),
@@ -474,16 +480,8 @@ pub(in super::super) fn meta_words(
 }
 
 /// The scalar properties the parser gives the node `kind`, returning the linked-list head in `arena.properties`.
-pub(in super::super) fn node_properties(
-    arena: &mut FlatArena,
-    scoping: Option<&Scoping>,
-    kind: AstKind<'_>,
-) -> PropIndex {
-    let mut head = PropIndex(NO_INDEX);
-    if let Some(scoping) = scoping {
-        head = push_semantic_properties(arena, scoping, kind, head);
-    }
-    push_numeric_properties(arena, kind, head)
+pub(in super::super) fn node_properties(arena: &mut FlatArena, kind: AstKind<'_>) -> PropIndex {
+    push_numeric_properties(arena, kind, PropIndex(NO_INDEX))
 }
 
 /// Where the name the reference `id` resolves to is first declared.
@@ -492,52 +490,6 @@ pub(in super::super) fn declaration_start(scoping: &Scoping, id: ReferenceId) ->
         .get_reference(id)
         .symbol_id()
         .map(|symbol| Offset::from(scoping.symbol_span(symbol).start))
-}
-
-/// What the semantic pass says of the node `kind`, as owned properties in `arena.properties`.
-fn push_semantic_properties(
-    arena: &mut FlatArena,
-    scoping: &Scoping,
-    kind: AstKind<'_>,
-    mut head: PropIndex,
-) -> PropIndex {
-    if let AstKind::IdentifierReference(identifier_ref) = kind
-        && let Some(id) = identifier_ref.reference_id.get()
-    {
-        let reference = scoping.get_reference(id);
-        let word = match (reference.is_read(), reference.is_write()) {
-            (true, true) => READ_WRITE,
-            (false, true) => WRITE,
-            (true, false) => VALUE,
-            (false, false) => TYPE,
-        };
-        if let Some(declared) = declaration_start(scoping, id) {
-            head = push_prop(
-                arena,
-                head,
-                REFERENCE_DECLARATION,
-                PropValue::Offset(declared),
-            );
-        }
-        head = push_prop(
-            arena,
-            head,
-            REFERENCE_FLAGS,
-            PropValue::Static(NameText::from(word)),
-        );
-    }
-    if let AstKind::BindingIdentifier(binding) = kind
-        && let Some(symbol) = binding.symbol_id.get()
-        && scoping.symbol_span(symbol) != binding.span
-    {
-        head = push_prop(
-            arena,
-            head,
-            REDECLARATION_OF,
-            PropValue::Offset(Offset::from(scoping.symbol_span(symbol).start)),
-        );
-    }
-    head
 }
 
 /// Preserve unlexed bytes as whitespace only when ECMAScript classifies them that way.

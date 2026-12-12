@@ -21,7 +21,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, RelationNeeds, SourcePath, TextCarriage, WalkError, WalkRequest,
+    Relation, SourcePath, TextCarriage, WalkError, WalkRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -193,13 +193,7 @@ where
         unknown,
         unsupported: Flag::Lowered,
     };
-    instance.walk(
-        request,
-        RelationNeeds(&[]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -243,13 +237,7 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    instance.walk(
-        request,
-        RelationNeeds(&[]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     Ok("unexpected")
 }
 

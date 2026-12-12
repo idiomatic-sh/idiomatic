@@ -4,10 +4,9 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments,
-    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, NumberedReader,
-    ObservedEntries, ObservedEntryState, OutcomeName, PointName, ProjectSearchScope, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,
+    MeasurementCount, NoteRequest, NumberedReader, OutcomeName, PointName, Relation, SourcePath,
+    Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -37,27 +36,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty project bridge for standalone benchmark walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Column sink recycling buffers across fills and counting total rows written.
@@ -111,8 +89,6 @@ struct WalkState {
     symbols: Symbols,
     /// Column sink reused across fills.
     sink: BenchSink,
-    /// Empty project bridge.
-    project: EmptyProject,
 }
 
 /// Builds a synthetic TypeScript module with `count` independent declarations and expressions.
@@ -167,7 +143,6 @@ fn read(
     path: &str,
     text: &str,
 ) -> usize {
-    let needed: Vec<Relation> = demands.iter().map(|entry| entry.relation).collect();
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
@@ -177,9 +152,7 @@ fn read(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needed),
-        named: &[],
-        project: &state.project,
+        words: WordRequest::Unwanted,
     };
     let mut rows = 0_usize;
     let outcome = reader.visit(

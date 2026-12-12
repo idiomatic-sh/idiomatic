@@ -7,8 +7,8 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
     FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, LanguageNaming,
-    NamedRequest, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols, WalkError,
-    WalkRequest, layer, writer,
+    NamedRequest, NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest, layer,
+    writer,
 };
 
 /// Summary of one `fill_with` invocation.
@@ -79,7 +79,6 @@ where
     let mut tree = FileTree::default();
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = JsonScratch::default();
-    let needs = [relation];
     let request = WalkRequest {
         path,
         file: FileId::from(0_u32),
@@ -93,13 +92,7 @@ where
         demand,
         summary: None,
     };
-    walk.walk(
-        request,
-        RelationNeeds(&needs),
-        &mut builder,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    walk.walk(request, &mut builder, &mut scratch, &mut visitor)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

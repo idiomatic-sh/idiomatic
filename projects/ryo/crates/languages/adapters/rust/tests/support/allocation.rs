@@ -13,8 +13,8 @@ use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileRows, FileTree, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
-    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath,
-    Symbols, TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
+    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkRequest, WordRequest, check_parse_memory_multiplier,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,6 @@ fn walk_and_fill<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
@@ -124,9 +123,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut rows_written = 0_usize;
@@ -191,7 +188,6 @@ fn paired_allocation_comparison(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
 
     for (name, bytes) in samples {
         let text = std::str::from_utf8(bytes)
@@ -205,9 +201,7 @@ fn paired_allocation_comparison(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
 
         let mut run_walk = || -> Result<(), String> {
@@ -293,8 +287,6 @@ fn fill_one_relation<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
-    let needs = [rel];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("reuse.rs"),
@@ -304,9 +296,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let demand = all_columns(CatalogService.kinds(rel).len());
     let mut called = false;
@@ -359,9 +349,7 @@ where
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(&[]),
-        named,
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut rows = 0_usize;
@@ -462,8 +450,6 @@ fn check_non_reusing_negative_control<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
-    let needs = [Relation::Function];
     let demand = all_columns(CatalogService.kinds(Relation::Function).len());
     let visit = VisitRequest {
         request: WalkRequest {
@@ -474,9 +460,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut control_called = false;
     let mut control_blocks = 0_u64;
@@ -606,12 +590,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 ) -> Result<(), String> {
     let source = generated_module(40);
     let walk = linked.walk();
-    let needs = [Relation::Function];
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let expected_cols = CatalogService.kinds(Relation::Function).len();
     let demand = all_columns(expected_cols);
     let visit = VisitRequest {
@@ -623,9 +605,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     reader

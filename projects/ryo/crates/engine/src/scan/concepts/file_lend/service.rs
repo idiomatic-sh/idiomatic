@@ -19,7 +19,7 @@ use crate::scan::types::{
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
-    RelationNeeds, SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest,
+    SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_table::{Count, TableError, Tables};
@@ -247,6 +247,11 @@ where
         } else {
             FieldRequest::Unwanted
         };
+        let words = if demand.needs_words == Presence::Present {
+            WordRequest::Wanted
+        } else {
+            WordRequest::Unwanted
+        };
         let request = WalkRequest {
             path: file.path,
             file: file.file,
@@ -270,12 +275,7 @@ where
             result: None,
         };
         let visit_res = reader.visit(
-            VisitRequest {
-                request,
-                needs: RelationNeeds(&demand.relations),
-                named: &demand.named,
-                project: file.observe,
-            },
+            VisitRequest { request, words },
             &mut tree,
             &mut symbols,
             &mut consumer,

@@ -68,7 +68,6 @@ fn measure(
         &walk,
         "grown.py",
         source.as_bytes(),
-        CatalogService.all(),
         &mut table,
         &mut scratch,
         &mut visitor,

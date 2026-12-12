@@ -5,8 +5,7 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, ChildOrdinal, Dictionary, KindBits, NameText, Offset, ParameterKind, Position,
-    PropertyId, Symbol,
+    ByteSlice, Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
@@ -53,9 +52,6 @@ pub(crate) trait SyntaxReading {
     /// The last element below the element at `at`, in pre-order; `at` itself when it has none.
     fn last(&self, file: &TypeScriptFile<'_>, at: Position) -> Position;
 
-    /// The place of the element at `at` among its parent's children.
-    fn ordinal_of(&self, file: &TypeScriptFile<'_>, at: Position) -> ChildOrdinal;
-
     /// Every element of the file.
     fn positions<'a>(&self, file: &'a TypeScriptFile<'_>) -> impl Iterator<Item = Position> + 'a;
 
@@ -76,14 +72,6 @@ pub(crate) trait SyntaxReading {
 
     /// How the parameter at `at` takes its argument.
     fn parameter_kind(&self, file: &TypeScriptFile<'_>, at: Position) -> ParameterKind;
-
-    /// The offset a property of the element at `at` holds, in decimal, when it holds one.
-    fn offset(
-        &self,
-        file: &TypeScriptFile<'_>,
-        at: Position,
-        property: PropertyId,
-    ) -> Option<Offset>;
 
     /// The cell of a text derived from the file.
     fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol;

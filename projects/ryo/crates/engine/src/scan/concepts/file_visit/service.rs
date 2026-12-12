@@ -33,7 +33,7 @@ use ryo_language::{Coverage, FileRelation};
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
-use ryo_relations::{Catalog, Expansions, NameRef, Relation, RelationLookup, Terms};
+use ryo_relations::{Catalog, Expansions, NameRef, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{ByteSpan, CellWord, Count, ReservedWords, StoreFactory, Tables, WorkerShare};
 use ryo_tree::{FileTree, KindBits, Line, LineColumn, Locate, Place, PlaceBytes, Presence};
@@ -746,8 +746,6 @@ where
 
 /// Mutable accumulator passed while folding runnable binding demands for one file selection.
 struct DemandAccumulator {
-    /// Deduplication set for catalog relations.
-    seen_relations: FxHashSet<Relation>,
     /// Named schemas declared by the active language, keyed by relation name.
     named_by_name: BTreeMap<AnswerText, &'static FileRelation>,
     /// Named schemas declared only by other registered languages, keyed by relation name.
@@ -772,11 +770,6 @@ fn accumulate_binding_demand<H>(
         RuleCut::Split(_)
     ) {
         accum.demand.has_cut = Presence::Present;
-    }
-    for filled in &reads.filled {
-        if accum.seen_relations.insert(filled.relation) {
-            accum.demand.relations.push(filled.relation);
-        }
     }
     for decl_name in &reads.declared {
         if let Some(schema) = lang_decls
@@ -870,7 +863,6 @@ pub(crate) fn compute_file_demand<H>(
     rules: EnabledRules<'_>,
 ) -> FileDemand {
     let mut accum = DemandAccumulator {
-        seen_relations: FxHashSet::default(),
         named_by_name: BTreeMap::new(),
         absent_by_name: BTreeMap::new(),
         demand: FileDemand::default(),
@@ -909,12 +901,6 @@ pub(crate) fn compute_file_demand<H>(
                 refusal,
             });
         }
-    }
-    if accum.demand.needs_words == Presence::Present
-        && let Some(syntax_tree) = shared.state().catalog.syntax_tree
-        && accum.seen_relations.insert(syntax_tree)
-    {
-        accum.demand.relations.push(syntax_tree);
     }
     accum.demand.named = accum.named_by_name.into_values().collect();
     accum.demand.absent_named = accum.absent_by_name.into_values().collect();

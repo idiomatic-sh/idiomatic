@@ -1,15 +1,15 @@
 //! Small npm repositories and a manifest reader harness for unit tests.
 
-use super::contract::{EmptyProject, QuietKit};
+use super::contract::QuietKit;
 use super::contracts;
 use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory,
     LanguageNaming, ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, NoteRequest,
-    ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, RelationsItem,
-    ReportText, Repository, RootPath, Rows, SourcePath, Symbol, SymbolTable as _,
-    SymbolTableService, Symbols, VisitRequest, WalkRequest,
+    ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, RelationsItem, ReportText,
+    Repository, RootPath, Rows, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
+    VisitRequest, WalkRequest, WordRequest,
 };
 
 /// A workspace of npm, pnpm and TypeScript manifests, by path and text, that the project contract reads whole.
@@ -73,7 +73,6 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let empty_project = EmptyProject::default();
     let mut notes = Bytes::default();
     let request = VisitRequest {
         request: WalkRequest {
@@ -84,9 +83,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
             notes: NoteRequest::Wanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &empty_project,
+        words: WordRequest::Unwanted,
     };
     let _visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         notes = file.notes.clone();

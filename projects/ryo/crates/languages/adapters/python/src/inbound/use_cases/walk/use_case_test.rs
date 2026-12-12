@@ -9,7 +9,7 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
-use crate::fixtures::contract::{EmptyProject, QuietKit};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::grown::GrownShape;
 use crate::fixtures::table_laws::broken_laws;
@@ -18,8 +18,8 @@ use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileTree, FileVisit, KindBits,
-    LanguageNaming, NoteRequest, Offset, Relation, RelationNeeds, SourcePath, TreeRead as _,
-    VisitRequest, WalkError, WalkRequest, writer,
+    LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _, VisitRequest,
+    WalkError, WalkRequest, WordRequest, writer,
 };
 
 /// Input variants exercised by the `walk` use case case table.
@@ -360,7 +360,6 @@ where
         walk,
         "input.py",
         bytes,
-        &[],
         &mut table,
         &mut scratch,
         &mut checker,
@@ -468,7 +467,6 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        RelationNeeds(&[]),
         &mut tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
@@ -497,7 +495,6 @@ where
     let mut tree_writer = writer(&mut own, W::KIND_COUNT);
     walk.walk(
         request,
-        RelationNeeds(&[]),
         &mut tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
@@ -510,13 +507,10 @@ where
     let mut reader = engine.open();
     let mut table = FileTree::default();
     let mut symbols = ryo_language::Symbols::default();
-    let project = EmptyProject::default();
     let mut lent_id = None;
     let visit_request = VisitRequest {
         request,
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     reader.visit(
         visit_request,
@@ -589,7 +583,6 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         &walk,
         "sample.py",
         b"def f(x):\n    y = x + 1\n    return y\n",
-        &[],
         &mut table,
         &mut scratch,
         &mut probe,
@@ -683,7 +676,6 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 &walk,
                 path,
                 b"x = 1\n",
-                &[],
                 &mut table,
                 &mut scratch,
                 &mut visits,

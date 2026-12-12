@@ -24,7 +24,7 @@ use crate::connection::interface::{Connection as _, Fillers};
 use crate::connection::service::ConnectionService;
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, LanguageNaming,
-    NamedRequest, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    NamedRequest, ProjectUse, Recognition, WalkRequest,
 };
 use crate::project::interface::ProjectUseCase;
 use crate::project::service::absent;
@@ -157,14 +157,19 @@ impl WalkUseCase for FakeWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        assert!(
-            needs.0.is_empty(),
-            "parse-memory contract must request zero semantic fills"
+        assert_eq!(
+            request.notes,
+            crate::NoteRequest::Unwanted,
+            "parse-memory contract must request Unwanted notes"
+        );
+        assert_eq!(
+            request.fields,
+            crate::FieldRequest::Unwanted,
+            "parse-memory contract must request Unwanted fields"
         );
         if self.fail_walk {
             return Err(WalkError::Library);

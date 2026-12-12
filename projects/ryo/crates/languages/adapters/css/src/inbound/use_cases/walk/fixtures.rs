@@ -6,7 +6,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
     FileFacts, FileId, FileTree, FileVisit, FrozenDictionary, LanguageNaming, NoteRequest,
-    Relation, RelationNeeds, SourcePath, WalkError, WalkRequest, layer, writer,
+    Relation, SourcePath, WalkError, WalkRequest, layer, writer,
 };
 
 /// Result of running one walk and filling one relation.
@@ -70,7 +70,6 @@ where
     let mut tree = FileTree::default();
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = W::Scratch::default();
-    let needs = [relation];
     let mut capture = CaptureFill {
         relation,
         demand,
@@ -85,7 +84,6 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        RelationNeeds(&needs),
         &mut builder,
         &mut scratch,
         &mut capture,

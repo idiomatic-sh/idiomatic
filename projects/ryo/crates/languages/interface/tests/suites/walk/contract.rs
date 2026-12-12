@@ -5,11 +5,10 @@ use crate::recorder::PointLog;
 use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
-    FactAnswer, FactSource, FieldRequest, FileId, FileRelation, FileRows, FileTree,
-    FillCompleteness, FillExtent, LanguageNaming, Lookup as _, Missing, NamedRequest, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Offset, Position, Relation, RelationNeeds,
-    RowNumber, SourcePath, Symbols, TextId, ToolMessage, TypedReader, Value, VisitRequest,
-    WalkError, WalkRequest,
+    FactAnswer, FactSource, FieldRequest, FileId, FileRows, FileTree, FillCompleteness, FillExtent,
+    LanguageNaming, Lookup as _, Missing, NamedRequest, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId,
+    ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
@@ -33,24 +32,16 @@ fn simple_request<'a>(path: &'a str, file: u32, source: &'a [u8]) -> WalkRequest
 }
 
 /// Runs one typed reader visit with fresh tree/symbols buffers.
-fn visit_walk<R, C>(
-    reader: &mut R,
-    inputs: (WalkRequest<'_>, &[Relation], &[&FileRelation]),
-    project: &NoProject,
-    consumer: &mut C,
-) -> Result<(), WalkError>
+fn visit_walk<R, C>(reader: &mut R, req: WalkRequest<'_>, consumer: &mut C) -> Result<(), WalkError>
 where
     R: TypedReader,
     C: NumberedConsumer,
 {
     let (mut tree, mut syms) = (FileTree::default(), Symbols::default());
-    let (req, needs, tags) = inputs;
     reader.visit(
         VisitRequest {
             request: req,
-            needs: RelationNeeds(needs),
-            named: tags,
-            project,
+            words: WordRequest::Unwanted,
         },
         &mut tree,
         &mut syms,
@@ -355,12 +346,7 @@ fn numbered_adapter_matches_local_expected_rows() {
         kit: &kit,
         verified: false,
     };
-    let needs = &[
-        Relation::Function,
-        Relation::TokenLink,
-        Relation::SyntaxError,
-    ];
-    visit_walk(&mut reader, (req, needs, &[tag]), &project, &mut verifier).expect("visit ok");
+    visit_walk(&mut reader, req, &mut verifier).expect("visit ok");
     assert!(verifier.verified, "consumer verified all ordered rows");
 }
 
@@ -377,7 +363,7 @@ fn walk_refusals_and_partial_fills() {
         let walk = NumberedWalk::new(FixtureWalk::refusing(kit.clone(), error), kit.clone())
             .expect("refusing walk links");
         let mut reader = walk.open_typed();
-        let res = visit_walk(&mut reader, (req, &[], &[]), &project, &mut NeverConsume);
+        let res = visit_walk(&mut reader, req, &mut NeverConsume);
         assert_eq!(res, Err(WalkError::Unsupported), "{label}");
     }
     let want = vec![outcome_literal(b"library"), outcome_literal(b"unsupported")];
@@ -397,7 +383,6 @@ fn walk_refusals_and_partial_fills() {
         project: &project,
         saw_partial: false,
     };
-    let inputs = (req, &[Relation::Function][..], &[tag][..]);
-    visit_walk(&mut reader, inputs, &project, &mut check).expect("partial ok");
+    visit_walk(&mut reader, req, &mut check).expect("partial ok");
     assert!(check.saw_partial, "partial consumer executed");
 }

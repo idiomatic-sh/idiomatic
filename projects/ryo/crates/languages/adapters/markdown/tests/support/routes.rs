@@ -4,16 +4,15 @@
 //! against `tests/frozen/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, load_unreachable_kinds,
-    offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer, FieldRequest,
     FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText,
-    NoteRequest, Position, Recognition, Relation, RelationNeeds, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
+    NoteRequest, Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,12 +525,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let walk = linked.walk();
     let vocab = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
-    let all_rels = CatalogService.all();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let mut seen_spelled = BTreeSet::new();
 
     let mut digests_checked = 0_usize;
@@ -551,9 +548,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(all_rels),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let want_comp = tables
             .completeness

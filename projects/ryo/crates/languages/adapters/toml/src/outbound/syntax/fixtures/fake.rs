@@ -1,7 +1,7 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{DecodeRequest, SyntaxSource};
+use super::super::types::SyntaxSource;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
@@ -17,7 +17,6 @@ impl SyntaxPort for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        _values: DecodeRequest,
         _decodings: &mut Decodings,
         _scratch: &mut ParserScratch,
         builder: &mut FileTreeWriter<'_>,

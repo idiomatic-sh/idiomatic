@@ -5,10 +5,10 @@ use crate::fixtures::contract::{ColumnSink, EmptyProject, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, FieldRequest, FileId, FileTree, LanguageNaming,
-    Lookup as _, NoteRequest, Offset, ProjectUse, Relation, RelationNeeds, RenderContext,
-    RenderOutcome, RenderRequest, SourcePath, TableFill, TreeRead as _, VisitRequest, WalkError,
-    WalkRequest, name_ref_literal, unknown_reason_from_le_bytes,
+    ByteSlice, FieldRequest, FileId, FileTree, LanguageNaming, Lookup as _, NoteRequest, Offset,
+    ProjectUse, Relation, RenderContext, RenderOutcome, RenderRequest, SourcePath, TableFill,
+    TreeRead as _, VisitRequest, WalkError, WalkRequest, WordRequest, name_ref_literal,
+    unknown_reason_from_le_bytes,
 };
 
 /// Verifies `uses_project()` reports `ProjectUse::Reads` both directly and via `linked()`.
@@ -35,7 +35,6 @@ fn check_unsupported_render_reason(
     reader: &mut dyn ryo_language::NumberedReader,
     tree: &mut FileTree,
     symbols: &mut ryo_language::Symbols,
-    project: &EmptyProject,
     faults: &mut Vec<String>,
 ) -> Result<(), WalkError> {
     let unsupported_bytes =
@@ -49,9 +48,7 @@ fn check_unsupported_render_reason(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project,
+        words: WordRequest::Unwanted,
     };
     reader.visit(unsupported_request, tree, symbols, &mut |file, _symbols| {
         let count = u32::try_from(usize::from(file.tree.node_count())).unwrap_or(u32::MAX);
@@ -94,7 +91,6 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
     let mut reader = connection.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = ryo_language::Symbols::default();
-    let project = EmptyProject::default();
     let visit_request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("render_order.py"),
@@ -104,9 +100,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut faults = Vec::new();
     reader.visit(
@@ -170,7 +164,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
             }
         },
     )?;
-    check_unsupported_render_reason(&mut *reader, &mut tree, &mut symbols, &project, &mut faults)?;
+    check_unsupported_render_reason(&mut *reader, &mut tree, &mut symbols, &mut faults)?;
     Ok(faults.join("\n"))
 }
 
@@ -234,7 +228,6 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
     ];
     let mut faults = Vec::new();
     for (idx, (path, bytes)) in files.iter().enumerate() {
-        let both_refs = [&both[0], &both[1]];
         let walk_req = WalkRequest {
             path: SourcePath::from(*path),
             file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
@@ -245,9 +238,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
         };
         let request = VisitRequest {
             request: walk_req,
-            needs: RelationNeeds(CatalogService.all()),
-            named: &both_refs,
-            project: &project,
+            words: WordRequest::Unwanted,
         };
         reader.visit(
             request,

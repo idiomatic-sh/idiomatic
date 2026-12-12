@@ -103,23 +103,6 @@ fn the_linked_languages_declare_their_directories() {
     }
 }
 
-/// Minimal empty `FileProject` double for walking standalone sample files across all languages.
-struct EmptyFileProject(ryo_language::ProjectSearchScope);
-
-impl ryo_language::FileProject for EmptyFileProject {
-    fn entry(&self, _path: &std::path::Path) -> ryo_language::ObservedEntryState {
-        ryo_language::ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[ryo_language::FilePath]) -> ryo_language::ObservedEntries {
-        ryo_language::ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ryo_language::ProjectSearchScope {
-        &self.0
-    }
-}
-
 /// Returns a clean, syntax-complete `(path, source)` sample for each registered language name.
 fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
     match name {
@@ -150,15 +133,13 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
 fn all_registered_languages_report_complete_fills_on_clean_syntax() {
     use ryo_language::{
         ByteSlice, FieldRequest, FileId, FileTree, FillCompleteness, LanguageNaming, NoteRequest,
-        ProjectSearchScope, RelationNeeds, SourcePath, Symbols, SyntaxCompleteness, VisitRequest,
-        WalkRequest,
+        SourcePath, Symbols, SyntaxCompleteness, VisitRequest, WalkRequest, WordRequest,
     };
 
     let registered = LanguageRegistry::new(Off)
         .connect()
         .expect("all registered languages link");
     let languages = registered.languages();
-    let project = EmptyFileProject(ProjectSearchScope::Undeclared);
 
     for connection in &languages.0 {
         let lang_name: &str = connection.name().as_ref();
@@ -176,9 +157,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
         reader
             .visit(visit_req, &mut tree, &mut symbols, &mut |file, _| {

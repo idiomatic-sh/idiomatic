@@ -1,7 +1,7 @@
 //! Shared contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants};
+use super::super::types::{SyntaxSource, WalkBuffers};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -38,21 +38,21 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Reads `source` through `adapter` and returns the sequence of `(Kind, slice)` elements written.
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
+pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
+where
+    S: SyntaxPort,
+{
     let mut tree = FileTree::default();
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let mut buffers = WalkBuffers::default();
+    let mut scratch = S::Scratch::default();
     let walked = adapter.read(
         SyntaxSource(source.as_bytes()),
         Dialect::TypeScript,
         &mut file_writer,
-        Wants {
-            flow: FlowWant::Omitted,
-            patterns: PatternWant::Omitted,
-            semantics: SemanticWant::Omitted,
-        },
         &mut buffers,
+        &mut scratch,
     );
     assert!(
         walked.is_ok(),
@@ -74,7 +74,10 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
 }
 
 /// Runs the shared `SyntaxPort` contract rows on `adapter`.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check<S>(adapter: &S)
+where
+    S: SyntaxPort,
+{
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {
         panic!("syntax adapter must declare source_words identifier test");
@@ -91,4 +94,41 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
         };
         Ok(ok)
     });
+    let sample = "function f(x: number) { if (x > 0) return /a+/g.test('a'); return x; }\n";
+    let mut tree = FileTree::default();
+    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let mut file_writer = writer(&mut tree, kind_count);
+    let mut buffers = WalkBuffers::default();
+    let mut scratch = S::Scratch::default();
+    let walked = adapter.read(
+        SyntaxSource(sample.as_bytes()),
+        Dialect::TypeScript,
+        &mut file_writer,
+        &mut buffers,
+        &mut scratch,
+    );
+    assert!(walked.is_ok(), "contract read failed: {walked:?}");
+    let finalized = finished(&mut file_writer);
+    adapter.read_semantics(
+        SyntaxSource(sample.as_bytes()),
+        Dialect::TypeScript,
+        finalized,
+        &mut scratch,
+        &mut buffers.semantics,
+    );
+    adapter.read_flow(
+        SyntaxSource(sample.as_bytes()),
+        Dialect::TypeScript,
+        finalized,
+        &mut scratch,
+        &mut buffers.flow,
+        None,
+    );
+    adapter.read_patterns(
+        SyntaxSource(sample.as_bytes()),
+        finalized,
+        &buffers.decoded,
+        Some(&buffers.semantics),
+        &mut buffers.patterns,
+    );
 }

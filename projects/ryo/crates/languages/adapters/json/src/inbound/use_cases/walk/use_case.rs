@@ -18,8 +18,8 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
     FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, RelationNeeds, SkippedDirectory, SourcePath,
-    SourceWords, UnknownName, WalkError, WalkRequest,
+    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -165,7 +165,6 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut JsonScratch,
         visit: &mut impl FileVisit,

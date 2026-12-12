@@ -77,7 +77,6 @@ where
             walk,
             "input.py",
             source.as_bytes(),
-            &[],
             &mut table,
             &mut scratch,
             &mut visitor,
@@ -147,7 +146,6 @@ pub(in super::super) fn declared() -> Result<String, WalkError> {
         Ok(words) => words,
         Err(error) => return Ok(format!("walk_words failed: {error}")),
     };
-    let all = CatalogService.all();
     for (_path, bytes) in fixture_sources().map_err(|_unread| WalkError::Library)? {
         clear(&mut words);
         let mut visitor = AllRelationsVisitor { words: &mut words };
@@ -155,7 +153,6 @@ pub(in super::super) fn declared() -> Result<String, WalkError> {
             &walk,
             "input.py",
             &bytes,
-            all,
             &mut table,
             &mut scratch,
             &mut visitor,

@@ -2,7 +2,13 @@
 //! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
 //! element position once the projection has written every element.
 
-use super::super::types::{DraftStep, FlowDraft};
+use super::super::arena::service::{next_sibling, node_at, piece_ref, semantic_id_of, span_of};
+use super::super::constants::NO_INDEX;
+use super::super::types::{
+    DraftStep, FlatArena, FlowDraft, PieceHandle, PieceRef, WrittenNodePosition,
+};
+use crate::domain::syntax::types::Kind;
+use crate::outbound::syntax::types::SiblingHandle;
 use oxc_ast::AstKind;
 use oxc_cfg::graph::Direction;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
@@ -218,4 +224,50 @@ fn edge_kind(kind: &EdgeType) -> FlowEdgeKind {
 /// The block an oxc block id is, by its number in the file: oxc numbers its blocks densely from zero, in the order they are drafted.
 fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
+}
+
+/// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
+/// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
+pub(in super::super) fn assign_flow_positions(
+    arena: &FlatArena,
+    handle: PieceHandle,
+    sibling_buf: &mut Vec<SiblingHandle>,
+    next_node: &mut Position,
+    positions: &mut [WrittenNodePosition],
+) {
+    let Some(PieceRef::Node(node_idx)) = piece_ref(handle) else {
+        return;
+    };
+    let Some(&node) = node_at(arena, node_idx) else {
+        return;
+    };
+    if !matches!(node.kind, Kind::Node(_)) {
+        return;
+    }
+    let current = u32::from(*next_node);
+    if let Some(sem_id) = semantic_id_of(arena, node_idx)
+        && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
+    {
+        *slot = WrittenNodePosition(current);
+    }
+    *next_node = Position::from(current.saturating_add(1_u32));
+    let base = sibling_buf.len();
+    let mut cur = node.first_child;
+    while cur.0 != NO_INDEX {
+        sibling_buf.push(SiblingHandle(cur.0));
+        cur = next_sibling(arena, cur);
+    }
+    if let Some(slice) = sibling_buf.get_mut(base..) {
+        slice.sort_by_key(|&raw| {
+            let span = span_of(arena, PieceHandle(raw.0));
+            (span.start, std::cmp::Reverse(span.end))
+        });
+    }
+    let count = sibling_buf.len().saturating_sub(base);
+    for idx in 0..count {
+        if let Some(&raw) = sibling_buf.get(base + idx) {
+            assign_flow_positions(arena, PieceHandle(raw.0), sibling_buf, next_node, positions);
+        }
+    }
+    sibling_buf.truncate(base);
 }

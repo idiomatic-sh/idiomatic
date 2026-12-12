@@ -4,10 +4,10 @@ use crate::recorder::PointLog;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId, FileTree,
     Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, Relation, RelationNeeds, SourcePath, Symbols,
-    TextCarriage, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
+    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbols, TextCarriage,
+    TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, NoProject};
+use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
@@ -53,12 +53,8 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         .collect();
 
     let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
-    let (mut reader, project, mut tree, mut symbols) = (
-        walk.open_typed(),
-        NoProject::undeclared(),
-        FileTree::default(),
-        Symbols::default(),
-    );
+    let (mut reader, mut tree, mut symbols) =
+        (walk.open_typed(), FileTree::default(), Symbols::default());
     let mut collector = WordCollector {
         kinds: &vocab.kinds.0,
         observed: BTreeSet::new(),
@@ -76,9 +72,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
             .visit(
                 VisitRequest {
                     request: req,
-                    needs: RelationNeeds(&[Relation::SyntaxTree]),
-                    named: &[],
-                    project: &project,
+                    words: WordRequest::Wanted,
                 },
                 &mut tree,
                 &mut symbols,

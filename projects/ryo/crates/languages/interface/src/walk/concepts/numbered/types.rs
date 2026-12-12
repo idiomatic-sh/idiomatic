@@ -4,7 +4,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
-use crate::connection::types::{RelationNeeds, WalkRequest};
+use crate::connection::types::{WalkRequest, WordRequest};
 use crate::walk::interface::WalkUseCase;
 use core::fmt;
 use instrumentation::{CountAmount, Instruments};
@@ -49,7 +49,7 @@ where
     pub walk: &'a NumberedWalk<W, I>,
     /// Reusable language scratch allocated once per worker.
     pub scratch: W::Scratch,
-    /// Reusable token-word buffer populated when `Relation::SyntaxTree` is needed.
+    /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
     pub fact_words: Dictionary,
@@ -69,9 +69,9 @@ where
     pub walk: &'a NumberedWalk<W, I>,
     /// Per-file walk request.
     pub request: WalkRequest<'a>,
-    /// Active relation needs for the visit.
-    pub needs: RelationNeeds<'a>,
-    /// Reusable token-word slice populated when `Relation::SyntaxTree` is requested.
+    /// Whether per-element token words are requested for this visit.
+    pub words_request: WordRequest,
+    /// Reusable token-word slice populated when `WordRequest::Wanted` is requested.
     pub words: &'a mut Vec<Symbol>,
     /// Per-file dictionary for catalog fills and renders.
     pub fact_words: &'a mut Dictionary,

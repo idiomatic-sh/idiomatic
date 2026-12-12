@@ -9,7 +9,7 @@ use ryo_language::{
     FillCompleteness, Fillers, KindBits, LanguageNaming, ManifestName, ManifestReader,
     NamedRequest, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
     PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
-    Relation, RelationNeeds, RenderOutcome, RenderRequest, Resolved, RowWriter, SkippedDirectory,
+    Relation, RenderOutcome, RenderRequest, Resolved, RowWriter, SkippedDirectory,
     SourcePath, SourceWords, Support, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
     UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
 };
@@ -121,7 +121,6 @@ impl WalkUseCase for WordsWalk {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
         _: &mut FileTreeWriter<'_>,
         _: &mut Self::Scratch,
         _: &mut impl FileVisit,

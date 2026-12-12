@@ -3,16 +3,15 @@
 //! language metadata against `tests/frozen/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, offset_to_point,
-    record_spelled_kinds, verify_all_spelled_kinds_seen,
+    Cell, QuietKit, all_columns, decode_columns, offset_to_point, record_spelled_kinds,
+    verify_all_spelled_kinds_seen,
 };
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer,
     FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,
-    NameText, NoteRequest, Position, Recognition, Relation, RelationNeeds, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
+    NameText, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -455,13 +454,11 @@ fn check_frozen_samples(
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
-    let all_rels = CatalogService.all();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut counts = SampleCounts::default();
     let mut seen_spelled = BTreeSet::new();
-    let project = EmptyProject::default();
     for (sample_rel, rel_entries) in &tables.rows {
         let full = fixtures_root.join(sample_rel);
         let bytes =
@@ -484,9 +481,7 @@ fn check_frozen_samples(
         };
         let visit = VisitRequest {
             request: walk_req,
-            needs: RelationNeeds(all_rels),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |mut file, syms| {

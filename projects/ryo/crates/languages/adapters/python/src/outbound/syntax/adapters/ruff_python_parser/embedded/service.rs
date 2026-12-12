@@ -1,10 +1,10 @@
 //! Embed the expressions of the strings the language reads as type expressions: parse each the way a string annotation is read,
 //! write its expression as an embedded segment of the table with the walker of the file's own tree, and ask again for the
 //! strings of those expressions.
+use super::super::constants::RETAINED_WALK_NODE_CAP;
 use super::super::lexical::service::offset;
 use super::super::types::{
-    ByteIndex, DeferredEmbed, DeferredText, Depth, FutureAnnotations, ParsedString, StringParse,
-    TextAround, TokenIndex, Walker,
+    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
 };
 use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::Node as _;
@@ -12,14 +12,23 @@ use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
-use ruff_python_ast::{AnyNodeRef, Expr};
-use ruff_python_parser::parse_expression;
-use ruff_python_parser::typing::parse_type_annotation;
+use ruff_python_ast::{AnyNodeRef, ModExpression};
+use ruff_python_parser::{parse_expression, parse_string_annotation};
 use ruff_text_size::{Ranged as _, TextRange, TextSize};
 use ryo_language::{
-    ByteSpan, EmbeddedMapping, EmbeddedText, FieldRequest, FileTreeWriter, Flag, NameText, Offset,
-    Position, TreeWrite as _,
+    EmbeddedMapping, EmbeddedText, FieldRequest, FileTreeWriter, Flag, NameText, Offset, Position,
+    TreeWrite as _,
 };
+
+/// Drops a reusable buffer if its capacity exceeds `RETAINED_WALK_NODE_CAP`, otherwise clears it.
+fn bound_vec<T>(mut buf: Vec<T>) -> Vec<T> {
+    if buf.capacity() > RETAINED_WALK_NODE_CAP {
+        Vec::new()
+    } else {
+        buf.clear();
+        buf
+    }
+}
 
 /// The text the offsets of the nodes of the string at `host` are of, and how its bytes map to the file's: the file's own text
 /// for a string of the file's own tree and of an expression read in place, the decoded value of the string that holds it
@@ -75,14 +84,20 @@ fn parsed_string<'p>(
         text,
         mapping: inherited,
     } = text_around(tree, texts, host);
+    let raw_text = <&str>::from(text);
     // A string that is no expression is embedded as none: the language reads it as the string it is.
-    let Ok(annotation) = parse_type_annotation(literal, <&str>::from(text)) else {
-        return None;
-    };
-    if annotation.kind().is_simple() {
+    if let Some(single) = literal.as_single_part_string()
+        && let Some(content) = raw_text.get(
+            usize::from(single.content_range().start())..usize::from(single.content_range().end()),
+        )
+        && content == single.as_str()
+    {
+        let Ok(parsed) = parse_string_annotation(raw_text, single) else {
+            return None;
+        };
         let (start, end) = (
-            Offset::from(annotation.expression().start().to_u32()),
-            Offset::from(annotation.expression().end().to_u32()),
+            Offset::from(parsed.expr().start().to_u32()),
+            Offset::from(parsed.expr().end().to_u32()),
         );
         let mapping = match inherited {
             EmbeddedMapping::Exact(_) => EmbeddedMapping::Exact(start),
@@ -90,7 +105,7 @@ fn parsed_string<'p>(
         };
         return Some(ParsedString {
             host,
-            parsed: StringParse::InPlace(annotation),
+            parsed,
             text,
             start,
             end,
@@ -103,7 +118,7 @@ fn parsed_string<'p>(
     };
     Some(ParsedString {
         host,
-        parsed: StringParse::Decoded(parsed),
+        parsed,
         text: NameText::from(decoded),
         start: Offset::from(0),
         end: offset(ByteIndex(decoded.len())),
@@ -112,18 +127,15 @@ fn parsed_string<'p>(
 }
 
 /// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
-fn write_segment<'q>(
+fn write_segment<'p>(
     builder: &mut FileTreeWriter<'_>,
-    tree: &mut WalkedTree<'q>,
+    tree: &mut WalkedTree<'p>,
     open_ends: &mut Vec<Offset>,
-    texts: &mut Vec<NameText<'q>>,
-    string: &'q ParsedString<'q>,
+    texts: &mut Vec<NameText<'p>>,
+    string: &ParsedString<'p>,
     emit_fields: FieldRequest,
 ) {
-    let parsed = match &string.parsed {
-        StringParse::InPlace(annotation) => annotation.parsed(),
-        StringParse::Decoded(parsed) => parsed,
-    };
+    let parsed = &string.parsed;
     let start_raw = u32::from(string.start);
     let end_raw = u32::from(string.end);
     let (from, to) = (
@@ -138,7 +150,7 @@ fn write_segment<'q>(
             mapping: string.mapping,
         },
     );
-    let first = Position::from(u32::try_from(tree.nodes.len()).unwrap_or(u32::MAX));
+    let first = Position::from(u32::try_from(tree.parents.len()).unwrap_or(u32::MAX));
     // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
     let tokens = parsed.tokens().in_range(TextRange::new(
         TextSize::new(start_raw),
@@ -158,7 +170,6 @@ fn write_segment<'q>(
         annotations_deferred: Flag::Lowered,
         declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
         length: Offset::from(end_raw.saturating_sub(start_raw)),
-        nodes: std::mem::take(&mut tree.nodes),
         parents: std::mem::take(&mut tree.parents),
         subtree_ends: std::mem::take(&mut tree.ends),
         open: Vec::with_capacity(16),
@@ -177,7 +188,6 @@ fn write_segment<'q>(
     };
     walker.visit_expr(parsed.expr());
     *open_ends = walker.ends;
-    tree.nodes = walker.nodes;
     tree.parents = walker.parents;
     tree.ends = walker.subtree_ends;
     tree.strings = walker.literals;
@@ -191,205 +201,100 @@ fn write_segment<'q>(
     texts.push(string.text);
 }
 
-/// Whether an annotation text is simple enough to reparse as a standalone expression without
-/// keeping the outer module AST alive (no nested quotes or line breaks).
-fn is_standalone_text(written: NameText<'_>) -> Flag {
-    if <&str>::from(written)
-        .bytes()
-        .any(|byte| matches!(byte, b'\'' | b'"' | b'\n' | b'\r'))
-    {
-        Flag::Lowered
-    } else {
-        Flag::Raised
-    }
-}
-
-/// Validates and extracts round-1 string annotation embeds for syntax-only walks so the module AST
-/// can be dropped before calling `builder.embed(...)`. Returns `None` if any annotation contains
-/// nested quotes, line breaks, or paren-dependent expression forms requiring multi-round embedding.
-pub(crate) fn plan_deferred_embeds(
-    tree: &WalkedTree<'_>,
-    hosts: &[Position],
-) -> Option<Vec<DeferredEmbed>> {
-    let mut deferred = Vec::with_capacity(hosts.len());
-    let text = <&str>::from(tree.text);
-    for &host in hosts {
-        let Some(AnyNodeRef::ExprStringLiteral(literal)) = tree
-            .nodes
-            .get(usize::from(NodeService.index_of(host)))
-            .copied()
-        else {
-            continue;
-        };
-        let Ok(annotation) = parse_type_annotation(literal, text) else {
-            continue;
-        };
-        let host_table_id = NodeService.table_id(&tree.segments, host);
-        if annotation.kind().is_simple() {
-            if matches!(
-                annotation.expression(),
-                Expr::Starred(_) | Expr::Yield(_) | Expr::YieldFrom(_) | Expr::Named(_)
-            ) {
-                return None;
-            }
-            let start = Offset::from(annotation.expression().start().to_u32());
-            let end = Offset::from(annotation.expression().end().to_u32());
-            let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-            let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            let written = text.get(from..to)?;
-            if is_standalone_text(NameText::from(written)) == Flag::Lowered {
-                return None;
-            }
-            deferred.push(DeferredEmbed {
-                host_table_id,
-                source_span: Some(ByteSpan { start, end }),
-                owned_text: None,
-                mapping: EmbeddedMapping::Exact(start),
-            });
-        } else {
-            let decoded = literal.value.to_str();
-            if is_standalone_text(NameText::from(decoded)) == Flag::Lowered {
-                return None;
-            }
-            if parse_expression(decoded).is_err() {
-                continue;
-            }
-            deferred.push(DeferredEmbed {
-                host_table_id,
-                source_span: None,
-                owned_text: Some(DeferredText(decoded.to_owned())),
-                mapping: EmbeddedMapping::WholeHost,
-            });
-        }
-    }
-    Some(deferred)
-}
-
-/// Parses and writes each planned simple string annotation one at a time after the module AST has
-/// been dropped, dropping each tiny expression parse immediately after writing its segment.
-pub(crate) fn write_deferred_embeds(
-    builder: &mut FileTreeWriter<'_>,
-    source_text: NameText<'_>,
-    deferred: &[DeferredEmbed],
-    open_ends: &mut Vec<Offset>,
-    emit_fields: FieldRequest,
-) {
-    let source_str = <&str>::from(source_text);
-    let mut parents = Vec::new();
-    let mut subtree_ends = Vec::new();
-    let mut literals = Vec::new();
-    let mut imports = Vec::new();
-    for item in deferred {
-        let written = match (item.source_span, item.owned_text.as_ref()) {
-            (Some(span), _) => {
-                let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-                let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-                source_str.get(from..to).unwrap_or_default()
-            }
-            (None, Some(decoded)) => decoded.0.as_str(),
-            (None, None) => continue,
-        };
-        let Ok(parsed_expr) = parse_expression(written) else {
-            continue;
-        };
-        let _root = builder.embed(
-            item.host_table_id,
-            EmbeddedText {
-                text: NameText::from(written),
-                mapping: item.mapping,
-            },
-        );
-        let end_raw = u32::try_from(written.len()).unwrap_or(u32::MAX);
-        let tokens = parsed_expr
-            .tokens()
-            .in_range(TextRange::new(TextSize::new(0), TextSize::new(end_raw)));
-        open_ends.clear();
-        parents.clear();
-        subtree_ends.clear();
-        literals.clear();
-        imports.clear();
-        let mut walker = Walker {
-            builder,
-            tokens,
-            next: TokenIndex(0),
-            written: Offset::from(0),
-            ends: std::mem::take(open_ends),
-            strings: Vec::new(),
-            parsed_tokens: parsed_expr.tokens(),
-            refused: Vec::new(),
-            future_annotations: FutureAnnotations(false),
-            annotations_deferred: Flag::Lowered,
-            declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
-            length: Offset::from(end_raw),
-            nodes: Vec::new(),
-            parents: std::mem::take(&mut parents),
-            subtree_ends: std::mem::take(&mut subtree_ends),
-            open: Vec::new(),
-            fields: Vec::new(),
-            origin: Offset::from(0),
-            host: Some(item.host_table_id),
-            annotating: Depth(1),
-            literals: std::mem::take(&mut literals),
-            imports: std::mem::take(&mut imports),
-            emit_fields,
-        };
-        walker.visit_expr(parsed_expr.expr());
-        *open_ends = walker.ends;
-        parents = walker.parents;
-        subtree_ends = walker.subtree_ends;
-        literals = walker.literals;
-        imports = walker.imports;
+/// Finishes multi-round embedding by dropping `tree.nodes` and bounding temporary buffers so the
+/// caller can drop the module's token stream before `FileTree` finalization.
+fn finish_embedded(
+    tree: WalkedTree<'_>,
+    open_ends: Vec<Offset>,
+    hosts: Vec<Position>,
+    embedded_rounds: Vec<Vec<ModExpression>>,
+) -> EmbeddedDone {
+    let node_count = ryo_language::Count::from(tree.parents.len());
+    let WalkedTree {
+        nodes,
+        parents,
+        ends,
+        annotations,
+        declarations,
+        strings,
+        imports,
+        segments,
+        completeness,
+        ..
+    } = tree;
+    drop(nodes);
+    EmbeddedDone {
+        embedded_rounds,
+        node_count,
+        parents,
+        ends,
+        segments,
+        annotations,
+        declarations,
+        completeness,
+        buffers: WalkBuffers {
+            parents: Vec::new(),
+            ends: Vec::new(),
+            strings: bound_vec(strings),
+            imports: bound_vec(imports),
+            segments: Vec::new(),
+            open_ends: bound_vec(open_ends),
+            hosts: bound_vec(hosts),
+        },
     }
 }
 
 /// Continues multi-round embedding using an already-populated `hosts` list for the current round.
+/// Each string annotation is parsed, written, and immediately stripped of its token stream before
+/// moving to the next host.
 pub(crate) fn embedded_with_hosts<'p, F>(
     builder: &mut FileTreeWriter<'_>,
     mut tree: WalkedTree<'p>,
     mut open_ends: Vec<Offset>,
-    mut hosts: Vec<Position>,
-    texts: Vec<NameText<'p>>,
+    hosts: Vec<Position>,
+    mut texts: Vec<NameText<'p>>,
     emit_fields: FieldRequest,
     read: &mut F,
-) -> WalkBuffers
+) -> EmbeddedDone
 where
     F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
     tree.strings.clear();
-    let parsed: Vec<ParsedString<'p>> = hosts
-        .iter()
-        .filter_map(|host| parsed_string(&tree, &texts, *host))
-        .collect();
-    if parsed.is_empty() {
-        read(Walked::Whole(builder, &mut tree), &mut hosts);
-        return WalkBuffers {
-            parents: tree.parents,
-            ends: tree.ends,
-            strings: tree.strings,
-            imports: tree.imports,
-            segments: tree.segments,
-            open_ends,
-            hosts,
+    let mut round_exprs: Vec<ModExpression> = Vec::with_capacity(hosts.len());
+    for &host in &hosts {
+        let Some(parsed) = parsed_string(&tree, &texts, host) else {
+            continue;
         };
-    }
-    let mut tree: WalkedTree<'_> = tree;
-    let mut texts: Vec<NameText<'_>> = texts;
-    for string in &parsed {
         write_segment(
             builder,
             &mut tree,
             &mut open_ends,
             &mut texts,
-            string,
+            &parsed,
             emit_fields,
         );
+        round_exprs.push(parsed.parsed.into_syntax());
     }
-    embedded(builder, tree, open_ends, hosts, texts, emit_fields, read)
+    if round_exprs.is_empty() || tree.strings.is_empty() {
+        let embedded_rounds = if round_exprs.is_empty() {
+            Vec::new()
+        } else {
+            vec![round_exprs]
+        };
+        return finish_embedded(tree, open_ends, hosts, embedded_rounds);
+    }
+    let mut tree: WalkedTree<'_> = tree;
+    tree.nodes
+        .reserve_exact(tree.parents.len().saturating_sub(tree.nodes.len()));
+    NodeService.collect_expr_nodes(&round_exprs, &mut tree.nodes);
+    let mut done = embedded(builder, tree, open_ends, hosts, texts, emit_fields, read);
+    done.embedded_rounds.push(round_exprs);
+    done
 }
 
-/// Asks `read` which of the strings the walk met since it last asked are type expressions, embeds the expression of each,
-/// and asks again for the strings of those expressions; lends the tree once none is one. The parses of one round live in this
-/// call, so the tree a later round lends still reads them.
+/// Asks `read` which of the strings the walk met since it last asked are type expressions, embeds
+/// each one's expression while immediately dropping its token stream, and repeats for any nested
+/// string literals inside those expressions.
 pub(crate) fn embedded<'p, F>(
     builder: &mut FileTreeWriter<'_>,
     tree: WalkedTree<'p>,
@@ -398,7 +303,7 @@ pub(crate) fn embedded<'p, F>(
     texts: Vec<NameText<'p>>,
     emit_fields: FieldRequest,
     read: &mut F,
-) -> WalkBuffers
+) -> EmbeddedDone
 where
     F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {

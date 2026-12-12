@@ -29,8 +29,6 @@ pub(super) const SCRIPT_MODULE_EXTENSION: &str = "mjs";
 /// The extension Oxc reads JavaScript that is always `CommonJS` by.
 pub(super) const SCRIPT_COMMONJS_EXTENSION: &str = "cjs";
 
-/// The name of ECMAScript's global regular-expression constructor: a string its call takes first is a pattern.
-pub(super) const PATTERN_CONSTRUCTOR: &str = "RegExp";
 /// The flags of a pattern whose call passes them as an argument the source does not settle.
 pub(super) const UNKNOWN_FLAGS: &str = "unknown";
 /// The flags of a pattern whose call passes no second argument: it states none.
@@ -43,3 +41,10 @@ pub(super) const NO_INDEX: u32 = u32::MAX;
 pub(super) const LEAF_TAG: u32 = 1_u32 << 31_u32;
 /// Maximum retained element capacity in the reusable sibling scratch buffer before releasing giant-file storage.
 pub(super) const SCRATCH_RETAIN_LIMIT: usize = 32_768_usize;
+/// Soft item capacity retained in `OxcWalkScratch` vectors between file walks.
+pub(super) const ARENA_RETAIN_ITEMS: usize = 4_096_usize;
+/// Soft byte capacity retained in `OxcWalkScratch` text pool between file walks (`32 KiB`).
+pub(super) const ARENA_RETAIN_TEXT_BYTES: usize = 32_768_usize;
+/// Base synthetic local position for lazily parsed regex pattern nodes (high-bit disjoint from
+/// `FileTree` element positions `0..element_count` and diagnostics `0x8000_0000..`).
+pub(super) const PATTERN_ELEMENT_BASE: u32 = 0xC000_0000_u32;
