@@ -34,7 +34,7 @@ fn subject(count: Input) -> Value {
     }
     let cap_places = model.places.capacity();
     let cap_lines = model.line_starts.capacity();
-    ModelService.clear(&mut model);
+    ModelService::new(crate::fixtures::contract::QuietKit).clear(&mut model);
     model.places.is_empty()
         && model.line_starts.is_empty()
         && model.places.capacity() >= cap_places

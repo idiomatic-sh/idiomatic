@@ -16,6 +16,7 @@ pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit>
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),
+            model: crate::domain::model::service::ModelService::new(QuietKit),
             syntax: jsonc_parser(QuietKit),
             instruments: QuietKit,
         },

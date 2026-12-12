@@ -32,6 +32,8 @@ where
 {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
+    /// Per-file model reset.
+    pub(crate) model: ModelService<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -219,7 +221,6 @@ where
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
-        ModelService.clear(&mut scratch.model);
         {
             let start = self
                 .ports
@@ -234,17 +235,22 @@ where
             );
             self.ports.instruments.leave(start, &[]);
         }
-        let mut file = self.views.open(tree, &request, scratch);
-        let finished_tree = file.syntax.table;
-        let mut source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
-            tree: finished_tree,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            facts: &mut source,
-        });
+        {
+            let mut file = self.views.open(tree, &request, scratch);
+            let finished_tree = file.syntax.table;
+            let mut source =
+                ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
+            visit.visit(FileFacts {
+                tree: finished_tree,
+                source: request.source,
+                file: request.file,
+                path: request.path,
+                facts: &mut source,
+            });
+        }
+        // Clear while the model still holds this visit's lazy indexes. The reader's
+        // subsequent reset_after_file also trims any oversized scratch capacity.
+        self.ports.model.clear(&mut scratch.model);
         Ok(())
     }
 }
