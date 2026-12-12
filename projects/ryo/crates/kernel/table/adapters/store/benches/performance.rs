@@ -26,6 +26,7 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<column_pool::ColumnPoolReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<column_pool::RetainedPoolReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::TablesReplay>(&subject_dir)?;
     suite.finish()
 }

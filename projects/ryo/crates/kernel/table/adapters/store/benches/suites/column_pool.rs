@@ -66,6 +66,27 @@ pub(crate) struct PoolPrepared<I> {
     rows: RowCount,
 }
 
+/// Restore the captured schema widths and row count for either pool policy.
+fn prepare_pool<I: Instruments>(
+    capture: &Capture,
+    kit: I,
+    operation: OperationId,
+) -> Result<PoolPrepared<I>, ReplayError> {
+    let fixture: PoolFixture = decode_capture(capture)?;
+    check_operation_count(capture, operation, fixture.columns.len())?;
+    let widths: Vec<Count> = fixture
+        .columns
+        .iter()
+        .map(|(names, _, _, _)| Count::from(names.len()))
+        .collect();
+    let rows = RowCount::from(fixture.index.keys.len());
+    Ok(PoolPrepared {
+        pool: ColumnPoolService::new(kit),
+        widths,
+        rows,
+    })
+}
+
 /// Replay `ColumnPoolService` `list` -> `take` -> `give` across captured corpus schemas.
 pub(crate) struct ColumnPoolReplay;
 
@@ -79,26 +100,10 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture: PoolFixture = decode_capture(capture)?;
-        check_operation_count(
-            capture,
-            <Self as ReplayCase<I>>::OPERATION,
-            fixture.columns.len(),
-        )?;
-        let widths: Vec<Count> = fixture
-            .columns
-            .iter()
-            .map(|(names, _, _, _)| Count::from(names.len()))
-            .collect();
-        let expected = widths.len();
-        let rows = RowCount::from(fixture.index.keys.len());
+        let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
         Ok(Preparation {
-            prepared: PoolPrepared {
-                pool: ColumnPoolService::new(kit),
-                widths,
-                rows,
-            },
-            expected,
+            expected: prepared.widths.len(),
+            prepared,
         })
     }
 
@@ -118,14 +123,6 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
                             bound.take(rows, width, &mut batch);
                         }
                         bound.give(batch);
-                        let mut retained = bound.list(width);
-                        let initial = if usize::from(width) > 0 {
-                            bound.take_retained(rows, width, &mut retained)
-                        } else {
-                            Count::from(0)
-                        };
-                        let charged = bound.recharge_retained(initial, initial);
-                        bound.give_retained(charged, retained);
                         completed += 1;
                     }
                     completed
@@ -160,4 +157,59 @@ pub(crate) fn pool_round(bencher: Bencher<'_, '_>, count: u32) {
         bound.take(rows, width, &mut batch);
         bound.give(black_box(batch));
     });
+}
+
+/// Allocate, recharge and return retained columns for each captured input shape.
+pub(crate) struct RetainedPoolReplay;
+impl<I: Instruments> ReplayCase<I> for RetainedPoolReplay {
+    const OPERATION: OperationId = OperationId::new("store.column_pool.retained");
+    type Prepared = PoolPrepared<I>;
+    type Expected = Vec<Count>;
+    type Output<'a> = Vec<Count>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
+        let expected = prepared
+            .widths
+            .iter()
+            .map(|&width| {
+                usize::from(width)
+                    .checked_mul(usize::from(prepared.rows))
+                    .map(Count::from)
+                    .ok_or_else(|| ReplayError::new("captured retained cell charge overflows"))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Preparation { prepared, expected })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let share = state.pool.share(WorkerShare(Count::from(1)));
+        let bound = state.pool.for_share(&share);
+        state
+            .widths
+            .iter()
+            .map(|&width| {
+                let mut retained = bound.list(width);
+                let initial = bound.take_retained(state.rows, width, &mut retained);
+                let charged = bound.recharge_retained(initial, initial);
+                bound.give_retained(charged, retained);
+                charged
+            })
+            .collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "retained-cell-charges",
+            (actual == *expected).then_some(()).ok_or_else(|| {
+                ReplayError::new("retained cell charges differ from captured shapes")
+            }),
+        );
+    }
 }
