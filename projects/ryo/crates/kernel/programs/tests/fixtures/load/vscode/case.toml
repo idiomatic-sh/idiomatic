@@ -2,16 +2,19 @@ format = 1
 corpus_matrix = true
 corpus = "microsoft/vscode"
 corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+# Emit steps follow this archived compiler. The subject, key, and target columns also match the original capture revision.
 image = "vec_ts"
 image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transitive fragments plus eslint.no-debugger loaded and bound through ryo_programs."
 
 [entry_clocks]
+"programs.load" = "programs.load"
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
@@ -31,7 +34,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "81a61ab7feaef7a74be6e491e80e6d48a14195450bc2022cb341359c4e08d151"
+sha256 = "9f9a69d6dd46ad03b513f99ef1d2d91cbd5e0805ae4a1f81b35f6e8b9fbb488d"
 
 [[files]]
 path = "fragments/constant-values.ryoql"

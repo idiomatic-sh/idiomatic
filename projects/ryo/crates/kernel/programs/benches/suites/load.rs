@@ -133,12 +133,35 @@ impl<I: Instruments> ReplayCase<I> for LoadReplay<I> {
             } else {
                 "unproved"
             };
+            let Ok(step) = u32::try_from(usize::from(em.step)) else {
+                checks.check(
+                    "load-emit-target",
+                    Err(ReplayError::new(format!(
+                        "{name}: emit step exceeds the prepared node range"
+                    ))),
+                );
+                return;
+            };
+            let plan = ryo_programs::load::service::plan(&actual.programs, ordinal);
+            let shape =
+                ryo_operators::prepare::service::shape(plan, ryo_operators::PlanNodeId::from(step));
+            let columns = ryo_table::table::service::columns(shape)
+                .iter()
+                .map(|column| format!("{}={:?}", column.name.as_ref(), column.kind))
+                .collect::<Vec<_>>()
+                .join(",");
+            let keys = em
+                .key
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>()
+                .join(",");
             rules_found.push(format!(
-                "LOAD_RULE\t{index}\t{name}\tbases={}\thosted={}\tcut={}\tfile_cells={fc}\tsliced_host={sh}\tinventory={inv}\tlayout={lay}\temit_step={}\temit_subject={}\treads={reads}",
+                "LOAD_RULE\t{index}\t{name}\tbases={}\thosted={}\tcut={}\tfile_cells={fc}\tsliced_host={sh}\tinventory={inv}\tlayout={lay}\temit_step={step}\temit_column={}\temit_key={keys}\temit_shape={columns}\temit_subject={}\treads={reads}",
                 bases(&actual.programs, ordinal).len(),
                 hosted(&actual.programs, ordinal).len(),
                 format_cut(load_cut(&actual.programs, ordinal)),
-                usize::from(em.step),
+                u32::from(em.subject_column),
                 em.subject.as_ref(),
             ));
         }
