@@ -184,10 +184,18 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
     let prepared = prepare
         .prepare(&logical, &kind_words, &mut dict)
         .expect("prepare succeeds");
-    let snap = PreparedSnapshots::new(Off).snapshot_prepared(&prepared);
+    let kit = instrumentation::recording::Recorder::default();
+    let snapshots = PreparedSnapshots::new(kit.clone());
+    let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
     let restored = restore_prepared(snap.clone()).expect("restore succeeds");
-    let resnap = PreparedSnapshots::new(Off).snapshot_prepared(&restored);
+    let resnap = snapshots.snapshot_prepared(&restored);
+    let recorded = kit.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"].calls,
+        2
+    );
 
     assert_eq!(resnap.nodes.len(), snap.nodes.len());
     assert_eq!(resnap.regexes, snap.regexes);

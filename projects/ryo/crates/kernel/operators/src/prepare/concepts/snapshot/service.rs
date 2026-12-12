@@ -302,57 +302,63 @@ impl<I: instrumentation::Instruments> PreparedSnapshots<I> {
     /// Extract a plain-data [`PreparedSnapshot`] from an immutable [`PreparedProgram`].
     #[must_use = "use the returned snapshot to persist or restore the prepared program"]
     pub fn snapshot_prepared(&self, program: &PreparedProgram) -> PreparedSnapshot {
-        let graph = program.as_ref();
-        let mut pools = PoolEncoder::default();
-        let nodes = graph
-            .nodes
-            .iter()
-            .map(|node| snap_node(node, &mut pools))
-            .collect();
-        let mut rule_demands: Vec<_> = graph
-            .rule_demands
-            .iter()
-            .map(|(&rule, list)| RuleDemandSnapshot {
-                rule,
-                demands: list.clone(),
-            })
-            .collect();
-        rule_demands.sort_unstable_by_key(|entry| entry.rule);
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::snapshot_prepared)).into(),
+            || {
+                let graph = program.as_ref();
+                let mut pools = PoolEncoder::default();
+                let nodes = graph
+                    .nodes
+                    .iter()
+                    .map(|node| snap_node(node, &mut pools))
+                    .collect();
+                let mut rule_demands: Vec<_> = graph
+                    .rule_demands
+                    .iter()
+                    .map(|(&rule, list)| RuleDemandSnapshot {
+                        rule,
+                        demands: list.clone(),
+                    })
+                    .collect();
+                rule_demands.sort_unstable_by_key(|entry| entry.rule);
 
-        let mut partition_subgraphs: Vec<_> = graph
-            .partition_subgraphs
-            .iter()
-            .map(|(target, entry)| PartitionSubgraphSnapshot {
-                target_node: target.node,
-                target_column: target.column,
-                entry_id: entry.entry_id,
-                keyed_source: entry.keyed_source,
-                keyed_col: entry.keyed_col,
-                external_nodes: entry.external_nodes.to_vec(),
-                subgraph_nodes: entry.subgraph_nodes.to_vec(),
-            })
-            .collect();
-        partition_subgraphs.sort_unstable_by_key(|entry| (entry.target_node, entry.target_column));
+                let mut partition_subgraphs: Vec<_> = graph
+                    .partition_subgraphs
+                    .iter()
+                    .map(|(target, entry)| PartitionSubgraphSnapshot {
+                        target_node: target.node,
+                        target_column: target.column,
+                        entry_id: entry.entry_id,
+                        keyed_source: entry.keyed_source,
+                        keyed_col: entry.keyed_col,
+                        external_nodes: entry.external_nodes.to_vec(),
+                        subgraph_nodes: entry.subgraph_nodes.to_vec(),
+                    })
+                    .collect();
+                partition_subgraphs
+                    .sort_unstable_by_key(|entry| (entry.target_node, entry.target_column));
 
-        let prefix = self.snapshot_prefix(&graph.prefix, &mut pools);
+                let prefix = self.snapshot_prefix(&graph.prefix, &mut pools);
 
-        PreparedSnapshot {
-            shapes: pools.shapes,
-            regexes: pools.regexes,
-            globs: pools.globs,
-            calls: pools.calls,
-            symbol_sets: pools.symbol_sets,
-            nodes,
-            demands: graph.demands.clone(),
-            rule_demands,
-            refused: graph.refused.clone(),
-            emission: match graph.emission {
-                EmissionMode::AdHoc => EmissionModeSnapshot::AdHoc,
-                EmissionMode::Declared => EmissionModeSnapshot::Declared,
+                PreparedSnapshot {
+                    shapes: pools.shapes,
+                    regexes: pools.regexes,
+                    globs: pools.globs,
+                    calls: pools.calls,
+                    symbol_sets: pools.symbol_sets,
+                    nodes,
+                    demands: graph.demands.clone(),
+                    rule_demands,
+                    refused: graph.refused.clone(),
+                    emission: match graph.emission {
+                        EmissionMode::AdHoc => EmissionModeSnapshot::AdHoc,
+                        EmissionMode::Declared => EmissionModeSnapshot::Declared,
+                    },
+                    partition_subgraphs,
+                    prefix,
+                }
             },
-            partition_subgraphs,
-            prefix,
-        }
+        )
     }
 }
 

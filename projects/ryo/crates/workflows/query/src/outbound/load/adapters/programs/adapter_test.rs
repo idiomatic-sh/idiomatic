@@ -379,6 +379,23 @@ fn project_and_file_inputs_have_distinct_programs() {
     }
 }
 
+/// The first cache miss extracts one plan and subsequent hits only restore its bytes.
+fn assert_single_snapshot(recorder: &Recorder) {
+    let snapshot = recorder.snapshot().expect("cache measurements");
+    let calls = |point: &str| {
+        snapshot
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(point))
+            .map(|entry| entry.calls)
+            .sum::<u64>()
+    };
+    assert_eq!(
+        calls("ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"),
+        1
+    );
+}
+
 #[test]
 fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let dir = tempdir().expect("tempdir");
@@ -416,6 +433,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
+    assert_single_snapshot(&recorder);
 
     let key = PackKeyService::new(Off).compute_group_key(&build, &group);
     let pack_path = pack_file_path(&cache_dir, key);
@@ -432,6 +450,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let second = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 1_u64);
+    assert_single_snapshot(&recorder);
 
     let ord = RuleOrdinal::from(0_u32);
     assert_eq!(

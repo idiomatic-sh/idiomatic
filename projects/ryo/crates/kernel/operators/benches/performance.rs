@@ -240,7 +240,7 @@ kernel_subjects!(
     kernel_worklist => Worklist,
 );
 
-use prepare::{HitReplay, PrefixReplay, PrefixTarget};
+use prepare::{HitReplay, PrefixReplay, PrefixTarget, SnapshotReplay};
 use ryo_replay::{OperationId, ReplayError};
 
 /// Pair one syntax operation with its exact point and fixture.
@@ -336,6 +336,13 @@ fn edge_replays(
     directory: &std::path::Path,
 ) -> Result<(), ReplayError> {
     let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
+    syntax_case!(suite;
+        SnapshotReplay,
+        SnapshotGraph,
+        edge,
+        "prepare.snapshot-graph",
+        "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
+    );
     syntax_case!(suite;
         PrefixReplay,
         ActivePass,
