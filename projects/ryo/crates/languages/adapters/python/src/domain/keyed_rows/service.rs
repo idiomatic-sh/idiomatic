@@ -8,6 +8,8 @@ use crate::domain::binding_facts::interface::BindingFacts as _;
 use crate::domain::binding_facts::service::BindingFactsService;
 use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::lexical_facts::service::LexicalFactsService;
+use crate::domain::lookup_path::interface::LookupPath as _;
+use crate::domain::lookup_path::service::LookupPathService;
 use crate::domain::model_flow::interface::ModelFlow as _;
 use crate::domain::model_flow::service::ModelFlowService;
 use crate::domain::model_names::interface::ModelNames as _;
@@ -236,7 +238,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
             let mut known = read.model.words.borrow_mut();
             for at in ModelFlowService.listed(&read.model.flow.reads_by_node, reference) {
                 if let Some(each) = read.model.flow.reads.get(usize::from(at)) {
-                    BindingFactsService.path_rows(read, words, &mut known, each, rows);
+                    LookupPathService.path_rows(read, words, &mut known, each, rows);
                 }
             }
         }

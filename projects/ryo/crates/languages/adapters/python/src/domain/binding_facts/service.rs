@@ -9,7 +9,7 @@ use super::interface::BindingFacts;
 use crate::domain::binding_facts::constants as vocabulary;
 use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::lexical_facts::service::LexicalFactsService;
-use crate::domain::lookup_path::interface::LookupPath as _;
+use crate::domain::lookup_path::interface::{LookupPath as _, WriteLookupPath as _};
 use crate::domain::lookup_path::service::LookupPathService;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
@@ -77,7 +77,7 @@ fn use_row(
         context: ModelNamesService.fixed_word(
             words,
             &mut known.fixed,
-            BindingFactsService.context_word(each.context),
+            LookupPathService.context_word(each.context),
         ),
         certainty: ModelNamesService.fixed_word(words, &mut known.fixed, NameText::from(certainty)),
         file: read.file,
@@ -127,7 +127,7 @@ fn resolution_rows_of(
     let context = ModelNamesService.fixed_word(
         words,
         &mut known.fixed,
-        BindingFactsService.context_word(each.context),
+        LookupPathService.context_word(each.context),
     );
     let span = LexicalFactsService.span_at(read, each.at);
     let events = &read.model.flow.events;
@@ -231,14 +231,6 @@ impl BindingFacts for BindingFactsService {
         })
     }
 
-    fn context_word(&self, context: FlowContext) -> NameText<'static> {
-        NameText::from(match context {
-            FlowContext::Value => vocabulary::VALUE,
-            FlowContext::Type => vocabulary::TYPE,
-            FlowContext::Deletion => vocabulary::DELETION,
-        })
-    }
-
     fn state_word(&self, state: FlowReadState) -> NameText<'static> {
         NameText::from(match state {
             FlowReadState::Unique => vocabulary::UNIQUE_DECLARATION,
@@ -298,7 +290,7 @@ impl BindingFacts for BindingFactsService {
             context: ModelNamesService.fixed_word(
                 words,
                 &mut known.fixed,
-                BindingFactsService.context_word(each.context),
+                LookupPathService.context_word(each.context),
             ),
             state: ModelNamesService.fixed_word(
                 words,
@@ -336,36 +328,6 @@ impl BindingFacts for BindingFactsService {
             ),
             file: read.file,
         }
-    }
-
-    fn path_rows(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        known: &mut FactWords,
-        each: &FlowRead,
-        rows: &mut impl Rows<LookupScopeRow>,
-    ) {
-        let reference = LexicalFactsService.node(read, each.at);
-        let name =
-            ModelNamesService.name_word(&read.model.names, words, &mut known.names, each.name);
-        let context = ModelNamesService.fixed_word(
-            words,
-            &mut known.fixed,
-            BindingFactsService.context_word(each.context),
-        );
-        let span = LexicalFactsService.span_at(read, each.at);
-        LookupPathService.stepped(read, each, &mut |scope, depth| {
-            rows.write(LookupScopeRow {
-                reference,
-                name,
-                scope: LexicalFactsService.node(read, scope),
-                depth,
-                context,
-                file: read.file,
-                span,
-            });
-        });
     }
 }
 
@@ -480,10 +442,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
                 stringify!(BindingWriter.lookup_scope_rows)
             )));
         if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
-            let mut known = read.model.words.borrow_mut();
-            for each in &read.model.flow.reads {
-                BindingFactsService.path_rows(read, words, &mut known, each, rows);
-            }
+            LookupPathService
+                .writer(&self.instruments)
+                .paths(read, words, rows);
         }
         self.instruments.leave(mark, &[]);
     }

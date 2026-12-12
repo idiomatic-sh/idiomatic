@@ -646,6 +646,21 @@ pub(crate) fn run() {
         &language,
         &log,
         [(
+            Relation::LookupScope,
+            "ryo_python::domain::lookup_path::service::PathWriter.paths",
+        )],
+        [
+            (
+                include_str!("../fixtures/relations/lookup_scope/input.py"),
+                [2],
+            ),
+            ("pass\n", [0]),
+        ],
+    );
+    exercise_batches(
+        &language,
+        &log,
+        [(
             Relation::TokenLink,
             "ryo_python::domain::token_links::service::TokenScanner.scan",
         )],

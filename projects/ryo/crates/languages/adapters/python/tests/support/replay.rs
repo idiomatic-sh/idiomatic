@@ -730,6 +730,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),
         BindingUseRows as BindingUse at "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows" => ("rows.binding_use", "binding_use", "input.py"),
         BindingShadowRows as BindingShadow at "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows" => ("rows.binding_shadow", "binding_shadow", "input.py"),
+        LookupPaths as LookupScope at "ryo_python::domain::lookup_path::service::PathWriter.paths" => ("lookup.paths", "lookup_scope", "input.py"),
         LookupScopeRows as LookupScope at "ryo_python::domain::binding_facts::service::BindingWriter.lookup_scope_rows" => ("rows.lookup_scope", "lookup_scope", "input.py"),
         BindingResolutionRows as BindingResolution at "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows" => ("rows.binding_resolution", "binding_resolution", "input.py"),
         Scope at "ryo_python::domain::lexical_facts::service::LexicalWriter.scope_rows" => ("rows.scope", "scope", "input.py"),

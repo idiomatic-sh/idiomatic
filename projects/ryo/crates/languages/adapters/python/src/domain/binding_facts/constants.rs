@@ -1,4 +1,5 @@
-//! Merged module definitions.
+//! Names of binding facts.
+use crate::domain::lookup_path::constants::{DELETION, TYPE, VALUE};
 
 /// Incomplete frontend analysis must never masquerade as a proven missing name.
 pub(crate) const INCOMPLETE: &str = "binding analysis requires complete supported syntax";
@@ -30,12 +31,7 @@ pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
 pub(crate) const DECLARATION_OR_BUILTIN: &str = "declaration-or-builtin";
 /// The text `uncertain`.
 pub(crate) const UNCERTAIN: &str = "uncertain";
-/// The text `value`.
-pub(crate) const VALUE: &str = "value";
-/// The text `type`.
-pub(crate) const TYPE: &str = "type";
-/// The text `deletion`.
-pub(crate) const DELETION: &str = "deletion";
+
 /// The text `unique`.
 pub(crate) const UNIQUE: &str = "unique";
 /// The text `alternative`.

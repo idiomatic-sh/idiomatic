@@ -1,6 +1,6 @@
 //! The `binding_facts` concept's interface.
 
-use crate::domain::model_flow::types::{FlowContext, FlowEventKind, FlowRead, FlowShadow};
+use crate::domain::model_flow::types::{FlowEventKind, FlowRead, FlowShadow};
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
 use crate::domain::model_view::interface::SemanticsAccess;
@@ -21,9 +21,6 @@ pub(crate) trait BindingFacts {
 
     /// The word of an event's kind.
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static>;
-
-    /// The word of what a read is for.
-    fn context_word(&self, context: FlowContext) -> NameText<'static>;
 
     /// The word of what can reach a read.
     fn state_word(&self, state: FlowReadState) -> NameText<'static>;
@@ -56,16 +53,6 @@ pub(crate) trait BindingFacts {
         known: &mut FactWords,
         each: &FlowShadow,
     ) -> BindingShadowRow;
-
-    /// Writes the rows of the lookup path of one read: one row per namespace its name is looked up in, nearest first.
-    fn path_rows(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        known: &mut FactWords,
-        each: &FlowRead,
-        rows: &mut impl Rows<LookupScopeRow>,
-    );
 }
 
 /// Whole-file binding relation writers.

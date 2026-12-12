@@ -5,6 +5,8 @@
 //! The path is walked over each of the two readings of a file: `paths` over today's parse, for the readers, and `stepped`
 //! over the semantic model, for the walk's fillers. The walk's contract holds the two to the same rows.
 use super::interface::LookupPath;
+use crate::domain::lexical_facts::interface::LexicalFacts as _;
+use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_declarations::interface::ModelDeclarations as _;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
@@ -14,9 +16,12 @@ use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
+use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::ModelRead;
 use ruff_python_ast::{AnyNodeRef, TypeParam};
-use ryo_language::{Integer, Position};
+use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows};
 
 /// The type parameters the definition `owner` declares: a function's, a class's or a type alias's; none for any other node. A
 /// definition that declares one has an annotation scope between itself and its own namespace.
@@ -107,6 +112,49 @@ where
 pub(crate) struct LookupPathService;
 
 impl LookupPath for LookupPathService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::PathWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::PathWriter { instruments }
+    }
+
+    fn context_word(&self, context: FlowContext) -> NameText<'static> {
+        NameText::from(match context {
+            FlowContext::Value => super::constants::VALUE,
+            FlowContext::Type => super::constants::TYPE,
+            FlowContext::Deletion => super::constants::DELETION,
+        })
+    }
+
+    fn path_rows(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        known: &mut FactWords,
+        each: &FlowRead,
+        rows: &mut impl Rows<LookupScopeRow>,
+    ) {
+        let reference = LexicalFactsService.node(read, each.at);
+        let name =
+            ModelNamesService.name_word(&read.model.names, words, &mut known.names, each.name);
+        let context =
+            ModelNamesService.fixed_word(words, &mut known.fixed, self.context_word(each.context));
+        let span = LexicalFactsService.span_at(read, each.at);
+        self.stepped(read, each, &mut |scope, depth| {
+            rows.write(LookupScopeRow {
+                reference,
+                name,
+                scope: LexicalFactsService.node(read, scope),
+                depth,
+                context,
+                file: read.file,
+                span,
+            });
+        });
+    }
     fn stepped<F>(&self, read: ModelRead<'_>, each: &FlowRead, step: &mut F)
     where
         F: FnMut(Position, Integer),
@@ -148,5 +196,29 @@ impl LookupPath for LookupPathService {
             }
             scope = ModelLexicalService.scope_at(lexical, scope);
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteLookupPath
+    for super::types::PathWriter<'_, I>
+{
+    fn paths(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<LookupScopeRow>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathWriter.paths)
+            )));
+        let mut known = read.model.words.borrow_mut();
+        for each in &read.model.flow.reads {
+            LookupPathService.path_rows(read, words, &mut known, each, rows);
+        }
+        self.instruments.leave(mark, &[]);
     }
 }
