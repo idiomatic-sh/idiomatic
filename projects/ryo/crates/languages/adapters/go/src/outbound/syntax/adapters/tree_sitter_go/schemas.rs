@@ -298,7 +298,10 @@ impl<'a> TryFrom<&'a str> for Token {
 
 /// The last child of `node`: the delimiter that closes a list.
 pub(super) fn closing<'tree>(node: &Library<'tree>) -> Option<Library<'tree>> {
-    node.child(u32::try_from(node.child_count().saturating_sub(1)).unwrap_or_default())
+    let Ok(last) = u32::try_from(node.child_count().checked_sub(1)?) else {
+        return None;
+    };
+    node.child(last)
 }
 
 /// Whether the list `node` ends with a line break after its last element and no comma there: Go makes the line break a `;`, and
