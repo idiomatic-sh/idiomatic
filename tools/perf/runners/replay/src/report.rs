@@ -550,7 +550,7 @@ pub fn contract_subject<T>(checker: &str, _subject: &T) {
     use std::io::Write as _;
     if std::env::var_os("RYO_CONTRACT_RECEIPTS").is_some() {
         let thread = std::thread::current();
-        let owner = thread.name().unwrap_or_default();
+        let owner = thread.name().unwrap_or("<unnamed>");
         let receipt = writeln!(
             io::stderr().lock(),
             "CONTRACT\t{owner}\t{checker}\t{}",
