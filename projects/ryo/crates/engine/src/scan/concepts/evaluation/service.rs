@@ -660,6 +660,8 @@ pub(crate) struct EvaluationService<Pass, Runner, Op, L, I> {
     pass: Pass,
     /// Per-rule dispatch child service.
     dispatch: RuleDispatchService<Runner, Op, I>,
+    /// Fused syntax pass shared by prepared groups.
+    prefix: ryo_operators::prefix::PrefixService<I>,
     /// Measuring adapter.
     instruments: I,
     /// Marker tying this evaluation service to its scan environment's `Locate` type.
@@ -686,8 +688,80 @@ where
         Self {
             pass,
             dispatch,
+            prefix: ryo_operators::prefix::PrefixService::new(instruments.clone()),
             instruments,
             _locate: core::marker::PhantomData,
+        }
+    }
+
+    /// Executes the fused single-pass syntax prefix pass once per prepared group on whole-parse files.
+    fn run_group_prefix_passes<S, H, P, O, F>(
+        &self,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+        lent: Option<&LentFile<'_, F>>,
+        state: &mut RuleDispatchState<'_, '_, S, H>,
+    ) where
+        S: Tables,
+        F: FactAccess,
+    {
+        if loop_ctx.syntax_rejected == Presence::Present {
+            return;
+        }
+        let Some(lent_file) = lent else {
+            return;
+        };
+        let shared = state.shared.state();
+        let mut any_matchers = Presence::Absent;
+        for (key, worker_group) in state.groups.iter_mut() {
+            if key.language != loop_ctx.file.language {
+                continue;
+            }
+            if let Some(group) = shared.groups.get(key)
+                && ryo_operators::prefix::has_matchers(ryo_programs::bound_plan(&group.bound))
+                    == Presence::Present
+            {
+                ryo_operators::prefix::begin_active_selection(&mut worker_group.buffers);
+                any_matchers = Presence::Present;
+            }
+        }
+        if any_matchers == Presence::Absent {
+            return;
+        }
+        activate_surviving_prefix_roots(loop_ctx, state);
+        for (key, worker_group) in state.groups.iter_mut() {
+            if key.language != loop_ctx.file.language {
+                continue;
+            }
+            let Some(group) = shared.groups.get(key) else {
+                continue;
+            };
+            let plan = ryo_programs::bound_plan(&group.bound);
+            if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
+                continue;
+            }
+            let fact_cache = &worker_group.fact_cache;
+            self.prefix.execute_active_pass(
+                plan,
+                &PrefixPassInput {
+                    tree: lent_file.tree,
+                    source: ryo_operators::OpenFileBytes::from(<&[u8]>::from(
+                        loop_ctx.source_bytes,
+                    )),
+                    kind_words: group.kind_words.as_slice(),
+                    field_words: group.fixed_field_words.as_slice(),
+                    text_kinds: &group.text_kinds,
+                },
+                |rel| {
+                    resolve_prefix_native_extent(
+                        &group.bound,
+                        &group.walk,
+                        &shared.catalog,
+                        fact_cache,
+                        rel,
+                    )
+                },
+                &mut worker_group.buffers,
+            );
         }
     }
 
@@ -901,7 +975,7 @@ where
             loop_ctx.file.language,
             canonical_order,
         );
-        run_group_prefix_passes(loop_ctx, lent.as_ref(), &mut state);
+        self.run_group_prefix_passes(loop_ctx, lent.as_ref(), &mut state);
         let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
@@ -1268,73 +1342,5 @@ fn activate_surviving_prefix_roots<S, H, P, O>(
             }
             ryo_plan::RuleCut::ProjectOnly => {}
         }
-    }
-}
-
-/// Executes the fused single-pass syntax prefix pass once per prepared group on whole-parse files.
-fn run_group_prefix_passes<S, H, P, O, F>(
-    loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    lent: Option<&LentFile<'_, F>>,
-    state: &mut RuleDispatchState<'_, '_, S, H>,
-) where
-    S: Tables,
-    F: FactAccess,
-{
-    if loop_ctx.syntax_rejected == Presence::Present {
-        return;
-    }
-    let Some(lent_file) = lent else {
-        return;
-    };
-    let shared = state.shared.state();
-    let mut any_matchers = Presence::Absent;
-    for (key, worker_group) in state.groups.iter_mut() {
-        if key.language != loop_ctx.file.language {
-            continue;
-        }
-        if let Some(group) = shared.groups.get(key)
-            && ryo_operators::prefix::has_matchers(ryo_programs::bound_plan(&group.bound))
-                == Presence::Present
-        {
-            ryo_operators::prefix::begin_active_selection(&mut worker_group.buffers);
-            any_matchers = Presence::Present;
-        }
-    }
-    if any_matchers == Presence::Absent {
-        return;
-    }
-    activate_surviving_prefix_roots(loop_ctx, state);
-    for (key, worker_group) in state.groups.iter_mut() {
-        if key.language != loop_ctx.file.language {
-            continue;
-        }
-        let Some(group) = shared.groups.get(key) else {
-            continue;
-        };
-        let plan = ryo_programs::bound_plan(&group.bound);
-        if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
-            continue;
-        }
-        let fact_cache = &worker_group.fact_cache;
-        ryo_operators::prefix::execute_active_pass(
-            plan,
-            &PrefixPassInput {
-                tree: lent_file.tree,
-                source: ryo_operators::OpenFileBytes::from(<&[u8]>::from(loop_ctx.source_bytes)),
-                kind_words: group.kind_words.as_slice(),
-                field_words: group.fixed_field_words.as_slice(),
-                text_kinds: &group.text_kinds,
-            },
-            |rel| {
-                resolve_prefix_native_extent(
-                    &group.bound,
-                    &group.walk,
-                    &shared.catalog,
-                    fact_cache,
-                    rel,
-                )
-            },
-            &mut worker_group.buffers,
-        );
     }
 }

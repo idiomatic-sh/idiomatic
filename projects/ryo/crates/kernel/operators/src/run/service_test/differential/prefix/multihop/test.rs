@@ -18,7 +18,7 @@ use crate::prepare::types::{
     TreeInput,
 };
 use crate::run::concepts::prefix::service::{
-    activate_root, begin_active_selection, compiled_matcher_count, execute_active_pass,
+    PrefixService, activate_root, begin_active_selection, compiled_matcher_count,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
@@ -458,6 +458,7 @@ fn assert_multihop_parity_with_instruments(
     run: &MultiParityRun<'_>,
     instruments: impl instrumentation::Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let prefix = PrefixService::new(instruments.clone());
     let runner = RunService::new(builder::kernels(Off), StopsService::new(Off), instruments);
     let shape = preparing::shape(run.program, run.root);
     let store = Store::<false>::default();
@@ -479,7 +480,7 @@ fn assert_multihop_parity_with_instruments(
     };
     begin_active_selection(&mut buf_on);
     activate_root(&mut buf_on, run.program, run.root);
-    execute_active_pass(
+    prefix.execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree,
