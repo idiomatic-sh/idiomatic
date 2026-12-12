@@ -23,7 +23,7 @@ use super::types::{
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
-    assign_rule_ordinals, classify_rule_refusal, partition_compatible_groups, resolve_observations,
+    AdmissionGroups, assign_rule_ordinals, classify_rule_refusal, resolve_observations,
     resolve_source_language, validate_host_relations,
 };
 use crate::domain::admit::types::{
@@ -45,18 +45,18 @@ use crate::domain::answer_codec::types::{
     FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
     SeedText, UnreadRecord,
 };
-use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
+use crate::domain::decode::concepts::batch_decode::service::SlotDecoder;
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::route::concepts::engine_plan::service::{
-    RoutingPolicy, accumulate_scan_counters, build_routed_shards_with_keeping, build_rule_packs,
-    build_scan_targets, build_screen_languages, build_slot_plan_with_keeping, file_language_for,
-    prepare_languages, slice_candidate_ordinals,
+    RoutingPolicy, ShardPlanner, accumulate_scan_counters, build_rule_packs, build_scan_targets,
+    build_screen_languages, build_slot_plan_with_keeping, file_language_for, prepare_languages,
+    slice_candidate_ordinals,
 };
 use crate::domain::route::concepts::engine_plan::types::{
     NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles,
     SlotExecutionPlan,
 };
-use crate::domain::route::service::merge_overlays;
+use crate::domain::route::service::OverlayMerger;
 use crate::domain::route::types::{
     ByteLength, FileIndex, OverlayEntry, RequestHosts, Shard, ShardBudget,
 };
@@ -259,6 +259,14 @@ impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
 
 /// Application service owning the nine-step query execution pipeline and bounded [`SessionCache`].
 pub struct PipelineService<E: PipelineEnv> {
+    /// Partition pending slots by their host relation schema.
+    groups: AdmissionGroups<E::Instruments>,
+    /// Merge disk and supplied sources before assigning file identifiers.
+    overlays: OverlayMerger<E::Instruments>,
+    /// Assign selected files to executable scan shards.
+    shard_planner: ShardPlanner<E::Instruments>,
+    /// Decode file and closed answers for one slot.
+    slot_decoder: SlotDecoder<E::Instruments>,
     /// Injected ports and engine services.
     parts: PipelineParts<E>,
     /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
@@ -1398,6 +1406,10 @@ impl<E: PipelineEnv> PipelineService<E> {
         unclaimed_policy: UnclaimedPolicy,
     ) -> Self {
         Self {
+            groups: AdmissionGroups::new(parts.instruments.clone()),
+            overlays: OverlayMerger::new(parts.instruments.clone()),
+            shard_planner: ShardPlanner::new(parts.instruments.clone()),
+            slot_decoder: SlotDecoder::new(parts.instruments.clone()),
             parts,
             session: SessionCache::default(),
             row_keeping,
@@ -1522,7 +1534,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 Corpus::Given(sources) => {
                     let given_entries: Vec<OverlayEntry> =
                         sources.iter().map(case_to_overlay).collect();
-                    let merged = merge_overlays(&[], &given_entries, &beside_entries);
+                    let merged = self
+                        .overlays
+                        .merge_overlays(&[], &given_entries, &beside_entries);
                     listed_slots.push(ListedSlot {
                         slot: ScopeIndex::from(slot),
                         request,
@@ -1537,7 +1551,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 Corpus::Disk(listing) => match self.parts.corpus.inventory(listing.clone()) {
                     Ok(inventory) => {
                         let extracted = extract_inventory(inventory);
-                        let merged = merge_overlays(&extracted.paths, &[], &beside_entries);
+                        let merged =
+                            self.overlays
+                                .merge_overlays(&extracted.paths, &[], &beside_entries);
                         listed_slots.push(ListedSlot {
                             slot: ScopeIndex::from(slot),
                             request,
@@ -2118,7 +2134,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 hosted: slot.hosted.clone(),
             })
             .collect();
-        let groups = partition_compatible_groups(&slot_hosted);
+        let groups = self.groups.partition_compatible_groups(&slot_hosted);
         let linked_languages: Vec<LinkedLanguage> = prepared_languages
             .iter()
             .map(|lang| lang.linked.clone())
@@ -2327,7 +2343,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 RouteFileLength(len)
             })
             .collect();
-        let routed = build_routed_shards_with_keeping(
+        let routed = self.shard_planner.build_routed_shards_with_keeping(
             &lengths,
             &slot.specs,
             selected_per_rule,
@@ -2516,7 +2532,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .parts
             .instruments
             .enter(PointName::from(QueryPoint::Decode));
-        let decoded = match decode_slot_answers(
+        let decoded = match self.slot_decoder.decode_slot_answers(
             slot.listed.paths.as_ref(),
             &slot.specs,
             loaded_programs,

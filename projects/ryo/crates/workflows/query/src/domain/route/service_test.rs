@@ -1,6 +1,6 @@
 //! Unit tests for file routing, overlay merging, shard packing, and pure `HostTables`.
 
-use super::service::{build_request_hosts, file_weight, merge_overlays, pack_shards};
+use super::service::{OverlayMerger, build_request_hosts, file_weight, pack_shards};
 use super::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, ShardWeight,
     SourceText,
@@ -65,7 +65,7 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
         permission: ExecutablePermission::Executable,
     }];
 
-    let merged = merge_overlays(&base, &given, &beside);
+    let merged = OverlayMerger::new(instrumentation::Off).merge_overlays(&base, &given, &beside);
     assert_eq!(
         merged.paths,
         vec![

@@ -4,7 +4,6 @@ use super::errors::RowsError;
 use super::types::{PlannedRowsRequest, RowsPoint, RowsProjection, RunReport, RunRequest};
 use crate::application::pipeline::types::{Corpus, CorpusQueryRequest, NamedQuery, QueryReport};
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
-use crate::domain::decode::service::project_rows;
 use crate::domain::decode::types::{QueryPlurality, RowLimit};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
@@ -127,7 +126,10 @@ pub(super) fn finish_report(
     projection
         .instruments
         .measure(RowsPoint::Report.into(), || {
-            let projected = project_rows(heading_names, &report.rows, limit, plurality);
+            let projected =
+                projection
+                    .projector
+                    .project_rows(heading_names, &report.rows, limit, plurality);
             RunReport {
                 columns: projected
                     .columns

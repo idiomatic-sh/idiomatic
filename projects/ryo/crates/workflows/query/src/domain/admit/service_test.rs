@@ -2,9 +2,8 @@
 
 use super::errors::AdmitError;
 use super::service::{
-    assign_rule_ordinals, classify_rule_refusal, parameter_value_to_constant,
-    partition_compatible_groups, resolve_observations, resolve_source_language,
-    validate_host_relations,
+    AdmissionGroups, assign_rule_ordinals, classify_rule_refusal, parameter_value_to_constant,
+    resolve_observations, resolve_source_language, validate_host_relations,
 };
 use super::types::{
     AdmittedRuleSpec, FlagState, HostCell, HostNumber, HostRelation, HostRow, HostRowNumber,
@@ -146,7 +145,7 @@ fn partitions_compatible_groups_in_first_occurrence_order() {
     }])
     .unwrap_or_default();
 
-    let groups = partition_compatible_groups(&[
+    let groups = AdmissionGroups::new(instrumentation::Off).partition_compatible_groups(&[
         SlotHosted {
             slot: SlotIndex::from(0_usize),
             hosted: shape_a.clone(),

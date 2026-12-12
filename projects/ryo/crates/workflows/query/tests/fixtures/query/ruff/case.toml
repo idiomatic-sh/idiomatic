@@ -24,6 +24,11 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.project_rows" = "src/domain/decode/service.rs"
+"query.decode_slot_answers" = "src/domain/decode/concepts/batch_decode/service.rs"
+"query.build_routed_shards_with_keeping" = "src/domain/route/concepts/engine_plan/service.rs"
+"query.merge_overlays" = "src/domain/route/service.rs"
+"query.partition_compatible_groups" = "src/domain/admit/service.rs"
 "query.rows.report" = "src/inbound/use_cases/rows/service.rs"
 "query.rows.request" = "src/inbound/use_cases/rows/service.rs"
 "query.memory.unbounded" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
@@ -51,6 +56,11 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+"query.project_rows" = 1
+"query.decode_slot_answers" = 1
+"query.build_routed_shards_with_keeping" = 1
+"query.merge_overlays" = 1
+"query.partition_compatible_groups" = 1
 "query.rows.report" = 1
 "query.rows.request" = 1
 "query.memory.unbounded" = 1
@@ -992,7 +1002,108 @@ calls = 1
 counts = {}
 outcomes = { ok = 1 }
 
+[[points]]
+operation = "query.pipeline"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.partition_compatible_groups"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pipeline"
+point = "query.merge_overlays"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.merge_overlays"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.merge_overlays"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.merge_overlays"
+point = "query.merge_overlays"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pipeline"
+point = "query.build_routed_shards_with_keeping"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.build_routed_shards_with_keeping"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.build_routed_shards_with_keeping"
+point = "query.build_routed_shards_with_keeping"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pipeline"
+point = "query.decode_slot_answers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.decode_slot_answers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.decode_slot_answers"
+point = "query.decode_slot_answers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.project_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.project_rows"
+point = "query.project_rows"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"query.project_rows" = ["query.rows summary"]
+"query.decode_slot_answers" = ["query.pipeline summary"]
+"query.build_routed_shards_with_keeping" = ["query.pipeline summary"]
+"query.merge_overlays" = ["query.pipeline summary"]
+"query.partition_compatible_groups" = ["query.pipeline summary"]
 "query.rows.report" = ["query.rows summary"]
 "query.rows.request" = ["query.rows summary"]
 "query.memory.unbounded" = ["exact budget bytes"]

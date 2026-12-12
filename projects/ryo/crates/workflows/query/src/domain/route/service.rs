@@ -168,3 +168,32 @@ impl HostTables for RequestHosts {
         Ok(())
     }
 }
+
+/// Merge disk and supplied sources before assigning file identifiers.
+pub(crate) struct OverlayMerger<I> {
+    /// Measurement adapter bound by the use case.
+    instruments: I,
+}
+
+impl<I> OverlayMerger<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind this owner to the caller's measurement adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Merge disk and supplied sources before assigning file identifiers.
+    pub(crate) fn merge_overlays(
+        &self,
+        base_paths: &[FilePath],
+        given_sources: &[OverlayEntry],
+        beside: &[OverlayEntry],
+    ) -> MergedOverlay {
+        self.instruments.measure(
+            crate::domain::route::types::RoutePoint::Merge.into(),
+            || merge_overlays(base_paths, given_sources, beside),
+        )
+    }
+}

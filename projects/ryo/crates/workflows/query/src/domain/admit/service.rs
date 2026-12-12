@@ -368,3 +368,30 @@ pub fn classify_rule_refusal(refusal: &RuleRefusal) -> RefusalDisposition {
         fallback: DiagnosticText::from(refusal.to_string()),
     }
 }
+
+/// Partition pending slots by their host relation schema.
+pub(crate) struct AdmissionGroups<I> {
+    /// Measurement adapter bound by the use case.
+    instruments: I,
+}
+
+impl<I> AdmissionGroups<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind this owner to the caller's measurement adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Partition pending slots by their host relation schema.
+    pub(crate) fn partition_compatible_groups(
+        &self,
+        slot_hosted: &[SlotHosted],
+    ) -> Vec<CompatibleGroup> {
+        self.instruments.measure(
+            crate::domain::admit::types::AdmitPoint::Partition.into(),
+            || partition_compatible_groups(slot_hosted),
+        )
+    }
+}

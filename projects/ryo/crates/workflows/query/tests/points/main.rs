@@ -1046,6 +1046,26 @@ fn assert_warm_cache_hit_outcomes(
         "warm query must return exact same rows as cold query"
     );
     let warm_events = warm_kit.snapshot();
+    let calls = |name: &str| {
+        warm_events
+            .iter()
+            .filter(|ev| {
+                matches!(ev, RecordedEvent::Entered(point) if <&'static str>::from(*point) == name)
+            })
+            .count()
+    };
+    assert_eq!(
+        calls("query.merge_overlays"),
+        1,
+        "warm hits still resolve the file inventory"
+    );
+    for point in [
+        "query.partition_compatible_groups",
+        "query.build_routed_shards_with_keeping",
+        "query.decode_slot_answers",
+    ] {
+        assert_eq!(calls(point), 0, "warm cache hit must bypass {point}");
+    }
     assert!(
         warm_events.iter().any(|ev| matches!(
             ev,

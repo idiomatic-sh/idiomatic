@@ -468,3 +468,24 @@ pub struct RuleOrdinalMap {
     /// Reverse lookup from rule identifier to assigned ordinal.
     pub by_id: BTreeMap<RuleId, RuleOrdinal>,
 }
+
+/// Closed vocabulary for admit measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AdmitPoint {
+    /// Partition pending slots by their host relation schema.
+    Partition,
+}
+
+impl From<AdmitPoint> for instrumentation::PointName {
+    fn from(value: AdmitPoint) -> Self {
+        match value {
+            AdmitPoint::Partition => {
+                const {
+                    instrumentation::point_literal(
+                        super::constants::POINT_PARTITION_COMPATIBLE_GROUPS,
+                    )
+                }
+            }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! and pure `HostTables` implementation over request host relations.
 
 pub mod concepts;
+mod constants;
 pub mod service;
 pub mod types;
 

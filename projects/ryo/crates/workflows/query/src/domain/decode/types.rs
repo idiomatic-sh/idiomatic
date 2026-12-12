@@ -311,3 +311,25 @@ pub struct DecodedAnswer {
     /// Partial-evidence unknowns.
     pub unknowns: Vec<Unknown>,
 }
+
+/// Closed vocabulary for decode measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DecodePoint {
+    /// Decode file and closed answers for one slot.
+    Decode,
+    /// Project the emitted rows onto their union of headings.
+    Project,
+}
+
+impl From<DecodePoint> for instrumentation::PointName {
+    fn from(value: DecodePoint) -> Self {
+        match value {
+            DecodePoint::Decode => {
+                const { instrumentation::point_literal(super::constants::POINT_DECODE_SLOT_ANSWERS) }
+            }
+            DecodePoint::Project => {
+                const { instrumentation::point_literal(super::constants::POINT_PROJECT_ROWS) }
+            }
+        }
+    }
+}
