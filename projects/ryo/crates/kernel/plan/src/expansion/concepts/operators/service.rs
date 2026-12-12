@@ -10,7 +10,7 @@ use crate::expansion::concepts::parsers::service::{
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
 };
-use crate::expansion::concepts::text_ops::service::build_text_and_tree_call;
+use crate::expansion::concepts::text_ops::service::TextCalls;
 use crate::expansion::constants::{
     ARG_AFTER, ARG_BEFORE, ARG_COLUMN, ARG_COLUMNS, ARG_COUNT, ARG_DESTINATION, ARG_DIGEST,
     ARG_DISTINCT, ARG_DOMAIN, ARG_EDGE, ARG_EDGES, ARG_FROM, ARG_KEYS, ARG_LATTICE, ARG_LEFT,
@@ -34,11 +34,16 @@ use ryo_operators::{
 pub(crate) struct OperatorCalls<I> {
     /// Shared with the expansion service.
     instruments: I,
+    /// Resolve span, text and tree transformations.
+    text: TextCalls<I>,
 }
 impl<I: Instruments> OperatorCalls<I> {
     /// Bind operator construction to the expansion service's instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            text: TextCalls::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Build the typed [`OperatorCall`] for one operator call, rejecting missing/extra/malformed arguments.
@@ -118,7 +123,9 @@ impl<I: Instruments> OperatorCalls<I> {
                 | OperatorName::FitsRendered
                 | OperatorName::RenderSyntax
                 | OperatorName::Prefixes
-                | OperatorName::SubtreeClass) => build_text_and_tree_call(&mut given, other)?,
+                | OperatorName::SubtreeClass) => {
+                    self.text.build_text_and_tree_call(&mut given, other)?
+                }
                 OperatorName::Join | OperatorName::Base | OperatorName::Select => {
                     return Err(unknown_operator(operator));
                 }

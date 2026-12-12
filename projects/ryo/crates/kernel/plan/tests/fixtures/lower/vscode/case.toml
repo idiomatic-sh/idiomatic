@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
@@ -56,6 +57,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
@@ -149,6 +151,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "424a33eafaf92bdf789849392487364cdd60d2799ae90976051e5c6fd7a1325a"
 
+# Distinct names expose reversed start and end outputs.
+[[files]]
+path = "controls/bounds.ryoql"
+roles = ["input"]
+sha256 = "4468cce03faa046fd75e71c0bf6b80fcc936411ce3a92f80bbcfa3c365832834"
+
 # Join syntax nodes to comments and retain the right-hand span.
 [[files]]
 path = "controls/join.ryoql"
@@ -214,7 +222,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "78192ade608a48a631970fde71b4b81cc13e47f03617f6cf1298e2f1ca12cf51"
+sha256 = "00701e0888d8d7cd9fc542017db5bdb3d36e0a8915e0034352776d4a15a1e5b6"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1329,7 +1337,50 @@ point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.expansion.text-call"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 38
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 38
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 38
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 76
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 38
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 38
+counts = {}
+
 [expected_outputs]
+"plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]

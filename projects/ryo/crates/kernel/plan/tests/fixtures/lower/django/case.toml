@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
@@ -56,6 +57,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
@@ -150,6 +152,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
 
+# Distinct names expose reversed start and end outputs.
+[[files]]
+path = "controls/bounds.ryoql"
+roles = ["input"]
+sha256 = "ef6f6cb34f2a8deebd40a7bcf29212adf52966d9959c429fefc030cb53df95f2"
+
 # Join syntax nodes to comments and retain the right-hand span.
 [[files]]
 path = "controls/join.ryoql"
@@ -210,7 +218,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "fb175e9dc9650ce97b0626807a5f1efb5210983e4d8a1cbbfc8764f3fbf46358"
+sha256 = "328281f6d3b6e0a06952685f006a61e3d0b936d2f2c8b27793addbd4aff8aa80"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1365,7 +1373,50 @@ point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.expansion.text-call"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 48
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 24
+counts = {}
+
 [expected_outputs]
+"plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]

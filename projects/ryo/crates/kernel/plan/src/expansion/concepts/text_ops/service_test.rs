@@ -1,9 +1,10 @@
 //! Unit tests for span, text, render, prefix, and subtree-class operator builders.
 
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::{
     ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
-use crate::expansion::concepts::text_ops::service::build_text_and_tree_call;
+use crate::expansion::concepts::text_ops::service::TextCalls;
 use ryo_operators::{LiteralText, OperatorCall, OperatorName, PlanConstant, StepNumber};
 
 #[test]
@@ -36,7 +37,20 @@ fn build_text_and_tree_call_lowers_span_bounds() {
         ],
         written_inputs: vec![StepNumber::from(0_usize)],
     };
-    let built = build_text_and_tree_call(&mut args, OperatorName::SpanBounds)
+    let log = TestEventLog::default();
+    let owner = TextCalls::new(log.clone());
+    let point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let built = owner
+        .build_text_and_tree_call(&mut args, OperatorName::SpanBounds)
         .expect("valid span-bounds call");
     assert!(matches!(built, OperatorCall::SpanBounds(_)));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+    // The first call consumed every argument. The next must report the missing input.
+    assert!(
+        matches!(owner.build_text_and_tree_call(&mut args,OperatorName::SpanBounds),Err(crate::lower::types::PlanLoweringError::OperatorArgument{operator,argument}) if operator.as_ref()=="span-bounds" && argument.as_ref()=="from")
+    );
+    assert_eq!(count_enters(&log.events(), point), 2);
+    assert_eq!(count_leaves(&log.events(), point), 2);
 }

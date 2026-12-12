@@ -586,3 +586,52 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
         matches_rows(checks, "join-sides", expected, &found);
     }
 }
+
+/// Resolve span, text and tree transformations.
+pub(crate) struct TextCallsReplay;
+
+impl ReplayCase<RecordingKit> for TextCallsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.text-call");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/bounds.ryoql",
+            "BOUNDS\t",
+            kit.at_point(
+                "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
+            ),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::OperatorCall;
+        let mut found = Vec::new();
+        if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
+            && let [
+                OperatorCall::Base(_),
+                OperatorCall::Select(_),
+                OperatorCall::SpanBounds(bounds),
+            ] = ryo_plan::expansion::service::calls(&actual.steps)
+        {
+            found.push(format!(
+                "BOUNDS\tfrom={}\tspan={}\tstart={}\tend={}",
+                usize::from(bounds.from),
+                bounds.span.as_ref(),
+                bounds.start_output.as_ref(),
+                bounds.end_output.as_ref()
+            ));
+        }
+        matches_rows(checks, "span-outputs", expected, &found);
+    }
+}
