@@ -8,6 +8,12 @@ producer = "Source examples from program_text replay, with the explicit join cha
 [operations]
 "ryoql.syntax_path" = 4
 
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "ryoql.syntax_path" = ["syntax-path-desugaring-equivalence", "syntax-path-fragment-parameter", "syntax-path-text-source-and-chaining"]
 

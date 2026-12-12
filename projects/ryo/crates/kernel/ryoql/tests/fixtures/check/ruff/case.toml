@@ -12,6 +12,7 @@ request_sha256 = "417967b4e310948a3784d1f76b45bf5fbfed8bf94932f56a8731c84167412c
 findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
 
 [components]
+"ryoql.fragment-signature" = "src/checking/service.rs"
 "ryoql.input-columns" = "src/observation_inputs/service.rs"
 "ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/syntax/service.rs"
@@ -19,6 +20,7 @@ findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca5
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.fragment-signature" = 1
 "ryoql.input-columns" = 1
 "ryoql.parse.rules" = 1
 "ryoql.syntax.read" = 1
@@ -937,7 +939,104 @@ point = "ryo_ryoql::observation_inputs::service::validate_local_input"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.fragment-signature"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::checking::service::fragments_checked"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"ryoql.fragment-signature" = ["duplicate-output-column-and-declaration-origin"]
 "ryoql.input-columns" = ["duplicate-column"]
 "ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]

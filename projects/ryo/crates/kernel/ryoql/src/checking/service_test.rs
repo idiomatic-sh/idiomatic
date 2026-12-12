@@ -87,3 +87,29 @@ fn an_alias_written_twice_is_refused_at_the_second_import() {
     let error = &subject(Scenario::RepeatedAlias).expect_err("original case is refused");
     assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
 }
+
+#[test]
+fn fragment_checks_skip_empty_catalogs_and_identify_the_duplicate_declaration() {
+    use crate::{
+        Check as _, CheckError,
+        cases::{IMPORT, catalog, checker, request},
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let check = checker(kit.clone());
+    let _plain = check
+        .check(request(crate::cases::ROOT, &catalog(&[])))
+        .expect("empty catalog");
+    let invalid = "output relation<file:file, file:file>; let hits=select file from \"function\"; return hits;";
+    let result = check.check(request(IMPORT, &catalog(&[("fragment", invalid)])));
+    let Err(CheckError::Located { origin, error }) = result else {
+        panic!("expected duplicate column refusal")
+    };
+    assert_eq!(origin.source_id.to_string(), "fragment");
+    assert!(matches!(*error, CheckError::Invalid { .. }));
+    let snapshot = kit.snapshot().expect("balanced fragment rejection");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::checking::service::fragments_checked"].calls,
+        1
+    );
+}

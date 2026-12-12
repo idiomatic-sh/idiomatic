@@ -1,4 +1,4 @@
-//! The `checking` service: free functions named by verb over the checks of a module before its calls are expanded.
+//! Validate module declarations, imports, identities and cycles before expanding calls.
 
 use super::types::{FragmentChecks, ImportAlias, ImportIndex};
 use crate::linking::errors::LinkingError;
@@ -14,6 +14,7 @@ use crate::program::types::LetStep;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::syntax::types::RyoQlQuery;
+use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -236,46 +237,65 @@ pub(crate) fn reject_root_cycles(
     Ok(())
 }
 
-/// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
-/// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
-/// import cycles among the fragments.
-pub(crate) fn fragments_checked(
-    bundle: &RyoQlQuery,
-    fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
-) -> FragmentChecks {
-    let mut checks = FragmentChecks::default();
-    for (id, fragment) in fragments {
-        let indexed = validate_step_names(id, &fragment.steps)
-            .and_then(|()| validate_fragment_signature(id, fragment))
-            .and_then(|()| imports_for(id, &fragment.imports));
-        match indexed {
-            Ok(indexed) => {
-                let _first = checks.imports.insert(id.clone(), indexed);
+/// Validate fragment declarations, target modules and import cycles.
+#[derive(Debug)]
+pub(crate) struct FragmentChecker<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> FragmentChecker<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
+    /// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
+    /// import cycles among the fragments.
+    pub(crate) fn fragments_checked(
+        &self,
+        bundle: &RyoQlQuery,
+        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+    ) -> FragmentChecks {
+        if fragments.is_empty() {
+            return FragmentChecks::default();
+        }
+        let point = concat!(module_path!(), stringify!(::fragments_checked)).into();
+        self.instruments.measure(point, || {
+            let mut checks = FragmentChecks::default();
+            for (id, fragment) in fragments {
+                let indexed = validate_step_names(id, &fragment.steps)
+                    .and_then(|()| validate_fragment_signature(id, fragment))
+                    .and_then(|()| imports_for(id, &fragment.imports));
+                match indexed {
+                    Ok(indexed) => {
+                        let _first = checks.imports.insert(id.clone(), indexed);
+                    }
+                    Err(refused) => {
+                        checks.refused = Some(refused);
+                        return checks;
+                    }
+                }
             }
-            Err(refused) => {
-                checks.refused = Some(refused);
-                return checks;
+            for (id, aliases) in &checks.imports {
+                let one = BTreeMap::from([(id.clone(), aliases.clone())]);
+                if let Err(refused) = validate_import_targets(bundle, &one) {
+                    checks.target = Some(super::types::RefusedImport {
+                        source: id.clone(),
+                        error: refused,
+                    });
+                    break;
+                }
             }
-        }
+            let (mut colors, mut path) = (BTreeSet::new(), Vec::new());
+            for source in fragments.keys() {
+                if let Err(cycle) = visit(source, &checks.imports, &mut colors, &mut path) {
+                    checks.cycle = Some(cycle);
+                    break;
+                }
+            }
+            checks
+        })
     }
-    for (id, aliases) in &checks.imports {
-        let one = BTreeMap::from([(id.clone(), aliases.clone())]);
-        if let Err(refused) = validate_import_targets(bundle, &one) {
-            checks.target = Some(super::types::RefusedImport {
-                source: id.clone(),
-                error: refused,
-            });
-            break;
-        }
-    }
-    let (mut colors, mut path) = (BTreeSet::new(), Vec::new());
-    for source in fragments.keys() {
-        if let Err(cycle) = visit(source, &checks.imports, &mut colors, &mut path) {
-            checks.cycle = Some(cycle);
-            break;
-        }
-    }
-    checks
 }
 
 impl std::borrow::Borrow<str> for ImportAlias {

@@ -112,3 +112,54 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
         );
     }
 }
+
+/// Price the declaration checks on the catalog with a duplicate output column.
+pub(crate) struct SignatureReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for SignatureReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.fragment-signature");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut data = CheckingReplay::prepare(
+            capture,
+            kit.at_point("ryo_ryoql::checking::service::fragments_checked"),
+        )?;
+        let changed = data
+            .prepared
+            .requests
+            .pop()
+            .ok_or_else(|| ReplayError::new("missing mutated declaration"))?;
+        data.prepared.requests = vec![changed];
+        data.expected
+            .retain(|row| row.starts_with("checking\trefusal\t"));
+        Ok(data)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let rows = actual
+            .into_iter()
+            .map(|result| match result {
+                Err(error @ ryo_ryoql::CheckError::Located { .. }) => {
+                    format!("checking\trefusal\t{error}")
+                }
+                Err(error) => format!("unexpected refusal: {error}"),
+                Ok(_) => String::from("unexpected acceptance"),
+            })
+            .collect::<Vec<_>>();
+        super::check::matches_rows(
+            checks,
+            "duplicate-output-column-and-declaration-origin",
+            expected,
+            &rows,
+        );
+    }
+}

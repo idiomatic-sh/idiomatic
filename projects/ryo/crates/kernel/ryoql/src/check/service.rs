@@ -9,7 +9,7 @@ use super::{
 };
 use crate::binding::service::bind_arguments;
 use crate::binding::types::BoundArguments;
-use crate::checking::service::fragments_checked;
+use crate::checking::service::FragmentChecker;
 use crate::checking::types::{FragmentChecks, ImportIndex};
 use crate::conditions::service::ConditionSites;
 use crate::expanding::service::{
@@ -315,7 +315,7 @@ impl<E: CheckEnv> CheckService<E> {
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         observations: &[BoundObservationInput],
     ) -> Result<WrittenProgram, LinkingError> {
-        let checks = fragments_checked(bundle, fragments);
+        let checks = FragmentChecker::new(&self.instruments).fragments_checked(bundle, fragments);
         self.link_checked(bundle, root, fragments, observations, &checks)
     }
 
