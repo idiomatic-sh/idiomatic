@@ -155,3 +155,40 @@ fn a_fallible_service_and_its_item_can_be_selected_independently() {
         assert!(recorder.observations().is_err());
     }
 }
+
+/// Validate the physical artifact even when the provider needs a different logical name.
+#[test]
+fn manifest_names_are_recovered_only_after_authentication() {
+    use crate::{Capture, rows::manifest_input};
+    let root = std::env::temp_dir().join(format!("ryo-manifest-input-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("sample")).expect("create capture directory");
+    let source = r#"
+corpus_revision = "unit-contract"
+engine_revision = "unit-contract"
+[[files]]
+path = "sample/package.json.fixture"
+roles = ["input", "expected"]
+sha256 = "a6fb08fda1acb957b6116bd37811a1fe41a01611c0631edbf786d6889a27a55c"
+"#;
+    let bytes = b"{\n";
+    std::fs::write(root.join("sample/package.json.fixture"), bytes).expect("write fixture");
+    let manifest = Capture::manifest(&root);
+    std::fs::write(&manifest, source).expect("write manifest");
+    let capture = Capture::load(&manifest).expect("verified sample");
+    std::fs::remove_dir_all(root).expect("remove sample");
+    let replay = Some((&capture, "sample"));
+    let stored = "package.json.fixture";
+    assert_eq!(
+        manifest_input(replay, stored.into(), bytes).expect("authenticated input"),
+        "package.json"
+    );
+    let missing =
+        manifest_input(replay, "package.json".into(), bytes).expect_err("unregistered name");
+    assert!(missing.contains("missing capture file sample/package.json"));
+    let changed = manifest_input(replay, stored.into(), b"{}").expect_err("changed bytes");
+    assert!(changed.contains("changed during preparation: sample/package.json.fixture"));
+    assert_eq!(
+        manifest_input(None, stored.into(), bytes).expect("ordinary fixture"),
+        stored
+    );
+}

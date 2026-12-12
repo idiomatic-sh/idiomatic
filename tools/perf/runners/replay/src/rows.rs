@@ -531,6 +531,30 @@ macro_rules! note_read_case {
     }};
 }
 
+/// Recover a provider file name after authenticating its on-disk fixture name and bytes.
+/// Replay-only manifests carry a final `.fixture` so workspace discovery cannot treat
+/// intentionally malformed inputs as package definitions. Ordinary conformance fixtures
+/// keep their original names.
+///
+/// # Errors
+/// Refuses an input missing from the capture or changed since capture validation.
+pub fn manifest_input(
+    replay: Option<(&Capture, &str)>,
+    mut path: String,
+    bytes: &[u8],
+) -> Result<String, String> {
+    if let Some((capture, folder)) = replay {
+        let name = format!("{folder}/{path}");
+        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
+            return Err(format!("manifest input changed during preparation: {name}"));
+        }
+        if let Some(logical) = path.strip_suffix(".fixture") {
+            path.truncate(logical.len());
+        }
+    }
+    Ok(path)
+}
+
 /// Register independent manifest items using the provider's ordinary project fixture loader.
 /// Preparation checks every walked file against the capture before any project reader runs.
 #[macro_export]

@@ -646,6 +646,7 @@ fn load_manifest_case<R>(
     walk_symbols: &mut Symbols,
     case_name: &str,
     root: &Path,
+    replay: Option<(&ryo_replay::Capture, &str)>,
 ) -> Result<LoadedManifestCase, String>
 where
     R: ryo_language::NumberedReader + ?Sized,
@@ -657,10 +658,12 @@ where
     let mut file_bytes = Vec::new();
     let mut manifests = Vec::new();
     let mut notes = Vec::new();
-    for (idx, rel) in rels.iter().enumerate() {
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        let raw_bytes = std::fs::read(root.join(rel))
+    for (idx, stored) in rels.iter().enumerate() {
+        let rel_str = stored.to_string_lossy().replace('\\', "/");
+        let raw_bytes = std::fs::read(root.join(stored))
             .map_err(|err| format!("read fixture file {rel_str}: {err}"))?;
+        let rel_str = ryo_replay::rows::manifest_input(replay, rel_str, &raw_bytes)?;
+        let rel = Path::new(&rel_str);
         if matches!(
             rel.file_name().and_then(|name| name.to_str()),
             Some("go.mod" | "go.work")
@@ -716,8 +719,14 @@ fn check_manifest_fixtures(
     for expected in [workspace_expectation(), invalid_module_expectation()] {
         let case_name = expected.name;
         let root = manifests_root.join(case_name);
-        let loaded =
-            load_manifest_case(&mut *reader, &mut tree, &mut walk_symbols, case_name, &root)?;
+        let loaded = load_manifest_case(
+            &mut *reader,
+            &mut tree,
+            &mut walk_symbols,
+            case_name,
+            &root,
+            None,
+        )?;
         let root_path = RootPath::from(root.to_string_lossy().into_owned());
         let search_scope = ProjectSearchScope::default();
         let given_inventory = GivenProjectInventory::default();
@@ -913,20 +922,14 @@ pub(super) fn load_replay_manifest(
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/manifests")
         .join(folder);
-    let loaded = load_manifest_case(
+    load_manifest_case(
         &mut *linked.walk().open(),
         &mut FileTree::default(),
         &mut Symbols::default(),
         folder,
         &root,
-    )?;
-    for (path, bytes) in loaded.files.iter().zip(&loaded.file_bytes) {
-        let name = format!("{folder}/{}", AsRef::<str>::as_ref(path));
-        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
-            return Err(format!("manifest input changed during preparation: {name}"));
-        }
-    }
-    Ok(loaded)
+        Some((capture, folder)),
+    )
 }
 
 ryo_replay::decoded_manifest_rows!(LoadedManifestCase);

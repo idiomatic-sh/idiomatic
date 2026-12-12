@@ -491,6 +491,7 @@ fn walk_dir_sorted(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()
 fn collect_project_fixture(
     linked: &LanguageConnection,
     root: &Path,
+    replay: Option<(&ryo_replay::Capture, &str)>,
 ) -> Result<CollectedProject, String> {
     let mut rel_paths = Vec::new();
     walk_dir_sorted(root, root, &mut rel_paths)?;
@@ -506,14 +507,16 @@ fn collect_project_fixture(
     let mut manifests = Vec::new();
     let mut notes = Vec::with_capacity(rel_paths.len());
 
-    for (idx, rel) in rel_paths.iter().enumerate() {
-        let rel_str = rel
+    for (idx, stored) in rel_paths.iter().enumerate() {
+        let rel_str = stored
             .to_str()
-            .ok_or_else(|| format!("non-utf8 path in fixture: {}", rel.display()))?
+            .ok_or_else(|| format!("non-utf8 path in fixture: {}", stored.display()))?
             .replace('\\', "/");
-        let full = root.join(rel);
+        let full = root.join(stored);
         let bytes =
             std::fs::read(&full).map_err(|err| format!("read {}: {err}", full.display()))?;
+        let rel_str = ryo_replay::rows::manifest_input(replay, rel_str, &bytes)?;
+        let rel = Path::new(&rel_str);
         let file_name = rel.file_name().and_then(|name| name.to_str());
         if matches!(
             file_name,
@@ -562,7 +565,7 @@ fn run_project_fixture(
     linked: &LanguageConnection,
     root: &Path,
 ) -> Result<(CollectedProject, Collect, Symbols), String> {
-    let collected = collect_project_fixture(linked, root)?;
+    let collected = collect_project_fixture(linked, root, None)?;
     let wanted = [
         Relation::AnalyzedSource,
         Relation::SourceDependency,
@@ -1065,14 +1068,7 @@ pub(super) fn load_replay_manifest(
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/manifests")
         .join(folder);
-    let loaded = collect_project_fixture(linked, &root)?;
-    for (path, bytes) in loaded.files.iter().zip(&loaded.file_bytes) {
-        let name = format!("{folder}/{}", AsRef::<str>::as_ref(path));
-        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
-            return Err(format!("manifest input changed during preparation: {name}"));
-        }
-    }
-    Ok(loaded)
+    collect_project_fixture(linked, &root, Some((capture, folder)))
 }
 
 ryo_replay::decoded_manifest_rows!(CollectedProject);
