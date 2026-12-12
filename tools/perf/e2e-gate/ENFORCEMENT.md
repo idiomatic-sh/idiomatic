@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #465. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #510. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -17,7 +17,9 @@ This is the enforcement review for the open stack through #465. The [plan](PLAN.
 
 ## What the later replay checks proved
 
-The #465 scan found declarations for 492 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. After #464 the runner verified 578 component selectors and 61 workflows locally.
+The local scan of the published #510 revision found declarations for 525 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. At #510 the runner verified 613 component selectors and 60 workflows locally.
+
+The four validation placements now have separate checks for front checks, judging, dispatch and schema merging. Changing the winning declaration while preserving the number of columns failed the expected output on each saved corpus. Provider replays check that lazy work runs once across dependent fills. The planner checks that compatible projections actually share one physical scan. These controls detect redundant work or wrong answers before a wall time comparison.
 
 The store pack tests rejected a substituted file value on all four corpora with the dispatch count unchanged. The planner tests distinguish early exits from paths that must reach the later stages. The #416 receipt test exercises shared contract reporting with and without collection enabled. The #417 runner fix restored test discovery for all nine provider conformance suites. These checks protect specific paths. The remaining placement and behavioral coverage gaps are separate entries in the plan.
 
