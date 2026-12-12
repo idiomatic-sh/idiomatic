@@ -13,19 +13,29 @@ roles = ["expected"]
 sha256 = "9182015d5193f9fb6cdfca0104c8d4dddf0785b0c6b0509d6a45e5f647925c5a"
 
 [components]
+"literal.annotation" = "src/outbound/literal_expression/adapters/ruff_string_annotation/adapter.rs"
 "rows.literal_expression_parse" = "src/domain/literal_expression_parsing/service.rs"
 
 [operations]
+"literal.annotation" = 1
 "rows.literal_expression_parse" = 1
 
 [entry_clocks]
+"literal.annotation" = "ryo_python::outbound::literal_expression::adapters::ruff_string_annotation::adapter::LiteralExpressionRuffStringAnnotationAdapter.parse_in_place"
 "rows.literal_expression_parse" = "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows"
 
 [expected_outputs]
+"literal.annotation" = ["decoded-rows"]
 "rows.literal_expression_parse" = ["decoded-rows"]
 
 [[points]]
 operation = "rows.literal_expression_parse"
 point = "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "literal.annotation"
+point = "ryo_python::outbound::literal_expression::adapters::ruff_string_annotation::adapter::LiteralExpressionRuffStringAnnotationAdapter.parse_in_place"
 calls = 1
 counts = {}

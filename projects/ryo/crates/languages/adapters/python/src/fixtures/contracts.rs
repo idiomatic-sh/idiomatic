@@ -119,7 +119,7 @@ pub(crate) fn walk() -> PythonWalk<
             instruments: QuietKit,
             brace_format: ruff_literal_braceformat(QuietKit),
             format_syntax: ruff_literal_cformat(QuietKit),
-            literal_expression: ruff_string_annotation(),
+            literal_expression: ruff_string_annotation(QuietKit),
         },
     }
 }

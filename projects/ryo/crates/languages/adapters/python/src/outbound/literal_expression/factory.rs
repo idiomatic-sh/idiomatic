@@ -4,6 +4,11 @@ use super::interface::LiteralExpressionPort;
 
 /// The `ruff_string_annotation` string-annotation parser adapter.
 #[must_use = "returns the string-annotation literal expression parser adapter"]
-pub(crate) fn ruff_string_annotation() -> impl LiteralExpressionPort {
-    super::adapters::ruff_string_annotation::adapter::LiteralExpressionRuffStringAnnotationAdapter
+pub(crate) fn ruff_string_annotation<I>(instruments: I) -> impl LiteralExpressionPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::ruff_string_annotation::adapter::LiteralExpressionRuffStringAnnotationAdapter {
+        instruments,
+    }
 }

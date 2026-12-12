@@ -5,9 +5,15 @@ use crate::domain::literal_expression_parsing::types::{
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 
 /// The parser used by the Python relation's static composition.
-pub(crate) struct LiteralExpressionRuffStringAnnotationAdapter;
+#[derive(Debug)]
+pub(crate) struct LiteralExpressionRuffStringAnnotationAdapter<I> {
+    /// Worker selected at provider construction.
+    pub(crate) instruments: I,
+}
 
-impl LiteralExpressionPort for LiteralExpressionRuffStringAnnotationAdapter {
+impl<I: ryo_language::Instruments> LiteralExpressionPort
+    for LiteralExpressionRuffStringAnnotationAdapter<I>
+{
     fn parse(&self, carrier: CarrierInput<'_>, dialect: LiteralDialect) -> LiteralParseOutcome {
         match dialect {
             LiteralDialect::PythonStringAnnotation => {}
@@ -30,11 +36,21 @@ impl LiteralExpressionPort for LiteralExpressionRuffStringAnnotationAdapter {
         literal: &ruff_python_ast::ExprStringLiteral,
         source: ryo_language::NameText<'_>,
     ) -> LiteralParseOutcome {
-        if ruff_python_parser::typing::parse_type_annotation(literal, <&str>::from(source)).is_ok()
-        {
-            LiteralParseOutcome::Parsed
-        } else {
-            LiteralParseOutcome::Malformed
-        }
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LiteralExpressionRuffStringAnnotationAdapter.parse_in_place)
+            )),
+            || {
+                if ruff_python_parser::typing::parse_type_annotation(literal, <&str>::from(source))
+                    .is_ok()
+                {
+                    LiteralParseOutcome::Parsed
+                } else {
+                    LiteralParseOutcome::Malformed
+                }
+            },
+        )
     }
 }

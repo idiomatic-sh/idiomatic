@@ -28,7 +28,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let adapter = ruff_string_annotation();
+    let adapter = ruff_string_annotation(crate::fixtures::contract::QuietKit);
     check(&adapter);
     run(CASES, Word::Succeeds, |source| {
         Ok(adapter.parse(CarrierInput(source), LiteralDialect::PythonStringAnnotation))
