@@ -209,3 +209,49 @@ fn component_requires_its_own_first_measured_entry_and_reference_counts() {
         .expect_err("an unexpected change in work must fail");
     assert!(count_drift.to_string().contains("calls"));
 }
+
+/// A deliberately broken registration that touches the component only during verification.
+struct VerifierOnly;
+
+impl ReplayCase<RecordingKit> for VerifierOnly {
+    const OPERATION: OperationId = OperationId::new("verifier-only");
+    type Prepared = RecordingKit;
+    type Expected = ();
+    type Output<'a> = &'a RecordingKit;
+    fn prepare(
+        _: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: kit,
+            expected: (),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+    }
+    fn verify<'a>((): &(), actual: Self::Output<'a>, checks: &mut crate::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let entry = actual.enter("verifier.read".into());
+        actual.leave(entry, &[]);
+        checks.check("output", Ok(()));
+    }
+}
+
+#[test]
+fn verifier_cannot_supply_evidence_for_an_empty_measured_operation() {
+    let manifest =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point/case.toml");
+    let mut output = Vec::new();
+    let mut suite = Suite::from_args(["--case", "verifier-only", "--samples", "1"], &mut output)
+        .expect("parse selected case");
+    suite
+        .run::<VerifierOnly>(&manifest)
+        .expect("run to completion");
+    assert!(suite.finish().is_err());
+    let output = String::from_utf8(output).expect("text report");
+    assert!(output.contains("FAIL\tverifier-only\tcomponent-entry"));
+    assert!(output.contains("FAIL\tverifier-only\tpoint.verifier.read.present"));
+}
