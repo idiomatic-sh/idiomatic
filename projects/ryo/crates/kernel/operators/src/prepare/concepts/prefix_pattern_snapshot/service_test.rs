@@ -1,6 +1,7 @@
 //! Unit proofs for [`super::service`] tree-pattern snapshot and bounds checks.
 
-use super::service::{restore_condition, restore_tree_pattern, snap_condition, snap_tree_pattern};
+use super::interface::PatternSnapshots as _;
+use super::service::{restore_condition, restore_tree_pattern, snap_condition};
 use crate::prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, BranchWeight, FieldConditionSnapshot, NodeCheckFlags, NodeCheckSnapshot,
     OptionalSeed, PatternDemandSnapshot, PatternRegIndex, PredicateIndex, PrefixAtomSnapshot,
@@ -57,7 +58,12 @@ fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {
     };
     let restored = restore_tree_pattern(pat.clone(), Count::from(0_usize), Count::from(0_usize))
         .expect("valid pattern");
-    assert_eq!(snap_tree_pattern(&restored), pat);
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PreparedSnapshots::new(kit.clone());
+    assert_eq!(owner.snap_tree_pattern(&restored), pat);
+    let recorded = kit.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern"].calls,1);
 
     let mut bad = pat;
     bad.emitted_regs = vec![PatternRegIndex(7_u8)];
