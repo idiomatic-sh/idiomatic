@@ -9,10 +9,21 @@ source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Replay ruff error and refusal query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.session_report.check_session_line" = "session_report.round"
+"query.refusal" = "refusal.explain"
 "query.session_report.node_counters_event" = "session_report.round"
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
+"query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
+"query.cache.file" = "src/outbound/cache/adapters/file/adapter.rs"
+"query.scheduler.rayon_over" = "src/outbound/scheduler/adapters/rayon_over/adapter.rs"
+"query.scheduler.sequential" = "src/outbound/scheduler/adapters/sequential/adapter.rs"
+"query.session_report.check_session_line" = "src/outbound/session_report/adapters/check_session_line/adapter.rs"
+"query.refusal" = "src/outbound/refusal/adapters/unspanned/adapter.rs"
+"query.query_headings" = "src/outbound/query_headings/adapters/empty/adapter.rs"
+"query.path_globs" = "src/outbound/path_globs/adapters/globset/adapter.rs"
 "query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
 "query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
@@ -61,7 +72,7 @@ sha256 = "8ad7eaf752a10f64aed65cb2627aa2dbe335858f16979b8c4a40833173474950"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "25487fa552805f5eb5d8459d4cc73cccfa094532f283a1770c780d770c3e4380"
+sha256 = "add2935ee6ea023a398d1cda4710510e6cfb8ce4ae91615400bd3292c31a8490"
 
 [[points]]
 operation = "query.budget"

@@ -60,11 +60,10 @@ where
         conn.write(&mut buf)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let rendered = String::from_utf8(buf).map_err(|err| ReplayError::new(err.to_string()))?;
-        Ok(vec![format!(
-            "query.session_report.check_session_line\tlines={}\thas_live={}",
-            rendered.lines().count(),
-            rendered.contains("CHECK_SESSION live")
-        )])
+        Ok(rendered
+            .lines()
+            .map(|line| format!("query.session_report.check_session_line\t{line}"))
+            .collect())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

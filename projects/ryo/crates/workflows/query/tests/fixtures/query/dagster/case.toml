@@ -9,10 +9,21 @@ source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.p
 workload = "Replay dagster warm-cache query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.session_report.check_session_line" = "session_report.round"
+"query.refusal" = "refusal.explain"
 "query.session_report.node_counters_event" = "session_report.round"
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
+"query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
+"query.cache.file" = "src/outbound/cache/adapters/file/adapter.rs"
+"query.scheduler.rayon_over" = "src/outbound/scheduler/adapters/rayon_over/adapter.rs"
+"query.scheduler.sequential" = "src/outbound/scheduler/adapters/sequential/adapter.rs"
+"query.session_report.check_session_line" = "src/outbound/session_report/adapters/check_session_line/adapter.rs"
+"query.refusal" = "src/outbound/refusal/adapters/unspanned/adapter.rs"
+"query.query_headings" = "src/outbound/query_headings/adapters/empty/adapter.rs"
+"query.path_globs" = "src/outbound/path_globs/adapters/globset/adapter.rs"
 "query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
 "query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
@@ -61,7 +72,7 @@ sha256 = "0ce7e438061a9427031290dad4eb399906fbd0d46b769a1e677a35fc3deb484a"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "4cbae211fcc2c88af4ef3c8d8e4f2fb6ecc7d6f0d7e4e55c55573c9320c95d72"
+sha256 = "dacd398c1a3476e6e63b47f1ab469b7cb5e4fabf52870795228c71f54a7600b2"
 
 [[points]]
 operation = "query.budget"
