@@ -26,6 +26,8 @@ roles = ["expected"]
 sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
 
 [components]
+catalog-project-shape = "src/operator_catalog/service.rs"
+prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
