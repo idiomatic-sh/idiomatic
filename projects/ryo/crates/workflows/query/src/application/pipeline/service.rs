@@ -31,14 +31,14 @@ use crate::domain::admit::types::{
     SlotHosted, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::concepts::key_inputs::service::{
-    build_scope_rules_with, catalog_digest, digest_project_inputs, group_admission_key_from_rules,
+    ProjectHasher, build_scope_rules_with, catalog_digest, group_admission_key_from_rules,
     host_relation_digest,
 };
 use crate::domain::answer_codec::concepts::key_inputs::types::{
     ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey,
 };
 use crate::domain::answer_codec::service::{
-    decode_payload, derive_scope_key, digest_bytes, encode_payload,
+    ScopeHasher, decode_payload, digest_bytes, encode_payload,
 };
 use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
@@ -267,6 +267,10 @@ pub struct PipelineService<E: PipelineEnv> {
     shard_planner: ShardPlanner<E::Instruments>,
     /// Decode file and closed answers for one slot.
     slot_decoder: SlotDecoder<E::Instruments>,
+    /// Hashes request project inputs into the key seed.
+    projects: ProjectHasher<E::Instruments>,
+    /// Derives the final kept scope key.
+    scopes: ScopeHasher<E::Instruments>,
     /// Injected ports and engine services.
     parts: PipelineParts<E>,
     /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
@@ -903,66 +907,6 @@ fn admit_to_pipeline_error(error: AdmitError) -> PipelineError {
     }
 }
 
-/// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
-/// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
-fn compute_scope_key(
-    listed: &ListedSlot,
-    rule_seeds: Vec<ScopeRuleSeed>,
-    prepared_languages: &[PreparedLanguage],
-    file_seeds: Vec<FileKeySeed>,
-) -> KeptKey {
-    let CorpusQueryRequest {
-        project_inputs,
-        given_project_inventory,
-        source_language,
-        root: _root_path,
-        project_search_scope,
-        rules: _rules,
-        files,
-        hosted,
-        corpus,
-        beside: _beside,
-    } = &listed.request;
-
-    let project_key = ProjectKeyInputs {
-        repository: match &project_inputs.repository {
-            RepositorySource::FromCorpus => ProjectRepositoryKey::FromCorpus,
-            RepositorySource::Given => ProjectRepositoryKey::Given,
-            RepositorySource::Disk(dir) => ProjectRepositoryKey::Disk(EncodedPayload(
-                dir.as_os_str().as_encoded_bytes().to_vec(),
-            )),
-        },
-        inventory: match &project_inputs.inventory {
-            ClosedInventory::FromCorpus => ClosedInventoryKey::FromCorpus,
-            ClosedInventory::Listed(paths) => ClosedInventoryKey::Listed(paths.as_ref()),
-        },
-        given_project_inventory,
-        project_search_scope,
-        corpus_mode: match corpus {
-            Corpus::Given(_) => CorpusModeKey::Given,
-            Corpus::Disk(CorpusListing::Walked) => CorpusModeKey::DiskWalked,
-            Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
-        },
-    };
-    let scope_seed = ScopeKeySeed {
-        languages: language_seeds_from(prepared_languages),
-        source_language: match source_language {
-            SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
-            SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
-        },
-        root: SeedText::from(listed.root.as_ref()),
-        rules: rule_seeds,
-        globs: files
-            .iter()
-            .map(|glob| SeedText::from(glob.as_ref()))
-            .collect(),
-        hosted: hosted.iter().map(host_relation_digest).collect(),
-        project_digest: digest_project_inputs(&project_key),
-        files: file_seeds,
-    };
-    KeptKey::from(derive_scope_key(&scope_seed).0)
-}
-
 /// Extracts base paths, walk unreadables, and stamped entries from a [`CorpusInventory`].
 fn extract_inventory(inventory: CorpusInventory) -> ExtractedInventory {
     let mut out_paths = Vec::new();
@@ -1410,11 +1354,74 @@ impl<E: PipelineEnv> PipelineService<E> {
             overlays: OverlayMerger::new(parts.instruments.clone()),
             shard_planner: ShardPlanner::new(parts.instruments.clone()),
             slot_decoder: SlotDecoder::new(parts.instruments.clone()),
+            projects: ProjectHasher::new(parts.instruments.clone()),
+            scopes: ScopeHasher::new(parts.instruments.clone()),
             parts,
             session: SessionCache::default(),
             row_keeping,
             unclaimed_policy,
         }
+    }
+
+    /// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
+    /// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
+    fn compute_scope_key(
+        &self,
+        listed: &ListedSlot,
+        rule_seeds: Vec<ScopeRuleSeed>,
+        prepared_languages: &[PreparedLanguage],
+        file_seeds: Vec<FileKeySeed>,
+    ) -> KeptKey {
+        let CorpusQueryRequest {
+            project_inputs,
+            given_project_inventory,
+            source_language,
+            root: _root_path,
+            project_search_scope,
+            rules: _rules,
+            files,
+            hosted,
+            corpus,
+            beside: _beside,
+        } = &listed.request;
+
+        let project_key = ProjectKeyInputs {
+            repository: match &project_inputs.repository {
+                RepositorySource::FromCorpus => ProjectRepositoryKey::FromCorpus,
+                RepositorySource::Given => ProjectRepositoryKey::Given,
+                RepositorySource::Disk(dir) => ProjectRepositoryKey::Disk(EncodedPayload(
+                    dir.as_os_str().as_encoded_bytes().to_vec(),
+                )),
+            },
+            inventory: match &project_inputs.inventory {
+                ClosedInventory::FromCorpus => ClosedInventoryKey::FromCorpus,
+                ClosedInventory::Listed(paths) => ClosedInventoryKey::Listed(paths.as_ref()),
+            },
+            given_project_inventory,
+            project_search_scope,
+            corpus_mode: match corpus {
+                Corpus::Given(_) => CorpusModeKey::Given,
+                Corpus::Disk(CorpusListing::Walked) => CorpusModeKey::DiskWalked,
+                Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
+            },
+        };
+        let scope_seed = ScopeKeySeed {
+            languages: language_seeds_from(prepared_languages),
+            source_language: match source_language {
+                SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
+                SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
+            },
+            root: SeedText::from(listed.root.as_ref()),
+            rules: rule_seeds,
+            globs: files
+                .iter()
+                .map(|glob| SeedText::from(glob.as_ref()))
+                .collect(),
+            hosted: hosted.iter().map(host_relation_digest).collect(),
+            project_digest: self.projects.digest_project_inputs(&project_key),
+            files: file_seeds,
+        };
+        KeptKey::from(self.scopes.derive_scope_key(&scope_seed).0)
     }
 
     /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline.
@@ -1846,7 +1853,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
         let rule_seeds = build_cached_scope_rules(&self.session, &specs);
         let scope_key = if persistence == CachePersistence::Active {
-            compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds)
+            self.compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds)
         } else {
             KeptKey::default()
         };

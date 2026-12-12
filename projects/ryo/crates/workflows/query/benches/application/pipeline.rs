@@ -3,7 +3,7 @@
 use crate::fake_store::{Store as ReplayStore, TestTable as ReplayAnswers};
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
-    matches_rows, materialize_corpus,
+    matches_rows, materialize_corpus, memory_corpus_files,
 };
 use instrumentation::Instruments;
 use ryo_engine::{
@@ -36,9 +36,12 @@ use ryo_programs::{
 use ryo_query::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::RequestHosts;
+use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
 use ryo_query::outbound::cache::interface::CachePort;
+use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::factory::memory as memory_corpus;
 use ryo_query::outbound::corpus::interface::CorpusPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -55,7 +58,10 @@ use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
     TermsService,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 use ryo_ryoql::RuleText;
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{
@@ -163,23 +169,7 @@ where
                 scheduler: sequential_scheduler(state.kit.clone()),
                 instruments: state.kit.clone(),
             });
-        let mut clean_fixture = state.fixture.clone();
-        clean_fixture
-            .rules
-            .retain(|rule| !rule.query.contains("???"));
-        let req = build_request(
-            &clean_fixture,
-            state.repo_dir.path(),
-            SourceLanguage::Recognized,
-        )?;
-        let results = service.execute(vec![req]);
-        let [result] = results.as_slice() else {
-            return Err(ReplayError::new("expected one pipeline result"));
-        };
-        let report = result
-            .as_ref()
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        Ok(vec![format_report("query.pipeline", "ok", report)?])
+        execute_pipeline(&service, &state.fixture, state.repo_dir.path())
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -632,6 +622,146 @@ impl Load for ReplayProgramsLoad {
         LoadedRules {
             programs: programs(frozen, absent, vec![plan], entries),
             refused,
+        }
+    }
+}
+
+/// Run one clean query and require the captured row payload, subject and location.
+fn execute_pipeline<E>(
+    service: &PipelineService<E>,
+    fixture: &CorpusFixture,
+    root: &Path,
+) -> Result<Vec<String>, ReplayError>
+where
+    E: PipelineEnv,
+{
+    let mut clean_fixture = fixture.clone();
+    clean_fixture
+        .rules
+        .retain(|rule| !rule.query.contains("???"));
+    let req = build_request(&clean_fixture, root, SourceLanguage::Recognized)?;
+    let results = service.execute(vec![req]);
+    let [result] = results.as_slice() else {
+        return Err(ReplayError::new("expected one pipeline result"));
+    };
+    let report = result
+        .as_ref()
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    Ok(vec![format_report("query.pipeline", "ok", report)?])
+}
+
+/// Share the real memory store so the observer can read exactly what the pipeline kept.
+struct ObservedStore(Arc<dyn CachePort>);
+
+impl CachePort for ObservedStore {
+    fn persistence(&self) -> CachePersistence {
+        self.0.persistence()
+    }
+    fn read(&self) -> Result<Kept, CacheError> {
+        self.0.read()
+    }
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.0.keep(updates)
+    }
+}
+
+/// Use a stable logical root and the given file modes, independent of disk or temporary paths.
+fn observed_scope<I>(fixture: &CorpusFixture, kit: I) -> Result<(Vec<String>, String), ReplayError>
+where
+    I: Instruments,
+{
+    let cache: Arc<dyn CachePort> = Arc::new(memory_cache(kit.clone()));
+    let service =
+        PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
+            scan: ReplayScan::default(),
+            cross_file: ReplayCrossFile,
+            language: ReplayLanguage,
+            load: programs_load(ReplayProgramsLoad, kit.clone()),
+            corpus: memory_corpus(
+                memory_corpus_files(fixture),
+                ryo_language::GivenProjectInventory::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: ObservedStore(Arc::clone(&cache)),
+            session_report: off_report(kit.clone()),
+            refusal: unspanned_refusal(kit.clone()),
+            scheduler: sequential_scheduler(kit.clone()),
+            instruments: kit,
+        });
+    let report = execute_pipeline(&service, fixture, Path::new("corpus"))?;
+    let kept = cache
+        .read()
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let [entry] = kept.scopes.as_slice() else {
+        return Err(ReplayError::new(
+            "expected exactly one persisted query scope",
+        ));
+    };
+    let mut key = String::new();
+    for byte in entry.key.0 {
+        use std::fmt::Write as _;
+        write!(key, "{byte:02x}").map_err(|err| ReplayError::new(err.to_string()))?;
+    }
+    Ok((report, key))
+}
+
+/// Price one scope-key operation and observe the complete persisted key through the cache port.
+pub(crate) struct ScopeReplay<const PROJECT: bool>;
+
+impl<const PROJECT: bool> ReplayCase<RecordingKit> for ScopeReplay<PROJECT> {
+    const OPERATION: OperationId = OperationId::new(if PROJECT {
+        "query.project_digest"
+    } else {
+        "query.scope_key"
+    });
+    type Prepared = (CorpusFixture, ComponentKit);
+    type Expected = (Vec<String>, String);
+    type Output<'a> = Result<(Vec<String>, String), ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = load_corpus(capture)?;
+        let report = expected_lines(capture, "query.pipeline\t")?;
+        let key = crate::outbound::corpus::memory::text(capture, "scope-key.capture")?
+            .trim_end()
+            .to_owned();
+        Ok(Preparation {
+            prepared: (fixture, kit.at_point(Self::OPERATION.into())),
+            expected: (report, key),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        observed_scope(&state.0, state.1.clone())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok((rows, key)) => {
+                matches_rows(checks, "query.pipeline summary", &expected.0, &rows);
+                checks.check(
+                    "query.persisted scope key",
+                    if key == expected.1 {
+                        Ok(())
+                    } else {
+                        Err(ReplayError::new(format!(
+                            "expected {}, observed {key}",
+                            expected.1
+                        )))
+                    },
+                );
+            }
+            Err(err) => {
+                checks.check(
+                    "query.pipeline summary",
+                    Err(ReplayError::new(err.to_string())),
+                );
+                checks.check("query.persisted scope key", Err(err));
+            }
         }
     }
 }

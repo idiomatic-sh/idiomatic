@@ -248,7 +248,7 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         project_digest: ContentDigest([0xAA_u8; 32]),
         ..seed_a.clone()
     };
-    let key_a = derive_scope_key(&seed_a);
+    let key_a = super::service::ScopeHasher::new(instrumentation::Off).derive_scope_key(&seed_a);
     let file_key_a = derive_file_key(&seed_a.files[0]);
     assert_eq!(
         file_key_a.0,

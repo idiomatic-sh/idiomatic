@@ -106,7 +106,7 @@ mod scheduler;
 mod session_report;
 
 use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay};
-use application::pipeline::PipelineReplay;
+use application::pipeline::{PipelineReplay, ScopeReplay};
 use application::spread::SpreadReplay;
 use domain::admit::AdmitReplay;
 use domain::answer_codec::AnswerCodecReplay;
@@ -224,6 +224,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<ShardPlannerReplay>(&dir)?;
     suite.run_corpus_matrix::<SlotDecoderReplay>(&dir)?;
     suite.run_corpus_matrix::<RowProjectorReplay>(&dir)?;
+    suite.run_corpus_matrix::<ScopeReplay<true>>(&dir)?;
+    suite.run_corpus_matrix::<ScopeReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;

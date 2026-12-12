@@ -190,3 +190,24 @@ pub struct ScopeKeySeed {
     /// Ordered effective file versions participating in this scope.
     pub files: Vec<FileKeySeed>,
 }
+
+/// Closed vocabulary for query key derivation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyPoint {
+    /// Project inputs hashed into the scope seed.
+    ProjectDigest,
+    /// Final hash over the assembled scope seed.
+    ScopeKey,
+}
+impl From<KeyPoint> for instrumentation::PointName {
+    fn from(value: KeyPoint) -> Self {
+        match value {
+            KeyPoint::ProjectDigest => {
+                const { instrumentation::point_literal(super::constants::POINT_PROJECT_DIGEST) }
+            }
+            KeyPoint::ScopeKey => {
+                const { instrumentation::point_literal(super::constants::POINT_SCOPE_KEY) }
+            }
+        }
+    }
+}

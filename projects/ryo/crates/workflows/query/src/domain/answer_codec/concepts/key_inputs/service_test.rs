@@ -84,3 +84,32 @@ fn hundred_rules_sharing_one_catalog_hash_catalog_once_with_identical_keys() {
         "reused rule seeds must produce the exact same group admission key"
     );
 }
+
+#[test]
+fn project_digest_includes_inventory_authority_and_walk_mode() {
+    use super::service::ProjectHasher;
+    use super::types::{ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey};
+    let inventory = ryo_language::GivenProjectInventory::default();
+    let mut inputs = ProjectKeyInputs {
+        repository: ProjectRepositoryKey::FromCorpus,
+        inventory: ClosedInventoryKey::FromCorpus,
+        given_project_inventory: &inventory,
+        project_search_scope: &ryo_language::ProjectSearchScope::Undeclared,
+        corpus_mode: CorpusModeKey::DiskWalked,
+    };
+    let hasher = ProjectHasher::new(instrumentation::Off);
+    let walked = hasher.digest_project_inputs(&inputs);
+    // SHA-256 of three zero discriminants, zero u64 entry count, undeclared scope, walked mode.
+    assert_eq!(
+        walked.0,
+        [
+            156, 230, 196, 148, 254, 130, 70, 140, 226, 92, 48, 195, 10, 217, 122, 109, 177, 30,
+            93, 34, 188, 172, 64, 185, 125, 240, 167, 35, 127, 124, 110, 172
+        ]
+    );
+    inputs.inventory = ClosedInventoryKey::Listed(&[]);
+    assert_ne!(walked, hasher.digest_project_inputs(&inputs));
+    inputs.inventory = ClosedInventoryKey::FromCorpus;
+    inputs.corpus_mode = CorpusModeKey::DiskListed;
+    assert_ne!(walked, hasher.digest_project_inputs(&inputs));
+}
