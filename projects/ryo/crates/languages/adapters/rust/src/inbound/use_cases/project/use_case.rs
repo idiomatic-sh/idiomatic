@@ -3,6 +3,10 @@
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
 
+use crate::domain::conditions::{
+    interface::{Batch as _, Conditions as _},
+    service::ConditionsService,
+};
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
@@ -306,9 +310,11 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 Section::Present(_) => Vec::new(),
                 Section::Absent => configurations.read(directory, consulted),
             });
-            PathsService.fulfil(&mut looking.platforms, |platform| {
-                self.env.conditions().show(platform)
-            });
+            ConditionsService
+                .batch(self.env.instruments())
+                .resolve(&mut looking.platforms, |platform| {
+                    self.env.conditions().show(platform)
+                });
         }
     }
 

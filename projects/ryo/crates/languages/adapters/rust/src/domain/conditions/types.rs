@@ -17,3 +17,10 @@ impl std::fmt::Display for PlatformCondition {
         f.write_str(&self.0)
     }
 }
+
+/// A project operation borrowing the requesting worker's kit.
+#[derive(Debug)]
+pub(crate) struct PlatformBatch<'i, I> {
+    /// Instruments selected by the provider.
+    pub(crate) instruments: &'i I,
+}

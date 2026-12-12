@@ -603,11 +603,28 @@ fn assert_project_link(out: &Collect) {
 
 /// An absent manifest stops before linking demand is inspected. A package-only read skips the link index.
 fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
+    const CONDITIONS: &str = "ryo_rust::domain::conditions::service::PlatformBatch.resolve";
     const CANDIDATES: &str = "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates";
     const SUPPLY: &str = "ryo_rust::domain::paths::service::ProjectSelector.supply_of";
     const LINKING: &str = "ryo_rust::domain::paths::service::ProjectSelector.linking_of";
     const INDEX: &str = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build";
+    let conditional = [ManifestFile {
+        path: FilePath::from("Cargo.toml".to_owned()),
+        text: ManifestText::from(
+            concat!(
+                "[package]\nname='demo'\nversion='0.1.0'\n",
+                "[target.'cfg(unix)'.dependencies]\nunix-lib='1'\n",
+            )
+            .to_owned(),
+        ),
+    }];
     for (manifests, wanted, expected, answer) in [
+        (
+            &conditional[..],
+            &[Relation::PackageDependency][..],
+            &[SUPPLY, CANDIDATES, CONDITIONS, LINKING][..],
+            Some(Relation::PackageDependency),
+        ),
         (&[][..], request.wanted, &[SUPPLY][..], None),
         (
             request.manifests,
@@ -657,7 +674,7 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
                 Event::Enter(name) => (*name, true),
                 Event::Leave(name, _) => (*name, false),
             })
-            .filter(|(name, _)| matches!(*name, SUPPLY | CANDIDATES | LINKING | INDEX))
+            .filter(|(name, _)| matches!(*name, SUPPLY | CANDIDATES | CONDITIONS | LINKING | INDEX))
             .collect();
         let ordered: Vec<_> = expected
             .iter()
