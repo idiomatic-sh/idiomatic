@@ -27,6 +27,9 @@ pub(super) struct Manifest {
     /// Crate-relative production source whose first measured entry identifies this component.
     #[serde(default)]
     pub components: BTreeMap<String, PathBuf>,
+    /// A single production span enclosing the other points of this component call.
+    #[serde(default)]
+    pub entry_clocks: BTreeMap<String, String>,
 }
 
 /// Wire format declared by the capture producer.

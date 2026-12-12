@@ -118,8 +118,11 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
             .map_err(|error| fail(&error))?;
         let _previous = components.insert(RecordedOperation(operation), file);
     }
+    let entry_clocks = decode_clocks(manifest.entry_clocks, &manifest.points, &components)
+        .map_err(|error| fail(&error))?;
     Ok(Artifacts {
         components,
+        entry_clocks,
         files,
         inputs: input_files,
         digest: CaptureManifestDigest(digest),
@@ -130,6 +133,30 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
             .map(|(operation, count)| (RecordedOperation(operation), Calls(count)))
             .collect(),
     })
+}
+
+/// Resolve each opted-in clock against this capture's component and point inventories.
+fn decode_clocks(
+    declarations: BTreeMap<String, String>,
+    points: &[schemas::Expectation],
+    components: &BTreeMap<RecordedOperation, std::path::PathBuf>,
+) -> Result<BTreeMap<RecordedOperation, RecordedName>, ReplayError> {
+    let mut entry_clocks = BTreeMap::new();
+    for (operation, name) in declarations {
+        let declared = points
+            .iter()
+            .filter(|point| point.operation == operation && point.point == name);
+        if !components.contains_key(operation.as_str())
+            || !declared.map(|point| point.calls).eq([1])
+        {
+            return Err(ReplayError::new(format!(
+                "entry clock {name} requires a registered component and a single captured call for {operation}"
+            )));
+        }
+        let _previous =
+            entry_clocks.insert(RecordedOperation(operation), RecordedName(name.into()));
+    }
+    Ok(entry_clocks)
 }
 
 /// Decode the caller's named counts or the two fields in historical Ryo captures.

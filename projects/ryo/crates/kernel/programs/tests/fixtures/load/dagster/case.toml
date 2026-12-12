@@ -8,6 +8,9 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments plus RUF200 loaded and bound through ryo_programs."
 
+[entry_clocks]
+"programs.bind" = "programs.bind"
+
 [components]
 "programs.bind" = "src/bind/service.rs"
 

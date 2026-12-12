@@ -28,12 +28,23 @@ struct SampleRecording {
     recorder: Recorder,
     /// Source of the first instrumented production call after sample preparation.
     first_entry: Option<&'static str>,
+    /// First point opened and most recent point closed across the measured sample.
+    extent: SpanExtent,
     /// A lending port may bracket just the dispatched production call within a longer visit.
     boundary: Option<Lent>,
     /// Reference checks explicitly requested by the case before the sample starts.
     audits: ReferenceAudit,
     /// Durations for each stable Ryo point, inclusive of nested observations.
     duration: BTreeMap<RecordedName, PointDuration>,
+}
+
+/// A once-called point encloses the sample when it opens first and closes last.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SpanExtent {
+    /// First point entered after the sample starts.
+    first: Option<PointName>,
+    /// Most recently completed point.
+    last: Option<PointName>,
 }
 
 /// One synchronous component dispatch reached through a lending callback.
@@ -174,6 +185,7 @@ impl Instruments for RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if recording.first_entry.is_none() {
             recording.first_entry = Some(std::panic::Location::caller().file());
+            recording.extent.first = Some(point);
         }
         RecordingStart {
             start: recording.recorder.enter(point),
@@ -188,6 +200,7 @@ impl Instruments for RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         recording.recorder.leave(start.start, counts);
+        recording.extent.last = Some(start.point);
         let duration = recording
             .duration
             .entry(RecordedName(<&str>::from(start.point).into()))
@@ -220,6 +233,8 @@ pub(crate) struct ObservedPoint {
 pub(crate) struct Observations {
     /// Source of the first entry in the measured run.
     pub first_entry: Option<&'static str>,
+    /// Boundary points of this sample.
+    pub extent: SpanExtent,
     /// Clocks of the sole production operation when its enclosing call lends setup state.
     pub component_elapsed: Option<collector::Elapsed>,
     /// Counts and timings by point.
@@ -292,6 +307,13 @@ impl Observations {
         capture: &Capture,
         id: OperationId,
     ) -> Option<collector::Elapsed> {
+        if let Some(name) = capture.reference().entry_clocks.get(<&str>::from(id)) {
+            let point = self.points.get(name)?;
+            return Some(collector::Elapsed {
+                wall: point.wall,
+                cpu: point.cpu,
+            });
+        }
         if let Some(elapsed) = self.component_elapsed {
             return Some(elapsed);
         }
@@ -316,6 +338,24 @@ impl Observations {
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
+        if let Some(name) = capture
+            .reference()
+            .entry_clocks
+            .get(<&str>::from(operation))
+        {
+            let first = self.extent.first.map(<&str>::from);
+            let last = self.extent.last.map(<&str>::from);
+            checks.check(
+                "component-clock",
+                if first == Some(name.0.as_ref()) && last == first {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!(
+                        "expected enclosing point {name}, observed first={first:?} last={last:?}"
+                    )))
+                },
+            );
+        }
         if let Some(source) = capture.reference().components.get(<&str>::from(operation)) {
             let entered = self.first_entry.and_then(|entry| {
                 // Rustc can report a workspace-relative path. Cargo runs each bench in its crate.
@@ -434,6 +474,7 @@ impl RecordingKit {
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let mut result = Observations::from_snapshot(&snapshot)?;
         result.first_entry = recording.first_entry;
+        result.extent = recording.extent;
         for (point, duration) in &recording.duration {
             let total = result.points.entry(point.clone()).or_default();
             total.wall = duration.wall;

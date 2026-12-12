@@ -119,6 +119,14 @@ counts = { files_scanned = 2, files_skipped = 1 }
                 .contains("named counts or a complete legacy")
         );
     }
+    let clock = "\n[entry_clocks]\n\"reader.decode\" = \"reader.item\"\n";
+    std::fs::write(&manifest, format!("{source}{clock}")).expect("write clock without a component");
+    let undeclared = Capture::load(&manifest).expect_err("clock must belong to a component");
+    assert!(
+        undeclared
+            .to_string()
+            .contains("requires a registered component")
+    );
     std::fs::write(&manifest, format!("format = 2\n{source}")).expect("plant a future schema");
     let unsupported =
         Capture::load(&manifest).expect_err("the runner only decodes the known version");

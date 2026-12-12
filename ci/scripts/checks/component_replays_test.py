@@ -52,3 +52,31 @@ def test_single_call_uses_the_production_clocks():
         verify_report(
             "probe", Counter([digest]), finished(rows), {digest: "worker.fill"}
         )
+
+
+def test_nested_clock_must_match_the_verified_enclosing_point_of_its_capture():
+    digest = "a" * 64
+    rows = sample(digest, "worker")
+    rows += [
+        "POINT\tchild\tcalls=1\twall_ns=3\tthread_cpu_ns=2",
+        "POINT\touter\tcalls=1\twall_ns=5\tthread_cpu_ns=4",
+    ]
+
+    def verify(rows):
+        verify_report(
+            "probe",
+            Counter([digest]),
+            finished(rows),
+            {digest: "outer"},
+            required_enclosures={digest},
+        )
+
+    with pytest.raises(ValueError, match="enclosing span"):
+        verify(rows)
+    rows.insert(
+        2, "CHECK\tPASS\tprobe\tcomponent-clock\tcorpus=worker sample=1 matched"
+    )
+    verify(rows)
+    rows[-1] = rows[-1].replace("wall_ns=5", "wall_ns=3")
+    with pytest.raises(ValueError, match="production call"):
+        verify(rows)

@@ -18,12 +18,14 @@ counts = {}
 outcomes = { complete = 1 }
 
 [operations]
+nested-entry = 1
 verifier-only = 1
 component-read = 1
 wrong-component = 1
 extra-calls = 1
 
 [components]
+nested-entry = "src/registration_test.rs"
 verifier-only = "src/registration_test.rs"
 component-read = "src/registration_test.rs"
 wrong-component = "src/capture.rs"
@@ -50,5 +52,20 @@ counts = {}
 [[points]]
 operation = "verifier-only"
 point = "verifier.read"
+calls = 1
+counts = {}
+
+[entry_clocks]
+nested-entry = "component.outer"
+
+[[points]]
+operation = "nested-entry"
+point = "component.inner"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "nested-entry"
+point = "component.outer"
 calls = 1
 counts = {}

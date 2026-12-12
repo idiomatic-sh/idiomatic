@@ -23,7 +23,9 @@ else:
 TIMING_PROTOCOL = 1
 
 
-def verify_report(operation, expected, stdout, single_points=None):
+def verify_report(
+    operation, expected, stdout, single_points=None, *, required_enclosures=()
+):
     """Require a finished, successful suite and a measured answer for each capture."""
     lines = stdout.splitlines()
     checks = [line.split("\t") for line in lines if line.startswith("CHECK\t")]
@@ -71,12 +73,20 @@ def verify_report(operation, expected, stdout, single_points=None):
                 raise ValueError(
                     f"capture {digest} lacks a verified component entry or answer"
                 )
+            if digest in required_enclosures and "component-clock" not in passed:
+                raise ValueError(f"capture {digest} did not verify the enclosing span")
             if single_points and digest in single_points:
                 point = single_points[digest]
-                detail = lines[index + 1].split("\t")
-                if detail[:2] != ["POINT", point]:
+                matches = []
+                for row in lines[index + 1 :]:
+                    fields = row.split("\t")
+                    if fields[0] not in {"POINT", "COUNT", "OUTCOME"}:
+                        break
+                    if fields[:2] == ["POINT", point]:
+                        matches.append(fields)
+                if len(matches) != 1:
                     raise ValueError(f"capture {digest} lacks its timed point {point}")
-                timing = dict(field.split("=", 1) for field in detail[2:])
+                timing = dict(field.split("=", 1) for field in matches[0][2:])
                 if timing.get("calls") != "1" or any(
                     not timing.get(clock, "").isdigit()
                     or timing[clock] != metrics.get(clock)
@@ -99,6 +109,7 @@ class ComponentCapture:
     single_point: str | None
     keyed: bool
     point_calls: tuple
+    entry_clock: str | None = None
 
 
 def packages(root, selected):
@@ -133,7 +144,7 @@ def captures(directory, selected=None):
             points = [
                 p for p in capture.get("points", []) if p["operation"] == operation
             ]
-            single = (
+            single = capture.get("entry_clocks", {}).get(operation) or (
                 points[0]["point"]
                 if len(points) == 1 and points[0]["calls"] == 1
                 else None
@@ -159,6 +170,7 @@ def captures(directory, selected=None):
                     single,
                     any(p["point"].endswith(".fill_key") for p in points),
                     tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
+                    capture.get("entry_clocks", {}).get(operation),
                 )
             )
     return operations
@@ -224,11 +236,13 @@ def checked_output(
     if echo:
         print(result, end="", flush=True)
     verify, dispatch = checks
+    enclosed = {f.digest for f in fixtures.values() if f.entry_clock}
     verify(
         operation,
         Counter(f.digest for f in fixtures.values()),
         result,
         {f.digest: f.single_point for f in fixtures.values() if f.single_point},
+        **({"required_enclosures": enclosed} if enclosed else {}),
     )
     key = dispatch(result, required=any(f.keyed for f in fixtures.values()))
     return result, key
