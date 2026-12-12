@@ -253,7 +253,26 @@ struct PassSummary {
     ryopack_misses: Option<usize>,
 }
 
+#[derive(Serialize)]
+struct Workload<'a> {
+    files: Vec<&'a str>,
+    rules: Vec<String>,
+}
+
+impl<'a> Workload<'a> {
+    fn from_request(request: &'a QueryRequest) -> Result<Self, String> {
+        let Corpus::Disk(CorpusListing::Listed(paths)) = &request.corpus else {
+            return Err("workload inventory requires an explicit disk listing".into());
+        };
+        Ok(Self {
+            files: paths.as_ref().iter().map(AsRef::as_ref).collect(),
+            rules: request.rules.keys().map(ToString::to_string).collect(),
+        })
+    }
+}
+
 struct Cli {
+    print_workload: bool,
     mode: String,
     repo_root: PathBuf,
     subdir: Option<PathBuf>,
@@ -280,6 +299,7 @@ struct Cli {
 
 fn parse_cli() -> Result<Cli, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut print_workload = false;
     let mut mode = String::new();
     let mut repo_root = PathBuf::new();
     let mut subdir = None;
@@ -314,6 +334,7 @@ fn parse_cli() -> Result<Cli, String> {
                 .ok_or_else(|| format!("missing value for {arg}"))
         };
         match arg {
+            "--print-workload" => print_workload = true,
             "--mode" => mode = next(&mut i)?,
             "--repo-root" => repo_root = PathBuf::from(next(&mut i)?),
             "--subdir" => subdir = Some(PathBuf::from(next(&mut i)?)),
@@ -376,6 +397,7 @@ fn parse_cli() -> Result<Cli, String> {
         );
     }
     Ok(Cli {
+        print_workload,
         mode,
         repo_root,
         subdir,
@@ -1720,6 +1742,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         other => return Err(format!("unknown mode {other}").into()),
     };
+
+    if cli.print_workload {
+        if cli.incremental_edit_one_file {
+            return Err("--print-workload requires an unedited corpus".into());
+        }
+        let workloads = requests
+            .iter()
+            .map(Workload::from_request)
+            .collect::<Result<Vec<_>, _>>()?;
+        serde_json::to_writer(std::io::stdout().lock(), &workloads)?;
+        println!();
+        return Ok(());
+    }
 
     let incremental_info = if cli.incremental_edit_one_file {
         Some(apply_incremental_edit(&cli, &mut requests)?)
