@@ -281,6 +281,18 @@ impl WalkUseCase for ConnWalk {
     }
 }
 
+/// The connection fixture examines each supplied file during its fill pass.
+struct ConnAnalyzedSource;
+
+ryo_language::reads! {
+    ConnAnalyzedSource => ryo_language::AnalyzedSource, manifests(()) |input, _symbols|
+    model files: &[FilePath] = (Some(input.request.files)) {
+        each (0_usize..files.len()) as index {
+            row { path: value(FileId::from(u32::try_from(index).ok()?)) }
+        }
+    }
+}
+
 /// Minimal `ProjectUseCase` linked alongside `ConnWalk` to exercise `LanguagePort` dispatch.
 struct ConnProject;
 
@@ -347,7 +359,7 @@ impl ProjectUseCase for ConnProject {
     fn analyzed_source(
         &self,
     ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
+        ryo_language::reads_manifests::<ConnAnalyzedSource>()
     }
 
     fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived>> {
@@ -473,8 +485,10 @@ pub(crate) struct ConnectionPrepared<I> {
 }
 
 /// Observed totals from one `ConnectionReplay` run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConnectionObserved {
+    /// Analyzed source file identifiers returned by the linked project.
+    project_rows: ProjectFileRows,
     /// Total whole-relation `token-link` rows filled into the local pooled table mock.
     filled_rows: u64,
     /// Total keyed `token-link` rows filled via `Demand::Key`.
@@ -512,7 +526,19 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
         )?;
         let (filled_rows, keyed_rows, named_rows, syntax_errors, rendered) =
             fixture.expected.connection();
+        let mut project_rows = ProjectFileRows::new();
+        for index in 0_usize..fixture.files.len() {
+            let id = u32::try_from(index)
+                .map_err(|error| ReplayError::new(format!("file index overflow {error}")))?;
+            Rows::write(
+                &mut project_rows,
+                ryo_language::AnalyzedSourceRow {
+                    path: FileId::from(id),
+                },
+            );
+        }
         let expected = ConnectionObserved {
+            project_rows,
             filled_rows,
             keyed_rows,
             named_rows,
@@ -535,7 +561,7 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
             scope
                 .spawn(move || run_connection_batch(fixture, &kit))
                 .join()
-                .unwrap_or_default()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
         })
     }
 
@@ -597,6 +623,12 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
                         expected.rendered, actual.rendered
                     ))
                 }),
+        );
+        checks.check(
+            "project-rows",
+            (actual.project_rows == expected.project_rows)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("analyzed source rows differ from fixture files")),
         );
         checks.check(
             "linked-count",
@@ -764,12 +796,18 @@ where
         }
     }
     observed.syntax_errors = diag_counter.count;
-    observed.linked_count = run_linked_port_dispatch(fixture, kit, &mut symbols);
+    observed.linked_count =
+        run_linked_port_dispatch(fixture, kit, &mut symbols, &mut observed.project_rows);
     observed
 }
 
 /// Exercises `link!` and `LanguagePortService` (`LanguagePort`) over the corpus manifest inventory.
-fn run_linked_port_dispatch<I>(fixture: &LanguageFixture, kit: &I, symbols: &mut Symbols) -> u64
+fn run_linked_port_dispatch<I>(
+    fixture: &LanguageFixture,
+    kit: &I,
+    symbols: &mut Symbols,
+    row_sink: &mut ProjectFileRows,
+) -> u64
 where
     I: Instruments,
 {
@@ -855,12 +893,11 @@ where
         manifests: &manifests,
         files: &files,
         notes: &notes,
-        wanted: &[],
+        wanted: &[Relation::AnalyzedSource],
     };
     let entries = port.project_entries(&to_read);
     assert_eq!(entries.0.len(), manifests.len(), "entries match manifests");
-    let mut row_sink = ProjectFileRows::new();
-    let answer = port.project(&to_read, symbols, &mut row_sink);
+    let answer = port.project(&to_read, symbols, row_sink);
     assert!(
         matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
         "linked port project resolves cleanly"
