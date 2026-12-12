@@ -10,11 +10,15 @@ pub(crate) struct ChildPlace {
     pub ordinal: ChildOrdinal,
 }
 /// Attach public positions and ordered postings to one parser event.
-pub(crate) trait Numbering {
+pub(crate) trait Numbering<I> {
     /// Assign the next ordinal under the current parent.
     fn assign_child(&mut self, id: Position) -> ChildPlace;
     /// Map a logical byte range onto the current file.
     fn map_span(&self, start: Offset, end: Offset) -> ByteSpan;
     /// Publish one element into field and requested structural indexes.
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode);
+    /// Publish the kind index once per distinct sequence of elements.
+    fn publish_postings(&mut self)
+    where
+        I: instrumentation::Instruments;
 }

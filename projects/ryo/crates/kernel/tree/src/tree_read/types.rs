@@ -397,4 +397,8 @@ pub(crate) struct ReportRecord {
 pub(crate) enum FileTreePoint {
     /// Materialize a span boundary index on first use.
     OffsetIndex,
+    /// Build the ordered kind posting lists.
+    Postings,
+    /// Publish the bit set of populated kinds.
+    Present,
 }

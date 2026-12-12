@@ -14,6 +14,8 @@ sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 [components]
 "tree.locate.place" = "src/locate/service.rs"
 "tree.read.offset_index" = "src/tree_read/service.rs"
+"tree.numbering.postings" = "src/numbering/service.rs"
+"tree.write.present" = "src/tree_write/service.rs"
 
 [operations]
 "tree.tree_write.walk" = 63309
@@ -22,6 +24,8 @@ sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 "tree.numbering.place" = 16452
 "tree.locate.place" = 29831
 "tree.read.offset_index" = 1
+"tree.numbering.postings" = 1
+"tree.write.present" = 1
 
 [[points]]
 operation = "tree.locate.place"
@@ -41,6 +45,30 @@ point = "tree.read.offset_index"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "tree.tree_write.walk"
+point = "tree.numbering.postings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.numbering.postings"
+point = "tree.numbering.postings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.tree_write.walk"
+point = "tree.write.present"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.write.present"
+point = "tree.write.present"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
 "tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
@@ -48,3 +76,5 @@ counts = {}
 "tree.numbering.place" = ["preorder-parents-and-sibling-ordinals"]
 "tree.locate.place" = ["off-and-recorded-positions", "reversed-positions-after-file-reset", "source-lines-and-character-columns"]
 "tree.read.offset_index" = ["all-start-postings", "cached-start-postings"]
+"tree.numbering.postings" = ["present-kinds", "ordered-kind-positions", "classified-fields"]
+"tree.write.present" = ["present-kinds", "ordered-kind-positions"]

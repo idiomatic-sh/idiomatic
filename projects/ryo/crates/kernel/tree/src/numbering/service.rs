@@ -4,7 +4,9 @@ use super::interface::{ChildPlace, Numbering};
 type Bucket = usize;
 /// A bit index in the grammar’s structural summary.
 type GrammarBit = u16;
+use crate::tree_read::schema::PostingState;
 use crate::tree_read::service::{children_of_columns, slot, span_of_columns};
+use crate::tree_read::types::FileColumns;
 use crate::tree_read::types::{
     ChildOrdinal, ElementSets, EmbeddedMapping, FieldCode, KindBits, MaskWord, Rootedness,
 };
@@ -28,7 +30,7 @@ fn mark(words: &mut [MaskWord], code: GrammarBit) {
     }
 }
 
-impl<I> Numbering for FileTreeWriter<'_, I> {
+impl<I> Numbering<I> for FileTreeWriter<'_, I> {
     fn assign_child(&mut self, id: Position) -> ChildPlace {
         if let Some(node) = self.open.last_mut() {
             let ordinal = node.next;
@@ -124,4 +126,73 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
             ancestors.push(ancestor);
         }
     }
+    fn publish_postings(&mut self)
+    where
+        I: instrumentation::Instruments,
+    {
+        if self.tree.columns.topology.by_kind.state == PostingState::Ready {
+            return;
+        }
+        let mut build = || build_kind_postings(&mut self.tree.columns);
+        match &self.tree.instruments {
+            Some(kit) => kit.measure(
+                crate::tree_read::types::FileTreePoint::Postings.into(),
+                build,
+            ),
+            None => build(),
+        }
+    }
+}
+/// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.
+fn build_kind_postings(columns: &mut FileColumns) {
+    let by_kind = &mut columns.topology.by_kind;
+    by_kind.offsets.clear();
+    by_kind.positions.clear();
+    let count = columns.kind.len();
+    if count == 0_usize {
+        by_kind.state = PostingState::Ready;
+        return;
+    }
+    assert!(
+        u32::try_from(count).is_ok(),
+        "element count exceeds the kind posting offset range"
+    );
+    let max_kind = columns
+        .kind
+        .iter()
+        .copied()
+        .map(|kind| usize::from(u16::from(kind)))
+        .max()
+        .unwrap_or(0_usize);
+    let offset_len = max_kind + 2_usize;
+    by_kind.offsets.resize(offset_len, 0_u32);
+    let offsets = by_kind.offsets.as_mut_slice();
+    for &kind in &columns.kind {
+        let slot_index = usize::from(u16::from(kind)) + 1_usize;
+        if let Some(bucket) = offsets.get_mut(slot_index) {
+            *bucket += 1_u32;
+        }
+    }
+    let mut running = 0_u32;
+    for offset in offsets.iter_mut() {
+        running += *offset;
+        *offset = running;
+    }
+    by_kind.positions.resize(count, Position::from(0_u32));
+    let positions = by_kind.positions.as_mut_slice();
+    for (raw_position, &kind) in (0_u32..).zip(&columns.kind) {
+        let bucket_index = usize::from(u16::from(kind));
+        if let Some(cursor) = offsets.get_mut(bucket_index) {
+            let write_at = usize::try_from(*cursor).unwrap_or(usize::MAX);
+            if let Some(dest) = positions.get_mut(write_at) {
+                *dest = Position::from(raw_position);
+            }
+            *cursor += 1_u32;
+        }
+    }
+    offsets.rotate_right(1_usize);
+    if let Some(first) = offsets.first_mut() {
+        *first = 0_u32;
+    }
+    by_kind.state = PostingState::Ready;
 }

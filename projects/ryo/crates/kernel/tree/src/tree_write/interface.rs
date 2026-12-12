@@ -153,3 +153,14 @@ pub trait TreeWrite {
     /// ```
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot;
 }
+
+/// Complete a write pass or classify its fields before lending the finished tree to readers.
+pub trait TreePublication<I>: TreeWrite {
+    /// Close open nodes, publish derived indexes once and lend the completed tree.
+    fn finished(&mut self) -> &crate::tree_read::types::FileTree<I>;
+    /// Classify fields against a closed structure in traversal order.
+    fn classify_written_fields(
+        &mut self,
+        classify: impl Fn(&crate::tree_read::types::FileTree<I>, Position) -> FieldCode,
+    );
+}

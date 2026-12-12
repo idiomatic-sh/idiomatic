@@ -48,3 +48,100 @@ impl<I: Instruments> ReplayCase<I> for NumberingReplay {
         );
     }
 }
+
+/// Check the completed index against independently captured element kinds.
+pub(crate) struct PostingsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PostingsReplay {
+    const OPERATION: OperationId = OperationId::new("tree.numbering.postings");
+    type Prepared = (
+        FileTree<ryo_replay::ComponentKit>,
+        usize,
+        Vec<crate::builder::Event>,
+    );
+    type Expected = BTreeMap<u16, Vec<u32>>;
+    type Output<'a> = &'a FileTree<ryo_replay::ComponentKit>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one publication"));
+        }
+        let trace = Trace::load(capture)?;
+        let expected = kind_positions(&trace)?;
+        Ok(Preparation {
+            prepared: (
+                FileTree::new(kit.at_point("tree.numbering.postings")),
+                trace.vocabulary,
+                trace.events,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_tree::tree_write::{interface::TreePublication as _, service::writer};
+        let mut sink = writer(&mut state.0, state.1.into());
+        crate::builder::emit(&mut sink, &state.2);
+        sink.classify_written_fields(|read, id| u16::from(read.kind_of(id)).into());
+        let _tree = sink.finished();
+        &state.0
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_kind_index(expected, actual, checks);
+        check(
+            checks,
+            "classified-fields",
+            expected.iter().all(|(&kind, ids)| {
+                actual
+                    .ids_of_field(kind.into())
+                    .iter()
+                    .copied()
+                    .map(u32::from)
+                    .eq(ids.iter().copied())
+            }),
+        );
+    }
+}
+
+use std::collections::BTreeMap;
+
+/// Group the reference parser's finished elements without consulting the writer events.
+pub(super) fn kind_positions(trace: &Trace) -> Result<BTreeMap<u16, Vec<u32>>, ReplayError> {
+    let mut expected = BTreeMap::<u16, Vec<u32>>::new();
+    for (id, element) in trace.elements.iter().enumerate() {
+        let id = u32::try_from(id).map_err(|err| ReplayError::new(err.to_string()))?;
+        expected.entry(element.0).or_default().push(id);
+    }
+
+    Ok(expected)
+}
+
+/// Check both representations of the completed kind index outside the measured operation.
+pub(super) fn verify_kind_index(
+    expected: &BTreeMap<u16, Vec<u32>>,
+    actual: &FileTree<ryo_replay::ComponentKit>,
+    checks: &mut OracleChecks,
+) {
+    check(
+        checks,
+        "present-kinds",
+        ryo_tree::tree_read::service::kinds(actual.kinds_present())
+            .map(u16::from)
+            .eq(expected.keys().copied()),
+    );
+    check(
+        checks,
+        "ordered-kind-positions",
+        expected.iter().all(|(&kind, ids)| {
+            actual
+                .ids_of_kind(kind.into())
+                .iter()
+                .copied()
+                .map(u32::from)
+                .eq(ids.iter().copied())
+        }),
+    );
+}

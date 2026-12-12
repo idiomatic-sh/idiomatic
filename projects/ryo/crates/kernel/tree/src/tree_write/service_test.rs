@@ -288,3 +288,28 @@ fn clear_shrinks_oversized_tree_and_preserves_subsequent_file_correctness() {
     assert_eq!(usize::from(read.element_count()), 2_usize);
     assert_eq!(read.decoded_of(1.into()), TokenText::Decoded("ok".into()));
 }
+
+#[test]
+fn classification_and_repeated_completion_build_indexes_once_per_file() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut tree = FileTree::new(recorder.clone());
+    for kind in [64_u16, 63] {
+        let mut sink = writer(&mut tree, 65.into());
+        sink.enter_node(kind.into(), 0.into(), 0.into());
+        sink.token(kind.into(), 0.into(), 0.into(), 1.into());
+        sink.leave_node(1.into());
+        tree_write::service::classify_written_fields(&mut sink, |_, _| 0.into());
+        for _ in 0_u8..2 {
+            let read = finished(&mut sink);
+            assert_eq!(read.ids_of_kind(kind.into()), &[0.into(), 1.into()]);
+            assert_eq!(
+                tree_read::service::kinds(read.kinds_present()).collect::<Vec<_>>(),
+                [KindBits::from(kind)]
+            );
+        }
+    }
+    let snapshot = recorder.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["tree.numbering.postings"].calls, 2);
+    assert_eq!(points["tree.write.present"].calls, 2);
+}

@@ -5,7 +5,6 @@ use ryo_replay::{Capture, ReplayError};
 use ryo_table::{Count, Position};
 use ryo_tree::{
     ElementForm, EmbeddedMapping, EmbeddedText, FileTree, Implied, SyntaxAcceptance, TreeRead,
-    TreeWrite as _,
     tree_write::service::{finished, writer},
 };
 use serde::Deserialize;
@@ -104,6 +103,12 @@ where
     I: Instruments,
 {
     let mut sink = writer(tree, Count::from(vocabulary));
+    emit(&mut sink, events);
+    let _complete = finished(&mut sink);
+}
+
+/// Emit the original parser traversal before field classification or finalization.
+pub(crate) fn emit(sink: &mut impl ryo_tree::TreeWrite, events: &[Event]) {
     for event in events {
         match event {
             Event::Accept(status) => {
@@ -139,7 +144,6 @@ where
             }
         }
     }
-    let _complete = finished(&mut sink);
 }
 
 /// Restore a complete tree outside the measured interval.

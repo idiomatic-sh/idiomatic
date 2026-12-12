@@ -2,10 +2,8 @@
 use crate::builder::{Event, Trace, check, parse_acceptance, walk};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::IndexBuilder;
-use ryo_tree::{
-    FileTree, SyntaxAcceptance, TreeRead as _, TreeText as _, tree_read::service::with_indexes,
-};
+
+use ryo_tree::{FileTree, SyntaxAcceptance, TreeRead as _, TreeText as _};
 
 /// Replay original parser calls against a fresh writer.
 pub(crate) struct WalkReplay;
@@ -27,11 +25,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         }
         let acceptance = parse_acceptance(&trace.acceptance)?;
         Ok(Preparation {
-            prepared: (
-                with_indexes(IndexBuilder::new(kit)),
-                trace.vocabulary,
-                trace.events,
-            ),
+            prepared: (FileTree::new(kit), trace.vocabulary, trace.events),
             expected: (trace.elements.len(), trace.nodes, trace.errors, acceptance),
         })
     }
@@ -267,4 +261,41 @@ pub(crate) fn embed(bench: divan::Bencher<'_, '_>, size: u32) {
         }
         let _written = std::hint::black_box(&sink);
     });
+}
+
+/// Check the completed index against independently captured element kinds.
+pub(crate) struct PresentReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PresentReplay {
+    const OPERATION: OperationId = OperationId::new("tree.write.present");
+    type Prepared = (FileTree<ryo_replay::ComponentKit>, usize, Vec<Event>);
+    type Expected = std::collections::BTreeMap<u16, Vec<u32>>;
+    type Output<'a> = &'a FileTree<ryo_replay::ComponentKit>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one publication"));
+        }
+        let trace = Trace::load(capture)?;
+        let expected = super::numbering::kind_positions(&trace)?;
+        Ok(Preparation {
+            prepared: (
+                FileTree::new(kit.at_point("tree.write.present")),
+                trace.vocabulary,
+                trace.events,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        walk(&mut state.0, state.1, &state.2);
+        &state.0
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        super::numbering::verify_kind_index(expected, actual, checks);
+    }
 }

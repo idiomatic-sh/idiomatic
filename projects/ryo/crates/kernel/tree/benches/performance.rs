@@ -6,7 +6,7 @@ mod suites;
 use ryo_replay::Suite;
 use std::{io, path::Path};
 
-/// Verify each of the five independently recorded logical operations across the standard four-corpus matrix.
+/// Verify each of the independently recorded logical operations across the standard four-corpus matrix.
 fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree_write");
@@ -16,6 +16,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::numbering::NumberingReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::locate::LocateReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::tree_read::OffsetReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::numbering::PostingsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::tree_write::PresentReplay>(&subject_dir)?;
     suite.finish()
 }
 

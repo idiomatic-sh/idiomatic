@@ -467,6 +467,8 @@ impl From<FileTreePoint> for instrumentation::PointName {
         use instrumentation::point_literal;
         match value {
             FileTreePoint::OffsetIndex => const { point_literal(super::constants::OFFSET_INDEX) },
+            FileTreePoint::Postings => const { point_literal(super::constants::POSTINGS) },
+            FileTreePoint::Present => const { point_literal(super::constants::PRESENT) },
         }
     }
 }

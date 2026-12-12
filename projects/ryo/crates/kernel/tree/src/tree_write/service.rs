@@ -4,8 +4,9 @@ use super::constants::{
     SOFT_CAP_DECODED, SOFT_CAP_ELEMENTS, SOFT_CAP_FIELD_BUCKET, SOFT_CAP_SETS, SOFT_CAP_SPARSE,
     SOFT_CAP_TEXT_BYTES, UNSPECIFIED,
 };
-use super::interface::TreeWrite;
+use super::interface::{TreePublication, TreeWrite};
 use super::types::{Completion, FileTreeWriter, OpenNode, PendingToken, Segment, Structure};
+
 use crate::numbering::{interface::Numbering as _, service::list};
 use crate::tree_read::schema::{KindPostings, PostingState, SegmentRange, Spelling, TextRecord};
 use crate::tree_read::service::{position, slot};
@@ -152,63 +153,6 @@ fn invalidate_kind_postings(by_kind: &mut KindPostings) {
     by_kind.offsets.clear();
     by_kind.positions.clear();
     by_kind.state = PostingState::Stale;
-}
-
-/// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.
-fn build_kind_postings(columns: &mut FileColumns) {
-    let by_kind = &mut columns.topology.by_kind;
-    if by_kind.state == PostingState::Ready {
-        return;
-    }
-    by_kind.offsets.clear();
-    by_kind.positions.clear();
-    let count = columns.kind.len();
-    if count == 0_usize {
-        by_kind.state = PostingState::Ready;
-        return;
-    }
-    assert!(
-        u32::try_from(count).is_ok(),
-        "element count exceeds the kind posting offset range"
-    );
-    let max_kind = columns
-        .kind
-        .iter()
-        .copied()
-        .map(|kind| usize::from(u16::from(kind)))
-        .max()
-        .unwrap_or(0_usize);
-    let offset_len = max_kind + 2_usize;
-    by_kind.offsets.resize(offset_len, 0_u32);
-    let offsets = by_kind.offsets.as_mut_slice();
-    for &kind in &columns.kind {
-        let slot_index = usize::from(u16::from(kind)) + 1_usize;
-        if let Some(bucket) = offsets.get_mut(slot_index) {
-            *bucket += 1_u32;
-        }
-    }
-    let mut running = 0_u32;
-    for offset in offsets.iter_mut() {
-        running += *offset;
-        *offset = running;
-    }
-    by_kind.positions.resize(count, Position::from(0_u32));
-    let positions = by_kind.positions.as_mut_slice();
-    for (raw_position, &kind) in (0_u32..).zip(&columns.kind) {
-        let bucket_index = usize::from(u16::from(kind));
-        if let Some(cursor) = offsets.get_mut(bucket_index) {
-            let write_at = usize::try_from(*cursor).unwrap_or(usize::MAX);
-            if let Some(dest) = positions.get_mut(write_at) {
-                *dest = Position::from(raw_position);
-            }
-            *cursor += 1_u32;
-        }
-    }
-    offsets.rotate_right(1_usize);
-    if let Some(first) = offsets.first_mut() {
-        *first = 0_u32;
-    }
-    by_kind.state = PostingState::Ready;
 }
 
 /// Recycle any populated lookup and attached-tree indexes before writing.
@@ -454,45 +398,11 @@ fn pend<I>(
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.token(0.into(),0.into(),0.into(),1.into());
 /// assert_eq!(finished(&mut sink).children_of(0.into()), &[1.into()]);
 /// ```
-pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileTree<I> {
-    if writer_state.state == Completion::Open {
-        while !writer_state.open.is_empty() {
-            let cursor = writer_state.cursor;
-            close_node(writer_state, cursor);
-        }
-        if !writer_state.pending.is_empty() {
-            close_segment(writer_state);
-        }
-        let columns = &mut writer_state.tree.columns;
-        build_kind_postings(columns);
-        let width = usize::from(writer_state.kinds).max(
-            columns
-                .topology
-                .by_kind
-                .offsets
-                .len()
-                .saturating_sub(1_usize),
-        );
-        let present = &mut columns.present.0;
-        present.clear();
-        present.resize(width.div_ceil(64_usize), MaskWord::default());
-        for (kind_code, bounds) in columns
-            .topology
-            .by_kind
-            .offsets
-            .windows(2_usize)
-            .enumerate()
-        {
-            if let &[start, end] = bounds
-                && end > start
-                && let Some(mask) = present.get_mut(kind_code / 64_usize)
-            {
-                *mask = MaskWord::from(u64::from(*mask) | (1_u64 << (kind_code % 64_usize)));
-            }
-        }
-        writer_state.state = Completion::Finished;
-    }
-    writer_state.tree
+pub fn finished<'w, 'tree, I>(writer_state: &'w mut FileTreeWriter<'tree, I>) -> &'w FileTree<I>
+where
+    FileTreeWriter<'tree, I>: TreePublication<I>,
+{
+    writer_state.finished()
 }
 
 /// Classify the completed structure, publishing field postings in traversal order.
@@ -504,44 +414,101 @@ pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileT
 /// classify_written_fields(&mut sink, |read,id| if read.kind_of(id)==3.into() {2.into()} else {0.into()});
 /// assert_eq!(finished(&mut sink).ids_of_field(2.into()), &[1.into()]);
 /// ```
-pub fn classify_written_fields<I>(
-    writer_state: &mut FileTreeWriter<'_, I>,
+pub fn classify_written_fields<'tree, I>(
+    writer_state: &mut FileTreeWriter<'tree, I>,
     classify: impl Fn(&FileTree<I>, Position) -> FieldCode,
-) {
-    if writer_state.state == Completion::Finished {
-        return;
-    }
-    while !writer_state.open.is_empty() {
-        let cursor = writer_state.cursor;
-        close_node(writer_state, cursor);
-    }
-    if !writer_state.pending.is_empty() {
-        close_segment(writer_state);
-    }
-    build_kind_postings(&mut writer_state.tree.columns);
-    let mut fields = std::mem::take(&mut writer_state.tree.columns.field);
-    writer_state
-        .tree
-        .columns
-        .topology
-        .by_field
-        .iter_mut()
-        .for_each(Vec::clear);
-    for (index, role) in fields.iter_mut().enumerate() {
-        let id = position(index);
-        let field = classify(writer_state.tree, id);
-        let columns = &mut writer_state.tree.columns;
-        invalidate(columns);
-        *role = field;
-        list(
-            &mut columns.topology.by_field,
-            usize::from(u16::from(field)),
-            id,
-        );
-    }
-    writer_state.tree.columns.field = fields;
+) where
+    FileTreeWriter<'tree, I>: TreePublication<I>,
+{
+    writer_state.classify_written_fields(classify);
 }
 
+impl<I: instrumentation::Instruments> TreePublication<I> for FileTreeWriter<'_, I> {
+    fn finished(&mut self) -> &FileTree<I> {
+        if self.state == Completion::Open {
+            while !self.open.is_empty() {
+                let cursor = self.cursor;
+                close_node(self, cursor);
+            }
+            if !self.pending.is_empty() {
+                close_segment(self);
+            }
+            self.publish_postings();
+            let columns = &mut self.tree.columns;
+            let mut publish = || {
+                let width = usize::from(self.kinds).max(
+                    columns
+                        .topology
+                        .by_kind
+                        .offsets
+                        .len()
+                        .saturating_sub(1_usize),
+                );
+                let present = &mut columns.present.0;
+                present.clear();
+                present.resize(width.div_ceil(64_usize), MaskWord::default());
+                for (kind_code, bounds) in columns
+                    .topology
+                    .by_kind
+                    .offsets
+                    .windows(2_usize)
+                    .enumerate()
+                {
+                    if let &[start, end] = bounds
+                        && end > start
+                        && let Some(mask) = present.get_mut(kind_code / 64_usize)
+                    {
+                        *mask =
+                            MaskWord::from(u64::from(*mask) | (1_u64 << (kind_code % 64_usize)));
+                    }
+                }
+            };
+            match &self.tree.instruments {
+                Some(kit) => kit.measure(
+                    crate::tree_read::types::FileTreePoint::Present.into(),
+                    publish,
+                ),
+                None => publish(),
+            }
+            self.state = Completion::Finished;
+        }
+        self.tree
+    }
+
+    fn classify_written_fields(&mut self, classify: impl Fn(&FileTree<I>, Position) -> FieldCode) {
+        if self.state == Completion::Finished {
+            return;
+        }
+        while !self.open.is_empty() {
+            let cursor = self.cursor;
+            close_node(self, cursor);
+        }
+        if !self.pending.is_empty() {
+            close_segment(self);
+        }
+        self.publish_postings();
+        let mut fields = std::mem::take(&mut self.tree.columns.field);
+        self.tree
+            .columns
+            .topology
+            .by_field
+            .iter_mut()
+            .for_each(Vec::clear);
+        for (index, role) in fields.iter_mut().enumerate() {
+            let id = position(index);
+            let field = classify(self.tree, id);
+            let columns = &mut self.tree.columns;
+            invalidate(columns);
+            *role = field;
+            list(
+                &mut columns.topology.by_field,
+                usize::from(u16::from(field)),
+                id,
+            );
+        }
+        self.tree.columns.field = fields;
+    }
+}
 impl<I: instrumentation::Instruments> TreeWrite for FileTreeWriter<'_, I> {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
         attach_node(self, kind, field, start);
