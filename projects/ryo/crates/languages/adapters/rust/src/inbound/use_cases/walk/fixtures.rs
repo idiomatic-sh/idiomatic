@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CountingKit {
+    /// Record only this point when a unit case targets one call boundary.
+    pub(crate) point: Option<PointName>,
     /// Count of `enter` calls recorded.
     pub(crate) enters: Arc<AtomicUsize>,
     /// Count of `leave` calls recorded.
@@ -29,14 +31,19 @@ pub(crate) struct CountingKit {
 }
 
 impl Instruments for CountingKit {
-    type Start = ();
+    type Start = PointName;
 
-    fn enter(&self, _point: PointName) {
-        let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
+    fn enter(&self, point: PointName) -> PointName {
+        if self.point.is_none_or(|selected| selected == point) {
+            let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
+        }
+        point
     }
 
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {
-        let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if self.point.is_none_or(|selected| selected == start) {
+            let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}

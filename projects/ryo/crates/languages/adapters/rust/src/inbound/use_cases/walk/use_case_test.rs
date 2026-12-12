@@ -10,7 +10,7 @@ use crate::domain::mention::constants::MENTION;
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contracts::walk;
+use crate::fixtures::contracts::{walk, walk_with};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -297,13 +297,27 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
+            let kit = CountingKit {
+                point: Some("ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill".into()),
+                ..CountingKit::default()
+            };
             let summary = fill_with(
-                &instance,
+                &walk_with(kit.clone()),
                 SourcePath::from("sample.rs"),
                 SyntaxSource(b"fn alpha() {}"),
                 Relation::Function,
                 all_columns(Count::from(4_usize)),
             )?;
+            assert_eq!(
+                kit.enters.load(Ordering::Relaxed),
+                1,
+                "root kit must enter the function fill once"
+            );
+            assert_eq!(
+                kit.leaves.load(Ordering::Relaxed),
+                1,
+                "root kit must leave the function fill once"
+            );
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {

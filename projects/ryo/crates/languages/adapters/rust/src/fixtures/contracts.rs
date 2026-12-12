@@ -20,7 +20,7 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::factory::ra_ap_syntax;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::OpaqueMacros;
-use ryo_language::RootPath;
+use ryo_language::{Instruments, RootPath};
 
 /// Test project environment backed by real outbound adapters and `QuietKit`.
 struct NativeProjectPorts<M, P, S, C, N> {
@@ -85,11 +85,19 @@ where
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
 pub(crate) fn walk() -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+    walk_with(QuietKit)
+}
+
+/// The production walk with a kit supplied by the unit test.
+#[must_use = "builds the Rust walk with the caller's instruments"]
+pub(crate) fn walk_with<I: Instruments>(
+    instruments: I,
+) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>> {
     RustWalk {
         ports: WalkPorts {
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS)),
             notes: postcard(),
-            instruments: QuietKit,
+            instruments,
         },
     }
 }
