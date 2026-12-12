@@ -40,7 +40,8 @@ pub(crate) fn operations_observed() {
         }
         if matches!(
             kind,
-            ops::OperatorName::Base
+            ops::OperatorName::Select
+                | ops::OperatorName::Base
                 | ops::OperatorName::Axis
                 | ops::OperatorName::OrderedDfs
                 | ops::OperatorName::SubtreeClass
@@ -242,7 +243,10 @@ fn original_function_file_points() {
     let names = include_str!("../../fixtures/profile/function-file/points");
     assert_eq!(
         points.keys().copied().collect::<Vec<_>>(),
-        names.lines().collect::<Vec<_>>()
+        names
+            .lines()
+            .chain(["ryo_operators::operator_catalog::collections::operators::select::item::run"])
+            .collect::<Vec<_>>()
     );
     let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
         "../../fixtures/profile/function-file/stops.json"

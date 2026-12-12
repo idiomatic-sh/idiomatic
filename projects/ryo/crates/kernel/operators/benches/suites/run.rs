@@ -111,6 +111,9 @@ pub(crate) trait PhysicalItem: ReplayCase<ryo_replay::ComponentKit> {
     /// Individually runnable operation for the private owning source.
     const ITEM: OperationId;
 }
+impl PhysicalItem for crate::kernels::BandReplay {
+    const ITEM: OperationId = OperationId::new("item.select");
+}
 impl PhysicalItem for crate::kernels::AxisReplay {
     const ITEM: OperationId = OperationId::new("item.axis");
 }

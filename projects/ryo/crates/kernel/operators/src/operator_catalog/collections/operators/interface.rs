@@ -647,3 +647,15 @@ pub(crate) trait AxisKernel {
     where
         T: TableRead;
 }
+
+/// Apply the bound selection to its nonempty reader set.
+pub(crate) trait SelectKernel {
+    /// An empty source eliminates the entire product before any candidates are visited.
+    fn select_rows<T>(
+        &self,
+        inputs: &[T],
+        scan: impl FnOnce() -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault>
+    where
+        T: TableRead;
+}

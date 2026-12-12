@@ -36,3 +36,9 @@ operation = "select"
 point = "operators.kernel.select"
 calls = 2
 counts = { rows_in = 320, rows_out = 48 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::operator_catalog::collections::operators::select::item::run"
+calls = 2
+counts = {}

@@ -29,7 +29,9 @@ use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::interface::BaseKernel as _;
+use crate::operator_catalog::collections::operators::interface::{
+    BaseKernel as _, SelectKernel as _,
+};
 use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
@@ -900,13 +902,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         S: TableRead,
         Store: Tables,
     {
-        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0)
-            || self.run_select_pair(spec, inputs, resources, writer, scratch)?
+        self.select_rows(inputs, || {
+            if self.run_select_pair(spec, inputs, resources, writer, scratch)?
                 == crate::kernels::concepts::band::schema::BandHandled::Handled
-        {
-            return Ok(());
-        }
-        self.run_select_general(spec, inputs, resources, writer, scratch)
+            {
+                return Ok(());
+            }
+            self.run_select_general(spec, inputs, resources, writer, scratch)
+        })
     }
 
     /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
