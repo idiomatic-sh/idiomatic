@@ -1,0 +1,92 @@
+//! `query`'s `load` provider variant benchmark comparing `programs` and `programs_with_cache`.
+
+use crate::outbound::corpus::memory::InnerOff;
+use ryo_operators::RuleOrdinal;
+use ryo_plan::{RuleId, RuleRole, WrittenText};
+use ryo_programs::{Load, LoadRequest, LoadedRules};
+use ryo_query::outbound::load::factory::{programs, programs_with_cache};
+use ryo_query::outbound::load::interface::LoadPort as _;
+use ryo_query::outbound::load::types::{
+    LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
+    PackCacheLocation, PackCachePolicy,
+};
+use ryo_ryoql::RuleText;
+use ryo_ryoql::syntax::service::query_module_catalog_try_new;
+use ryo_symbols::{FrozenDictionary, TextId};
+
+/// Every load adapter variant built by `load::factory`.
+#[derive(Clone, Copy, Debug)]
+enum Variant {
+    /// Uncached `programs` adapter.
+    Programs,
+    /// On-disk `.ryopack` cached `programs_with_cache` adapter.
+    ProgramsWithCache,
+}
+
+impl Variant {
+    /// Every adapter variant measured back to back.
+    const ALL: [Self; 2] = [Self::Programs, Self::ProgramsWithCache];
+}
+
+/// Minimal in-memory `ryo_programs::Load` double returning an empty refusal-free `Programs`.
+struct EmptyLoader;
+
+impl Load for EmptyLoader {
+    fn load(&self, _request: LoadRequest<'_>) -> LoadedRules {
+        LoadedRules {
+            programs: ryo_programs::programs(
+                FrozenDictionary::default(),
+                TextId::from(0_u32),
+                Vec::new(),
+                Vec::new(),
+            ),
+            refused: Vec::new(),
+        }
+    }
+}
+
+/// Measures `LoadPort::load` across `programs` and `programs_with_cache` variants.
+#[divan::bench(args = Variant::ALL)]
+fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let rule_id = RuleId::try_from(WrittenText::from(String::from("bench-rule"))).expect("id");
+    let rule_text = RuleText::Missing;
+    let rules = [LoadRule {
+        rule: &rule_id,
+        role: RuleRole::Emits,
+        text: &rule_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }];
+    let packs = [LoadPack {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let groups = [LoadGroup {
+        packs: &packs,
+        hosted: &[],
+        languages: &[],
+    }];
+
+    match variant {
+        Variant::Programs => {
+            let adapter = programs(EmptyLoader, InnerOff);
+            bencher.bench_local(|| adapter.load(LoadGroups { groups: &groups }).len());
+        }
+        Variant::ProgramsWithCache => {
+            let dir = tempfile::tempdir().expect("temp pack cache dir");
+            let adapter = programs_with_cache(
+                EmptyLoader,
+                PackCachePolicy::Enabled(PackCacheLocation {
+                    directory: PackCacheDirectory::from(dir.path().to_path_buf()),
+                    build: PackBuild::Explicit(PackBuildIdentity::from("bench-load-pack")),
+                }),
+                InnerOff,
+            );
+            let _warm = adapter.load(LoadGroups { groups: &groups });
+            bencher.bench_local(|| adapter.load(LoadGroups { groups: &groups }).len());
+        }
+    }
+}

@@ -1,6 +1,9 @@
 //! Allocate and preserve text IDs across file layers and worker snapshots.
 use super::interface::Intern;
-use super::types::{Dictionary, ReadPrefix, SlotOperation};
+use super::types::{
+    Dictionary, DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, ReadPrefix,
+    SlotEndOffset, SlotOperation,
+};
 use crate::history::{service::publish_history, types::WriterLine};
 use crate::lookup::interface::Lookup as _;
 use crate::lookup::service::short_key;
@@ -429,4 +432,255 @@ fn persistent(
         }),
         SnapshotId::default(),
     )
+}
+
+/// Extract a plain-data snapshot of `words` preserving exact slot IDs, bytes, and reservations.
+#[must_use = "use the returned snapshot to persist or restore the frozen dictionary"]
+pub fn snapshot_frozen(words: &FrozenDictionary) -> DictionarySnapshot {
+    let slot_count = usize::try_from(u64::from(words.count())).unwrap_or(0_usize);
+    let mut bytes = Vec::new();
+    let mut ends = Vec::with_capacity(slot_count);
+    let mut reserved = Vec::new();
+    for index in 0_usize..slot_count {
+        let Ok(raw_id) = u32::try_from(index) else {
+            break;
+        };
+        let id = TextId::from(raw_id);
+        let spelling = words.text(id);
+        let raw_bytes: &[u8] = spelling.into();
+        bytes.extend_from_slice(raw_bytes);
+        let end = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        ends.push(SlotEndOffset(end));
+        if words.find(spelling) != TextLookup::Found(id) {
+            reserved.push(id);
+        }
+    }
+    DictionarySnapshot {
+        bytes: DictionaryBytes(bytes),
+        ends,
+        reserved,
+    }
+}
+
+/// Rebuilt ordinary index plus slot-zero spelling fingerprint.
+struct IndexedSlots {
+    /// Rebuilt ordinary lookup table.
+    ordinary: OrdinaryIndex,
+    /// Fingerprint for slot 0 (or default when slot 0 is reserved).
+    first_hash: SpellingHash,
+}
+
+/// Validate boundaries and reserved slot ordering for a [`DictionarySnapshot`].
+fn validate_snapshot(snapshot: &DictionarySnapshot) -> Result<(), DictionaryRestoreFault> {
+    let slot_count = u32::try_from(snapshot.ends.len())
+        .map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+    let mut prev_end = 0_usize;
+    for &end in &snapshot.ends {
+        let end_usize = usize::try_from(end.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        if end_usize < prev_end || end_usize > snapshot.bytes.0.len() {
+            return Err(DictionaryRestoreFault::InvalidBoundaries);
+        }
+        prev_end = end_usize;
+    }
+    if prev_end != snapshot.bytes.0.len() {
+        return Err(DictionaryRestoreFault::InvalidBoundaries);
+    }
+    let mut prev_reserved: Option<TextId> = None;
+    for &id in &snapshot.reserved {
+        if u32::from(id) >= slot_count || prev_reserved.is_some_and(|prev| id <= prev) {
+            return Err(DictionaryRestoreFault::InvalidReservedSlot);
+        }
+        prev_reserved = Some(id);
+    }
+    Ok(())
+}
+
+/// Build compact or full [`SlotBounds`] from validated `ends` and `total_bytes`.
+fn build_bounds(ends: &[SlotEndOffset], total_bytes: SpellingOffset) -> SlotBounds {
+    if u16::try_from(total_bytes.0).is_ok() {
+        let mut small = Vec::with_capacity(ends.len() + 1);
+        small.push(CompactOffset(0));
+        for &end in ends {
+            small.push(CompactOffset(u16::try_from(end.0).unwrap_or(u16::MAX)));
+        }
+        SlotBounds::Small(small)
+    } else {
+        let mut full = Vec::with_capacity(ends.len() + 1);
+        full.push(SpellingOffset(0));
+        for &end in ends {
+            full.push(SpellingOffset(usize::try_from(end.0).unwrap_or(usize::MAX)));
+        }
+        SlotBounds::Full(full)
+    }
+}
+
+/// Populate compact ordinary index entries for a snapshot whose slots all fit compact limits.
+fn build_compact_index(
+    packed: &PackedSpellings,
+    ends: &[SlotEndOffset],
+    reserved: &[TextId],
+    ordinary_total: TextCount,
+) -> Result<IndexedSlots, DictionaryRestoreFault> {
+    let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
+    let mut compact = hashbrown::HashTable::with_capacity(cap);
+    let mut first_hash = SpellingHash::default();
+    let mut res_pos = 0_usize;
+    let mut start = 0_usize;
+    for (index, &end_offset) in ends.iter().enumerate() {
+        let end = usize::try_from(end_offset.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        let raw_id =
+            u32::try_from(index).map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+        let id = TextId::from(raw_id);
+        if reserved.get(res_pos) == Some(&id) {
+            res_pos += 1;
+            start = end;
+            continue;
+        }
+        let slice = packed
+            .0
+            .get(start..end)
+            .ok_or(DictionaryRestoreFault::InvalidBoundaries)?;
+        let text = TextBytes::from(slice);
+        let fingerprint = hash(text);
+        if raw_id == 0 {
+            first_hash = fingerprint;
+        }
+        if compact
+            .find(fingerprint.0, |entry| compact_bytes(packed, *entry) == text)
+            .is_some()
+        {
+            return Err(DictionaryRestoreFault::DuplicateOrdinarySpelling);
+        }
+        let (Ok(small), Ok(length), Ok(offset)) = (
+            u8::try_from(raw_id),
+            u8::try_from(slice.len()),
+            u16::try_from(start),
+        ) else {
+            return Err(DictionaryRestoreFault::InvalidBoundaries);
+        };
+        let _inserted = compact.insert_unique(
+            fingerprint.0,
+            CompactEntry {
+                slot: CompactSlot(small),
+                length: CompactLength(length),
+                offset: CompactOffset(offset),
+            },
+            |other| hash(compact_bytes(packed, *other)).0,
+        );
+        start = end;
+    }
+    Ok(IndexedSlots {
+        ordinary: OrdinaryIndex::Compact(compact),
+        first_hash,
+    })
+}
+
+/// Populate wide ordinary index entries for a snapshot.
+fn build_wide_index(
+    packed: &PackedSpellings,
+    boundaries: &SlotBounds,
+    ends: &[SlotEndOffset],
+    reserved: &[TextId],
+    ordinary_total: TextCount,
+) -> Result<IndexedSlots, DictionaryRestoreFault> {
+    let cap = usize::try_from(u64::from(ordinary_total)).unwrap_or(0_usize);
+    let mut wide: hashbrown::HashTable<OrdinaryEntry> = hashbrown::HashTable::with_capacity(cap);
+    let mut first_hash = SpellingHash::default();
+    let mut res_pos = 0_usize;
+    let mut start = 0_usize;
+    for (index, &end_offset) in ends.iter().enumerate() {
+        let end = usize::try_from(end_offset.0)
+            .map_err(|_overflow| DictionaryRestoreFault::InvalidBoundaries)?;
+        let raw_id =
+            u32::try_from(index).map_err(|_overflow| DictionaryRestoreFault::SlotCountOverflow)?;
+        let id = TextId::from(raw_id);
+        if reserved.get(res_pos) == Some(&id) {
+            res_pos += 1;
+            start = end;
+            continue;
+        }
+        let slice = packed
+            .0
+            .get(start..end)
+            .ok_or(DictionaryRestoreFault::InvalidBoundaries)?;
+        let text = TextBytes::from(slice);
+        let fingerprint = hash(text);
+        if raw_id == 0 {
+            first_hash = fingerprint;
+        }
+        if wide
+            .find(fingerprint.0, |entry| {
+                span_bytes(packed, boundaries, entry.slot) == text
+            })
+            .is_some()
+        {
+            return Err(DictionaryRestoreFault::DuplicateOrdinarySpelling);
+        }
+        let _inserted = wide.insert_unique(
+            fingerprint.0,
+            wide_entry(id, SpellingOffset(start), text),
+            |old| hash(span_bytes(packed, boundaries, old.slot)).0,
+        );
+        start = end;
+    }
+    Ok(IndexedSlots {
+        ordinary: OrdinaryIndex::Wide(wide),
+        first_hash,
+    })
+}
+
+/// Rebuild a [`FrozenDictionary`] from a plain-data [`DictionarySnapshot`] in O(N) time,
+/// validating all boundaries, reservations, and ordinary spelling uniqueness.
+///
+/// # Errors
+///
+/// Returns [`DictionaryRestoreFault`] if boundaries, reserved slots, or ordinary uniqueness are invalid.
+pub fn restore_frozen(
+    snapshot: DictionarySnapshot,
+) -> Result<FrozenDictionary, DictionaryRestoreFault> {
+    validate_snapshot(&snapshot)?;
+    if snapshot.ends.is_empty() {
+        return Ok(FrozenDictionary::default());
+    }
+    let ordinary_total = TextCount::from(
+        u64::try_from(snapshot.ends.len() - snapshot.reserved.len()).unwrap_or(u64::MAX),
+    );
+    let fits_compact = snapshot.ends.len() <= usize::from(u8::MAX) + 1
+        && u16::try_from(snapshot.bytes.0.len()).is_ok()
+        && snapshot
+            .ends
+            .iter()
+            .scan(0_u32, |prev, &end| {
+                let len = end.0 - *prev;
+                *prev = end.0;
+                Some(len)
+            })
+            .all(|len| u8::try_from(len).is_ok());
+    let boundaries = build_bounds(&snapshot.ends, SpellingOffset(snapshot.bytes.0.len()));
+    let packed = PackedSpellings(snapshot.bytes.0);
+    let indexed = if fits_compact {
+        build_compact_index(&packed, &snapshot.ends, &snapshot.reserved, ordinary_total)?
+    } else {
+        build_wide_index(
+            &packed,
+            &boundaries,
+            &snapshot.ends,
+            &snapshot.reserved,
+            ordinary_total,
+        )?
+    };
+    let slots = SymbolSlots {
+        view: crate::lookup::types::PublishedView::default(),
+        first: TextId::from(0),
+        bytes: packed,
+        boundaries,
+        ordinary: indexed.ordinary,
+        first_hash: indexed.first_hash,
+    };
+    Ok(FrozenDictionary(
+        Arc::new(SymbolSnapshot::Packed(Arc::new(slots))),
+        SnapshotId::default(),
+    ))
 }

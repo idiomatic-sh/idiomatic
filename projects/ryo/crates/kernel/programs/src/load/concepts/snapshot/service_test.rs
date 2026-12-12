@@ -1,0 +1,291 @@
+//! Round-trip parity, shared-plan reuse, and fail-closed restore tests for [`ProgramsSnapshot`].
+
+use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, ProgramsSnapshotFault};
+use crate::bind::interface::Bind as _;
+use crate::bind::service::{BindEnv, BindService};
+use crate::bind::types::{BindLanguage, BindRequest};
+use crate::cases::{TestEnv, rule_id, sample_language};
+use crate::load::interface::Load as _;
+use crate::load::service::{
+    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan,
+    restore_programs, snapshot_programs, symbols,
+};
+use crate::load::types::{LoadRequest, PackSource, RuleSource};
+use instrumentation::Off;
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, ExpansionService, KindCheckService, LowerParts, LowerService,
+    RuleRole, TypingService, WorkerRule,
+};
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_ryoql::syntax::service::query_module_catalog_try_new;
+use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
+use ryo_symbols::Lookup as _;
+use ryo_table::Count;
+use std::sync::Arc;
+
+/// Concrete `LoadEnv` wired with real kernel services for snapshot round-trip tests.
+struct RealLoadEnv;
+
+impl LoadEnv for RealLoadEnv {
+    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Lower = LowerService<TestEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+
+/// Concrete `BindEnv` wired with real kernel services for `try_reuse_shared_plan` verification.
+struct RealBindEnv;
+
+impl BindEnv for RealBindEnv {
+    type Lower = LowerService<TestEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+/// Construct a real [`LoadService`] and [`BindService`] backed by all kernel services.
+fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
+    let syntax = SyntaxService::<TestEnv>::new(Off);
+    let parse = ParseService::new(syntax, Off);
+    let compare = CompareService::new(Off);
+    let operators = OperatorCatalogService::new(Off);
+    let lower_load = LowerService::<TestEnv>::new(LowerParts {
+        catalog: CatalogService,
+        operators: operators.clone(),
+        expand: ExpansionService::new(CatalogService, operators.clone(), Off),
+        kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
+        typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    });
+    let lower_bind = LowerService::<TestEnv>::new(LowerParts {
+        catalog: CatalogService,
+        operators: operators.clone(),
+        expand: ExpansionService::new(CatalogService, operators, Off),
+        kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
+        typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    });
+    let prepare_load = PrepareService::new(KernelsService::new(compare.clone(), Off), Off);
+    let prepare_bind = PrepareService::new(KernelsService::new(compare, Off), Off);
+    (
+        LoadService::new(parse, lower_load, prepare_load, TermsService, Off),
+        BindService::new(lower_bind, prepare_bind, CatalogService, Off),
+    )
+}
+
+/// Compiles two valid `syntax-tree` rules using `loader` and returns the loaded `Programs`.
+fn load_two_sample_rules(
+    loader: &LoadService<RealLoadEnv>,
+    language: &crate::load::types::LinkedLanguage,
+) -> crate::Programs {
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let r0_id = rule_id("rule_a");
+    let r1_id = rule_id("rule_b");
+    let r0_text = RuleText::Written(QueryText::from(
+        r#"let items = select id, kind, text, file, span from "syntax-tree" where kind = "entry"; emit items subject "file" key("span");"#.to_owned(),
+    ));
+    let r1_text = RuleText::Written(QueryText::from(
+        r#"let calls = select id, kind, text, file, span from "syntax-tree" where kind = "comment"; emit calls subject "file" key("span");"#.to_owned(),
+    ));
+    let rules = [
+        RuleSource {
+            rule: &r0_id,
+            role: RuleRole::Emits,
+            text: &r0_text,
+            parameters: &[],
+            observes: &[],
+            ordinal: RuleOrdinal::from(0_u32),
+            tables: &[],
+        },
+        RuleSource {
+            rule: &r1_id,
+            role: RuleRole::Emits,
+            text: &r1_text,
+            parameters: &[],
+            observes: &[],
+            ordinal: RuleOrdinal::from(1_u32),
+            tables: &[],
+        },
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let languages = [language.clone()];
+    let compiled = loader.load(LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &languages,
+    });
+    assert!(compiled.refused.is_empty(), "all rules admitted");
+    compiled.programs
+}
+
+#[test]
+fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan() {
+    let (loader, binder) = real_services();
+    let language = sample_language();
+    let original = load_two_sample_rules(&loader, &language);
+
+    let snap = snapshot_programs(&original).expect("snapshot succeeds");
+    assert_eq!(
+        snap.plans.len(),
+        1_usize,
+        "shared plan deduplicated to a single PreparedSnapshot"
+    );
+
+    let restored = restore_programs(snap).expect("restore succeeds");
+    assert_eq!(absent_word(&restored), absent_word(&original));
+    assert_eq!(symbols(&restored).count(), symbols(&original).count());
+
+    // Verify Arc sharing between shared_build.plan and every admitted[i].plan.
+    let state = restored.as_ref();
+    let shared = state.shared_build.as_ref().expect("shared_build present");
+    assert_eq!(state.admitted.len(), 2_usize);
+    for record in &state.admitted {
+        assert!(
+            Arc::ptr_eq(&shared.plan, &record.plan),
+            "restored admitted rule shares the single Arc<PreparedProgram>"
+        );
+    }
+
+    // Verify per-rule metadata parity.
+    for ordinal in [RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)] {
+        assert_eq!(bases(&restored, ordinal), bases(&original, ordinal));
+        assert_eq!(hosted(&restored, ordinal), hosted(&original, ordinal));
+        assert_eq!(admission(&restored, ordinal), admission(&original, ordinal));
+        assert_eq!(
+            coverage(&restored, ordinal, BindingSlice::Ordinary),
+            coverage(&original, ordinal, BindingSlice::Ordinary)
+        );
+        assert_eq!(emit(&restored, ordinal), emit(&original, ordinal));
+        assert_eq!(
+            ryo_operators::prepare::service::node_count(plan(&restored, ordinal)),
+            ryo_operators::prepare::service::node_count(plan(&original, ordinal))
+        );
+        let _cut = cut(&restored, ordinal);
+    }
+
+    // Verify Bind::bind hits try_reuse_shared_plan on restored Programs and shares the exact PreparedProgram pointer.
+    let mut words = ryo_symbols::intern::service::layer(symbols(&restored));
+    let merge_rules = vec![
+        WorkerRule {
+            rule: RuleOrdinal::from(0_u32),
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(0_usize)),
+            slice: BindingSlice::Ordinary,
+        },
+        WorkerRule {
+            rule: RuleOrdinal::from(1_u32),
+            given: Vec::new(),
+            binding: BindingNumber(Count::from(1_usize)),
+            slice: BindingSlice::Ordinary,
+        },
+    ];
+    let bound = binder.bind(
+        &restored,
+        BindRequest {
+            language: BindLanguage::Claimed(&language),
+            bindings: &merge_rules,
+            kind_words: &[],
+        },
+        &mut words,
+    );
+    let bound_plan = crate::bind::service::plan(&bound);
+    assert!(
+        std::ptr::eq(bound_plan, shared.plan.as_ref()),
+        "Bind::bind must reuse the restored SharedLoadedPlan without re-preparing"
+    );
+}
+
+#[test]
+fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
+    let (loader, _binder) = real_services();
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let bad_id = rule_id("broken_rule");
+    let bad_text = RuleText::Missing;
+    let rules = [RuleSource {
+        rule: &bad_id,
+        role: RuleRole::Emits,
+        text: &bad_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let languages = [sample_language()];
+    let refused_load = loader.load(LoadRequest {
+        packs: &packs,
+        hosted: &[],
+        languages: &languages,
+    });
+    assert!(!refused_load.refused.is_empty());
+    assert_eq!(
+        snapshot_programs(&refused_load.programs).unwrap_err(),
+        ProgramsSnapshotFault::HasRefusals
+    );
+
+    // Valid baseline load to mutate into invalid snapshots.
+    let ok_id = rule_id("ok_rule");
+    let ok_text = RuleText::Written(QueryText::from(
+        r#"let items = select id, file, span from "syntax-tree"; emit items subject "file" key("span");"#.to_owned(),
+    ));
+    let ok_rules = [RuleSource {
+        rule: &ok_id,
+        role: RuleRole::Emits,
+        text: &ok_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }];
+    let ok_packs = [PackSource {
+        modules: &catalog,
+        rules: &ok_rules,
+    }];
+    let ok_load = loader.load(LoadRequest {
+        packs: &ok_packs,
+        hosted: &[],
+        languages: &languages,
+    });
+    let valid = snapshot_programs(&ok_load.programs).expect("valid snapshot");
+
+    let mut bad_absent = valid.clone();
+    bad_absent.absent = ryo_symbols::TextId::from(u32::MAX);
+    assert_eq!(
+        restore_programs(bad_absent).unwrap_err(),
+        ProgramsRestoreFault::InvalidAbsentWord
+    );
+
+    let mut bad_plan_idx = valid.clone();
+    bad_plan_idx.admitted[0].plan_id = PlanPoolId(99_u32);
+    assert_eq!(
+        restore_programs(bad_plan_idx).unwrap_err(),
+        ProgramsRestoreFault::InvalidPlanIndex
+    );
+
+    let mut bad_loc = valid;
+    bad_loc.plan_index = vec![PlanLocationSnapshot {
+        rule_ordinal: RuleOrdinal::from(0_u32),
+        catalog_index: Count::from(99_usize),
+        planned_index: Count::from(0_usize),
+    }];
+    assert_eq!(
+        restore_programs(bad_loc).unwrap_err(),
+        ProgramsRestoreFault::InvalidIndexTable
+    );
+}

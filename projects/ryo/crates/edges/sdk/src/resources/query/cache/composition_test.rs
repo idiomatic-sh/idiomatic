@@ -6,10 +6,12 @@ use super::connections::connect;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::resources::query::run::types::{Linter, WorkerPool};
-use instrumentation::Off as InstrumentsOff;
+use instrumentation::{
+    Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
+};
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::{RuleId, WrittenText};
-use ryo_query::outbound::cache::types::{CacheBuild, CacheFailure, Kept};
+use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
 use ryo_query::{
     CacheError, CachePort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,
     ProjectAuthorityInputs, QueryApplicability, QueryError, QueryRequest, RepositorySource,
@@ -19,6 +21,7 @@ use ryo_ryoql::{QueryText, RyoQlQuery};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Input for one composition test row.
 #[derive(Clone, Debug)]
@@ -37,6 +40,9 @@ enum CompositionInput {
     UnidentifiedBuild,
     /// Empty path passed into `cache::at(PathBuf::new())`, verifying `CacheDirectorySchema` refusal.
     EmptyCacheDirectory,
+    /// End-to-end cold run populating `.ryopack` -> delete `findings.bin` -> second `Linter` hits
+    /// `.ryopack` and produces identical findings.
+    PackCacheColdToWarm,
 }
 
 /// Output observed by one composition test row.
@@ -61,6 +67,23 @@ enum CompositionOutcome {
         empty_len: usize,
         /// Count of runnable requests refused with `QueryError::Execution` matching the store text.
         execution_refusals: usize,
+    },
+    /// Observed end-to-end `.ryopack` cold-miss -> warm-hit parity behavior.
+    PackCacheParity {
+        /// `load.group` miss count on the first (cold) run.
+        first_misses: usize,
+        /// `load.group` hit count on the first (cold) run.
+        first_hits: usize,
+        /// Whether at least one `.ryopack` file existed under `<cache>/packs/` after run 1.
+        pack_created: bool,
+        /// `load.group` miss count on the second run (after deleting `findings.bin`).
+        second_misses: usize,
+        /// `load.group` hit count on the second run (after deleting `findings.bin`).
+        second_hits: usize,
+        /// Whether findings emitted by run 1 and run 2 matched identically.
+        findings_identical: bool,
+        /// Number of findings emitted by both runs.
+        finding_count: usize,
     },
 }
 
@@ -208,6 +231,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             keep_unidentified: true,
             empty_len: 0_usize,
             execution_refusals: 1_usize,
+        }),
+    },
+    Case {
+        name: CaseName(
+            "cold Linter populates .ryopack and second Linter hits it with identical findings",
+        ),
+        word: Word::Succeeds,
+        input: || CompositionInput::PackCacheColdToWarm,
+        expect: Expect::Value(CompositionOutcome::PackCacheParity {
+            first_misses: 1_usize,
+            first_hits: 0_usize,
+            pack_created: true,
+            second_misses: 0_usize,
+            second_hits: 1_usize,
+            findings_identical: true,
+            finding_count: 2_usize,
         }),
     },
 ];
@@ -369,6 +408,123 @@ fn eval_empty_cache_directory() -> Result<Value, Failure> {
     })
 }
 
+/// Minimal [`Instruments`] spy capturing `(point, outcome)` pairs.
+#[derive(Clone, Default)]
+struct OutcomeSpy {
+    /// Recorded `(point_name, outcome_name)` pairs.
+    outcomes: Arc<Mutex<Vec<(&'static str, &'static str)>>>,
+}
+
+impl OutcomeSpy {
+    /// Counts occurrences of `(point, outcome)`.
+    fn count(&self, point: &'static str, outcome: &'static str) -> usize {
+        self.outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(seen_point, seen_outcome)| *seen_point == point && *seen_outcome == outcome)
+            .count()
+    }
+}
+
+impl Instruments for OutcomeSpy {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((point.into(), outcome.into()));
+    }
+}
+
+/// Evaluates end-to-end `.ryopack` cold miss -> delete `findings.bin` -> warm hit parity.
+fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
+    let workspace = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
+    let repo = workspace.path().join("repo");
+    let cache_dir = workspace.path().join("cache");
+    fs::create_dir_all(&repo).map_err(|_err| "mkdir repo failed")?;
+    fs::write(repo.join("alpha.txt"), "alpha").map_err(|_err| "write alpha failed")?;
+    fs::write(repo.join("beta.txt"), "beta").map_err(|_err| "write beta failed")?;
+
+    let build = CacheBuild::Explicit(BuildIdentity::from(String::from("sdk-e2e-build-v1")));
+
+    let spy_one = OutcomeSpy::default();
+    let store_one =
+        build_at_with_build(connect(), cache_dir.clone(), build.clone(), spy_one.clone());
+    let linter_one = Linter::instrumented(
+        LanguageRegistrations::default(),
+        WorkerPool::current_thread(spy_one.clone()),
+        store_one,
+        spy_one.clone(),
+        ryo_query::outbound::session_report::factory::off(spy_one.clone()),
+    );
+    let first_answers = linter_one.lint(vec![real_rule_request(repo.clone())]);
+    let first_report = first_answers
+        .into_iter()
+        .next()
+        .ok_or("missing first report")?
+        .map_err(|_err| "first lint failed")?;
+
+    let pack_created = fs::read_dir(cache_dir.join("packs"))
+        .map_err(|_err| "missing packs dir")?
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(".ryopack"))
+        });
+
+    // Clear the findings cache so the second Linter must execute rules from scratch,
+    // while keeping `<cache>/packs/*.ryopack` warm.
+    let findings_bin = cache_dir.join("findings.bin");
+    if findings_bin.exists() {
+        fs::remove_file(&findings_bin).map_err(|_err| "remove findings.bin failed")?;
+    }
+
+    let spy_two = OutcomeSpy::default();
+    let store_two = build_at_with_build(connect(), cache_dir, build, spy_two.clone());
+    let linter_two = Linter::instrumented(
+        LanguageRegistrations::default(),
+        WorkerPool::current_thread(spy_two.clone()),
+        store_two,
+        spy_two.clone(),
+        ryo_query::outbound::session_report::factory::off(spy_two.clone()),
+    );
+    let second_answers = linter_two.lint(vec![real_rule_request(repo)]);
+    let second_report = second_answers
+        .into_iter()
+        .next()
+        .ok_or("missing second report")?
+        .map_err(|_err| "second lint failed")?;
+
+    let first_findings = first_report
+        .rows
+        .iter()
+        .map(|row| format!("{row:?}"))
+        .collect::<Vec<_>>();
+    let second_findings = second_report
+        .rows
+        .iter()
+        .map(|row| format!("{row:?}"))
+        .collect::<Vec<_>>();
+
+    Ok(CompositionOutcome::PackCacheParity {
+        first_misses: spy_one.count("load.group", "miss"),
+        first_hits: spy_one.count("load.group", "hit"),
+        pack_created,
+        second_misses: spy_two.count("load.group", "miss"),
+        second_hits: spy_two.count("load.group", "hit"),
+        findings_identical: first_findings == second_findings,
+        finding_count: first_findings.len(),
+    })
+}
+
 /// Evaluates one composition test input.
 fn subject(input: Input) -> Result<Value, Failure> {
     match input {
@@ -379,6 +535,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         CompositionInput::SymlinkedRootSkip => eval_symlinked_root_skip(),
         CompositionInput::UnidentifiedBuild => eval_unidentified_build(),
         CompositionInput::EmptyCacheDirectory => eval_empty_cache_directory(),
+        CompositionInput::PackCacheColdToWarm => eval_pack_cache_cold_to_warm(),
     }
 }
 

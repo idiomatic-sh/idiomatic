@@ -1,7 +1,7 @@
 //! Load compatible rule groups into immutable prepared programs.
 
 /// Private sub-concepts for catalog parsing, rule admission, and program assembly.
-mod concepts;
+pub(crate) mod concepts;
 /// Wire names, seed spellings, and refusal constants for rule loading.
 mod constants;
 mod errors;

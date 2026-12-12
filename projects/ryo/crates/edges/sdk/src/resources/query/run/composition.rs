@@ -55,7 +55,7 @@ use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
-use ryo_query::outbound::load::types::LoadGroups;
+use ryo_query::outbound::load::types::{LoadGroups, PackCachePolicy};
 use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
@@ -1005,6 +1005,7 @@ impl<K: Instruments> RunComposer<K> {
         &self,
         kernels: &KernelServices<K>,
         language: &SharedLanguage<LanguagePortService<K>>,
+        pack_cache: PackCachePolicy,
     ) -> SharedRunPorts<
         impl LoadPort + use<K>,
         impl RefusalPort + use<K>,
@@ -1018,10 +1019,13 @@ impl<K: Instruments> RunComposer<K> {
             TermsService,
             self.kit.clone(),
         );
-        let load = SharedLoad(Arc::new(ryo_query::outbound::load::factory::programs(
-            loader,
-            self.kit.clone(),
-        )));
+        let load = SharedLoad(Arc::new(
+            ryo_query::outbound::load::factory::programs_with_cache(
+                loader,
+                pack_cache,
+                self.kit.clone(),
+            ),
+        ));
         let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
             ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, K>,
         >::new(
@@ -1117,7 +1121,7 @@ impl<K: Instruments> RunComposer<K> {
             load,
             refusal,
             path_globs,
-        } = self.build_shared_ports(&kernels, &language);
+        } = self.build_shared_ports(&kernels, &language, shared_cache.pack_cache());
 
         let parts = compose(
             self.connections,
@@ -1204,7 +1208,7 @@ impl<K: Instruments> RunComposer<K> {
             load,
             refusal,
             path_globs,
-        } = self.build_shared_ports(&kernels, &language);
+        } = self.build_shared_ports(&kernels, &language, PackCachePolicy::Disabled);
         let closed_workers = pool.workers;
         let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);

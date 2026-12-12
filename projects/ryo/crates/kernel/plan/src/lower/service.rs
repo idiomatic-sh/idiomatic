@@ -748,3 +748,9 @@ pub fn binding_nodes(nodes: &StepNodes, binding: BindingNumber) -> super::types:
         None => super::types::BindingNodes::Absent,
     }
 }
+
+/// Borrow the full binding-to-node map backing `nodes`.
+#[must_use = "Inspect or snapshot every binding's merged node addresses."]
+pub fn step_nodes_map(nodes: &StepNodes) -> &BTreeMap<BindingNumber, Vec<PlanNodeId>> {
+    &nodes.as_ref().bindings
+}

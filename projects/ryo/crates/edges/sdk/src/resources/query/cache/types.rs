@@ -5,7 +5,8 @@ use crate::domain::cache::types::{InProcessStore, KeptRun};
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
-use ryo_query::outbound::cache::types::{CachePersistence, Kept};
+use ryo_query::outbound::cache::types::{CacheBuild, CachePersistence, Kept};
+use ryo_query::outbound::load::types::PackCachePolicy;
 use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
 use std::path::PathBuf;
 
@@ -17,6 +18,8 @@ pub(super) struct DiskStore<C> {
     pub(super) connections: QueryCacheConnections,
     /// Native directory hosting the on-disk findings store.
     pub(super) directory: PathBuf,
+    /// Build identity policy shared with the on-disk pack cache.
+    pub(super) build: CacheBuild,
     /// Underlying file cache adapter.
     pub(super) inner: C,
 }
@@ -52,6 +55,10 @@ impl<I: Instruments, C: CachePort> KeptRun for OffCache<I, C> {
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
         self.inner.closed_workers(workers)
     }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        self.inner.pack_cache()
+    }
 }
 
 /// In-process findings store reusing findings across repeated rounds on one `Linter`.
@@ -85,6 +92,10 @@ impl<I: Instruments, C: CachePort> KeptRun for MemoryCache<I, C> {
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
         self.inner.closed_workers(workers)
     }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        self.inner.pack_cache()
+    }
 }
 
 /// Persistent on-disk findings store scoped to the running binary's build identity.
@@ -117,5 +128,9 @@ impl<I: Instruments, C: CachePort> KeptRun for FileCache<I, C> {
 
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
         self.inner.closed_workers(workers)
+    }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        self.inner.pack_cache()
     }
 }

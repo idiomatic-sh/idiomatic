@@ -10,6 +10,9 @@ use ryo_language::{FilePath, RootPath};
 use ryo_query::outbound::cache::types::{
     CacheBuild, CacheDirectory, CacheLocation, CachePersistence, Kept,
 };
+use ryo_query::outbound::load::types::{
+    PackBuild, PackBuildIdentity, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
 use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
 use std::path::{Path, PathBuf};
 
@@ -46,6 +49,23 @@ impl<C: CachePort> KeptRun for DiskStore<C> {
 
     fn closed_workers(&self, _workers: WorkerCount) -> WorkerCount {
         WorkerCount::from(1_u32)
+    }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        if self.directory.as_os_str().is_empty() {
+            return PackCachePolicy::Disabled;
+        }
+        let build = match &self.build {
+            CacheBuild::Running => PackBuild::Running,
+            CacheBuild::Explicit(identity) => {
+                PackBuild::Explicit(PackBuildIdentity::from(identity.0.as_ref()))
+            }
+            CacheBuild::Unavailable(_) => return PackCachePolicy::Disabled,
+        };
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: PackCacheDirectory::from(self.directory.clone()),
+            build,
+        })
     }
 }
 
@@ -171,12 +191,13 @@ where
     };
     let location = CacheLocation {
         directory: CacheDirectory::from(checked_dir.clone()),
-        build: effective_build,
+        build: effective_build.clone(),
     };
     FileCache {
         inner: DiskStore {
             connections,
             directory: checked_dir,
+            build: effective_build,
             inner: ryo_query::outbound::cache::factory::file(location, kit),
         },
         kit: PhantomData,

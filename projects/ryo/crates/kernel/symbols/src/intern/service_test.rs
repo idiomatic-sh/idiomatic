@@ -1,7 +1,10 @@
 //! Numbering and layer lifetime tests.
 
 use super::interface::Intern as _;
-use super::service::{base, checked_id, clear, freeze, layer, seeded, share};
+use super::service::{
+    base, checked_id, clear, freeze, layer, restore_frozen, seeded, share, snapshot_frozen,
+};
+use super::types::{DictionaryRestoreFault, DictionarySnapshot};
 use crate::Dictionary;
 use crate::lookup::interface::Lookup as _;
 use crate::lookup::service::same;
@@ -421,5 +424,129 @@ fn clear_releases_oversized_suffix_and_preserves_subsequent_interning() {
     assert_eq!(
         words.find(b"print".as_slice().into()),
         TextLookup::Found(3.into())
+    );
+}
+
+#[test]
+fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
+    let empty = FrozenDictionary::default();
+    let empty_restored = restore_frozen(snapshot_frozen(&empty)).expect("restore empty");
+    assert_eq!(empty_restored.count(), 0.into());
+
+    // Compact with slot 0 reserved and duplicate spelling in ordinary slot.
+    let mut compact_dict = layer(&FrozenDictionary::default());
+    let reserved_empty = compact_dict.reserve(b"".as_slice().into());
+    let ordinary_empty = compact_dict.intern(b"".as_slice().into());
+    let reserved_only = compact_dict.reserve(b"ghost".as_slice().into());
+    let alpha = compact_dict.intern(b"alpha".as_slice().into());
+    let compact_frozen = freeze(compact_dict);
+    let compact_restored =
+        restore_frozen(snapshot_frozen(&compact_frozen)).expect("restore compact");
+    assert_eq!(compact_restored.count(), compact_frozen.count());
+    assert_eq!(compact_restored.text(reserved_empty), b"".as_slice().into());
+    assert_eq!(
+        compact_restored.find(b"".as_slice().into()),
+        TextLookup::Found(ordinary_empty)
+    );
+    assert_eq!(
+        compact_restored.text(reserved_only),
+        b"ghost".as_slice().into()
+    );
+    assert_eq!(
+        compact_restored.find(b"ghost".as_slice().into()),
+        TextLookup::Missing
+    );
+    assert_eq!(
+        compact_restored.find(b"alpha".as_slice().into()),
+        TextLookup::Found(alpha)
+    );
+
+    // Wide + Paired + Persistent multi-layer snapshot round-trip.
+    let mut wide_dict = layer(&compact_restored);
+    for idx in 0_u32..400_u32 {
+        let word = format!("wide_word_{idx:04}");
+        let _id = wide_dict.intern(word.as_bytes().into());
+    }
+    let long_word = vec![b'x'; 300_usize];
+    let long_id = wide_dict.intern(long_word.as_slice().into());
+    let mid = freeze(wide_dict);
+    let mut layer2 = layer(&mid);
+    let extra = layer2.intern(b"layered_extra".as_slice().into());
+    let final_frozen = freeze(layer2);
+    let restored = restore_frozen(snapshot_frozen(&final_frozen)).expect("restore wide");
+    assert_eq!(restored.count(), final_frozen.count());
+    assert_eq!(
+        restored.find(long_word.as_slice().into()),
+        TextLookup::Found(long_id)
+    );
+    assert_eq!(
+        restored.find(b"layered_extra".as_slice().into()),
+        TextLookup::Found(extra)
+    );
+    for raw in 0_u32..u32::try_from(u64::from(final_frozen.count())).expect("slot count") {
+        let id = raw.into();
+        let spelling = final_frozen.text(id);
+        assert_eq!(restored.text(id), spelling);
+        assert_eq!(restored.find(spelling), final_frozen.find(spelling));
+    }
+}
+
+#[test]
+fn restore_frozen_rejects_corrupted_snapshots() {
+    use super::types::{DictionaryBytes, SlotEndOffset};
+    let make_ends = |raw: &[u32]| raw.iter().copied().map(SlotEndOffset).collect();
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abc".to_vec()),
+            ends: vec![],
+            reserved: vec![],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::InvalidBoundaries
+    );
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abcd".to_vec()),
+            ends: make_ends(&[3, 2]),
+            reserved: vec![],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::InvalidBoundaries
+    );
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abcd".to_vec()),
+            ends: make_ends(&[2, 3]),
+            reserved: vec![],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::InvalidBoundaries
+    );
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abcd".to_vec()),
+            ends: make_ends(&[2, 4]),
+            reserved: vec![2.into()],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::InvalidReservedSlot
+    );
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abcd".to_vec()),
+            ends: make_ends(&[2, 4]),
+            reserved: vec![1.into(), 0.into()],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::InvalidReservedSlot
+    );
+    assert_eq!(
+        restore_frozen(DictionarySnapshot {
+            bytes: DictionaryBytes(b"abab".to_vec()),
+            ends: make_ends(&[2, 4]),
+            reserved: vec![],
+        })
+        .unwrap_err(),
+        DictionaryRestoreFault::DuplicateOrdinarySpelling
     );
 }

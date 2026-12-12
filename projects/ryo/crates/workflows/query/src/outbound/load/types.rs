@@ -1,7 +1,8 @@
 //! Plain data types crossing the `load` port boundary.
 
 use super::constants::{
-    LOAD_EMPTY_OUTCOME, LOAD_GROUP_POINT, LOAD_GROUPS_COUNT, LOAD_GROUPS_POINT, LOAD_LOADED_OUTCOME,
+    LOAD_EMPTY_OUTCOME, LOAD_GROUP_POINT, LOAD_GROUPS_COUNT, LOAD_GROUPS_POINT, LOAD_HIT_OUTCOME,
+    LOAD_LOADED_OUTCOME, LOAD_MISS_OUTCOME,
 };
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
@@ -11,6 +12,74 @@ use ryo_plan::{ContextObservation, ContextTable, RuleId, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter};
 use ryo_relations::HostedRelation;
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
+use std::path::{Path, PathBuf};
+
+/// Root directory under which precompiled `.ryopack` files are stored in a `packs/` subdirectory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackCacheDirectory(pub PathBuf);
+
+impl From<PathBuf> for PackCacheDirectory {
+    fn from(path: PathBuf) -> Self {
+        Self(path)
+    }
+}
+
+impl AsRef<Path> for PackCacheDirectory {
+    fn as_ref(&self) -> &Path {
+        self.0.as_path()
+    }
+}
+
+/// Explicit binary build identity string scoping precompiled `.ryopack` files.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PackBuildIdentity(pub String);
+
+impl From<String> for PackBuildIdentity {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for PackBuildIdentity {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl AsRef<str> for PackBuildIdentity {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// How the precompiled rule-pack cache identifies the running binary build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackBuild {
+    /// Inspect the running executable's ELF/Mach-O build ID, falling back to its full BLAKE3 hash.
+    Running,
+    /// Use a caller-supplied build identity (for deterministic tests and cross-build invalidation).
+    Explicit(PackBuildIdentity),
+    /// Disable on-disk pack caching (e.g. when the cache directory or build identity is unavailable).
+    Unavailable,
+}
+
+/// On-disk location and build identity policy for the precompiled `.ryopack` rule-pack cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackCacheLocation {
+    /// Cache root directory hosting the `packs/` subdirectory.
+    pub directory: PackCacheDirectory,
+    /// Binary build identity policy scoping cached packs.
+    pub build: PackBuild,
+}
+
+/// Whether on-disk `.ryopack` precompiled rule-pack caching is enabled for a [`super::interface::LoadPort`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PackCachePolicy {
+    /// Disable on-disk pack caching and always lower fresh.
+    Disabled,
+    /// Persist and restore refusal-free compiled rule packs inside the configured cache location.
+    Enabled(PackCacheLocation),
+}
 
 /// One rule supplied inside a [`LoadPack`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +167,10 @@ pub(crate) enum LoadOutcome {
     Loaded,
     /// Zero groups were present in the envelope.
     Empty,
+    /// A group was restored from an on-disk precompiled `.ryopack` file.
+    Hit,
+    /// A group missed the on-disk `.ryopack` cache and compiled fresh.
+    Miss,
 }
 
 impl From<LoadOutcome> for OutcomeName {
@@ -105,6 +178,8 @@ impl From<LoadOutcome> for OutcomeName {
         match outcome {
             LoadOutcome::Loaded => const { outcome_literal(LOAD_LOADED_OUTCOME) },
             LoadOutcome::Empty => const { outcome_literal(LOAD_EMPTY_OUTCOME) },
+            LoadOutcome::Hit => const { outcome_literal(LOAD_HIT_OUTCOME) },
+            LoadOutcome::Miss => const { outcome_literal(LOAD_MISS_OUTCOME) },
         }
     }
 }

@@ -1,0 +1,259 @@
+//! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
+
+use super::super::super::constants::PACK_FILE_HEADER;
+use super::super::super::types::{PackFileName, PackGroupKey};
+use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
+use ryo_operators::{PlanConstant, PlanNumber};
+use ryo_plan::{ContextObservation, ContextTable, RuleRole};
+use ryo_programs::{LinkedLanguage, Parameter, Supply};
+use ryo_relations::{Catalog as _, CatalogService, HostKind, HostedRelation};
+use ryo_ryoql::RuleText;
+use ryo_table::{CellKind, Count, Shape};
+
+/// Typed discriminator byte fed into the canonical key hasher.
+#[derive(Clone, Copy)]
+struct KeyTag(u8);
+
+/// Borrowed UTF-8 slice fed into the canonical key hasher.
+#[derive(Clone, Copy)]
+struct KeyText<'a>(&'a str);
+
+/// Hash a [`Count`] length as an 8-byte little-endian integer.
+fn hash_len(hasher: &mut blake3::Hasher, len: Count) {
+    let encoded = u64::try_from(usize::from(len)).unwrap_or(u64::MAX);
+    let _hasher = hasher.update(&encoded.to_le_bytes());
+}
+
+/// Hash a length-prefixed UTF-8 string slice.
+fn hash_str(hasher: &mut blake3::Hasher, text: KeyText<'_>) {
+    hash_len(hasher, Count::from(text.0.len()));
+    let _hasher = hasher.update(text.0.as_bytes());
+}
+
+/// Hash a single-byte discriminator tag.
+fn hash_tag(hasher: &mut blake3::Hasher, tag: KeyTag) {
+    let _hasher = hasher.update(&[tag.0]);
+}
+
+/// Hash a [`CellKind`] discriminator.
+fn hash_cell_kind(hasher: &mut blake3::Hasher, kind: CellKind) {
+    let tag = match kind {
+        CellKind::Node => 0_u8,
+        CellKind::Symbol => 1_u8,
+        CellKind::File => 2_u8,
+        CellKind::Span => 3_u8,
+        CellKind::Number => 4_u8,
+        CellKind::Flag => 5_u8,
+    };
+    hash_tag(hasher, KeyTag(tag));
+}
+
+/// Hash every column name and cell kind of `shape`.
+fn hash_shape(hasher: &mut blake3::Hasher, shape: &Shape) {
+    let cols = ryo_table::table::service::columns(shape);
+    hash_len(hasher, Count::from(cols.len()));
+    for col in cols {
+        hash_str(hasher, KeyText(col.name.as_ref()));
+        hash_cell_kind(hasher, col.kind);
+    }
+}
+
+/// Recursively hash a [`PlanConstant`] preserving exact numeric bits and map entry order.
+fn hash_constant(hasher: &mut blake3::Hasher, value: &PlanConstant) {
+    match value {
+        PlanConstant::Text(lit) => {
+            hash_tag(hasher, KeyTag(0_u8));
+            hash_str(hasher, KeyText(lit.as_ref()));
+        }
+        PlanConstant::Number(PlanNumber::Whole(whole)) => {
+            hash_tag(hasher, KeyTag(1_u8));
+            let _hasher = hasher.update(&i64::from(*whole).to_le_bytes());
+        }
+        PlanConstant::Number(PlanNumber::Fraction(frac)) => {
+            hash_tag(hasher, KeyTag(2_u8));
+            let _hasher = hasher.update(&u64::from(*frac).to_le_bytes());
+        }
+        PlanConstant::List(items) => {
+            hash_tag(hasher, KeyTag(3_u8));
+            hash_len(hasher, Count::from(items.len()));
+            for item in items {
+                hash_constant(hasher, item);
+            }
+        }
+        PlanConstant::Map(entries) => {
+            hash_tag(hasher, KeyTag(4_u8));
+            hash_len(hasher, Count::from(entries.len()));
+            for entry in entries {
+                hash_str(hasher, KeyText(entry.key.as_ref()));
+                hash_constant(hasher, &entry.value);
+            }
+        }
+        PlanConstant::Absent => hash_tag(hasher, KeyTag(5_u8)),
+    }
+}
+
+/// Hash one [`Parameter`].
+fn hash_parameter(hasher: &mut blake3::Hasher, param: &Parameter) {
+    hash_str(hasher, KeyText(param.name.as_ref()));
+    hash_constant(hasher, &param.value);
+}
+
+/// Hash one [`ContextObservation`].
+fn hash_observation(hasher: &mut blake3::Hasher, obs: &ContextObservation) {
+    let obs_name: &str = ryo_ryoql::check::service::observation_name_text(&obs.name).into();
+    hash_str(hasher, KeyText(obs_name));
+    hash_len(hasher, Count::from(obs.columns.len()));
+    for col in &obs.columns {
+        hash_str(hasher, KeyText(col.as_ref()));
+    }
+    hash_len(hasher, Count::from(obs.producers.len()));
+    for producer in &obs.producers {
+        let _hasher = hasher.update(&u32::from(producer.rule).to_le_bytes());
+        let output: &str =
+            ryo_ryoql::check::service::observation_name_text(&producer.output).into();
+        hash_str(hasher, KeyText(output));
+    }
+}
+
+/// Hash one [`ContextTable`].
+fn hash_table(hasher: &mut blake3::Hasher, table: &ContextTable) {
+    hash_str(hasher, KeyText(table.relation.as_ref()));
+    hash_len(hasher, Count::from(table.columns.len()));
+    for col in &table.columns {
+        hash_str(hasher, KeyText(col.as_ref()));
+    }
+    hash_len(hasher, Count::from(table.entries.len()));
+    for entry in &table.entries {
+        hash_len(hasher, Count::from(entry.0.len()));
+        for value in &entry.0 {
+            hash_str(hasher, KeyText(value.as_ref()));
+        }
+    }
+}
+
+/// Hash every field of one [`LoadRule`].
+fn hash_rule(hasher: &mut blake3::Hasher, rule: &LoadRule<'_>) {
+    let rule_name = rule.rule.to_string();
+    hash_str(hasher, KeyText(rule_name.as_str()));
+    let role_tag = match rule.role {
+        RuleRole::Emits => 0_u8,
+        RuleRole::Observed => 1_u8,
+    };
+    hash_tag(hasher, KeyTag(role_tag));
+    match rule.text {
+        RuleText::Missing => hash_tag(hasher, KeyTag(0_u8)),
+        RuleText::Written(query_text) => {
+            hash_tag(hasher, KeyTag(1_u8));
+            let text: &str = ryo_ryoql::syntax::service::query_text_text(query_text).into();
+            hash_str(hasher, KeyText(text));
+        }
+    }
+    hash_len(hasher, Count::from(rule.parameters.len()));
+    for param in rule.parameters {
+        hash_parameter(hasher, param);
+    }
+    hash_len(hasher, Count::from(rule.observes.len()));
+    for obs in rule.observes {
+        hash_observation(hasher, obs);
+    }
+    let _hasher = hasher.update(&u32::from(rule.ordinal).to_le_bytes());
+    hash_len(hasher, Count::from(rule.tables.len()));
+    for table in rule.tables {
+        hash_table(hasher, table);
+    }
+}
+
+/// Hash every module document and rule in one [`LoadPack`].
+fn hash_pack(hasher: &mut blake3::Hasher, pack: &LoadPack<'_>) {
+    let sources: Vec<_> = ryo_ryoql::syntax::service::sources(pack.modules).collect();
+    hash_len(hasher, Count::from(sources.len()));
+    for source in sources {
+        let id: &str = ryo_ryoql::syntax::service::query_source_id_text(source.id).into();
+        let name: &str = ryo_ryoql::syntax::service::query_source_id_text(source.name).into();
+        let text: &str = source.text.into();
+        hash_str(hasher, KeyText(id));
+        hash_str(hasher, KeyText(name));
+        hash_str(hasher, KeyText(text));
+    }
+    hash_len(hasher, Count::from(pack.rules.len()));
+    for rule in pack.rules {
+        hash_rule(hasher, rule);
+    }
+}
+
+/// Hash one [`HostedRelation`].
+fn hash_hosted(hasher: &mut blake3::Hasher, rel: &HostedRelation) {
+    hash_str(hasher, KeyText(rel.name.as_ref()));
+    hash_len(hasher, Count::from(rel.columns.len()));
+    for col in &rel.columns {
+        hash_str(hasher, KeyText(col.name.as_ref()));
+        let kind_tag = match col.kind {
+            HostKind::File => 0_u8,
+            HostKind::Number => 1_u8,
+            HostKind::Text => 2_u8,
+        };
+        hash_tag(hasher, KeyTag(kind_tag));
+    }
+}
+
+/// Hash one [`LinkedLanguage`] (vocabulary, relation supplies, and declared shapes).
+fn hash_language(hasher: &mut blake3::Hasher, lang: &LinkedLanguage) {
+    hash_str(hasher, KeyText(lang.vocabulary.language.as_ref()));
+    hash_len(hasher, Count::from(lang.vocabulary.kinds.len()));
+    for kind in &lang.vocabulary.kinds {
+        hash_str(hasher, KeyText(kind.as_ref()));
+    }
+    hash_len(hasher, Count::from(lang.vocabulary.fields.len()));
+    for field in &lang.vocabulary.fields {
+        hash_str(hasher, KeyText(field.as_ref()));
+    }
+    hash_len(hasher, Count::from(lang.vocabulary.fixed.len()));
+    for fixed in &lang.vocabulary.fixed {
+        hash_str(hasher, KeyText(fixed.as_ref()));
+    }
+    hash_len(hasher, Count::from(lang.supplies.len()));
+    for supply in &lang.supplies {
+        let rel_num = u64::try_from(usize::from(CatalogService.number_of(supply.relation)))
+            .unwrap_or(u64::MAX);
+        let _hasher = hasher.update(&rel_num.to_le_bytes());
+        let supply_tag = match supply.supply {
+            Supply::Embedded => 0_u8,
+            Supply::Filled => 1_u8,
+            Supply::Tree => 2_u8,
+            Supply::Unavailable => 3_u8,
+        };
+        hash_tag(hasher, KeyTag(supply_tag));
+    }
+    hash_len(hasher, Count::from(lang.declares.len()));
+    for decl in &lang.declares {
+        hash_str(hasher, KeyText(decl.name.as_ref()));
+        hash_shape(hasher, &decl.shape);
+    }
+}
+
+/// Compute the deterministic 32-byte `blake3` [`PackGroupKey`] for `(build, group)`.
+#[must_use = "use the computed PackGroupKey to address and verify on-disk .ryopack files"]
+pub(crate) fn compute_group_key(build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
+    let mut hasher = blake3::Hasher::new();
+    let _hasher = hasher.update(&PACK_FILE_HEADER);
+    hash_str(&mut hasher, KeyText(build.as_ref()));
+    hash_len(&mut hasher, Count::from(group.packs.len()));
+    for pack in group.packs {
+        hash_pack(&mut hasher, pack);
+    }
+    hash_len(&mut hasher, Count::from(group.hosted.len()));
+    for rel in group.hosted {
+        hash_hosted(&mut hasher, rel);
+    }
+    hash_len(&mut hasher, Count::from(group.languages.len()));
+    for lang in group.languages {
+        hash_language(&mut hasher, lang);
+    }
+    PackGroupKey(*hasher.finalize().as_bytes())
+}
+
+/// Format `key` as a lowercase 64-character hexadecimal filename stem.
+#[must_use = "use the hex digest to name the .ryopack cache file"]
+pub(crate) fn group_key_hex(key: PackGroupKey) -> PackFileName {
+    PackFileName(blake3::Hash::from_bytes(key.0).to_hex().to_string())
+}

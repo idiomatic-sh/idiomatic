@@ -37,6 +37,7 @@ globset.workspace = true
 ignore.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
 object.workspace = true
+postcard.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.2.0" }
@@ -49,6 +50,7 @@ ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", v
 ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../kernel/symbols", version = "0.2.0" }
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
+serde.workspace = true
 sysinfo.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
