@@ -2,11 +2,12 @@
 
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
-use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, PredKey};
+use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, PredKey, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
     PatternAxisSpec, PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher,
-    PrefixMatcherId, PrefixOutCol, PrefixPatternBytes, PrefixReg, TreePattern,
+    PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixReg,
+    SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service::build_node_check;
 use crate::prepare::types::{BoundGraph, BoundNode};
@@ -698,4 +699,80 @@ pub(crate) fn compute_fingerprint_from_parts(
         byte_predicate_key(pred).hash(&mut hasher);
     }
     hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PrefixDispatch for Owner
+{
+    fn finalize_program(
+        &self,
+        graph: &BoundGraph,
+        kind_words: &[CellWord],
+        compiler: PrefixCompiler,
+        node_to_binding: Vec<Option<PrefixNodeBinding>>,
+        node_to_matcher: Vec<Option<PrefixMatcherId>>,
+    ) -> SyntaxPrefixProgram {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::finalize_program)).into();
+        let start = kit.enter(point);
+        let mut kind_offsets = Vec::new();
+        let mut kind_entries = Vec::new();
+        let (kind_words_snapshot, pattern_dispatch) = if kind_words.is_empty() {
+            (
+                Box::<[LiteralWord]>::default(),
+                PatternKindDispatch::default(),
+            )
+        } else {
+            build_kind_dispatch(
+                &compiler.matchers,
+                kind_words,
+                &mut kind_offsets,
+                &mut kind_entries,
+            );
+            let pat_disp = build_pattern_dispatch(&compiler.matchers, kind_words);
+            (
+                kind_words
+                    .iter()
+                    .map(|word| LiteralWord(u64::from(*word)))
+                    .collect(),
+                pat_disp,
+            )
+        };
+        let fingerprint = compute_fingerprint(
+            graph,
+            &compiler.pred_index,
+            &compiler.texts,
+            &compiler.matchers,
+            &node_to_matcher,
+        );
+        let program = SyntaxPrefixProgram {
+            fingerprint,
+            kind_words_snapshot,
+            kind_offsets: kind_offsets.into_boxed_slice(),
+            kind_entries: kind_entries.into_boxed_slice(),
+            pattern_dispatch,
+            predicates: compiler.predicates.into_boxed_slice(),
+            texts: compiler.texts.into_boxed_slice(),
+            matchers: compiler.matchers.into_boxed_slice(),
+            node_to_binding: node_to_binding.into_boxed_slice(),
+            node_to_matcher: node_to_matcher.into_boxed_slice(),
+        };
+        kit.leave(
+            start,
+            &[
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_IN.into(),
+                    value: u64::try_from(kind_words.len()).unwrap_or(u64::MAX).into(),
+                },
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_OUT.into(),
+                    value: u64::try_from(program.kind_entries.len())
+                        .unwrap_or(u64::MAX)
+                        .into(),
+                },
+            ],
+        );
+        program
+    }
 }
