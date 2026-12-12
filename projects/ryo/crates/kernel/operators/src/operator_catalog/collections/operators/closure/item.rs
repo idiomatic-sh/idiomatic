@@ -39,3 +39,45 @@ pub(crate) fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shap
 }
 
 item!(Closure, EdgeArguments);
+
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + super::super::interface::GraphTraversal,
+> super::super::interface::ClosureKernel for Owner
+{
+    type Arguments = EdgeArguments;
+    /// Emit all reachable endpoints per graph partition.
+    fn closure(
+        &self,
+        arguments: &EdgeArguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let endpoints = crate::kernels::schema::Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                };
+                let partitions = match &arguments.keys {
+                    EdgeKeys::Written(names) => names.as_slice(),
+                    EdgeKeys::Unwritten => &[],
+                };
+                self.reach(
+                    scratch,
+                    endpoints,
+                    partitions,
+                    ShapedInput {
+                        rows: source,
+                        shape,
+                    },
+                    out,
+                    crate::kernels::schema::Destinations::Reachable,
+                )
+            })
+    }
+}

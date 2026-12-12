@@ -390,5 +390,8 @@ pub(crate) fn historical_worker_replays(
         "ordered-match"
     );
     worker_case!(RowsReplay, Rows, "item.rows", "rows");
+    worker_case!(ClosureReplay, Closure, "item.closure", "closure");
+    worker_case!(CyclesReplay, Cycles, "item.cycles", "cycles");
+    worker_case!(FollowReplay, Follow, "item.follow", "follow");
     Ok(())
 }

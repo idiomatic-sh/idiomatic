@@ -1,0 +1,28 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "follow"
+producer = "Frozen output of the #193 native operator worker on the six-row workload with parent 0 through 5 and child [1, 2, 0, 4, 5, 5] from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "78a6ff8730d7cde3bd991ad06470feab778f66c98d35753170bbcdeda5ccb94a"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "90932f0a5720124948f883d89f84d18f0dc1f1ef91313b563ba86046319759a8"
+
+[components]
+"item.follow" = "src/operator_catalog/collections/operators/follow/item.rs"
+
+[operations]
+"item.follow" = 1
+
+[[points]]
+operation = "item.follow"
+point = "ryo_operators::operator_catalog::collections::operators::follow::item::run"
+calls = 1
+counts = {}

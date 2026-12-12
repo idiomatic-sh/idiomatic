@@ -501,3 +501,70 @@ pub(crate) trait RowsKernel {
     /// Write a bound table of symbol literals.
     fn write_rows(&self, rows: &[Box<[ryo_symbols::TextId]>], out: &mut impl RowWrite);
 }
+
+/// Graph traversal implemented by the worker over its reusable adjacency and search storage.
+pub(crate) trait GraphTraversal {
+    /// Walk each partition toward the requested destination class.
+    fn reach(
+        &self,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        endpoints: crate::kernels::schema::Endpoints<'_>,
+        partitions: &[ryo_table::ColumnName],
+        input: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl RowWrite,
+        destinations: crate::kernels::schema::Destinations,
+    ) -> Result<(), OperatorFault>;
+    /// Find all vertices belonging to nontrivial cycles or self-edges.
+    fn cyclic_vertices(
+        &self,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        endpoints: crate::kernels::schema::Endpoints<'_>,
+        input: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit all reachable endpoints per graph partition.
+pub(crate) trait ClosureKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit all reachable endpoints per graph partition.
+    fn closure(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit reachable fixed points per graph partition.
+pub(crate) trait FollowKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit reachable fixed points per graph partition.
+    fn follow(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Emit the members of cyclic components.
+pub(crate) trait CyclesKernel {
+    /// Endpoints and graph keys supplied by the caller.
+    type Arguments;
+    /// Emit the members of cyclic components.
+    fn cycles(
+        &self,
+        arguments: &Self::Arguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl TableColumns,
+        shape: &Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}

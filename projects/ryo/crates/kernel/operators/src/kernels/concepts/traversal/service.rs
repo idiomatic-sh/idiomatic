@@ -569,3 +569,38 @@ pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
         GraphFault::Table(_) | GraphFault::ShapeMismatch => OperatorFault::ShapeMismatch,
     }
 }
+
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    operators::interface::GraphTraversal for Owner
+{
+    fn reach(
+        &self,
+        scratch: &mut GraphScratch,
+        endpoints: Endpoints<'_>,
+        partitions: &[ColumnName],
+        input: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl RowWrite,
+        destinations: Destinations,
+    ) -> Result<(), OperatorFault> {
+        traverse(
+            scratch,
+            endpoints,
+            partitions,
+            input.rows,
+            input.shape,
+            out,
+            destinations,
+        )
+        .map_err(graph_fault)
+    }
+    fn cyclic_vertices(
+        &self,
+        scratch: &mut GraphScratch,
+        endpoints: Endpoints<'_>,
+        input: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault> {
+        cycles(scratch, endpoints, input.rows, input.shape, out).map_err(graph_fault)
+    }
+}

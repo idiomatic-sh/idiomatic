@@ -35,3 +35,39 @@ pub(crate) fn shape(
 }
 
 item!(Cycles, CyclesArguments);
+
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + super::super::interface::GraphTraversal,
+> super::super::interface::CyclesKernel for Owner
+{
+    type Arguments = CyclesArguments;
+    /// Emit the members of cyclic components.
+    fn cycles(
+        &self,
+        arguments: &CyclesArguments,
+        scratch: &mut crate::kernels::schema::GraphScratch,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let endpoints = crate::kernels::schema::Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                };
+                self.cyclic_vertices(
+                    scratch,
+                    endpoints,
+                    ShapedInput {
+                        rows: source,
+                        shape,
+                    },
+                    out,
+                )
+            })
+    }
+}

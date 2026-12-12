@@ -1,0 +1,28 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "cycles"
+producer = "Frozen output of the #193 native operator worker on the six-row workload with parent 0 through 5 and child [1, 2, 0, 4, 5, 5] from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "8437135f58ed7d0fe1724b04b05dfc74ef5590f803dc98e1b9964592049fb1a8"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "4b45c26c90f79287943f93375f7ea33ecc8566330917737fb07f91b5ff607421"
+
+[components]
+"item.cycles" = "src/operator_catalog/collections/operators/cycles/item.rs"
+
+[operations]
+"item.cycles" = 1
+
+[[points]]
+operation = "item.cycles"
+point = "ryo_operators::operator_catalog::collections::operators::cycles::item::run"
+calls = 1
+counts = {}
