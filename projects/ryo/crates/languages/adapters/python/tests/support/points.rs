@@ -642,6 +642,21 @@ pub(crate) fn run() {
     exercise_expression_passes(&language, &log);
     exercise_keyed_writers(&language, &log);
     exercise_file_writers(&language, &log);
+    exercise_batches(
+        &language,
+        &log,
+        [(
+            Relation::TokenLink,
+            "ryo_python::domain::token_links::service::TokenScanner.scan",
+        )],
+        [
+            (
+                include_str!("../fixtures/relations/token_link/input.py"),
+                [16],
+            ),
+            ("", [0]),
+        ],
+    );
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",

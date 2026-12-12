@@ -1,9 +1,9 @@
 //! The `layout_facts` concept's interface.
 
-use super::types::{FileLines, LinePlace, LinkIndex, TokenAt};
+use super::types::{FileLines, LinePlace, LinkIndex};
 use crate::domain::layout_facts::types::IndentationRegion;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::token_links::types::{Opener, Pairing, TokenLink};
+use crate::domain::token_links::types::{Opener, Pairing, TokenAt, TokenLink};
 use ryo_language::{Count, Offset, Position, SyntaxCompleteness};
 
 /// The `layout_facts` concept interface.

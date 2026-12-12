@@ -1,29 +1,18 @@
 //! The `layout_facts` service: implementation of `LayoutFacts` over the tokens of a walked file.
 
 use super::interface::LayoutFacts;
-use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex, TokenAt};
+use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenLink};
+use crate::domain::token_links::interface::{ScanLinks as _, TokenLinks as _};
+use crate::domain::token_links::service::TokenLinksService;
+use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness, TreeRead as _};
-
-/// The closing bracket of an opening one.
-const fn closing(open: Token) -> Option<Token> {
-    if matches!(open, Token::Lpar) {
-        Some(Token::Rpar)
-    } else if matches!(open, Token::Lsqb) {
-        Some(Token::Rsqb)
-    } else if matches!(open, Token::Lbrace) {
-        Some(Token::Rbrace)
-    } else {
-        None
-    }
-}
 
 /// What the token `id` is linked to in one column of the index; none where it has no such link, and for an id that is no token
 /// of the file's own tree.
@@ -138,62 +127,9 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
     where
         F: FnMut(TokenLink),
     {
-        stack.clear();
-        let mut pairing = Pairing::Whole;
-        let mut previous: Option<Position> = None;
-        for TokenAt { id, token } in self.tokens(file) {
-            if token == Token::Errortoken {
-                pairing = Pairing::Lost;
-                previous = None;
-                stack.clear();
-                continue;
-            }
-            let mut paired = None;
-            let mut enclosing = stack.last().map(|opener| opener.at);
-            if closing(token).is_some() {
-                stack.push(Opener { token, at: id });
-            } else if matches!(token, Token::Rpar | Token::Rsqb | Token::Rbrace) {
-                match stack.pop() {
-                    Some(opener) if closing(opener.token) == Some(token) => {
-                        paired = Some(opener.at);
-                        enclosing = stack.last().map(|around| around.at);
-                    }
-                    Some(_) | None => {
-                        pairing = Pairing::Lost;
-                        stack.clear();
-                        enclosing = None;
-                    }
-                }
-            } else {
-                // Any other token opens and closes nothing.
-            }
-            if let Some(source) = previous.replace(id) {
-                each(TokenLink {
-                    source,
-                    target: id,
-                    kind: LinkKind::Next,
-                });
-            }
-            if let Some(source) = paired {
-                each(TokenLink {
-                    source,
-                    target: id,
-                    kind: LinkKind::Matching,
-                });
-            }
-            if let Some(target) = enclosing {
-                each(TokenLink {
-                    source: id,
-                    target,
-                    kind: LinkKind::Enclosing,
-                });
-            }
-        }
-        if !stack.is_empty() {
-            pairing = Pairing::Lost;
-            stack.clear();
-        }
-        pairing
+        TokenLinksService
+            .scanner(&self.instruments)
+            .scan(self.tokens(file), stack, each)
     }
 
     fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {

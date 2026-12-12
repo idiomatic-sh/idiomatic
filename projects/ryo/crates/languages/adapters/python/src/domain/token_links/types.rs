@@ -41,3 +41,19 @@ pub(crate) enum Pairing {
     /// Pairing knowledge was lost or could not be fully built.
     Lost,
 }
+
+/// A token of the file: its id and its kind.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TokenAt {
+    /// Its id.
+    pub id: Position,
+    /// Its kind.
+    pub token: Token,
+}
+
+/// Scanner over one borrowed stream of native tokens.
+#[derive(Debug)]
+pub(crate) struct TokenScanner<'i, I> {
+    /// Kit selected when linking the language.
+    pub(crate) instruments: &'i I,
+}

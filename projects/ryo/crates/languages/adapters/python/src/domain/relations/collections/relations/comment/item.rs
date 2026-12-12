@@ -6,7 +6,7 @@ use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
-use crate::domain::layout_facts::types::TokenAt;
+use crate::domain::token_links::types::TokenAt;
 
 use crate::domain::tokens::types::Token as Lexed;
 

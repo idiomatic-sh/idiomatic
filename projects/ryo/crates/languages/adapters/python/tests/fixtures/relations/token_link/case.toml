@@ -23,11 +23,13 @@ roles = ["input"]
 sha256 = "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06"
 
 [components]
+"tokens.scan" = "src/domain/token_links/service.rs"
 "fill.token_link.key.target" = "src/inbound/use_cases/walk/readers/token_link/composition.rs"
 "fill.token_link.key.source" = "src/inbound/use_cases/walk/readers/token_link/composition.rs"
 "fill.token_link" = "src/inbound/use_cases/walk/readers/token_link/composition.rs"
 
 [operations]
+"tokens.scan" = 1
 "fill.token_link.key.target" = 1
 "fill.token_link.key.source" = 1
 "fill.token_link" = 1
@@ -51,6 +53,34 @@ calls = 1
 counts = { key_count = 2, key_ordinal = 2 }
 
 [expected_outputs]
+"tokens.scan" = ["decoded-rows"]
 "fill.token_link.key.target" = ["decoded-rows"]
 "fill.token_link.key.source" = ["decoded-rows"]
 "fill.token_link" = ["decoded-rows"]
+
+[entry_clocks]
+"tokens.scan" = "ryo_python::domain::token_links::service::TokenScanner.scan"
+
+[[points]]
+operation = "tokens.scan"
+point = "ryo_python::domain::token_links::service::TokenScanner.scan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.token_link"
+point = "ryo_python::domain::token_links::service::TokenScanner.scan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.token_link.key.source"
+point = "ryo_python::domain::token_links::service::TokenScanner.scan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.token_link.key.target"
+point = "ryo_python::domain::token_links::service::TokenScanner.scan"
+calls = 1
+counts = {}
