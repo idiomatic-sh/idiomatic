@@ -372,104 +372,118 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
     }
 }
 
+/// Register worker invocations and their optional nested service spans.
+macro_rules! worker_case {
+    ($suite:ident, $directory:ident; $( ($($parameters:tt)*) ),+ $(,)?) => {
+        $(worker_case!($suite, $directory, $($parameters)*);)+
+    };
+    ($suite:ident, $directory:ident, $case:ident, $kind:ident, $capture:literal) => {
+        worker_case!($suite, $directory, $case, $kind, $capture, concat!("item.", $capture));
+    };
+    ($suite:ident, $directory:ident, $case:ident, $kind:ident, $capture:literal, $operation:expr $(, $point:literal)?) => {
+        struct $case;
+        impl WorkerCase for $case {
+            const OPERATION: OperationId = OperationId::new($operation);
+            $(const POINT: Option<&'static str> = Some($point);)?
+            const KIND: op::OperatorName = op::OperatorName::$kind;
+        }
+        $suite.run::<HistoricalWorkerReplay<$case>>(&Capture::manifest(
+            &$directory.join($capture),
+        ))?;
+    };
+}
+
 /// Register each selectable native operation with its own checked historical capture.
 pub(crate) fn historical_worker_replays(
     suite: &mut ryo_replay::Suite,
     directory: &std::path::Path,
 ) -> Result<(), ReplayError> {
-    macro_rules! worker_case {
-        ($case:ident, $kind:ident, $capture:literal) => {
-            worker_case!($case, $kind, $capture, concat!("item.", $capture));
-        };
-        ($case:ident, $kind:ident, $capture:literal, $operation:expr $(, $point:literal)?) => {
-            struct $case;
-            impl WorkerCase for $case {
-                const OPERATION: OperationId = OperationId::new($operation);
-                $(const POINT: Option<&'static str> = Some($point);)?
-                const KIND: op::OperatorName = op::OperatorName::$kind;
-            }
-            suite.run::<HistoricalWorkerReplay<$case>>(&Capture::manifest(
-                &directory.join($capture),
-            ))?;
-        };
-    }
-    worker_case!(ExtendReplay, Extend, "extend");
-    worker_case!(OrderReplay, Order, "order");
-    worker_case!(SpanBetweenReplay, SpanBetween, "span-between");
-    worker_case!(SpanBoundsReplay, SpanBounds, "span-bounds");
-    worker_case!(ReplaceReplay, Replace, "replace");
-    worker_case!(GroupCountReplay, GroupCount, "group-count");
-    worker_case!(GroupOrdinalReplay, GroupOrdinal, "group-ordinal");
-    worker_case!(GroupDigestReplay, GroupDigest, "group-digest");
-    worker_case!(PrefixesReplay, Prefixes, "prefixes");
-    worker_case!(
-        DispatchReplay,
-        Words,
-        "words",
-        "kernel.dispatch",
-        "ryo_operators::kernels::service::kernel"
+    worker_case!(suite, directory;
+        (ExtendReplay, Extend, "extend"),
+        (OrderReplay, Order, "order"),
+        (SpanBetweenReplay, SpanBetween, "span-between"),
+        (SpanBoundsReplay, SpanBounds, "span-bounds"),
+        (ReplaceReplay, Replace, "replace"),
+        (GroupCountReplay, GroupCount, "group-count"),
+        (GroupOrdinalReplay, GroupOrdinal, "group-ordinal"),
+        (GroupDigestReplay, GroupDigest, "group-digest"),
+        (PrefixesReplay, Prefixes, "prefixes"),
+        (
+            DispatchReplay,
+            Words,
+            "words",
+            "kernel.dispatch",
+            "ryo_operators::kernels::service::kernel"
+        ),
+        (
+            RunUnaryReplay,
+            Words,
+            "words",
+            "kernel.run-unary",
+            "ryo_operators::kernels::concepts::execute::service::run_unary"
+        ),
+        (
+            ExecuteUnaryReplay,
+            Words,
+            "words",
+            "kernel.execute-unary",
+            "ryo_operators::kernels::concepts::unary::service::execute_unary"
+        ),
+        (
+            FinishLazyReplay,
+            Words,
+            "words",
+            "run.finish-lazy",
+            "ryo_operators::run::concepts::writers::service::finish_lazy"
+        ),
+        (WordsReplay, Words, "words"),
+        (RankReplay, Rank, "rank"),
+        (SourceMatchesReplay, SourceMatches, "source-matches"),
+        (FitsRenderedReplay, FitsRendered, "fits-rendered"),
+        (GroupMinReplay, GroupMin, "group-min"),
+        (GroupMaxReplay, GroupMax, "group-max"),
+        (DifferenceReplay, Difference, "difference"),
+        (IntersectionReplay, Intersection, "intersection"),
+        (
+            AsOfServiceReplay,
+            AsOf,
+            "as-of",
+            "kernel.as-of",
+            "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+        ),
+        (
+            PairedOrderReplay,
+            AsOf,
+            "as-of",
+            "kernel.paired-order",
+            "ryo_operators::kernels::concepts::select_order::service::choose_paired_first"
+        ),
+        (AsOfReplay, AsOf, "as-of"),
+        (
+            OrderedGroupReplay,
+            OrderedMatch,
+            "ordered-match",
+            "kernel.ordered-groups",
+            "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+        ),
+        (OrderedMatchReplay, OrderedMatch, "ordered-match"),
+        (RowsReplay, Rows, "rows"),
+        (ClosureReplay, Closure, "closure"),
+        (CyclesReplay, Cycles, "cycles"),
+        (FollowReplay, Follow, "follow"),
+        (
+            DfsServiceReplay,
+            OrderedDfs,
+            "ordered-dfs",
+            "kernel.ordered-dfs",
+            "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
+        ),
+        (OrderedDfsReplay, OrderedDfs, "ordered-dfs"),
+        (WorklistReplay, Worklist, "worklist"),
+        (SubtreeClassReplay, SubtreeClass, "subtree-class"),
+        (BaseReplay, Base, "base"),
+        (RenderSyntaxReplay, RenderSyntax, "render-syntax"),
     );
-    worker_case!(
-        RunUnaryReplay,
-        Words,
-        "words",
-        "kernel.run-unary",
-        "ryo_operators::kernels::concepts::execute::service::run_unary"
-    );
-    worker_case!(
-        ExecuteUnaryReplay,
-        Words,
-        "words",
-        "kernel.execute-unary",
-        "ryo_operators::kernels::concepts::unary::service::execute_unary"
-    );
-    worker_case!(
-        FinishLazyReplay,
-        Words,
-        "words",
-        "run.finish-lazy",
-        "ryo_operators::run::concepts::writers::service::finish_lazy"
-    );
-    worker_case!(WordsReplay, Words, "words");
-    worker_case!(RankReplay, Rank, "rank");
-    worker_case!(SourceMatchesReplay, SourceMatches, "source-matches");
-    worker_case!(FitsRenderedReplay, FitsRendered, "fits-rendered");
-    worker_case!(GroupMinReplay, GroupMin, "group-min");
-    worker_case!(GroupMaxReplay, GroupMax, "group-max");
-    worker_case!(DifferenceReplay, Difference, "difference");
-    worker_case!(IntersectionReplay, Intersection, "intersection");
-    worker_case!(
-        AsOfServiceReplay,
-        AsOf,
-        "as-of",
-        "kernel.as-of",
-        "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
-    );
-    worker_case!(
-        PairedOrderReplay,
-        AsOf,
-        "as-of",
-        "kernel.paired-order",
-        "ryo_operators::kernels::concepts::select_order::service::choose_paired_first"
-    );
-    worker_case!(AsOfReplay, AsOf, "as-of");
-    worker_case!(OrderedMatchReplay, OrderedMatch, "ordered-match");
-    worker_case!(RowsReplay, Rows, "rows");
-    worker_case!(ClosureReplay, Closure, "closure");
-    worker_case!(CyclesReplay, Cycles, "cycles");
-    worker_case!(FollowReplay, Follow, "follow");
-    worker_case!(
-        DfsServiceReplay,
-        OrderedDfs,
-        "ordered-dfs",
-        "kernel.ordered-dfs",
-        "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
-    );
-    worker_case!(OrderedDfsReplay, OrderedDfs, "ordered-dfs");
-    worker_case!(WorklistReplay, Worklist, "worklist");
-    worker_case!(SubtreeClassReplay, SubtreeClass, "subtree-class");
-    worker_case!(BaseReplay, Base, "base");
-    worker_case!(RenderSyntaxReplay, RenderSyntax, "render-syntax");
     Ok(())
 }
 

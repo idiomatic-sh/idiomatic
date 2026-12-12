@@ -1,6 +1,6 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use crate::operator_catalog::collections::operators::ordered_match::{
-    item::Pairing, item_test::outcomes, types::Input,
+    item_test::outcomes, types::Input, types::Pairing,
 };
 use crate::{OperatorFault, test_tables::TestTable};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
@@ -72,4 +72,87 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
             .collect::<Vec<_>>(),
         [2, 1, 3, 4, 0]
     );
+}
+
+#[test]
+fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
+    use super::interface::OrderedPairing as _;
+    use crate::AsOfBound;
+    use crate::test_tables::TestWriter;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::test_worker::kernels(kit.clone());
+    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let key: ColumnName = "key".to_owned().into();
+    let order: ColumnName = "order".to_owned().into();
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: key.clone(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: order.clone(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let attempt = |name: &str, kind, rows: &[&[u64]], pairing| {
+        let right_shape = Shape::from(vec![
+            ShapeColumn {
+                name: key.clone(),
+                kind,
+            },
+            ShapeColumn {
+                name: order.clone(),
+                kind: CellKind::Number,
+            },
+        ]);
+        let left = TestTable::from_rows(&shape, rows);
+        let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
+        owner.pair_rows(
+            &Input {
+                rows: &left.reader(),
+                shape: &shape,
+                keys: &[name.to_owned().into()],
+                order: &order,
+            },
+            &Input {
+                rows: &right.reader(),
+                shape: &right_shape,
+                keys: std::slice::from_ref(&key),
+                order: &order,
+            },
+            &[],
+            pairing,
+            None,
+            &mut TestWriter::new(&Shape::from(Vec::new())),
+        )
+    };
+    let consume = Pairing::Consume(&dictionary);
+    let rows: [&[u64]; 1] = [&[1, 2]];
+    assert_eq!(attempt("key", CellKind::Number, &rows, consume), Ok(()));
+    assert_eq!(
+        attempt("key", CellKind::Symbol, &rows, consume),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert!(matches!(
+        attempt("unknown", CellKind::Number, &rows, consume),
+        Err(OperatorFault::NoColumnNamed(_))
+    ));
+    assert_eq!(
+        attempt("key", CellKind::Number, &[&[1, 2], &[1, 2]], consume),
+        Err(OperatorFault::DuplicateOrder)
+    );
+    assert_eq!(
+        attempt(
+            "key",
+            CellKind::Number,
+            &rows,
+            Pairing::Nearest(AsOfBound::After)
+        ),
+        Ok(())
+    );
+    let snapshot = kit.snapshot().expect("every grouped match exits cleanly");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 3);
 }

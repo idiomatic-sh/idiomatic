@@ -1,4 +1,6 @@
 //! Physical join keys and the positions they order.
+use crate::operator_catalog::concepts::arguments::types::AsOfBound;
+use ryo_symbols::Dictionary;
 use ryo_table::{CellWord, ColumnName, RowNumber, Shape};
 
 /// A word of the pinned as-of key hashing algorithm.
@@ -59,3 +61,12 @@ pub(crate) struct Spelling<'a>(pub &'a [u8]);
 /// The signed interpretation of one numerical cell.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SignedWord(pub i64);
+
+/// How each input row selects the right-hand rows of the same key.
+#[derive(Clone, Copy)]
+pub(crate) enum Pairing<'a> {
+    /// Take each strictly later right row at most once.
+    Consume(&'a Dictionary),
+    /// Include all ties at the nearest permitted position.
+    Nearest(AsOfBound),
+}

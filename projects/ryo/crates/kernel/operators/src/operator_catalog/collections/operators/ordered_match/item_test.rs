@@ -1,6 +1,7 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
-use super::item::Pairing;
 use super::types::Input;
+use super::types::Pairing;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorFault, OutputColumn, Side};
 use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableWrite as _};
@@ -68,7 +69,7 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    super::item::run(
+    crate::test_worker::kernels(instrumentation::Off).pair_rows(
         &left_input,
         &right_input,
         &output,
@@ -328,7 +329,7 @@ fn distinct_ordinals(
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
     let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    super::item::run(
+    crate::test_worker::kernels(instrumentation::Off).pair_rows(
         &Input {
             rows: &lhs.reader(),
             shape: &left,

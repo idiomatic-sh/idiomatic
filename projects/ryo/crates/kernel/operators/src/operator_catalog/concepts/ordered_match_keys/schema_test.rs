@@ -1,5 +1,6 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{PortCall, TestTable};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use std::hash::{BuildHasher as _, BuildHasherDefault};
@@ -42,8 +43,8 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
 
 #[test]
 fn composite_matches_and_as_of_bind_each_key_once_per_input() {
-    use crate::operator_catalog::collections::operators::ordered_match::item::{Pairing, run};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
     use ryo_table::{TableWrite as _, Tables as _};
@@ -97,25 +98,26 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let _old = PORTS.replace(Some(Vec::new()));
-            run(
-                &Input {
-                    rows: &store.read(&left),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &Input {
-                    rows: &store.read(&right),
-                    shape: &shape,
-                    keys: &keys,
-                    order: &order,
-                },
-                &output,
-                pairing,
-                None,
-                &mut writer,
-            )
-            .expect("paired every group");
+            crate::test_worker::kernels(instrumentation::Off)
+                .pair_rows(
+                    &Input {
+                        rows: &store.read(&left),
+                        shape: &shape,
+                        keys: &keys,
+                        order: &order,
+                    },
+                    &Input {
+                        rows: &store.read(&right),
+                        shape: &shape,
+                        keys: &keys,
+                        order: &order,
+                    },
+                    &output,
+                    pairing,
+                    None,
+                    &mut writer,
+                )
+                .expect("paired every group");
             let calls = PORTS.take().expect("trace started");
             let mut rows = writer.finish().rows_as_words();
             rows.sort_unstable_by_key(|row| row[2]);
@@ -134,8 +136,8 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
 
 #[test]
 fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
-    use crate::operator_catalog::collections::operators::ordered_match::item::{Pairing, run};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{OutputColumn, Side};
     use ryo_symbols::Intern as _;
@@ -194,25 +196,26 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
                 .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
-        run(
-            &Input {
-                rows: &store.read(&left),
-                shape: &shape,
-                keys: &keys,
-                order: &order,
-            },
-            &Input {
-                rows: &store.read(&right),
-                shape: &shape,
-                keys: &keys,
-                order: &order,
-            },
-            &output,
-            Pairing::Consume(&dictionary),
-            None,
-            &mut writer,
-        )
-        .expect("specialized match succeeds");
+        crate::test_worker::kernels(instrumentation::Off)
+            .pair_rows(
+                &Input {
+                    rows: &store.read(&left),
+                    shape: &shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &Input {
+                    rows: &store.read(&right),
+                    shape: &shape,
+                    keys: &keys,
+                    order: &order,
+                },
+                &output,
+                Pairing::Consume(&dictionary),
+                None,
+                &mut writer,
+            )
+            .expect("specialized match succeeds");
         let calls = PORTS.take().expect("trace started");
         let expected: Vec<_> = [([alpha, 1, 10, 0], 1), ([beta, 2, 20, 2], 3)]
             .into_iter()
@@ -254,8 +257,8 @@ fn assert_bindings(table: &TestTable, calls: &[PortCall], expected: &[u32]) {
 
 #[test]
 fn as_of_with_excluded_files_binds_each_column_once() {
-    use crate::operator_catalog::collections::operators::ordered_match::item::{Pairing, run};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
     use ryo_table::{TableWrite as _, Tables as _};
@@ -296,25 +299,26 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    run(
-        &Input {
-            rows: &store.read(&left),
-            shape: &file_shape,
-            keys: &keys,
-            order: &order,
-        },
-        &Input {
-            rows: &store.read(&right),
-            shape: &file_shape,
-            keys: &keys,
-            order: &order,
-        },
-        &output,
-        Pairing::Nearest(AsOfBound::After),
-        Some(&excluded),
-        &mut writer,
-    )
-    .expect("excluded as-of succeeds");
+    crate::test_worker::kernels(instrumentation::Off)
+        .pair_rows(
+            &Input {
+                rows: &store.read(&left),
+                shape: &file_shape,
+                keys: &keys,
+                order: &order,
+            },
+            &Input {
+                rows: &store.read(&right),
+                shape: &file_shape,
+                keys: &keys,
+                order: &order,
+            },
+            &output,
+            Pairing::Nearest(AsOfBound::After),
+            Some(&excluded),
+            &mut writer,
+        )
+        .expect("excluded as-of succeeds");
     let calls = PORTS.take().expect("trace started");
     assert_eq!(writer.finish().rows_as_words(), vec![vec![2, 25]]);
     assert_bindings(&left, &calls, &[0, 1]);
@@ -323,8 +327,8 @@ fn as_of_with_excluded_files_binds_each_column_once() {
 
 #[test]
 fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
-    use crate::operator_catalog::collections::operators::ordered_match::item::{Pairing, run};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+    use crate::operator_catalog::collections::operators::ordered_match::types::Pairing;
     use crate::test_tables::{PORTS, Store, TestWriter};
     use crate::{AsOfBound, OutputColumn, Side};
     use ryo_table::{TableWrite as _, Tables as _};
@@ -356,25 +360,26 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
     let _old = PORTS.replace(Some(Vec::new()));
-    run(
-        &Input {
-            rows: &store.read(&n_left),
-            shape: &numeric_shape,
-            keys: &n_keys,
-            order: &order,
-        },
-        &Input {
-            rows: &store.read(&n_right),
-            shape: &numeric_shape,
-            keys: &n_keys,
-            order: &order,
-        },
-        &n_output,
-        Pairing::Nearest(AsOfBound::After),
-        Some(&excluded),
-        &mut n_writer,
-    )
-    .expect("unscoped excluded as-of returns empty");
+    crate::test_worker::kernels(instrumentation::Off)
+        .pair_rows(
+            &Input {
+                rows: &store.read(&n_left),
+                shape: &numeric_shape,
+                keys: &n_keys,
+                order: &order,
+            },
+            &Input {
+                rows: &store.read(&n_right),
+                shape: &numeric_shape,
+                keys: &n_keys,
+                order: &order,
+            },
+            &n_output,
+            Pairing::Nearest(AsOfBound::After),
+            Some(&excluded),
+            &mut n_writer,
+        )
+        .expect("unscoped excluded as-of returns empty");
     let n_calls = PORTS.take().expect("trace started");
     assert_eq!(n_writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     assert_bindings(&n_left, &n_calls, &[0, 1]);
