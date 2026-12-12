@@ -268,3 +268,33 @@ fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
     drop(retained);
     assert_eq!(lease.strong_count(), 0);
 }
+
+#[test]
+fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
+    use crate::projection::{ProjectionKit, SELECT};
+    use ryo_replay::{Capture, OperationId, RecordingKit};
+    const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
+    let capture = Capture::load(&Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare/camel"),
+    ))
+    .unwrap();
+    let caller = ProjectionKit::new(&RecordingKit::default());
+    assert!(caller.verify_caller().is_err());
+    caller.measure(SELECT.into(), || ());
+    caller.verify_caller().unwrap();
+    caller.measure(SELECT.into(), || ());
+    assert!(caller.verify_caller().is_err());
+    for extra in [CAMEL, "unexpected.sibling"] {
+        let recorder = RecordingKit::default();
+        let kit = ProjectionKit::new(&recorder);
+        kit.measure(SELECT.into(), || {
+            kit.measure(CAMEL.into(), || ());
+            kit.measure(extra.into(), || ());
+        });
+        kit.verify_caller().unwrap();
+        let error = recorder
+            .verify_points(&capture, OperationId::new("scalar.camel.write"))
+            .unwrap_err();
+        assert!(error.to_string().contains("observed 2"), "{error}");
+    }
+}

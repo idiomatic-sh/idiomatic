@@ -82,3 +82,26 @@ pub(crate) fn mapped(
 }
 
 item!(Select, SelectArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::SelectKernel for Owner
+{
+    /// Skip an empty product or execute the worker's bound candidate scan.
+    fn select_rows<T>(
+        &self,
+        inputs: &[T],
+        scan: impl FnOnce() -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault>
+    where
+        T: ryo_table::TableRead,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
+                    return Ok(());
+                }
+                scan()
+            })
+    }
+}

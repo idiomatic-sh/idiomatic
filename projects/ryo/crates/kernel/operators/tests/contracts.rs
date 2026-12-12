@@ -5,6 +5,8 @@
 mod builder;
 #[path = "support/run/operations.rs"]
 mod operations;
+#[path = "support/instruments/projection.rs"]
+mod projection;
 #[path = "support/instruments/recorder.rs"]
 mod recorder;
 #[path = "suites/contracts.rs"]

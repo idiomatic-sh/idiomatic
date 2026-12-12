@@ -214,14 +214,17 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
     }
 }
 
+use crate::projection::ProjectionKit;
 /// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
 struct TextReplay<T>(PhantomData<T>);
 impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = builder::Work<ComponentKit>;
+    type Prepared = (builder::Work<ProjectionKit>, ProjectionKit);
     type Expected = String;
-    type Output<'a> =
-        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>;
+    type Output<'a> = (
+        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>,
+        &'a ProjectionKit,
+    );
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
@@ -270,23 +273,32 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
             probe: op::ProbeMark::Unmarked,
             count: op::CountMark::Unmarked,
         });
+        let observer = ProjectionKit::new(&kit);
         let prepared = builder::using_dictionary(
             &[(&call, &[op::PlanInput::Supplied(0.into())])],
             &[shape],
             vec![table],
-            kit.component(),
+            observer.clone(),
             dictionary,
         )
         .map_err(err)?;
-        Ok(Preparation { prepared, expected })
+        Ok(Preparation {
+            prepared: (prepared, observer),
+            expected,
+        })
     }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        Ok((builder::execute(state)?, &state.context.dictionary))
+    fn run((state, observer): &mut Self::Prepared) -> Self::Output<'_> {
+        (
+            builder::execute(state).map(|table| (table, &state.context.dictionary)),
+            observer,
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let (actual, observer) = actual;
+        checks.check("one-enclosing-select", observer.verify_caller());
         checks.check(
             "projected-spelling",
             actual.map_err(err).and_then(|(output, dictionary)| {

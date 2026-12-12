@@ -3,6 +3,8 @@
 mod builder;
 #[path = "suites/kernels.rs"]
 mod kernels;
+#[path = "../tests/support/instruments/projection.rs"]
+mod projection;
 #[path = "../tests/support/tables/fake.rs"]
 mod tables;
 #[path = "../tests/support/run/operations.rs"]
@@ -44,6 +46,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
     suite.run::<kernels::CaptureReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("capture"),
+    ))?;
+    suite.run::<run::IsolatedReplay<kernels::BandReplay>>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("band"),
     ))?;
     suite.run::<run::IsolatedReplay<kernels::AxisReplay>>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("axis"),
