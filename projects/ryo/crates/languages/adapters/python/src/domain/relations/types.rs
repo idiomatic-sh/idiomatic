@@ -29,6 +29,8 @@ pub(crate) struct PythonFile<'f, I> {
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
     /// Whole-file expression keys.
     pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Renderer for individual syntax requests.
+    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.
@@ -68,6 +70,8 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
     /// Whole-file expression keys.
     pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Renderer for individual syntax requests.
+    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.

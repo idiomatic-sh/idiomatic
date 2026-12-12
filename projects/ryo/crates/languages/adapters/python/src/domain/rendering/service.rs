@@ -30,9 +30,7 @@ fn render_tuple(
     let mut items = Vec::with_capacity(tuple.elts.len());
     for item in &tuple.elts {
         items.push(
-            RenderingService
-                .render(ExprRef::from(item), RenderRole::PositionalArgument, source)?
-                .0,
+            render_expression(ExprRef::from(item), RenderRole::PositionalArgument, source)?.0,
         );
     }
     let mut text = items.join(LIST_SEPARATOR);
@@ -51,19 +49,28 @@ fn render_list(list: &ruff_python_ast::ExprList, source: NameText<'_>) -> Option
     let mut items = Vec::with_capacity(list.elts.len());
     for item in &list.elts {
         items.push(
-            RenderingService
-                .render(ExprRef::from(item), RenderRole::PositionalArgument, source)?
-                .0,
+            render_expression(ExprRef::from(item), RenderRole::PositionalArgument, source)?.0,
         );
     }
     Some(RenderedText(format!("[{}]", items.join(LIST_SEPARATOR))))
 }
 
 /// The `rendering` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RenderingService;
+#[derive(Debug)]
+pub(crate) struct RenderingService<I> {
+    /// Kit selected once for all render requests.
+    instruments: I,
+}
 
-impl Rendering for RenderingService {
+impl<I> RenderingService<I> {
+    /// Bind the provider kit before the walk.
+    #[must_use = "returns the expression renderer"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Rendering for RenderingService<I> {
     fn target(&self, expr: ExprRef<'_>) -> Flag {
         let stored = match expr {
             ExprRef::Name(name) => name.ctx == ExprContext::Store,
@@ -109,83 +116,94 @@ impl Rendering for RenderingService {
         role: RenderRole,
         source: NameText<'_>,
     ) -> Option<RenderedText> {
-        let raw = match expr {
-            ExprRef::Name(name) => Some(name.id.to_string()),
-            ExprRef::Attribute(attribute) => Some(format!(
-                "{}.{}",
-                RenderingService
-                    .render(
-                        ExprRef::from(&*attribute.value),
-                        RenderRole::AttributeReceiver,
-                        source
-                    )?
-                    .0,
-                attribute.attr
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RenderingService.render)
             )),
-            ExprRef::Subscript(subscript) => Some(format!(
-                "{}[{}]",
-                RenderingService
-                    .render(
-                        ExprRef::from(&*subscript.value),
-                        RenderRole::AttributeReceiver,
-                        source
-                    )?
-                    .0,
-                RenderingService
-                    .render(
-                        ExprRef::from(&*subscript.slice),
-                        RenderRole::PositionalArgument,
-                        source
-                    )?
-                    .0
-            )),
-            ExprRef::Tuple(tuple) => return render_tuple(tuple, role, source),
-            ExprRef::List(list) => return render_list(list, source),
-            ExprRef::Starred(starred) => {
-                if role == RenderRole::AssignmentTarget {
-                    Some(format!(
-                        "*{}",
-                        RenderingService
-                            .render(ExprRef::from(&*starred.value), role, source)?
-                            .0
-                    ))
-                } else {
-                    None
-                }
-            }
-            ExprRef::StringLiteral(_)
-            | ExprRef::BytesLiteral(_)
-            | ExprRef::NumberLiteral(_)
-            | ExprRef::BooleanLiteral(_)
-            | ExprRef::NoneLiteral(_)
-            | ExprRef::EllipsisLiteral(_)
-            | ExprRef::Lambda(_)
-            | ExprRef::Dict(_)
-            | ExprRef::Set(_) => {
-                if role == RenderRole::AttributeReceiver {
-                    return None;
-                }
-                source_slice(expr, source).map(|slice| <&str>::from(slice).to_owned())
-            }
-            ExprRef::BoolOp(_)
-            | ExprRef::Named(_)
-            | ExprRef::BinOp(_)
-            | ExprRef::UnaryOp(_)
-            | ExprRef::If(_)
-            | ExprRef::ListComp(_)
-            | ExprRef::SetComp(_)
-            | ExprRef::DictComp(_)
-            | ExprRef::Generator(_)
-            | ExprRef::Await(_)
-            | ExprRef::Yield(_)
-            | ExprRef::YieldFrom(_)
-            | ExprRef::Compare(_)
-            | ExprRef::Call(_)
-            | ExprRef::FString(_)
-            | ExprRef::TString(_)
-            | ExprRef::Slice(_)
-            | ExprRef::IpyEscapeCommand(_) => None,
-        };
-        raw.map(RenderedText)
+            || render_expression(expr, role, source),
+        )
     }
+}
+
+/// Render nested operands as part of the caller's single request.
+fn render_expression(
+    expr: ExprRef<'_>,
+    role: RenderRole,
+    source: NameText<'_>,
+) -> Option<RenderedText> {
+    let raw = match expr {
+        ExprRef::Name(name) => Some(name.id.to_string()),
+        ExprRef::Attribute(attribute) => Some(format!(
+            "{}.{}",
+            render_expression(
+                ExprRef::from(&*attribute.value),
+                RenderRole::AttributeReceiver,
+                source
+            )?
+            .0,
+            attribute.attr
+        )),
+        ExprRef::Subscript(subscript) => Some(format!(
+            "{}[{}]",
+            render_expression(
+                ExprRef::from(&*subscript.value),
+                RenderRole::AttributeReceiver,
+                source
+            )?
+            .0,
+            render_expression(
+                ExprRef::from(&*subscript.slice),
+                RenderRole::PositionalArgument,
+                source
+            )?
+            .0
+        )),
+        ExprRef::Tuple(tuple) => return render_tuple(tuple, role, source),
+        ExprRef::List(list) => return render_list(list, source),
+        ExprRef::Starred(starred) => {
+            if role == RenderRole::AssignmentTarget {
+                Some(format!(
+                    "*{}",
+                    render_expression(ExprRef::from(&*starred.value), role, source)?.0
+                ))
+            } else {
+                None
+            }
+        }
+        ExprRef::StringLiteral(_)
+        | ExprRef::BytesLiteral(_)
+        | ExprRef::NumberLiteral(_)
+        | ExprRef::BooleanLiteral(_)
+        | ExprRef::NoneLiteral(_)
+        | ExprRef::EllipsisLiteral(_)
+        | ExprRef::Lambda(_)
+        | ExprRef::Dict(_)
+        | ExprRef::Set(_) => {
+            if role == RenderRole::AttributeReceiver {
+                return None;
+            }
+            source_slice(expr, source).map(|slice| <&str>::from(slice).to_owned())
+        }
+        ExprRef::BoolOp(_)
+        | ExprRef::Named(_)
+        | ExprRef::BinOp(_)
+        | ExprRef::UnaryOp(_)
+        | ExprRef::If(_)
+        | ExprRef::ListComp(_)
+        | ExprRef::SetComp(_)
+        | ExprRef::DictComp(_)
+        | ExprRef::Generator(_)
+        | ExprRef::Await(_)
+        | ExprRef::Yield(_)
+        | ExprRef::YieldFrom(_)
+        | ExprRef::Compare(_)
+        | ExprRef::Call(_)
+        | ExprRef::FString(_)
+        | ExprRef::TString(_)
+        | ExprRef::Slice(_)
+        | ExprRef::IpyEscapeCommand(_) => None,
+    };
+    raw.map(RenderedText)
 }

@@ -118,6 +118,8 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<I>,
     /// Whole-file expression keys.
     pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Renderer for individual syntax requests.
+    pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: crate::domain::type_facts::service::TypeFactsService<I>,
     /// File-level layout analysis.
@@ -448,6 +450,7 @@ where
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,
                     keys: &self.ports.keys,
+                    renderer: &self.ports.renderer,
                     types: &self.ports.types,
                     layout: &self.ports.layout,
                     indentation: &self.ports.indentation,

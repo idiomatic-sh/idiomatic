@@ -134,6 +134,7 @@ where
             ),
             shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
             keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            renderer: domain::rendering::service::RenderingService::new(instruments.clone()),
             types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(
@@ -223,6 +224,7 @@ where
             ),
             shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
             keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            renderer: domain::rendering::service::RenderingService::new(instruments.clone()),
             types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(

@@ -96,6 +96,7 @@ pub(crate) fn walk() -> PythonWalk<
             terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(QuietKit),
             shapes: crate::domain::shape_facts::service::ShapeFactsService::new(QuietKit),
             keys: crate::domain::key_facts::service::KeyFactsService::new(QuietKit),
+            renderer: crate::domain::rendering::service::RenderingService::new(QuietKit),
             types: crate::domain::type_facts::service::TypeFactsService::new(QuietKit),
             layout: crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
             indentation: crate::domain::indent_region::service::IndentRegionService::new(

@@ -14,7 +14,6 @@ use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
-use crate::domain::rendering::service::RenderingService;
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 
@@ -90,6 +89,7 @@ fn with_python_file<N, B, F, L, I, R>(
         terminals: walk_file.terminals,
         shapes: walk_file.shapes,
         keys: walk_file.keys,
+        renderer: walk_file.renderer,
         types: walk_file.types,
         layout: walk_file.layout,
         indentation: walk_file.indentation,
@@ -354,10 +354,10 @@ pub(super) fn render_file(
     else {
         return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
     };
-    if role == RenderRole::AssignmentTarget && RenderingService.target(expr) == Flag::Lowered {
+    if role == RenderRole::AssignmentTarget && file.renderer.target(expr) == Flag::Lowered {
         return RenderOutcome::NotApplicable;
     }
-    match RenderingService.render(expr, role, file.syntax.text) {
+    match file.renderer.render(expr, role, file.syntax.text) {
         Some(text) => RenderOutcome::Rendered(words.intern(TextBytes::from(text.0.as_bytes()))),
         None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
     }

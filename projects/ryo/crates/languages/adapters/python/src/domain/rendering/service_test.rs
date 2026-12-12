@@ -15,6 +15,12 @@ type Failure = ();
 /// Case rows checking parenthesization and rendering for expression roles.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("attribute_receiver_renders_the_nested_tuple_as_one_expression"),
+        word: Word::Succeeds,
+        input: || ("(obj.items[0],other)\n", RenderRole::AttributeReceiver),
+        expect: Expect::Value(Some("(obj.items[0], other)")),
+    },
+    Case {
         name: CaseName("attribute_receiver_refuses_unproven_binary_expression"),
         word: Word::Succeeds,
         input: || ("a + 1\n", RenderRole::AttributeReceiver),
@@ -40,7 +46,13 @@ fn subject((source, role): Input) -> Value {
             }
         });
         rendered = expr
-            .and_then(|expr_ref| RenderingService.render(expr_ref, role, NameText::from(source)))
+            .and_then(|expr_ref| {
+                RenderingService::new(crate::fixtures::contract::QuietKit).render(
+                    expr_ref,
+                    role,
+                    NameText::from(source),
+                )
+            })
             .map(|value| value.0);
     });
     rendered.map(|text| -> &'static str { Box::leak(text.into_boxed_str()) })

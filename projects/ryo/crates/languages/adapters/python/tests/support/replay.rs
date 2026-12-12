@@ -1,4 +1,6 @@
 //! Verified whole and keyed Python fills against the provider conformance row fixtures.
+mod render;
+
 use super::{
     contract::{Cell, decode_columns, dfs_order_map, remap_nodes},
     relations::catalog_fixtures,
@@ -398,6 +400,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         IndentRegion at "ryo_python::domain::indent_region::service::IndentRegionService.fill" => ("named.indent_region", "indent_region", "input.py"),
     );
     register_manifests(&mut suite)?;
+    suite.run::<render::Receiver>(fixtures.join("render/case.toml"))?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
     ryo_replay::recognition_cases!(
         suite,

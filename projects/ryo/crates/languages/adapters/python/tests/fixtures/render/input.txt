@@ -1,0 +1,1 @@
+result = (obj.items[0],other)

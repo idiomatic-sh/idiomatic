@@ -36,6 +36,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             terminals: &walk.ports.terminals,
             shapes: &walk.ports.shapes,
             keys: &walk.ports.keys,
+            renderer: &walk.ports.renderer,
             types: &walk.ports.types,
             layout: &walk.ports.layout,
             syntax: SyntaxFile {
