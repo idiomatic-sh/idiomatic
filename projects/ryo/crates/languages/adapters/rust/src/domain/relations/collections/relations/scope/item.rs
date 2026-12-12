@@ -24,7 +24,7 @@ impl RustFill for ScopeItem {
 
     ryo_language::fills! {
         method ScopeItem;
-        fn fill(file: &mut RustFile<'_>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
             let FileParts { tree, .. } = FileViewService.split(file);
             let wanted = [
                 kind_bits(Kind::Node(Node::SourceFile)),

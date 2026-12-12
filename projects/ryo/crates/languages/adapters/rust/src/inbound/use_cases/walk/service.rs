@@ -86,7 +86,7 @@ where
     I: ryo_language::Instruments,
 {
     type File<'f>
-        = WalkFile<'f, WalkNotes<N, I>>
+        = WalkFile<'f, WalkNotes<N, I>, crate::domain::rust_shapes::service::RustShapesService<I>>
     where
         Self: 'f;
 

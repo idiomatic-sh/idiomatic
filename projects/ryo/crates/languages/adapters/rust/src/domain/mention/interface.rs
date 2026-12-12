@@ -8,7 +8,7 @@ pub(crate) trait Mention {
     /// Writes all `mention` rows into `sink` in `MENTION.columns` order.
     fn fill(
         &self,
-        file: &mut RustFile<'_>,
+        file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;

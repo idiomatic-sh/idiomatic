@@ -31,7 +31,7 @@ impl RustFill for StringLiteralItem {
     ryo_language::fills! {
         method StringLiteralItem;
         fn fill(
-            file: &mut RustFile<'_>,
+            file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             words: &mut Dictionary,
             rows: &mut impl Rows<StringLiteralRow>,
         ) {

@@ -22,7 +22,7 @@ where
     /// Fills `rows` from `file`, interning any derived text in `words`.
     fn fill(
         instruments: &impl ryo_language::Instruments,
-        file: &mut RustFile<'_>,
+        file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
@@ -31,7 +31,10 @@ where
 /// Operations over a walked Rust file view.
 pub(crate) trait FileView {
     /// Splits `file` into independent borrows of its tree, symbols, model, and finished `FileTree`.
-    fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a>;
+    fn split<'a>(
+        &self,
+        file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
+    ) -> FileParts<'a>;
 
     /// Iterates element positions in preorder according to `scope`.
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position>;
@@ -51,7 +54,7 @@ pub(crate) trait FileView {
     fn fill_relation<F>(
         &self,
         instruments: &impl ryo_language::Instruments,
-        file: &mut RustFile<'_>,
+        file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where

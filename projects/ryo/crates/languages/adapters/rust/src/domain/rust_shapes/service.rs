@@ -14,18 +14,36 @@ use ryo_language::{
     SymbolTableService, Symbols, Tree,
 };
 
-/// Stateless service implementing `Shapes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RustShapesService;
+/// Prepares structural classes for each requested file.
+#[derive(Debug)]
+pub(crate) struct RustShapesService<I> {
+    /// The measuring kit selected at link time.
+    instruments: I,
+}
 
-impl RustShapes for RustShapesService {
+impl<I> RustShapesService<I> {
+    /// Binds the provider's kit for all shape requests.
+    #[must_use = "returns the shape reader"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> RustShapes for RustShapesService<I> {
     fn prepare<'a>(
         &self,
         tree: &Tree<'_>,
         indexes: &'a ReadIndexes,
         symbols: &mut Symbols,
     ) -> Option<ShapeClasses<'a>> {
-        match LanguageShapesService.prepare_shapes(
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustShapesService.prepare)
+            )));
+        let classes = match LanguageShapesService.prepare_shapes(
             &indexes.shapes,
             tree.elements,
             ShapeExtent::OwnTree,
@@ -39,7 +57,9 @@ impl RustShapes for RustShapesService {
         ) {
             PreparedShapes::Ready(classes) => Some(classes),
             PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => None,
-        }
+        };
+        self.instruments.leave(mark, &[]);
+        classes
     }
 }
 

@@ -14,7 +14,10 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
-    fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
+    fn split<'a>(
+        &self,
+        file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
+    ) -> FileParts<'a> {
         FileParts {
             tree: Tree {
                 elements: &*file.elements,
@@ -52,7 +55,7 @@ impl FileView for FileViewService {
     fn fill_relation<F>(
         &self,
         instruments: &impl ryo_language::Instruments,
-        file: &mut RustFile<'_>,
+        file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where

@@ -6,8 +6,7 @@ use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::rust_shapes::interface::RustShapes as _;
-use crate::domain::rust_shapes::service::RustShapesService;
+use crate::domain::rust_shapes::interface::RustShapes;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::service::{end, is_token, kind_bits, start};
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -26,10 +25,11 @@ impl RustFill for ExpressionShapeItem {
     ryo_language::fills! {
         method ExpressionShapeItem;
         fn fill(
-            file: &mut RustFile<'_>,
+            file: &mut RustFile<'_, impl RustShapes>,
             _words: &mut Dictionary,
             rows: &mut impl Rows<ExpressionShapeRow>,
         ) {
+            let shapes = file.shapes;
             let FileParts {
                 tree,
                 symbols,
@@ -40,7 +40,7 @@ impl RustFill for ExpressionShapeItem {
                 if ElementReadsService.kind_at(tree.elements, at) != root_kind {
                     continue;
                 }
-                match RustShapesService.prepare(&tree, model, symbols) {
+                match shapes.prepare(&tree, model, symbols) {
                     Some(index) => {
                         for expression in ElementReadsService.positions(tree.elements) {
                             if is_token(&tree, expression) != Leaf::Node || expression == at {

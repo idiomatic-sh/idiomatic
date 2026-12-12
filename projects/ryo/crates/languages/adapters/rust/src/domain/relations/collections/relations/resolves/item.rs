@@ -23,7 +23,7 @@ impl RustFill for ResolvesItem {
 
     ryo_language::fills! {
         method ResolvesItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let path_type_kind = kind_bits(Kind::Node(Node::PathType));
             for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {

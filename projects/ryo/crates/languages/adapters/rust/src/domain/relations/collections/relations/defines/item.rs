@@ -28,7 +28,7 @@ impl RustFill for DefinesItem {
 
     ryo_language::fills! {
         method DefinesItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<DefinesRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<DefinesRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let wanted = [
                 kind_bits(Kind::Node(Node::Struct)),

@@ -22,7 +22,7 @@ impl RustFill for VisibilityItem {
 
     ryo_language::fills! {
         method VisibilityItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<VisibilityRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<VisibilityRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let vis_kind = kind_bits(Kind::Node(Node::Visibility));
             for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {

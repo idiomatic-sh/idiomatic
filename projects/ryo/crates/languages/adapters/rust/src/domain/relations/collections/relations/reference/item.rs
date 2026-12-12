@@ -25,7 +25,7 @@ impl RustFill for ReferenceItem {
 
     ryo_language::fills! {
         method ReferenceItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ReferenceRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<ReferenceRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let path_kind = kind_bits(Kind::Node(Node::Path));
             for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {

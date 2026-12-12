@@ -33,6 +33,8 @@ enum Given {
     CoverageAbsent,
     /// Verifies `Demand::Columns` fills all 4 columns of `function` and answers `Answered(Asked)`.
     DemandColumns,
+    /// The structural index is requested only for shape rows.
+    ShapeDemand,
     /// Verifies `Demand::Exists` fills `function` and answers `Answered(Asked)`.
     DemandExists,
     /// Verifies requesting an unknown named relation returns `WalkError::Unsupported`.
@@ -81,6 +83,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::CoverageAbsent,
         expect: Expect::Value("absent,absent"),
+    },
+    Case {
+        name: CaseName("shape_preparation_runs_only_for_expression_shape"),
+        word: Word::Succeeds,
+        input: || Given::ShapeDemand,
+        expect: Expect::Value("ok"),
     },
     Case {
         name: CaseName("demand_columns_fills_all_columns_and_answers_asked"),
@@ -280,6 +288,34 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
     Ok("asked,4,1")
 }
 
+/// A non-shape fill leaves the lazy index untouched. A shape fill prepares one index for all rows.
+fn probe_shape_demand() -> Result<&'static str, WalkError> {
+    let kit = CountingKit {
+        point: Some("ryo_rust::domain::rust_shapes::service::RustShapesService.prepare".into()),
+        ..CountingKit::default()
+    };
+    let instance_with_probe = walk_with(kit.clone());
+    for (relation, calls, rows) in [
+        (Relation::Function, 0_usize, 1_usize),
+        (Relation::ExpressionShape, 1, 34),
+    ] {
+        let answer = fill_with(
+            &instance_with_probe,
+            SourcePath::from("sample.rs"),
+            SyntaxSource(include_bytes!(
+                "../../../../tests/fixtures/relations/expression_shape/input.rs"
+            )),
+            relation,
+            all_columns(Count::from(4_usize)),
+        )?;
+        assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
+        assert_eq!(usize::from(answer.rows), rows);
+        assert_eq!(kit.enters.load(Ordering::Relaxed), calls);
+        assert_eq!(kit.leaves.load(Ordering::Relaxed), calls);
+    }
+    Ok("ok")
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -324,6 +360,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
+        Given::ShapeDemand => probe_shape_demand(),
         Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
             let summary = fill_with(

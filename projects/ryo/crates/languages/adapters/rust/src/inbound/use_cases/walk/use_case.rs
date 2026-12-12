@@ -114,7 +114,7 @@ impl WalkScratch for RustScratch {
 /// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
 /// buffers and the injected notes codec.
 #[derive(Debug)]
-pub(crate) struct WalkFile<'f, N> {
+pub(crate) struct WalkFile<'f, N, H> {
     /// Finished syntax tree written during the walk.
     pub(crate) tree: &'f FileTree,
     /// Bitset marking which positions in `tree` were emitted as tokens.
@@ -124,7 +124,7 @@ pub(crate) struct WalkFile<'f, N> {
     /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
     pub(crate) elements_ready: Flag,
     /// Domain view over the walked file's elements, symbols, and reusable indexes.
-    pub(crate) view: RustFile<'f>,
+    pub(crate) view: RustFile<'f, H>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
 }
@@ -301,7 +301,7 @@ fn hydrate_segment(
 
 /// Lazily hydrates `file.view.elements` and `file.view.symbols` from `file.tree` on the first
 /// semantic fill, named relation fill, or note request for the current file.
-pub(super) fn ensure_elements<N>(file: &mut WalkFile<'_, N>) {
+pub(super) fn ensure_elements<N, H>(file: &mut WalkFile<'_, N, H>) {
     if file.elements_ready == Flag::Raised {
         return;
     }
@@ -378,6 +378,8 @@ pub(crate) struct WalkPorts<S, N, I>
 where
     I: Instruments,
 {
+    /// Prepares the structural index on demand.
+    pub(crate) shapes: crate::domain::rust_shapes::service::RustShapesService<I>,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: FieldClassifier<I>,
     /// Native file recognition, bound at provider construction.
@@ -585,6 +587,7 @@ where
             hydrate_open: &mut scratch.hydrate_open,
             elements_ready: Flag::Lowered,
             view: RustFile {
+                shapes: &self.ports.shapes,
                 elements: &mut scratch.elements,
                 source: request.source,
                 file: request.file,

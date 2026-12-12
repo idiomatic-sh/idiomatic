@@ -131,6 +131,9 @@ where
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
+            shapes: crate::domain::rust_shapes::service::RustShapesService::new(
+                instruments.clone(),
+            ),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {

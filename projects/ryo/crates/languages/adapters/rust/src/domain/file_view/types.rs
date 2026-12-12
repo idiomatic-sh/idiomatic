@@ -14,7 +14,9 @@ pub(crate) struct RustWalk<P = ()> {
 /// One walked file as the fillers read it: the finished file tree, the file's syntax elements in
 /// preorder, and reusable indexes.
 #[derive(Debug)]
-pub(crate) struct RustFile<'f> {
+pub(crate) struct RustFile<'f, H> {
+    /// The shape reader bound when linking this provider.
+    pub(crate) shapes: &'f H,
     /// The file's elements in preorder, lent exclusively so the view can cross threads.
     pub(crate) elements: &'f mut Elements,
     /// The bytes of the file.

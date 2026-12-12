@@ -29,7 +29,7 @@ impl RustFill for ParameterItem {
 
     ryo_language::fills! {
         method ParameterItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ParameterRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<ParameterRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let wanted = [
                 kind_bits(Kind::Node(Node::Fn)),

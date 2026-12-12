@@ -22,7 +22,7 @@ impl RustFill for InheritsItem {
 
     ryo_language::fills! {
         method InheritsItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<InheritsRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<InheritsRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let wanted = [
                 kind_bits(Kind::Node(Node::Trait)),

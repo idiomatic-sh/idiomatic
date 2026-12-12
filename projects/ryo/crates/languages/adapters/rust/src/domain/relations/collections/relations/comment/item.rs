@@ -20,7 +20,7 @@ impl RustFill for CommentItem {
 
     ryo_language::fills! {
         method CommentItem;
-        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<CommentRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<CommentRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let comment_kind = kind_bits(Kind::Token(Token::Comment));
             for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
