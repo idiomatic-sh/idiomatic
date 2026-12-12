@@ -101,10 +101,10 @@ use crate::kernels::concepts::columns::schema::{
 use crate::kernels::concepts::partitions::schema::{
     GraphColumns, PartitionGroup, PartitionHash, Partitions,
 };
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use ryo_table::table::service::column_number;
 use ryo_table::{
     CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, StoredRead, TableColumns,
-    TableWrite,
 };
 use std::hash::Hasher as _;
 
@@ -288,7 +288,7 @@ pub(crate) fn row_numbers(
 
 /// A writer can obtain each output value directly from its source without a separately owned row.
 pub(crate) fn append_row(
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     width: Count,
     kind: impl Fn(ColumnNumber) -> CellKind,
     value: impl Fn(ColumnNumber) -> CellWord,
@@ -298,7 +298,7 @@ pub(crate) fn append_row(
 
 /// Forward an original row directly to the store, including its zero-column multiplicity.
 pub(crate) fn selected(
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     source: &impl StoredRead,
     columns: &[impl ColumnRead],
     row: RowNumber,
@@ -313,7 +313,7 @@ pub(crate) fn selected(
 
 /// Append one computed field to a borrowed source row without materializing its prefix.
 pub(crate) fn with_field(
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     source: &impl StoredRead,
     columns: &[impl ColumnRead],
     at: RowNumber,
@@ -325,7 +325,7 @@ pub(crate) fn with_field(
 
 /// Lend the source prefix and produce each additional field only when the store reads it.
 pub(crate) fn with_fields(
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     source: &impl StoredRead,
     columns: &[impl ColumnRead],
     at: RowNumber,
@@ -420,7 +420,7 @@ fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
 /// Write one partitioned result directly from its representative input row.
 pub(crate) fn emit_partitioned<C>(
     columns: &GraphColumns<C>,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     kinds: &[CellKind],
     first: RowNumber,
     origin: CellWord,

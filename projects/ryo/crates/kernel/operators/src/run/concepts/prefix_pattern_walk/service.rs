@@ -4,8 +4,9 @@ use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::arguments::types::ExistsMark;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, BytePredicate, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal,
-    PatternGuard, PatternKindDispatch, PrefixMatcherId, PrefixReg, ProbeStep, SyntaxPrefixProgram,
+    AxisPatternDir, BytePredicate, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,
+    PatternChildOrdinal, PatternGuard, PatternKindDispatch, PrefixMatcherId, PrefixReg, ProbeStep,
+    SyntaxPrefixProgram,
 };
 use crate::prepare::concepts::prefix_anchors::service::{
     build_kind_dispatch, build_pattern_dispatch,
@@ -13,7 +14,8 @@ use crate::prepare::concepts::prefix_anchors::service::{
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::run::concepts::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::run::concepts::prefix_match::service::{
-    EvalOutcome, eval_field_condition, eval_node_check, eval_ordinal_cmp, resolve_text,
+    EvalOutcome, GuardEvalCtx, eval_field_condition, eval_node_check, eval_ordinal_cmp,
+    eval_pattern_guards, resolve_text,
 };
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_table::{CellWord, Count, Position};
@@ -473,44 +475,28 @@ where
     }
 }
 
-/// Evaluate all pairwise/ordinal guards on the fully bound `regs`.
+/// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
 pub(crate) fn eval_guards<T>(
-    tree: &T,
+    ctx: &PatternEvalCtx<'_, T>,
     guards: &[PatternGuard],
+    child_counts: &[ChildCountSpec],
     regs: &[Position; MAX_PATTERN_REGS],
-) -> Presence
+) -> EvalOutcome
 where
     T: TreeRead,
 {
-    for guard in guards {
-        let holds = match *guard {
-            PatternGuard::RegNe(lhs_reg, rhs_reg) => {
-                regs.get(usize::from(lhs_reg.0)) != regs.get(usize::from(rhs_reg.0))
-            }
-            PatternGuard::OrdinalCmp(lhs_reg, rhs_reg, op) => {
-                let (Some(&lhs_pos), Some(&rhs_pos)) = (
-                    regs.get(usize::from(lhs_reg.0)),
-                    regs.get(usize::from(rhs_reg.0)),
-                ) else {
-                    return Presence::Absent;
-                };
-                let lhs = PatternChildOrdinal(u32::from(tree.ordinal_of(lhs_pos)));
-                let rhs = PatternChildOrdinal(u32::from(tree.ordinal_of(rhs_pos)));
-                eval_ordinal_cmp(lhs, rhs, op) == Presence::Present
-            }
-            PatternGuard::OrdinalLit(reg, op, lit) => {
-                let Some(&pos) = regs.get(usize::from(reg.0)) else {
-                    return Presence::Absent;
-                };
-                let lhs = PatternChildOrdinal(u32::from(tree.ordinal_of(pos)));
-                eval_ordinal_cmp(lhs, lit, op) == Presence::Present
-            }
-        };
-        if !holds {
-            return Presence::Absent;
-        }
-    }
-    Presence::Present
+    eval_pattern_guards(
+        &GuardEvalCtx {
+            predicates: ctx.predicates,
+            input: ctx.input,
+            is_own: ctx.is_own,
+            limit: ctx.limit,
+            has_embedded: ctx.has_embedded,
+        },
+        guards,
+        child_counts,
+        regs,
+    )
 }
 
 /// Borrow the pre-resolved `KindBits` slice for register `reg` of `mid` in `dispatch`.

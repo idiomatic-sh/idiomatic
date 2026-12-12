@@ -192,7 +192,7 @@ pub(crate) fn run(
     shape: &Shape,
     phase: &RunPhase<'_>,
     resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_symbols::Lookup as _;

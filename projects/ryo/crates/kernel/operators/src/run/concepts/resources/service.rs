@@ -634,7 +634,7 @@ pub(crate) fn write_numbers(
     keys: &[ryo_table::ColumnNumber],
     cursors: &[impl ColumnRead],
     numbers: &[ryo_table::CellWord],
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) {
     let index =
         |column: ryo_table::ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);

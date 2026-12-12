@@ -1,6 +1,7 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
@@ -10,63 +11,17 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
 use ryo_relations::NodeId;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, TableWrite,
-    Tables,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, Tables,
 };
 use ryo_tree::TreeRead as _;
 use std::collections::VecDeque;
 use std::hash::Hasher as _;
 use std::ops::ControlFlow;
 
-/// Maximum slot count retained in a local `VisitedNodes` table across start rows (8192 × 16B = 128 KiB).
-const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;
-
-/// Initial power-of-two slot count when allocating `VisitedNodes`.
-const INITIAL_VISITED_SLOTS: usize = 16;
-
-/// Generation stamp invalidating `VisitedNodes` entries in O(1).
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct VisitEpoch(u32);
-
-/// Count of nodes marked visited in the active epoch.
-#[derive(Clone, Copy)]
-struct VisitedCount(usize);
-
-/// Power-of-two bitmask for open-addressed `VisitedNodes` slots.
-#[derive(Clone, Copy)]
-struct VisitedMask(usize);
-
-/// Slot offset within a `VisitedNodes` buffer.
-#[derive(Clone, Copy)]
-struct VisitedIndex(usize);
-
-/// Whether a node had already been visited during the current walk.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NodeEncounter {
-    /// First time visiting this node in the active epoch.
-    FirstVisit,
-    /// Node was already marked in the active epoch.
-    AlreadyVisited,
-}
-
-/// One slot in the generation-stamped visited-node set.
-#[derive(Clone, Copy)]
-struct VisitedSlot {
-    /// Generation stamp matching `VisitedNodes::visit_epoch` when occupied.
-    visit_epoch: VisitEpoch,
-    /// Node identity visited in that epoch.
-    node: NodeId,
-}
-
-/// Generation-stamped open-addressed visited set that resets in O(1) without memsetting high-water tables.
-struct VisitedNodes {
-    /// Power-of-two slot buffer.
-    node_slots: Vec<VisitedSlot>,
-    /// Number of nodes inserted in the active epoch.
-    visited_count: VisitedCount,
-    /// Active epoch stamp (always >= 1 when live).
-    visit_epoch: VisitEpoch,
-}
+use super::schema::{
+    INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter, VisitEpoch, VisitedCount,
+    VisitedIndex, VisitedMask, VisitedNodes, VisitedSlot,
+};
 
 /// Create an empty generation-stamped visited set.
 fn visited_new() -> VisitedNodes {
@@ -182,7 +137,7 @@ pub(crate) enum Links<'a, P, R> {
     },
 }
 
-/// Resolve the underlying native `Tree` relation for an edge input (`ordinal` on `node`).
+/// Resolve the underlying native `Tree` relation for an edge input (ordinal 1 on `node`).
 fn edge_relation_input(
     program: &PreparedProgram,
     node: &BoundNode,
@@ -193,12 +148,12 @@ fn edge_relation_input(
             ..
         }) => node.producers.get(1),
         Some(BoundSource::Node(id)) => {
-            let parent = program
+            let up = program
                 .as_ref()
                 .nodes
                 .get(crate::prepare::concepts::demands::service::plan_index(*id).0)?;
-            if matches!(
-                (&parent.call, parent.sources.first()),
+            matches!(
+                (&up.call, up.sources.first()),
                 (
                     Call::Base(_),
                     Some(BoundSource::Tree {
@@ -206,11 +161,9 @@ fn edge_relation_input(
                         ..
                     })
                 )
-            ) {
-                parent.producers.first()
-            } else {
-                None
-            }
+            )
+            .then(|| up.producers.first())
+            .flatten()
         }
         _ => None,
     };
@@ -603,14 +556,8 @@ where
         .map(|at| u64::from(u32::from(*at)).into()))
 }
 
-/// Look up just the reached node in the domain's existing index.
-fn admitted(domain: &impl TableRead, column: ColumnNumber, node: NodeId) -> Option<NodeId> {
-    domain
-        .rows_of(column, u64::from(node).into())
-        .0
-        .first()
-        .map(|_| node)
-}
+/// Maximum contiguous domain row count scanned linearly before building a postings index.
+const SMALL_DOMAIN_SCAN_LIMIT: usize = 4;
 
 /// Emit axis matches after applying the domain and existence policy.
 pub(crate) fn axis_run<S, P, R>(
@@ -620,7 +567,7 @@ pub(crate) fn axis_run<S, P, R>(
     domain: &impl TableRead,
     domain_shape: &Shape,
     links: &Links<'_, P, R>,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -628,11 +575,23 @@ where
     R: TableRead,
 {
     let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
-    if usize::from(domain.rows()) == 0 {
-        return Ok(());
+    let domain_rows = usize::from(domain.rows());
+    if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
+        let cursor = domain.column(domain_id);
+        if let ryo_table::DirectSlice::Contiguous(slice) = cursor.direct_slice() {
+            let ids = slice.get(..domain_rows).unwrap_or(slice);
+            return axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
+                ids.contains(&CellWord::from(u64::from(node)))
+                    .then_some(node)
+            });
+        }
     }
     axis_run_filtered::<S, P, R>(args, input, shape, links, writer, |node| {
-        admitted(domain, domain_id, node)
+        domain
+            .rows_of(domain_id, u64::from(node).into())
+            .0
+            .first()
+            .map(|_| node)
     })
 }
 
@@ -642,7 +601,7 @@ fn axis_run_filtered<S, P, R>(
     input: &impl TableColumns,
     shape: &Shape,
     links: &Links<'_, P, R>,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     allowed: impl Fn(NodeId) -> Option<NodeId>,
 ) -> Result<(), OperatorFault>
 where
@@ -743,15 +702,15 @@ pub(crate) fn run_filled<S, P>(
     source: &S::Reader<'_>,
     domain: &S::Reader<'_>,
     edge_rows: S::Reader<'_>,
-    out: &mut S::Writer,
+    out: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let s0 = shapes.first().ok_or(OperatorFault::MissingInput)?;
-    let s1 = shapes.get(1).ok_or(OperatorFault::MissingInput)?;
-    let s2 = shapes.get(2).ok_or(OperatorFault::MissingInput)?;
+    let [s0, s1, s2, ..] = shapes else {
+        return Err(OperatorFault::MissingInput);
+    };
     let links = row_links::<P, _>(edge_rows, s1)?;
     axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
 }
@@ -764,14 +723,15 @@ pub(crate) fn run_tree<S, P>(
     domain: &S::Reader<'_>,
     inputs: &P,
     extent: NativeExtent,
-    out: &mut S::Writer,
+    out: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let s0 = shapes.first().ok_or(OperatorFault::MissingInput)?;
-    let s2 = shapes.get(2).ok_or(OperatorFault::MissingInput)?;
+    let [s0, _, s2, ..] = shapes else {
+        return Err(OperatorFault::MissingInput);
+    };
     let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
     axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
 }
@@ -783,13 +743,15 @@ pub(crate) fn run_tree_universal<S, P>(
     source: &S::Reader<'_>,
     inputs: &P,
     extent: NativeExtent,
-    out: &mut S::Writer,
+    out: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let s0 = shapes.first().ok_or(OperatorFault::MissingInput)?;
+    let Some(s0) = shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
     let links = tree_links::<S, P, S::Reader<'_>>(inputs, extent);
     axis_run_filtered::<S, P, _>(args, source, s0, &links, out, Some)
 }

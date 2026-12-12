@@ -32,7 +32,7 @@ pub(crate) fn run(
     right: &impl ryo_table::TableColumns,
     order: &[ryo_table::ColumnNumber],
     expected: ryo_table::RowHit,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{all_columns, cursors, row_numbers};
     use crate::run::concepts::resources::service::{first, membership};

@@ -14,7 +14,7 @@ use ryo_table::WorkerShare;
 fn try_materialize_returns_none_when_suspended_or_unbound() {
     let store = Store::<false>::default();
     let mut buffers = open(&store, WorkerShare(1_usize.into()));
-    buffers.as_mut().prefix.suspended_depth = PrefixSuspendDepth(1);
+    buffers.as_mut().prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
     let inputs = builder::Inputs {
         tables: Vec::new(),

@@ -388,3 +388,150 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
     );
     Ok(())
 }
+
+/// Minimal contiguous column cursor used to verify tiny-table linear scan fast paths and NULL parity.
+#[derive(Clone, Copy)]
+struct ContigCursor<'a>(&'a [ryo_table::CellWord]);
+
+impl ryo_table::ColumnRead for ContigCursor<'_> {
+    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        self.0[usize::try_from(u32::from(row)).unwrap()]
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Contiguous(self.0)
+    }
+}
+
+/// Contiguous in-memory table that panics if postings (`rows_of` / `find`) are invoked.
+struct ZeroPostingsContigTable<'a> {
+    kinds: &'a [ryo_table::CellKind],
+    cols: &'a [&'a [ryo_table::CellWord]],
+    rows: usize,
+}
+
+impl ryo_table::StoredRead for ZeroPostingsContigTable<'_> {
+    fn width(&self) -> ryo_table::Count {
+        self.cols.len().into()
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        self.rows.into()
+    }
+    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+        self.kinds[usize::try_from(u32::from(column)).unwrap()]
+    }
+    fn cell(
+        &self,
+        row: ryo_table::RowNumber,
+        column: ryo_table::ColumnNumber,
+    ) -> ryo_table::CellWord {
+        self.cols[usize::try_from(u32::from(column)).unwrap()]
+            [usize::try_from(u32::from(row)).unwrap()]
+    }
+}
+
+impl ryo_table::TableColumns for ZeroPostingsContigTable<'_> {
+    type Cursor<'a>
+        = ContigCursor<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+        ContigCursor(self.cols[usize::try_from(u32::from(column)).unwrap()])
+    }
+}
+
+impl ryo_table::TableRead for ZeroPostingsContigTable<'_> {
+    fn matching(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _key: ryo_table::CellWord,
+        _into: &mut Vec<ryo_table::RowNumber>,
+    ) {
+        panic!("tiny contiguous table must bypass matching postings build");
+    }
+    fn rows_of(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _value: ryo_table::CellWord,
+    ) -> ryo_table::MatchedRows<'_> {
+        panic!("tiny contiguous table must bypass rows_of postings build");
+    }
+    fn find(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _value: ryo_table::CellWord,
+        _accept: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> ryo_table::RowHit {
+        panic!("tiny contiguous table must bypass find postings build");
+    }
+}
+
+#[test]
+fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
+-> Result<(), crate::OperatorFault> {
+    use crate::operator_catalog::collections::operators::select::types::Candidates;
+    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+    use crate::operator_catalog::concepts::select_execution::service::{
+        next_candidate, open_candidates,
+    };
+    use ryo_table::{CellKind, CellWord, RowHit, Shape, ShapeColumn, TableWrite as _, Tables as _};
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "k".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let left_col: &[CellWord] = &[
+        CellWord::from(1_u64),
+        CellWord::from(2_u64),
+        CellWord::from(u64::MAX),
+    ];
+    let right_col: &[CellWord] = &[CellWord::from(2_u64), CellWord::from(u64::MAX)];
+    let left = ZeroPostingsContigTable {
+        kinds: &[CellKind::Node],
+        cols: &[left_col],
+        rows: 3,
+    };
+    let right = ZeroPostingsContigTable {
+        kinds: &[CellKind::Node],
+        cols: &[right_col],
+        rows: 2,
+    };
+
+    // Antijoin: raw CellWord equality (u64::MAX == u64::MAX IS matched & excluded!).
+    let args = crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["k".to_owned().into()],
+        right_on: vec!["k".to_owned().into()],
+    };
+    let mut store = crate::test_tables::Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    let mut writer = store.write(&prepared, 3.into());
+    super::item::run_with_elision(
+        &args,
+        &left,
+        &right,
+        &shape,
+        &shape,
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General,
+        &mut writer,
+    )?;
+    assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
+
+    // Select equijoin LinearPair: u64::MAX == u64::MAX is FALSE (must NOT match!).
+    let inputs = [left, right];
+    let mut scan = open_candidates(
+        &Candidates::Pair {
+            left: 0.into(),
+            right: 0.into(),
+        },
+        &ProbeMark::Unmarked,
+        &inputs,
+    )?;
+    let mut pairs = Vec::new();
+    while let Some(pair) = next_candidate(&mut scan, RowHit::Miss)? {
+        assert!(pair.len() > 1);
+        pairs.push((u32::from(pair[0]), u32::from(pair[1])));
+    }
+    assert_eq!(pairs, vec![(1, 0)]);
+    Ok(())
+}

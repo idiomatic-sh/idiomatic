@@ -4,10 +4,14 @@ use crate::compare::types::LiteralWord;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{
-    MatcherPlan, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
+    ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
+    PrefixPhysicalCol, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{PlanNodeId, PreparedProgram};
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState};
+use crate::run::concepts::prefix_match::service::{
+    ChildCountOutcome, GuardEvalCtx, count_matching_children,
+};
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{
@@ -22,25 +26,31 @@ use ryo_table::{
 use ryo_tree::{Presence, TokenText, TreeRead as _, TreeText as _};
 
 /// Bundled output specification passed to [`write_hit_tuples`].
-struct WriteSpec<'a> {
+pub(crate) struct WriteSpec<'a> {
+    /// Compiled prefix program supplying predicates and constant texts.
+    pub program: &'a SyntaxPrefixProgram,
     /// Target plan node whose output slot receives the finalized table.
-    node: PlanNodeId,
+    pub node: PlanNodeId,
     /// Declared output schema.
-    shape: &'a Shape,
+    pub shape: &'a Shape,
     /// Output columns in physical table order.
-    output: &'a [PrefixOutCol],
+    pub output: &'a [PrefixOutCol],
+    /// Direct child-count specifications of the active `TreePattern` (empty for `SingleNode`).
+    pub child_counts: &'a [ChildCountSpec],
     /// Number of `Position` words stored per hit tuple (`1..=MAX_PATTERN_REGS`).
-    stride: Count,
+    pub stride: Count,
     /// Whether output rows must be deduplicated in encounter order.
-    dedup: PrefixDedup,
+    pub dedup: PrefixDedup,
     /// Whether base text spans must be validated even when `Text` is not projected.
-    validate_base_text: Presence,
+    pub validate_base_text: Presence,
+    /// Active native tree extent (`Own` vs `Whole`).
+    pub extent: NativeExtent,
     /// Active open file word.
-    file: CellWord,
+    pub file: CellWord,
 }
 
 /// Slice sorted tree positions to the visible extent (`Own` vs `Whole`).
-fn slice_for_extent(
+pub(crate) fn slice_for_extent(
     slice: &[Position],
     extent: NativeExtent,
     own_end: Position,
@@ -54,7 +64,7 @@ fn slice_for_extent(
 }
 
 /// Validate that a `Carries + AsWritten` element span lies inside `source` (`InvalidSpan` otherwise).
-fn validate_text_span<T>(
+pub(crate) fn validate_text_span<T>(
     tree: &T,
     source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
     text_kinds: &[TextCarriage],
@@ -79,23 +89,98 @@ where
     Ok(())
 }
 
-/// Decode one [`PrefixOutCol`] from a matched hit tuple `tuple`, interning `Text`/`Field` only on demand.
-fn out_word<S>(
-    buffers: &mut FileBuffers<S>,
+/// Evaluate one `ChildCount` output column on matched position `at`.
+fn child_count_word<S>(
+    spec: &WriteSpec<'_>,
+    at: Position,
+    count_spec: &ChildCountSpec,
     inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-    col: PrefixOutCol,
-    tuple: &[Position],
-    file: CellWord,
+    resources: &impl Resources,
 ) -> Result<CellWord, OperatorFault>
 where
     S: Tables,
 {
+    let tree = inputs.tree();
+    let own_end = tree.own_end();
+    let elem_limit =
+        Position::from(u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX));
+    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
+        < usize::from(tree.element_count())
+    {
+        Presence::Present
+    } else {
+        Presence::Absent
+    };
+    let (is_own, limit) = if matches!(spec.extent, NativeExtent::Own) {
+        (Presence::Present, own_end)
+    } else {
+        (Presence::Absent, elem_limit)
+    };
+    let field_words = match inputs.field_words() {
+        FieldWords::Fixed(words) | FieldWords::File(words) => words,
+    };
+    let pass_in = crate::run::types::PrefixPassInput {
+        tree,
+        source: resources.source(),
+        kind_words: inputs.kind_words(),
+        field_words,
+        text_kinds: inputs.text_kinds(),
+    };
+    let guard_ctx = GuardEvalCtx {
+        predicates: &spec.program.predicates,
+        input: &pass_in,
+        is_own,
+        limit,
+        has_embedded,
+    };
+    match count_matching_children(&guard_ctx, at, count_spec) {
+        ChildCountOutcome::Count(count) => {
+            Ok(crate::run::concepts::resources::service::count_word(
+                RowCount::from(usize::from(count)),
+            ))
+        }
+        ChildCountOutcome::Fallback => Err(OperatorFault::InvalidSpan),
+    }
+}
+
+/// Decode one [`PrefixOutCol`] from a matched hit tuple `tuple`, interning `Text`/`Field` only on demand.
+pub(crate) fn out_word<S>(
+    spec: &WriteSpec<'_>,
+    col: PrefixOutCol,
+    tuple: &[Position],
+    buffers: &mut FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    resources: &mut impl Resources,
+) -> Result<CellWord, OperatorFault>
+where
+    S: Tables,
+{
+    match col {
+        PrefixOutCol::Const(_, word) => return Ok(word),
+        PrefixOutCol::ConstText(text_id) => {
+            let Some(bytes) = spec
+                .program
+                .texts
+                .get(usize::try_from(text_id.0).unwrap_or(usize::MAX))
+            else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
+            let id = resources.symbols().intern(bytes.0.as_ref().into());
+            return Ok(u64::from(u32::from(id)).into());
+        }
+        PrefixOutCol::ChildCount(slot_reg, spec_idx) => {
+            let (Some(&at), Some(count_spec)) = (
+                tuple.get(usize::from(slot_reg.0)),
+                spec.child_counts.get(usize::from(spec_idx.0)),
+            ) else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
+            return child_count_word(spec, at, count_spec, inputs, resources);
+        }
+        PrefixOutCol::Tree(..) => {}
+    }
     let PrefixOutCol::Tree(slot_reg, phys) = col else {
-        return match col {
-            PrefixOutCol::Const(_, word) => Ok(word),
-            PrefixOutCol::Tree(..) => Err(OperatorFault::ShapeMismatch),
-        };
+        return Err(OperatorFault::ShapeMismatch);
     };
     let Some(&at) = tuple.get(usize::from(slot_reg.0)) else {
         return Err(OperatorFault::ShapeMismatch);
@@ -108,7 +193,7 @@ where
             .get(usize::from(u16::from(tree.kind_of(at))))
             .copied()
             .ok_or(OperatorFault::Unbound),
-        PrefixPhysicalCol::File => Ok(file),
+        PrefixPhysicalCol::File => Ok(spec.file),
         PrefixPhysicalCol::Span => {
             let range = tree.span_of(at);
             Ok(
@@ -166,7 +251,7 @@ where
 }
 
 /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
-fn deduplicate_table<S>(
+pub(crate) fn deduplicate_table<S>(
     buffers: &mut FileBuffers<S>,
     spec: &WriteSpec<'_>,
     raw_table: S::Table,
@@ -210,10 +295,23 @@ where
 }
 
 /// Number of `Position` words stored per hit in `PrefixScratch::hit_positions`.
-fn matcher_hit_stride(matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher) -> Count {
+pub(crate) fn matcher_hit_stride(
+    matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
+) -> Count {
     match &matcher.plan {
         MatcherPlan::SingleNode { .. } => Count::from(1_usize),
         MatcherPlan::TreePattern(pattern) => Count::from(pattern.emit_regs.len()),
+        MatcherPlan::Union(_) => Count::from(0_usize),
+    }
+}
+
+/// Borrow the child-count specs attached to `matcher` (empty for non-`TreePattern` matchers).
+pub(crate) fn matcher_child_counts(
+    matcher: &crate::prepare::concepts::prefix::types::PrefixMatcher,
+) -> &[ChildCountSpec] {
+    match &matcher.plan {
+        MatcherPlan::TreePattern(pattern) => &pattern.child_counts,
+        MatcherPlan::SingleNode { .. } | MatcherPlan::Union(_) => &[],
     }
 }
 
@@ -268,7 +366,7 @@ where
                 continue;
             }
             for (field, &col) in fields.iter_mut().zip(spec.output) {
-                let word = out_word(buffers, inputs, resources, col, tuple, spec.file)?;
+                let word = out_word(spec, col, tuple, buffers, inputs, resources)?;
                 field.push(word);
             }
         }
@@ -344,7 +442,7 @@ where
 }
 
 /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
-fn resolve_pending_state<S>(
+pub(crate) fn resolve_pending_state<S>(
     program: &PreparedProgram,
     matcher_id: crate::prepare::concepts::prefix::types::PrefixMatcherId,
     extent: NativeExtent,
@@ -376,10 +474,10 @@ where
             matcher_id,
             &pass_in,
             None,
-            &mut buffers.as_mut().prefix,
+            buffers.as_mut().prefix_mut(),
         );
         let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-        state = *buffers.as_ref().prefix.states.get(mid)?;
+        state = *buffers.as_ref().prefix_ref()?.states.get(mid)?;
     }
     Some(state)
 }
@@ -404,7 +502,7 @@ where
         | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
             let start = usize::try_from(state.hit_start.0).unwrap_or(0);
             let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-            let hit_positions = std::mem::take(&mut buffers.as_mut().prefix.hit_positions);
+            let hit_positions = std::mem::take(&mut buffers.as_mut().prefix_mut().hit_positions);
             let result = write_hit_tuples(
                 buffers,
                 inputs,
@@ -412,7 +510,7 @@ where
                 spec,
                 hit_positions.get(start..end).unwrap_or_default(),
             );
-            buffers.as_mut().prefix.hit_positions = hit_positions;
+            buffers.as_mut().prefix_mut().hit_positions = hit_positions;
             Ok(Some(result?))
         }
         (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
@@ -447,7 +545,7 @@ where
     }
 }
 
-/// Lazily materialize `node` from `PrefixScratch` if evaluated and compatible with `inputs`.
+/// Lazily materialize a single-node or tree-pattern `node` from `PrefixScratch` if evaluated.
 pub(crate) fn try_materialize<S>(
     program: &PreparedProgram,
     node: PlanNodeId,
@@ -461,7 +559,11 @@ where
     let RunPhase::File(file) = inputs.phase() else {
         return Ok(None);
     };
-    if buffers.as_ref().prefix.suspended_depth.0 > 0 {
+    if buffers
+        .as_ref()
+        .prefix_ref()
+        .is_none_or(|scratch| scratch.suspended_depth.0 > 0)
+    {
         return Ok(None);
     }
     let prefix = &program.as_ref().prefix;
@@ -476,8 +578,13 @@ where
     let Some(matcher) = prefix.matchers.get(mid) else {
         return Ok(None);
     };
+    if matches!(matcher.plan, MatcherPlan::Union(_)) {
+        return Ok(None);
+    }
     let initial_state = {
-        let scratch = &buffers.as_ref().prefix;
+        let Some(scratch) = buffers.as_ref().prefix_ref() else {
+            return Ok(None);
+        };
         let Some(&entry) = scratch.states.get(mid) else {
             return Ok(None);
         };
@@ -489,13 +596,14 @@ where
     };
     let extent = match (
         inputs.native_extent(matcher.relation),
-        matcher
-            .edges_relation
-            .map(|edge_rel| inputs.native_extent(edge_rel)),
+        matcher.edges_relation.map(|rel| inputs.native_extent(rel)),
     ) {
         (NativeExtent::Own, None | Some(NativeExtent::Own)) => NativeExtent::Own,
         (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => NativeExtent::Whole,
-        _ => return Ok(None),
+        (
+            NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
+            None | Some(NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole),
+        ) => return Ok(None),
     };
     let Some(state) = resolve_pending_state(
         program,
@@ -527,12 +635,14 @@ where
         MatcherPlan::SingleNode {
             reads_base_text, ..
         } => *reads_base_text,
-        MatcherPlan::TreePattern(_) => Presence::Absent,
+        MatcherPlan::TreePattern(_) | MatcherPlan::Union(_) => Presence::Absent,
     };
     let spec = WriteSpec {
+        program: prefix,
         node,
         shape: &bound.shape,
         output: &binding.output,
+        child_counts: matcher_child_counts(matcher),
         stride: matcher_hit_stride(matcher),
         dedup: binding.dedup,
         validate_base_text: if single_reads_base_text == Presence::Present && !output_has_text {
@@ -540,6 +650,7 @@ where
         } else {
             Presence::Absent
         },
+        extent,
         file,
     };
     materialize_resolved_state(matcher, state, extent, &spec, buffers, inputs, resources)

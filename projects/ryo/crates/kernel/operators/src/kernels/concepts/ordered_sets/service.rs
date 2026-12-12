@@ -7,8 +7,8 @@ use crate::operator_catalog::collections::operators::ordered_match::item::Ordere
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::{finish, writer};
-use crate::run::service::publish;
+use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, writer};
+use crate::run::service::{publish, publish_optional};
 use ryo_table::{TableRead, TableWrite as _, Tables};
 
 /// Pair rows at their nearest eligible positions.
@@ -26,8 +26,8 @@ where
         return Err(OperatorFault::ShapeMismatch);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, 0.into())?;
-        operators::ordered_match::item::run(
+        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+        let outcome = operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
                 shape: left_shape,
@@ -44,10 +44,10 @@ where
             operators::ordered_match::item::Pairing::Nearest(arguments.bound),
             run.excluded,
             &mut out,
-        )?;
-        out.finish()
+        );
+        finish_lazy(out, outcome)?
     };
-    publish(run, result);
+    publish_optional(run, result);
     Ok(())
 }
 
@@ -67,8 +67,8 @@ where
         return Err(OperatorFault::ShapeMismatch);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, 0.into())?;
-        operators::ordered_match::item::run(
+        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+        let outcome = operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
                 shape: left_shape,
@@ -85,10 +85,10 @@ where
             operators::ordered_match::item::Pairing::Consume(run.resources.symbols()),
             None,
             &mut out,
-        )?;
-        out.finish()
+        );
+        finish_lazy(out, outcome)?
     };
-    publish(run, result);
+    publish_optional(run, result);
     Ok(())
 }
 
@@ -180,11 +180,11 @@ where
         return Err(OperatorFault::Unbound);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, 0.into())?;
-        operators::difference::item::run(left, right, order, expected, &mut out)?;
-        out.finish()
+        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+        let outcome = operators::difference::item::run(left, right, order, expected, &mut out);
+        finish_lazy(out, outcome)?
     };
-    publish(run, result);
+    publish_optional(run, result);
     Ok(())
 }
 
@@ -211,7 +211,7 @@ where
     } else {
         crate::operator_catalog::concepts::arguments::types::FileDomain::General
     };
-    let mut out = writer(run.buffers, run.node, 0.into())?;
+    let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
     let answer = operators::antijoin::item::run_with_elision(
         arguments,
         left,
@@ -221,8 +221,8 @@ where
         file_domain,
         &mut out,
     );
-    let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
-    publish(run, result);
+    let result = finish_lazy(out, answer)?;
+    publish_optional(run, result);
     Ok(())
 }
 

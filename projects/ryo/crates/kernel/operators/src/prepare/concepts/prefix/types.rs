@@ -15,6 +15,18 @@ pub(crate) struct PrefixMatcherId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PrefixPredicateId(pub u32);
 
+/// Dense identifier of one deduplicated constant UTF-8 text literal in [`SyntaxPrefixProgram::texts`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PrefixTextId(pub u32);
+
+/// Index into [`TreePattern::child_counts`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ChildCountIdx(pub u8);
+
+/// Signed 64-bit count literal compared against a fused child-count column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PatternCountLit(pub i64);
+
 /// CSR offset into [`SyntaxPrefixProgram::kind_entries`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PrefixDispatchOffset(pub u32);
@@ -65,10 +77,14 @@ pub(crate) enum PrefixOutCol {
     Tree(PrefixReg, PrefixPhysicalCol),
     /// Emit a constant cell word from the prepared plan.
     Const(CellKind, CellWord),
+    /// Emit a constant symbol interned lazily from [`SyntaxPrefixProgram::texts`].
+    ConstText(PrefixTextId),
+    /// Emit the count of direct children of `reg` matching [`TreePattern::child_counts`]`[idx]`.
+    ChildCount(PrefixReg, ChildCountIdx),
 }
 
 /// Whether lazy materialization must deduplicate projected rows in encounter order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PrefixDedup {
     /// Rows are already distinct (or `Multiplicity::All` requires exact multiplicity).
     None,
@@ -232,7 +248,34 @@ pub(crate) struct PatternAxisSpec {
     pub exists: ExistsMark,
 }
 
-/// Pairwise or ordinal guard evaluated on bound registers inside a [`TreePattern`].
+/// Ordinal comparison predicate attached to each counted child in a [`ChildCountSpec`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ChildOrdinalGuard {
+    /// Comparison operator against the child's tree ordinal.
+    pub op: Comparator,
+    /// Literal ordinal bound.
+    pub ordinal: PatternChildOrdinal,
+}
+
+/// Joined `(left, right)` register pair resolved from an antijoin's key columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct AntijoinRegPair {
+    /// Register on the host (left) chain.
+    pub host: PrefixReg,
+    /// Matching register on the excluded (right) chain.
+    pub rhs: PrefixReg,
+}
+
+/// Specification for counting direct children of a bound register (`GroupCount` fusion).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ChildCountSpec {
+    /// Predicate that each counted direct child must satisfy.
+    pub child_check: NodeCheck,
+    /// Optional ordinal literal guards required on each counted child.
+    pub child_ordinals: Box<[ChildOrdinalGuard]>,
+}
+
+/// Pairwise, ordinal, or child-count guard evaluated on bound registers inside a [`TreePattern`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PatternGuard {
     /// Two registers must bind distinct positions (`regs[left] != regs[right]`).
@@ -241,6 +284,8 @@ pub(crate) enum PatternGuard {
     OrdinalCmp(PrefixReg, PrefixReg, Comparator),
     /// Compare `tree.ordinal_of(regs[reg]) <op> literal`.
     OrdinalLit(PrefixReg, Comparator, PatternChildOrdinal),
+    /// Compare matching direct child count of `regs[reg]` against `lit`.
+    ChildCountLit(PrefixReg, ChildCountIdx, Comparator, PatternCountLit),
 }
 
 /// Polarity of a semi-join or anti-join witness check rooted at a pattern register.
@@ -357,9 +402,11 @@ pub(crate) struct TreePattern {
     pub guards: Box<[PatternGuard]>,
     /// Existential / anti-existential witness probes attached to registers.
     pub checks: Box<[ExistentialCheck]>,
+    /// Direct child-count specifications referenced by [`PatternGuard::ChildCountLit`] and [`PrefixOutCol::ChildCount`].
+    pub child_counts: Box<[ChildCountSpec]>,
     /// Precompiled anchor plans (at least 1); runtime picks the rarest anchor per file.
     pub anchors: Box<[AnchorPlan]>,
-    /// Registers written per matched tuple into `PrefixScratch::hit_positions` (`1..=4`).
+    /// Registers written per matched tuple into `PrefixScratch::hit_positions` (`1..=MAX_PATTERN_REGS`).
     pub emit_regs: Box<[PrefixReg]>,
     /// Sorted unique kind words from upstream text-reading `Select` nodes requiring span validation.
     pub upstream_text_kinds: Box<[LiteralWord]>,
@@ -393,6 +440,17 @@ pub(crate) struct PatternKindDispatch {
     pub text_codes: Box<[ryo_tree::KindBits]>,
 }
 
+/// One branch of a fused [`MatcherPlan::Union`] node.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct UnionBranch {
+    /// Deduplicated underlying `SingleNode` or `TreePattern` matcher for this branch.
+    pub matcher: PrefixMatcherId,
+    /// Output columns aligned to the `Union` node's schema (register indices address branch hit slots).
+    pub output: Box<[PrefixOutCol]>,
+    /// Whether this branch's own rows may contain duplicates before union deduplication.
+    pub dedup: PrefixDedup,
+}
+
 /// Execution plan for one deduplicated [`PrefixMatcher`].
 #[derive(Clone, Debug, Hash)]
 pub(crate) enum MatcherPlan {
@@ -409,8 +467,10 @@ pub(crate) enum MatcherPlan {
         /// Whether `condition` inspects raw source `span` bytes (`SourceMatches`).
         needs_span: Presence,
     },
-    /// Wave C3c multi-hop tree-pattern matcher over `[Position; 4]` registers.
+    /// Wave C3c multi-hop tree-pattern matcher over `[Position; MAX_PATTERN_REGS]` registers.
     TreePattern(Box<TreePattern>),
+    /// Wave C3d union of `2..=MAX_UNION_BRANCHES` compatible `SingleNode`/`TreePattern` matchers.
+    Union(Box<[UnionBranch]>),
 }
 
 /// One deduplicated syntax prefix matcher compiled from `BoundGraph`.
@@ -452,7 +512,9 @@ pub(crate) struct SyntaxPrefixProgram {
     pub pattern_dispatch: PatternKindDispatch,
     /// Deduplicated byte predicates referenced by `matchers`.
     pub predicates: Box<[BytePredicate]>,
-    /// Deduplicated single-node and multi-hop matchers.
+    /// Deduplicated constant UTF-8 text literals referenced by [`PrefixOutCol::ConstText`].
+    pub texts: Box<[PrefixPatternBytes]>,
+    /// Deduplicated single-node, multi-hop, and union matchers.
     pub matchers: Box<[PrefixMatcher]>,
     /// Dense per-`PlanNodeId` binding table (`None` for non-prefix nodes).
     pub node_to_binding: Box<[Option<PrefixNodeBinding>]>,

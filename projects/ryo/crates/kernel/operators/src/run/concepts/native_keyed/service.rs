@@ -326,6 +326,26 @@ where
     resolve_tree_with_budget(program, buffers, node, ordinal).map(|found| found.source)
 }
 
+/// Outcome of probing a native syntax tree partner against driving join keys.
+pub(crate) enum NativePartner<'t, S: Tables + 't> {
+    /// Non-empty matching partner rows materialized into `slot`.
+    Matched(S::Reader<'t>),
+    /// Native probe succeeded with zero matching rows (no table allocated).
+    Empty,
+    /// Native probe declined; caller should read the partner input normally.
+    Declined,
+}
+
+/// Outcome of scanning a native syntax tree kind/field bucket for a select input.
+pub(crate) enum BucketedScan<'t, S: Tables> {
+    /// Non-empty bucket rows materialized into `slot`.
+    Matched(BucketedReader<'t, S>),
+    /// Bucket scan succeeded with zero matching rows (no table allocated).
+    Empty,
+    /// Bucket scan declined; caller should read the input normally.
+    Declined,
+}
+
 /// Decline any source, phase or key shape without a matching native query; the caller reads its usual table.
 pub(crate) fn partner<'t, D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -333,7 +353,7 @@ pub(crate) fn partner<'t, D, S, P, R>(
     partner: SourceOrdinal,
     driving: &impl TableColumns,
     slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<Option<S::Reader<'t>>, OperatorFault>
+) -> Result<NativePartner<'t, S>, OperatorFault>
 where
     S: Tables + 't,
     P: PlanInputs<S>,
@@ -348,16 +368,16 @@ where
         return Err(OperatorFault::NotRun);
     };
     let RunPhase::File(file) = run.inputs.phase() else {
-        return Ok(None);
+        return Ok(NativePartner::Declined);
     };
     let Some(resolved) = resolve_tree_with_budget(run.program, run.buffers, node, partner) else {
-        return Ok(None);
+        return Ok(NativePartner::Declined);
     };
     if resolved
         .materialized_rows
         .is_some_and(|rows| usize::from(driving.rows()).saturating_mul(4) >= usize::from(rows))
     {
-        return Ok(None);
+        return Ok(NativePartner::Declined);
     }
     let ResolvedTreeSource {
         relation,
@@ -365,7 +385,7 @@ where
         columns,
     } = resolved.source;
     let Some(key) = lookup(form, condition, partner, columns) else {
-        return Ok(None);
+        return Ok(NativePartner::Declined);
     };
     let Some(shape) = node.source_shapes.get(usize::from(partner)) else {
         return Err(OperatorFault::ShapeMismatch);
@@ -382,7 +402,7 @@ where
         }
     };
     if form == TreeForm::Elements && projects(2.into()) {
-        return Ok(None);
+        return Ok(NativePartner::Declined);
     }
     let tree = run.inputs.tree();
     if form == TreeForm::Elements
@@ -397,19 +417,24 @@ where
             .map(ryo_table::Count::from)
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
         NativeExtent::Whole => tree.element_count(),
-        NativeExtent::Filled => return Ok(None),
+        NativeExtent::Filled => return Ok(NativePartner::Declined),
     };
     let matched = positions(&key, driving, run.inputs, file, limit)?;
+    let projection = crate::run::concepts::native_tables::service::Projection {
+        writer: crate::run::types::WriterSlot::Source,
+        shape,
+        form,
+        columns,
+    };
+    if matched.is_empty() {
+        let _width = crate::run::concepts::native_tables::service::validate_projection(projection)?;
+        return Ok(NativePartner::Empty);
+    }
     let result = crate::run::concepts::native_tables::service::project(
         run.buffers,
         run.inputs,
         run.resources,
-        crate::run::concepts::native_tables::service::Projection {
-            writer: crate::run::types::WriterSlot::Source,
-            shape,
-            form,
-            columns,
-        },
+        projection,
         file,
         matched.into_iter().map(Ok),
     )?;
@@ -419,7 +444,7 @@ where
         result,
     )?;
     crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
-    Ok(Some(reader))
+    Ok(NativePartner::Matched(reader))
 }
 
 /// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
@@ -428,7 +453,7 @@ pub(crate) fn select_bucket<'t, D, S, P, R>(
     ordinal: SourceOrdinal,
     condition: &Scalar,
     slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<Option<BucketedReader<'t, S>>, OperatorFault>
+) -> Result<BucketedScan<'t, S>, OperatorFault>
 where
     S: Tables + 't,
     P: PlanInputs<S>,
@@ -443,14 +468,14 @@ where
         return Err(OperatorFault::NotRun);
     };
     let RunPhase::File(file) = run.inputs.phase() else {
-        return Ok(None);
+        return Ok(BucketedScan::Declined);
     };
     let Some(resolved) = resolve_tree_with_budget(run.program, run.buffers, node, ordinal) else {
-        return Ok(None);
+        return Ok(BucketedScan::Declined);
     };
     let extent = run.inputs.native_extent(resolved.source.relation);
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole) {
-        return Ok(None);
+        return Ok(BucketedScan::Declined);
     }
     let Some(shape) = node.source_shapes.get(usize::from(ordinal)) else {
         return Err(OperatorFault::ShapeMismatch);
@@ -458,8 +483,8 @@ where
     let max_bucket_rows = resolved
         .materialized_rows
         .map(|rows| ryo_table::Count::from(usize::from(rows) / 4));
-    let Some(crate::run::concepts::native_tables::service::BucketedTable { table, column }) =
-        crate::run::concepts::native_tables::service::materialize_bucket(
+    let crate::run::concepts::native_tables::service::BucketedTable { table, column } =
+        match crate::run::concepts::native_tables::service::materialize_bucket(
             run.buffers,
             run.inputs,
             run.resources,
@@ -476,12 +501,19 @@ where
                 condition,
                 max_bucket_rows,
             },
-        )?
-    else {
-        return Ok(None);
-    };
+        )? {
+            crate::run::concepts::native_tables::service::BucketMaterialize::Matched(bucketed) => {
+                bucketed
+            }
+            crate::run::concepts::native_tables::service::BucketMaterialize::Empty => {
+                return Ok(BucketedScan::Empty);
+            }
+            crate::run::concepts::native_tables::service::BucketMaterialize::Declined => {
+                return Ok(BucketedScan::Declined);
+            }
+        };
     let reader =
         crate::run::concepts::inputs::service::read_held(&run.buffers.as_ref().store, slot, table)?;
     crate::run::concepts::inputs::service::count_input(&mut run.rows_in, reader.rows());
-    Ok(Some(BucketedReader { reader, column }))
+    Ok(BucketedScan::Matched(BucketedReader { reader, column }))
 }

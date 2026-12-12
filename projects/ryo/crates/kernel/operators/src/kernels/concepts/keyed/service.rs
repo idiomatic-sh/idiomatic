@@ -436,13 +436,13 @@ where
 
 /// Open readers for every select input handle, substituting `filtered` at `source`.
 pub(crate) fn open_restricted_readers<'a, S>(
-    store: &'a S,
+    store: &S,
     handles: &'a [std::cell::OnceCell<S::Table>],
     source: SourceOrdinal,
     filtered: &'a S::Table,
 ) -> Vec<S::Reader<'a>>
 where
-    S: Tables,
+    S: Tables + 'a,
 {
     let target = usize::from(source);
     let mut readers = Vec::with_capacity(handles.len());

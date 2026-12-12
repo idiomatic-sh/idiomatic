@@ -84,24 +84,41 @@ impl<I: Instruments> StopsService<I> {
         if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
             return StopAnswer::Proceed;
         }
-        if crate::run::concepts::prefix::service::is_known_empty(
-            program, node, buffers, inputs, resources,
-        ) == Presence::Present
+        let (cached, try_prefix) = {
+            let state = buffers.as_ref();
+            let entry = state
+                .known
+                .get(index)
+                .copied()
+                .filter(|item| item.epoch == state.known_epoch);
+            let prefix_eligible = state.prefix_ref().is_some_and(|prefix| {
+                prefix.suspended_depth.0 == 0
+                    && prefix.evaluated_fingerprint == program.as_ref().prefix.fingerprint
+            }) && program
+                .as_ref()
+                .prefix
+                .node_to_matcher
+                .get(index)
+                .is_some_and(Option::is_some);
+            (entry, prefix_eligible)
+        };
+        if cached.is_some_and(|entry| entry.answer == StopAnswer::Empty) {
+            return StopAnswer::Empty;
+        }
+        if try_prefix
+            && crate::run::concepts::prefix::service::is_known_empty(
+                program, node, buffers, inputs, resources,
+            ) == Presence::Present
         {
             return StopAnswer::Empty;
         }
-        let state = buffers.as_ref();
-        if let Some(entry) = state.known.get(index)
-            && entry.epoch == state.known_epoch
-        {
-            if entry.answer == StopAnswer::Empty {
-                return StopAnswer::Empty;
-            }
+        if let Some(entry) = cached {
+            let after = buffers.as_ref();
             let deps = bound.profile.relation_deps;
             let mask_clean =
-                (deps.mask.0 & (state.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
+                (deps.mask.0 & (after.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
             let overflow_clean = deps.overflow == crate::prepare::types::RelationOverflow::Bounded
-                || entry.seen_overflow == state.empty_fills_overflow;
+                || entry.seen_overflow == after.empty_fills_overflow;
             if mask_clean && overflow_clean {
                 return StopAnswer::Proceed;
             }
@@ -138,6 +155,16 @@ impl<I: Instruments> StopsService<I> {
         } else {
             StopAnswer::Proceed
         };
+        Self::cache_known(buffers, node, decision);
+        decision
+    }
+
+    /// Store `decision` in the per-file known-stop table for `node`.
+    fn cache_known<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId, decision: StopAnswer)
+    where
+        S: Tables,
+    {
+        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
         let writable = buffers.as_mut();
         let entry = crate::run::types::KnownStop {
             epoch: writable.known_epoch,
@@ -159,7 +186,6 @@ impl<I: Instruments> StopsService<I> {
             );
             writable.known.push(entry);
         }
-        decision
     }
 
     /// Check whether required upstream producers are already known empty in this file.
@@ -592,10 +618,32 @@ impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
         let decision = match inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
-                match Self::known(program, node, file, buffers, inputs, resources) {
-                    StopAnswer::Empty => StopAnswer::Empty,
-                    StopAnswer::Proceed => {
-                        needs_stored(crate::prepare::service::bound_node(program, node), buffers)
+                let bound = crate::prepare::service::bound_node(program, node);
+                match crate::run::concepts::inputs::service::stored(buffers, node) {
+                    NodeTable::Empty => StopAnswer::Empty,
+                    NodeTable::Materialized(table) => {
+                        if usize::from(ryo_table::StoredRead::rows(
+                            &buffers.as_ref().store.read(table.as_ref()),
+                        )) == 0
+                        {
+                            StopAnswer::Empty
+                        } else {
+                            StopAnswer::Proceed
+                        }
+                    }
+                    NodeTable::Absent => {
+                        if bound.lifetime == StepScope::PerFile && bound.fault.is_none() {
+                            if needs_stored(bound, buffers) == StopAnswer::Empty {
+                                StopAnswer::Empty
+                            } else {
+                                Self::known(program, node, file, buffers, inputs, resources)
+                            }
+                        } else {
+                            match Self::known(program, node, file, buffers, inputs, resources) {
+                                StopAnswer::Empty => StopAnswer::Empty,
+                                StopAnswer::Proceed => needs_stored(bound, buffers),
+                            }
+                        }
                     }
                 }
             }

@@ -12,8 +12,8 @@ use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, PrefixColMap, PrefixCompiler, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    ExistentialCheck, PatternGuard, PrefixDedup, PrefixMaterializeMode, PrefixOutCol,
-    PrefixPhysicalCol, PrefixReg,
+    ChildCountIdx, ChildCountSpec, ExistentialCheck, PatternGuard, PrefixDedup,
+    PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, and_field, collect_chain_text_buckets, field_always, field_is_false,
@@ -188,11 +188,12 @@ fn map_raw_reg(
         .copied()
 }
 
-/// Remap a [`PatternGuard`] through `raw_to_dense`.
+/// Remap a [`PatternGuard`] through `raw_to_dense` and shift `ChildCountIdx` by `count_offset`.
 fn remap_guard(
     guard: PatternGuard,
     raw_to_dense: [PrefixReg; MAX_PATTERN_REGS * 2],
     offset: Count,
+    count_offset: Count,
 ) -> Option<PatternGuard> {
     Some(match guard {
         PatternGuard::RegNe(lhs, rhs) => {
@@ -208,20 +209,43 @@ fn remap_guard(
         PatternGuard::OrdinalLit(reg, op, lit) => {
             PatternGuard::OrdinalLit(map_raw_reg(raw_to_dense, offset, reg)?, op, lit)
         }
+        PatternGuard::ChildCountLit(reg, idx, op, lit) => {
+            let shifted = usize::from(idx.0).checked_add(usize::from(count_offset))?;
+            let Ok(raw_idx) = u8::try_from(shifted) else {
+                return None;
+            };
+            PatternGuard::ChildCountLit(
+                map_raw_reg(raw_to_dense, offset, reg)?,
+                ChildCountIdx(raw_idx),
+                op,
+                lit,
+            )
+        }
     })
 }
 
-/// Remap a [`PrefixOutCol`] through `raw_to_dense`.
+/// Remap a [`PrefixOutCol`] through `raw_to_dense` and shift `ChildCountIdx` by `count_offset`.
 fn remap_out_col(
     col: PrefixOutCol,
     raw_to_dense: [PrefixReg; MAX_PATTERN_REGS * 2],
     offset: Count,
+    count_offset: Count,
 ) -> Option<PrefixOutCol> {
     Some(match col {
         PrefixOutCol::Tree(reg, phys) => {
             PrefixOutCol::Tree(map_raw_reg(raw_to_dense, offset, reg)?, phys)
         }
-        other @ PrefixOutCol::Const(..) => other,
+        PrefixOutCol::ChildCount(reg, idx) => {
+            let shifted = usize::from(idx.0).checked_add(usize::from(count_offset))?;
+            let Ok(raw_idx) = u8::try_from(shifted) else {
+                return None;
+            };
+            PrefixOutCol::ChildCount(
+                map_raw_reg(raw_to_dense, offset, reg)?,
+                ChildCountIdx(raw_idx),
+            )
+        }
+        other @ (PrefixOutCol::Const(..) | PrefixOutCol::ConstText(_)) => other,
     })
 }
 
@@ -323,6 +347,8 @@ struct RemappedParts {
     guards: Vec<PatternGuard>,
     /// Remapped existential witness checks.
     checks: Vec<ExistentialCheck>,
+    /// Merged direct child-count specifications (`left` followed by `right`).
+    child_counts: Vec<ChildCountSpec>,
 }
 
 /// Remap links, guards, and checks of `left` and `right` onto dense register IDs.
@@ -367,12 +393,18 @@ fn remap_structural_parts(
         }
     }
 
+    let left_count_len = Count::from(left.child_counts.len());
     let mut guards: Vec<PatternGuard> = Vec::with_capacity(left.guards.len() + right.guards.len());
     for &guard in &left.guards {
-        guards.push(remap_guard(guard, raw_to_dense, zero)?);
+        guards.push(remap_guard(guard, raw_to_dense, zero, zero)?);
     }
     for &guard in &right.guards {
-        guards.push(remap_guard(guard, raw_to_dense, left_reg_count)?);
+        guards.push(remap_guard(
+            guard,
+            raw_to_dense,
+            left_reg_count,
+            left_count_len,
+        )?);
     }
     for guard in &guards {
         if let PatternGuard::RegNe(lhs, rhs) = *guard
@@ -394,10 +426,18 @@ fn remap_structural_parts(
         remapped.host = map_raw_reg(raw_to_dense, left_reg_count, remapped.host)?;
         checks.push(remapped);
     }
+    let mut child_counts: Vec<ChildCountSpec> =
+        Vec::with_capacity(left.child_counts.len() + right.child_counts.len());
+    child_counts.extend(left.child_counts.iter().cloned());
+    child_counts.extend(right.child_counts.iter().cloned());
+    if u8::try_from(child_counts.len()).is_err() {
+        return None;
+    }
     Some(RemappedParts {
         links,
         guards,
         checks,
+        child_counts,
     })
 }
 
@@ -512,17 +552,24 @@ fn compile_inner_join_pair(
     }
     let unified = build_unified_regs(left, right, &raw_links, &mut uf)?;
     let parts = remap_structural_parts(left, right, raw_links, unified.raw_to_dense)?;
+    let left_count_len = Count::from(left.child_counts.len());
     let mut left_mapped = Vec::with_capacity(left.output_cols.len());
     for &col in &left.output_cols {
         left_mapped.push(remap_out_col(
             col,
             unified.raw_to_dense,
             Count::from(0_usize),
+            Count::from(0_usize),
         )?);
     }
     let mut right_mapped = Vec::with_capacity(right.output_cols.len());
     for &col in &right.output_cols {
-        right_mapped.push(remap_out_col(col, unified.raw_to_dense, left_reg_count)?);
+        right_mapped.push(remap_out_col(
+            col,
+            unified.raw_to_dense,
+            left_reg_count,
+            left_count_len,
+        )?);
     }
     let pair_map = PrefixColMap::Pair {
         left: &left_mapped,
@@ -535,6 +582,7 @@ fn compile_inner_join_pair(
         links: parts.links,
         guards: parts.guards,
         checks: parts.checks,
+        child_counts: parts.child_counts,
         upstream_text_kinds: Vec::new(),
         upstream_text_fields: Vec::new(),
         rhs_text_kinds: Vec::new(),

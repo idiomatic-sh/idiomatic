@@ -48,6 +48,7 @@ fn build_parent_child_pattern() -> TreePattern {
         axes: Box::new([]),
         guards: Box::new([]),
         checks: Box::new([]),
+        child_counts: Box::new([]),
         anchors: Box::from([
             AnchorPlan {
                 anchor: PrefixReg(0),
@@ -96,6 +97,7 @@ fn rarest_anchor_finds_parent_child_pair_with_field_filter() {
         kind_entries: Box::new([]),
         pattern_dispatch: PatternKindDispatch::default(),
         predicates: Box::new([]),
+        texts: Box::new([]),
         matchers: Box::from([PrefixMatcher {
             relation: 0.into(),
             edges_relation: Some(1.into()),

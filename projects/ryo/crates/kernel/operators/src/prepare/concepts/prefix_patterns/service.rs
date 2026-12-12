@@ -11,9 +11,9 @@ use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal, PatternGuard,
-    PrefixCondition, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
-    PrefixReg, ProbeStep,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal,
+    PatternCountLit, PatternGuard, PrefixCondition, PrefixDedup, PrefixMaterializeMode,
+    PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service::{
     and_field, build_node_check, compile_field_scalar, field_always, field_is_false,
@@ -97,6 +97,7 @@ pub(crate) fn edges_source_chain(
         }],
         guards: Vec::new(),
         checks: Vec::new(),
+        child_counts: Vec::new(),
         upstream_text_kinds: Vec::new(),
         upstream_text_fields: Vec::new(),
         rhs_text_kinds: Vec::new(),
@@ -296,7 +297,25 @@ fn apply_structural_compare(
         ));
         return Some(());
     }
-    None
+    let (reg, idx, norm_op, raw) = match (l_col, right, left, r_col) {
+        (Some(PrefixOutCol::ChildCount(reg, idx)), Scalar::Value(CellKind::Number, word), _, _) => {
+            (reg, idx, op, u64::from(*word))
+        }
+        (_, _, Scalar::Value(CellKind::Number, word), Some(PrefixOutCol::ChildCount(reg, idx))) => {
+            (reg, idx, flip_cmp(op), u64::from(*word))
+        }
+        _ => return None,
+    };
+    if raw == u64::MAX {
+        return None;
+    }
+    chain.guards.push(PatternGuard::ChildCountLit(
+        reg,
+        idx,
+        norm_op,
+        PatternCountLit(raw.cast_signed()),
+    ));
+    Some(())
 }
 
 /// Apply one flattened conjunct onto `chain` using zero-allocation [`PrefixColMap`] resolution.
@@ -365,13 +384,21 @@ pub(crate) fn compile_multi_reg_select(
     symbols: &impl Lookup,
     compiler: &mut PrefixCompiler,
 ) -> Option<ChainState> {
-    if selection.admission.is_some() || prev.mode != PrefixMaterializeMode::Direct {
+    if selection.admission.is_some() {
+        return None;
+    }
+    let trivial_true =
+        matches!(selection.condition, Scalar::Value(CellKind::Flag, word) if u64::from(word) == 1);
+    if prev.mode != PrefixMaterializeMode::Direct
+        && !(selection.multiplicity == Multiplicity::Distinct && trivial_true)
+    {
         return None;
     }
     if prev.dedup == PrefixDedup::Distinct && selection.multiplicity == Multiplicity::All {
         return None;
     }
     let mut next = prev.clone();
+    next.mode = PrefixMaterializeMode::Direct;
     let mut conjuncts = Vec::new();
     flatten_conjuncts(&selection.condition, &mut conjuncts);
     let has_filter = conjuncts
@@ -525,15 +552,18 @@ fn remove_reg(chain: &mut ChainState, removed: PrefixReg) {
                 *lhs = remap(*lhs);
                 *rhs = remap(*rhs);
             }
-            PatternGuard::OrdinalLit(reg, ..) => *reg = remap(*reg),
+            PatternGuard::OrdinalLit(reg, ..) | PatternGuard::ChildCountLit(reg, ..) => {
+                *reg = remap(*reg);
+            }
         }
     }
     for check in &mut chain.checks {
         check.host = remap(check.host);
     }
     for col in &mut chain.output_cols {
-        if let PrefixOutCol::Tree(reg, _) = col {
-            *reg = remap(*reg);
+        match col {
+            PrefixOutCol::Tree(reg, _) | PrefixOutCol::ChildCount(reg, _) => *reg = remap(*reg),
+            PrefixOutCol::Const(..) | PrefixOutCol::ConstText(_) => {}
         }
     }
 }
@@ -541,15 +571,17 @@ fn remove_reg(chain: &mut ChainState, removed: PrefixReg) {
 /// Attempt to fold one unprojected leaf register into an `ExistentialCheck(Exists)`.
 fn try_fold_one_leaf(chain: &mut ChainState, leaf: PrefixReg) -> Presence {
     let reg_idx = usize::from(leaf.0);
-    let used_in_out = chain
-        .output_cols
-        .iter()
-        .any(|col| matches!(col, PrefixOutCol::Tree(reg, _) if *reg == leaf));
+    let used_in_out = chain.output_cols.iter().any(|col| {
+        matches!(
+            col,
+            PrefixOutCol::Tree(reg, _) | PrefixOutCol::ChildCount(reg, _) if *reg == leaf
+        )
+    });
     let used_in_guard = chain.guards.iter().any(|guard| match *guard {
         PatternGuard::RegNe(lhs, rhs) | PatternGuard::OrdinalCmp(lhs, rhs, _) => {
             lhs == leaf || rhs == leaf
         }
-        PatternGuard::OrdinalLit(reg, ..) => reg == leaf,
+        PatternGuard::OrdinalLit(reg, ..) | PatternGuard::ChildCountLit(reg, ..) => reg == leaf,
     });
     let used_in_check = chain.checks.iter().any(|chk| chk.host == leaf);
     if used_in_out || used_in_guard || used_in_check {
@@ -735,34 +767,25 @@ pub(crate) fn is_connected(chain: &ChainState) -> Presence {
     if reg_count <= 1 {
         return Presence::Present;
     }
-    let mut visited = [false; MAX_PATTERN_REGS];
-    visited[0] = true;
-    let mut changed = true;
-    while changed {
-        changed = false;
+    let mut visited = 1_u16;
+    loop {
+        let before = visited;
         for link in &chain.links {
             let (lhs, rhs) = match link {
-                ChainLink::ParentChild { parent, child } => {
-                    (usize::from(parent.0), usize::from(child.0))
-                }
-                ChainLink::Axis { from, related, .. } => {
-                    (usize::from(from.0), usize::from(related.0))
-                }
+                ChainLink::ParentChild { parent, child } => (parent.0, child.0),
+                ChainLink::Axis { from, related, .. } => (from.0, related.0),
             };
-            let vis_l = visited.get(lhs).copied().unwrap_or(false);
-            let vis_r = visited.get(rhs).copied().unwrap_or(false);
-            if vis_l != vis_r {
-                if let Some(slot) = visited.get_mut(lhs) {
-                    *slot = true;
-                }
-                if let Some(slot) = visited.get_mut(rhs) {
-                    *slot = true;
-                }
-                changed = true;
+            let bits = (1_u16 << lhs) | (1_u16 << rhs);
+            if (visited & bits) != 0 {
+                visited |= bits;
             }
         }
+        if visited == before {
+            break;
+        }
     }
-    if visited.iter().take(reg_count).all(|&seen| seen) {
+    let all_mask = (1_u16 << reg_count) - 1;
+    if (visited & all_mask) == all_mask {
         Presence::Present
     } else {
         Presence::Absent

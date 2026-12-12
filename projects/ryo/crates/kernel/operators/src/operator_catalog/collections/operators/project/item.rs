@@ -36,7 +36,7 @@ pub(crate) fn project<W>(
     kept: &mut Vec<ryo_table::RowNumber>,
 ) -> Result<(), OperatorFault>
 where
-    W: ryo_table::TableWrite,
+    W: crate::operator_catalog::concepts::columns::interface::RowWrite,
 {
     use crate::operator_catalog::concepts::columns::service::{cursors, row_numbers};
     crate::run::concepts::resources::service::first_rows(

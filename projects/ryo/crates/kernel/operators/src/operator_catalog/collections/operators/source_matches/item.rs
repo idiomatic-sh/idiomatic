@@ -87,7 +87,7 @@ pub(crate) fn run(
     source: &impl ryo_table::TableColumns,
     shape: &Shape,
     resources: &mut impl Resources,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
     use ryo_table::ColumnRead as _;

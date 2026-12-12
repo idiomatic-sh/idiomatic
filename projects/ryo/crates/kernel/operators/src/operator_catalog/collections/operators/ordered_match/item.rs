@@ -50,11 +50,11 @@ use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, Semanti
 use crate::operator_catalog::concepts::ordered_match_keys::service::{checked_semantic_key, part};
 use ryo_symbols::Lookup as _;
 
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use rustc_hash::FxHashMap;
 use ryo_symbols::Dictionary;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, TableColumns,
-    TableWrite,
 };
 
 /// How each input row selects the right-hand rows of the same key.
@@ -311,7 +311,7 @@ pub(crate) fn run<Rows>(
     output: &[OutputColumn],
     pairing: Pairing<'_>,
     excluded: Option<&[CellWord]>,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
     Rows: TableColumns,

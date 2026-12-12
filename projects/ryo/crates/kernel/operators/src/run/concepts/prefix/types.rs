@@ -111,6 +111,8 @@ pub(crate) struct PrefixScratch {
     pub kind_active: Vec<PrefixMatcherId>,
     /// Per-file active multi-hop tree-pattern matchers executed after the single-node CSR pass.
     pub pattern_active: Vec<PrefixMatcherId>,
+    /// Per-file active union matchers prescreened after single-node and pattern prescreening.
+    pub union_active: Vec<PrefixMatcherId>,
     /// Per-`KindBits` epoch stamps caching span-bounds validity for `upstream_text_kinds` (`Own` extent).
     pub spans_valid_own: Vec<PrefixEpoch>,
     /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Own` extent).

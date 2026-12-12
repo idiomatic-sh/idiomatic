@@ -44,6 +44,15 @@ pub(crate) enum ScanPhase {
     Exhausted,
 }
 
+/// Maximum contiguous single-source row count scanned linearly before `rows_of`.
+const SMALL_SINGLE_SCAN_LIMIT: usize = 16;
+
+/// Maximum contiguous partner row count scanned linearly in `CandidateScan::LinearPair`.
+const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
+
+/// Maximum `driver_rows * partner_rows` product scanned linearly in `CandidateScan::LinearPair`.
+const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
+
 /// Stateful candidate row scanner shared by select execution and tests without requiring callbacks.
 pub(crate) enum CandidateScan<'a, S: TableRead> {
     /// Indexed literal lookup on a single source.
@@ -52,6 +61,19 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         rows: &'a [RowNumber],
         /// Next unread position in `rows`.
         index: Count,
+        /// One-element row tuple yielded by reference.
+        current: [RowNumber; 1],
+    },
+    /// Linear literal scan over a tiny single source without building a postings index.
+    LinearLiteral {
+        /// Column cursor scanned linearly.
+        column: S::Cursor<'a>,
+        /// Required non-null literal key.
+        key: ryo_table::CellWord,
+        /// Next unread row ordinal.
+        row: RowNumber,
+        /// Total row count of the source.
+        len: RowCount,
         /// One-element row tuple yielded by reference.
         current: [RowNumber; 1],
     },
@@ -87,6 +109,29 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
         /// Two-element row tuple yielded by reference.
         current: [RowNumber; 2],
     },
+    /// Linear nested-loop equijoin over a tiny partner without building a postings index.
+    LinearPair {
+        /// Driving table cursor for the join key column.
+        driving_key: S::Cursor<'a>,
+        /// Partner table cursor for the join key column.
+        partner_key: S::Cursor<'a>,
+        /// Total number of partner rows.
+        partner_len: RowCount,
+        /// Driving side order.
+        direction: PairDirection,
+        /// Short-circuit policy for probed joins.
+        probe_mode: ProbeMode,
+        /// Next driving row ordinal to open (`driver_row - 1` is active when `partner_row < partner_len`).
+        driver_row: RowNumber,
+        /// Total number of driving rows.
+        driver_len: RowCount,
+        /// Next partner row ordinal to inspect for the active driving row.
+        partner_row: RowNumber,
+        /// Non-null join key of the active driving row.
+        active_key: ryo_table::CellWord,
+        /// Two-element row tuple yielded by reference.
+        current: [RowNumber; 2],
+    },
     /// Cartesian odometer scan over arbitrary inputs.
     All {
         /// Input readers in source order.
@@ -102,7 +147,7 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
     },
 }
 
-/// Open a single-source multi-key postings scan, borrowing directly when at most one key hits.
+/// Open a single-source multi-key postings scan, scanning linearly on tiny tables or borrowing directly.
 fn open_member<'a, S>(
     source: &'a S,
     column: ColumnNumber,
@@ -111,6 +156,27 @@ fn open_member<'a, S>(
 where
     S: TableRead,
 {
+    let total = usize::from(source.rows());
+    if total <= SMALL_SINGLE_SCAN_LIMIT {
+        let cursor = source.column(column);
+        if let ryo_table::DirectSlice::Contiguous(slice) = cursor.direct_slice() {
+            let mut matched = Vec::new();
+            for (idx, &cell) in slice.iter().take(total).enumerate() {
+                let word = u64::from(cell);
+                if word != u64::MAX
+                    && keys.contains(&crate::compare::types::LiteralWord(word))
+                    && let Ok(row_u32) = u32::try_from(idx)
+                {
+                    matched.push(RowNumber::from(row_u32));
+                }
+            }
+            return CandidateScan::OwnedLiteral {
+                rows: matched,
+                index: Count::from(0),
+                current: [RowNumber::from(0)],
+            };
+        }
+    }
     let mut single: Option<&'a [RowNumber]> = None;
     let mut merged: Option<Vec<RowNumber>> = None;
     for &key in keys {
@@ -146,6 +212,147 @@ where
     }
 }
 
+/// Open a two-source equijoin candidate scan, bypassing postings on tiny contiguous partners.
+fn open_pair_candidates<'a, S>(
+    lhs: &'a S,
+    rhs: &'a S,
+    left: ColumnNumber,
+    right: ColumnNumber,
+    probe_mode: ProbeMode,
+    probe_direction: PairDirection,
+) -> Result<CandidateScan<'a, S>, OperatorFault>
+where
+    S: TableRead,
+{
+    let direction = if probe_mode == ProbeMode::StopOnFirst {
+        probe_direction
+    } else if usize::from(rhs.rows()) < usize::from(lhs.rows()) {
+        PairDirection::Reversed
+    } else {
+        PairDirection::Forward
+    };
+    let (driver, partner, driving_column, partner_column) = match direction {
+        PairDirection::Reversed => (rhs, lhs, right, left),
+        PairDirection::Forward => (lhs, rhs, left, right),
+    };
+    let driver_count = usize::from(driver.rows());
+    let partner_count = usize::from(partner.rows());
+    let _checked = u32::try_from(driver_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+    if partner_count <= SMALL_PAIR_PARTNER_LIMIT
+        || driver_count.saturating_mul(partner_count) <= SMALL_PAIR_PRODUCT_LIMIT
+    {
+        let partner_key = partner.column(partner_column);
+        if matches!(
+            partner_key.direct_slice(),
+            ryo_table::DirectSlice::Contiguous(_)
+        ) {
+            let partner_end =
+                u32::try_from(partner_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+            return Ok(CandidateScan::LinearPair {
+                driving_key: driver.column(driving_column),
+                partner_key,
+                partner_len: partner.rows(),
+                direction,
+                probe_mode,
+                driver_row: RowNumber::from(0),
+                driver_len: driver.rows(),
+                partner_row: RowNumber::from(partner_end),
+                active_key: ryo_table::CellWord::from(u64::MAX),
+                current: [RowNumber::from(0); 2],
+            });
+        }
+    }
+    Ok(CandidateScan::Pair {
+        driving_key: driver.column(driving_column),
+        partner,
+        partner_column,
+        direction,
+        probe_mode,
+        driver_row: RowNumber::from(0),
+        driver_len: driver.rows(),
+        partner_rows: &[],
+        partner_index: Count::from(0),
+        current: [RowNumber::from(0); 2],
+    })
+}
+
+/// Find the next matching row in a linear literal column scan.
+fn next_linear_literal<C>(
+    column: &C,
+    key: ryo_table::CellWord,
+    row: &mut RowNumber,
+    len: RowCount,
+) -> Option<RowNumber>
+where
+    C: ryo_table::ColumnRead,
+{
+    let limit = usize::from(len);
+    let mut idx = usize::try_from(u32::from(*row)).unwrap_or(usize::MAX);
+    if let ryo_table::DirectSlice::Contiguous(slice) = column.direct_slice() {
+        let bound = limit.min(slice.len());
+        while idx < bound {
+            let found_idx = idx;
+            let matched = slice.get(idx).copied() == Some(key);
+            idx += 1;
+            if matched {
+                *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                return Some(RowNumber::from(
+                    u32::try_from(found_idx).unwrap_or(u32::MAX),
+                ));
+            }
+        }
+        *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        return None;
+    }
+    while idx < limit {
+        let at = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        idx += 1;
+        if column.at(at) == key {
+            *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            return Some(at);
+        }
+    }
+    *row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+    None
+}
+
+/// Find the next non-null driving key in a linear pair scan.
+fn next_linear_driver<C>(
+    driving_key: &C,
+    driver_row: &mut RowNumber,
+    driver_len: RowCount,
+) -> Option<ryo_table::CellWord>
+where
+    C: ryo_table::ColumnRead,
+{
+    let limit = usize::from(driver_len);
+    let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
+    if let ryo_table::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+        let bound = limit.min(slice.len());
+        while idx < bound {
+            let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
+            idx += 1;
+            if u64::from(key) != u64::MAX {
+                *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                return Some(key);
+            }
+        }
+        *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        return None;
+    }
+    while idx < limit {
+        let at = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        idx += 1;
+        let key = driving_key.at(at);
+        if u64::from(key) != u64::MAX {
+            *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            return Some(key);
+        }
+    }
+    *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+    None
+}
+
 /// Open a candidate scanner for the bound predicate and probe policy.
 pub(crate) fn open_candidates<'a, S>(
     candidates: &Candidates,
@@ -155,25 +362,34 @@ pub(crate) fn open_candidates<'a, S>(
 where
     S: TableRead,
 {
-    let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
-    let probe_mode =
-        if let ([first, second], ProbeMark::Probed(index)) = (order.as_mut_slice(), probe) {
-            match usize::from(*index) {
-                0 => {
-                    std::mem::swap(first, second);
-                    ProbeMode::StopOnFirst
-                }
-                1 => ProbeMode::StopOnFirst,
-                _ => ProbeMode::Exhaustive,
-            }
-        } else {
-            ProbeMode::Exhaustive
-        };
+    let (probe_mode, probe_reversed) = if inputs.len() == 2
+        && let ProbeMark::Probed(index) = probe
+    {
+        match usize::from(*index) {
+            0 => (ProbeMode::StopOnFirst, true),
+            1 => (ProbeMode::StopOnFirst, false),
+            _ => (ProbeMode::Exhaustive, false),
+        }
+    } else {
+        (ProbeMode::Exhaustive, false)
+    };
     match candidates {
         Candidates::Literal { column, key } => {
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
+            if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
+                let col = source.column(*column);
+                if matches!(col.direct_slice(), ryo_table::DirectSlice::Contiguous(_)) {
+                    return Ok(CandidateScan::LinearLiteral {
+                        column: col,
+                        key: *key,
+                        row: RowNumber::from(0),
+                        len: source.rows(),
+                        current: [RowNumber::from(0)],
+                    });
+                }
+            }
             Ok(CandidateScan::Literal {
                 rows: source.rows_of(*column, *key).0,
                 index: Count::from(0),
@@ -190,56 +406,41 @@ where
             let [lhs, rhs] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            let direction = if probe_mode == ProbeMode::StopOnFirst {
-                if matches!(order.as_slice(), [first, second] if usize::from(*first) == 1 && usize::from(*second) == 0)
-                {
-                    PairDirection::Reversed
-                } else {
-                    PairDirection::Forward
-                }
-            } else if usize::from(rhs.rows()) < usize::from(lhs.rows()) {
+            let probe_direction = if probe_reversed {
                 PairDirection::Reversed
             } else {
                 PairDirection::Forward
             };
-            let (driver, partner, driving_column, partner_column) = match direction {
-                PairDirection::Reversed => (rhs, lhs, *right, *left),
-                PairDirection::Forward => (lhs, rhs, *left, *right),
-            };
-            let _checked = u32::try_from(usize::from(driver.rows()))
-                .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-            Ok(CandidateScan::Pair {
-                driving_key: driver.column(driving_column),
-                partner,
-                partner_column,
-                direction,
+            open_pair_candidates(lhs, rhs, *left, *right, probe_mode, probe_direction)
+        }
+        Candidates::All => {
+            let mut order = (0..inputs.len()).map(Count::from).collect::<Vec<_>>();
+            if probe_reversed && let [first, second] = order.as_mut_slice() {
+                std::mem::swap(first, second);
+            }
+            Ok(CandidateScan::All {
+                inputs,
+                order,
                 probe_mode,
-                driver_row: RowNumber::from(0),
-                driver_len: driver.rows(),
-                partner_rows: &[],
-                partner_index: Count::from(0),
-                current: [RowNumber::from(0); 2],
+                current: vec![RowNumber::from(0); inputs.len()],
+                phase: ScanPhase::Initial,
             })
         }
-        Candidates::All => Ok(CandidateScan::All {
-            inputs,
-            order,
-            probe_mode,
-            current: vec![RowNumber::from(0); inputs.len()],
-            phase: ScanPhase::Initial,
-        }),
     }
 }
 
-/// Report the driving direction of a `CandidateScan::Pair`, if applicable.
+/// Report the driving direction of a `CandidateScan::Pair` or `LinearPair`, if applicable.
 #[cfg(test)]
 pub(crate) fn pair_direction<S>(scan: &CandidateScan<'_, S>) -> Option<PairDirection>
 where
     S: TableRead,
 {
     match scan {
-        CandidateScan::Pair { direction, .. } => Some(*direction),
+        CandidateScan::Pair { direction, .. } | CandidateScan::LinearPair { direction, .. } => {
+            Some(*direction)
+        }
         CandidateScan::Literal { .. }
+        | CandidateScan::LinearLiteral { .. }
         | CandidateScan::OwnedLiteral { .. }
         | CandidateScan::All { .. } => None,
     }
@@ -290,41 +491,47 @@ where
     None
 }
 
-/// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
+/// Advance a `CandidateScan::Pair` or `CandidateScan::LinearPair` to its next matched tuple.
 #[inline]
-pub(crate) fn next_candidate<'s, S>(
+fn next_pair_candidate<'s, S>(
     scan: &'s mut CandidateScan<'_, S>,
     previous_hit: RowHit,
-) -> Result<Option<&'s [RowNumber]>, OperatorFault>
+) -> Option<&'s [RowNumber]>
 where
     S: TableRead,
 {
     match scan {
-        CandidateScan::Literal {
-            rows,
-            index,
+        CandidateScan::LinearPair {
+            driving_key,
+            partner_key,
+            partner_len,
+            direction,
+            probe_mode,
+            driver_row,
+            driver_len,
+            partner_row,
+            active_key,
             current,
         } => {
-            let offset = usize::from(*index);
-            let Some(&at) = rows.get(offset) else {
-                return Ok(None);
-            };
-            *index = Count::from(offset + 1);
-            current[0] = at;
-            Ok(Some(current.as_slice()))
-        }
-        CandidateScan::OwnedLiteral {
-            rows,
-            index,
-            current,
-        } => {
-            let offset = usize::from(*index);
-            let Some(&at) = rows.get(offset) else {
-                return Ok(None);
-            };
-            *index = Count::from(offset + 1);
-            current[0] = at;
-            Ok(Some(current.as_slice()))
+            let p_limit = usize::from(*partner_len);
+            if *probe_mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit {
+                *partner_row = RowNumber::from(u32::try_from(p_limit).unwrap_or(u32::MAX));
+            }
+            loop {
+                if let Some(other) =
+                    next_linear_literal(partner_key, *active_key, partner_row, *partner_len)
+                {
+                    let at = RowNumber::from(u32::from(*driver_row) - 1);
+                    *current = match direction {
+                        PairDirection::Reversed => [other, at],
+                        PairDirection::Forward => [at, other],
+                    };
+                    return Some(current.as_slice());
+                }
+                let next_key = next_linear_driver(driving_key, driver_row, *driver_len)?;
+                *active_key = next_key;
+                *partner_row = RowNumber::from(0);
+            }
         }
         CandidateScan::Pair {
             driving_key,
@@ -350,20 +557,77 @@ where
                         PairDirection::Reversed => [other, at],
                         PairDirection::Forward => [at, other],
                     };
-                    return Ok(Some(current.as_slice()));
+                    return Some(current.as_slice());
                 }
-                let Some(rows) = next_pair_bucket(
+                let rows = next_pair_bucket(
                     driving_key,
                     *partner,
                     *partner_column,
                     driver_row,
                     *driver_len,
-                ) else {
-                    return Ok(None);
-                };
+                )?;
                 *partner_rows = rows;
                 *partner_index = Count::from(0);
             }
+        }
+        CandidateScan::Literal { .. }
+        | CandidateScan::LinearLiteral { .. }
+        | CandidateScan::OwnedLiteral { .. }
+        | CandidateScan::All { .. } => None,
+    }
+}
+
+/// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
+#[inline]
+pub(crate) fn next_candidate<'s, S>(
+    scan: &'s mut CandidateScan<'_, S>,
+    previous_hit: RowHit,
+) -> Result<Option<&'s [RowNumber]>, OperatorFault>
+where
+    S: TableRead,
+{
+    match scan {
+        CandidateScan::Literal {
+            rows,
+            index,
+            current,
+        } => {
+            let offset = usize::from(*index);
+            let Some(&at) = rows.get(offset) else {
+                return Ok(None);
+            };
+            *index = Count::from(offset + 1);
+            current[0] = at;
+            Ok(Some(current.as_slice()))
+        }
+        CandidateScan::LinearLiteral {
+            column,
+            key,
+            row,
+            len,
+            current,
+        } => {
+            let Some(at) = next_linear_literal(column, *key, row, *len) else {
+                return Ok(None);
+            };
+            current[0] = at;
+            Ok(Some(current.as_slice()))
+        }
+        CandidateScan::OwnedLiteral {
+            rows,
+            index,
+            current,
+        } => {
+            let offset = usize::from(*index);
+            let Some(&at) = rows.get(offset) else {
+                return Ok(None);
+            };
+            *index = Count::from(offset + 1);
+            current[0] = at;
+            Ok(Some(current.as_slice()))
+        }
+        CandidateScan::LinearPair { .. } | CandidateScan::Pair { .. } => {
+            Ok(next_pair_candidate(scan, previous_hit))
         }
         CandidateScan::All {
             inputs,

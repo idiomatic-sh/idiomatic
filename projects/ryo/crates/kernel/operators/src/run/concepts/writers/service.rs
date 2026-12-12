@@ -1,6 +1,7 @@
 //! Prepare each worker-local table shape deduplicated by canonical `Shape` and open its writer.
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::run::concepts::writers::schema::LazyWriter;
 use crate::run::types::{FileBuffers, PreparedShapeId, WorkerStorage, WriterSlot};
 use ryo_table::Tables;
 
@@ -164,6 +165,127 @@ where
     let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
     writer.gather(read, &buffers.as_ref().numbers, &columns);
     Ok(writer.finish())
+}
+
+/// Construct a [`LazyWriter`] directly from disjoint store and prepared-shape borrows.
+pub(crate) fn lazy_writer_from<'a, S>(
+    store: &'a mut S,
+    shape: &'a S::Prepared,
+    room: ryo_table::RowCount,
+) -> LazyWriter<'a, S>
+where
+    S: Tables,
+{
+    LazyWriter {
+        store,
+        shape,
+        room,
+        inner: None,
+    }
+}
+
+/// Open a [`LazyWriter`] for a bound node's prepared output columns.
+pub(crate) fn lazy_writer<S>(
+    buffers: &mut FileBuffers<S>,
+    node: PlanNodeId,
+    room: ryo_table::RowCount,
+) -> Result<LazyWriter<'_, S>, OperatorFault>
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
+    let Some(shape) = state.prepared_shapes.get(slot.0) else {
+        return Err(OperatorFault::NotRun);
+    };
+    Ok(lazy_writer_from(&mut state.store, shape, room))
+}
+
+/// Ensure the underlying `S::Writer` inside `lazy` is open and return a mutable borrow to it.
+#[inline]
+pub(crate) fn open_lazy<'w, S>(lazy: &'w mut LazyWriter<'_, S>) -> &'w mut S::Writer
+where
+    S: Tables,
+{
+    let store = &mut *lazy.store;
+    let shape = lazy.shape;
+    let room = lazy.room;
+    lazy.inner.get_or_insert_with(|| store.write(shape, room))
+}
+
+/// Finalize a [`LazyWriter`], releasing any partially written table on error and returning `Ok(None)`
+/// without touching `Tables::write` or `Tables::release` when zero rows were emitted.
+pub(crate) fn finish_lazy<S>(
+    lazy: LazyWriter<'_, S>,
+    outcome: Result<(), OperatorFault>,
+) -> Result<Option<S::Table>, OperatorFault>
+where
+    S: Tables,
+{
+    use ryo_table::TableWrite as _;
+    match (lazy.inner, outcome) {
+        (Some(writer), Ok(())) => Ok(Some(writer.finish())),
+        (Some(writer), Err(fault)) => {
+            let table = writer.finish();
+            lazy.store.release(table);
+            Err(fault)
+        }
+        (None, Ok(())) => Ok(None),
+        (None, Err(fault)) => Err(fault),
+    }
+}
+
+/// Finalize a [`LazyWriter`] into a concrete `S::Table`, opening an empty table only if required.
+pub(crate) fn finish_lazy_table<S>(
+    lazy: LazyWriter<'_, S>,
+    outcome: Result<(), OperatorFault>,
+) -> Result<S::Table, OperatorFault>
+where
+    S: Tables,
+{
+    use ryo_table::TableWrite as _;
+    let store = lazy.store;
+    let shape = lazy.shape;
+    match (lazy.inner, outcome) {
+        (Some(writer), Ok(())) => Ok(writer.finish()),
+        (Some(writer), Err(fault)) => {
+            let table = writer.finish();
+            store.release(table);
+            Err(fault)
+        }
+        (None, Ok(())) => Ok(store.write(shape, 0.into()).finish()),
+        (None, Err(fault)) => Err(fault),
+    }
+}
+
+impl<S: Tables> crate::operator_catalog::concepts::columns::interface::RowWrite
+    for LazyWriter<'_, S>
+{
+    #[inline]
+    fn row(&mut self, cells: &[ryo_table::CellWord]) {
+        ryo_table::TableWrite::row(open_lazy(self), cells);
+    }
+
+    #[inline]
+    fn gather(
+        &mut self,
+        from: &impl ryo_table::TableColumns,
+        rows: &[ryo_table::RowNumber],
+        columns: &[ryo_table::ColumnNumber],
+    ) {
+        if rows.is_empty() && self.inner.is_none() {
+            return;
+        }
+        ryo_table::TableWrite::gather(open_lazy(self), from, rows, columns);
+    }
+
+    #[inline]
+    fn append(&mut self, from: &impl ryo_table::TableColumns) {
+        if usize::from(from.rows()) == 0 && self.inner.is_none() {
+            return;
+        }
+        ryo_table::TableWrite::append(open_lazy(self), from);
+    }
 }
 
 /// Return a partial table to its writer's store when the operation refused it.

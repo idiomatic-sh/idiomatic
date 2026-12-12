@@ -136,7 +136,10 @@ pub(crate) fn chain_to_existential_check(
     host: PrefixReg,
     polarity: CheckPolarity,
 ) -> Option<ExistentialCheck> {
-    if !rhs.checks.is_empty() || rhs.mode != PrefixMaterializeMode::Direct {
+    if !rhs.checks.is_empty()
+        || !rhs.child_counts.is_empty()
+        || rhs.mode != PrefixMaterializeMode::Direct
+    {
         return None;
     }
     let anchor_idx = usize::from(anchor.0);
@@ -245,34 +248,25 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
             {
                 excludes_self = true;
             }
-            PatternGuard::OrdinalCmp(lhs, rhs_reg, op) if lhs == sib && rhs_reg == anchor => {
+            PatternGuard::OrdinalCmp(lhs, rhs_reg, op)
+                if (lhs == sib && rhs_reg == anchor) || (lhs == anchor && rhs_reg == sib) =>
+            {
                 if ordinal_cmp.is_some() {
                     return None;
                 }
+                let norm = if lhs == sib { op } else { flip_cmp(op) };
                 if matches!(
-                    op,
+                    norm,
                     Comparator::Less | Comparator::Greater | Comparator::NotEqual
                 ) {
                     excludes_self = true;
                 }
-                ordinal_cmp = Some(op);
-            }
-            PatternGuard::OrdinalCmp(lhs, rhs_reg, op) if lhs == anchor && rhs_reg == sib => {
-                if ordinal_cmp.is_some() {
-                    return None;
-                }
-                let flipped = flip_cmp(op);
-                if matches!(
-                    flipped,
-                    Comparator::Less | Comparator::Greater | Comparator::NotEqual
-                ) {
-                    excludes_self = true;
-                }
-                ordinal_cmp = Some(flipped);
+                ordinal_cmp = Some(norm);
             }
             PatternGuard::RegNe(..)
             | PatternGuard::OrdinalCmp(..)
-            | PatternGuard::OrdinalLit(..) => return None,
+            | PatternGuard::OrdinalLit(..)
+            | PatternGuard::ChildCountLit(..) => return None,
         }
     }
     if !excludes_self {
@@ -298,6 +292,55 @@ fn has_parent_child(chain: &ChainState, parent: PrefixReg, child: PrefixReg) -> 
         Presence::Present
     } else {
         Presence::Absent
+    }
+}
+
+/// Extract the single joined `(host, rhs)` register pair from an antijoin's key columns.
+pub(crate) fn resolve_antijoin_pair(
+    left: &ChainState,
+    right: &ChainState,
+    left_shape: &Shape,
+    right_shape: &Shape,
+    args: &AntijoinArguments,
+) -> Option<crate::prepare::concepts::prefix::types::AntijoinRegPair> {
+    use crate::operator_catalog::concepts::columns::service::ordinal;
+    use crate::prepare::concepts::prefix::types::AntijoinRegPair;
+    let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
+    for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
+        let (Ok(l_ord), Ok(r_ord)) = (ordinal(left_shape, l_name), ordinal(right_shape, r_name))
+        else {
+            return None;
+        };
+        let (Ok(l_idx), Ok(r_idx)) = (
+            usize::try_from(u32::from(l_ord)),
+            usize::try_from(u32::from(r_ord)),
+        ) else {
+            return None;
+        };
+        match (
+            *left.output_cols.get(l_idx)?,
+            *right.output_cols.get(r_idx)?,
+        ) {
+            (
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
+                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
+            ) => {}
+            (
+                PrefixOutCol::Tree(host, PrefixPhysicalCol::Id),
+                PrefixOutCol::Tree(rhs, PrefixPhysicalCol::Id),
+            ) => id_pairs.push(AntijoinRegPair { host, rhs }),
+            _ => return None,
+        }
+    }
+    match id_pairs.as_slice() {
+        [pair] => Some(*pair),
+        [parent, child] | [child, parent]
+            if has_parent_child(left, parent.host, child.host) == Presence::Present
+                && has_parent_child(right, parent.rhs, child.rhs) == Presence::Present =>
+        {
+            Some(*child)
+        }
+        _ => None,
     }
 }
 
@@ -333,58 +376,14 @@ pub(crate) fn compile_antijoin(
     }
     left.elements_rel = merged_rel_option(merge_opt_rel(left.elements_rel, right.elements_rel)?);
     left.edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, right.edges_rel)?);
-
-    let left_shape = bound.source_shapes.first()?;
-    let right_shape = bound.source_shapes.get(1)?;
-    let mut id_pairs: Vec<(PrefixReg, PrefixReg)> = Vec::new();
-    for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
-        let Ok(l_ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(left_shape, l_name)
-        else {
-            return None;
-        };
-        let Ok(r_ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(right_shape, r_name)
-        else {
-            return None;
-        };
-        let Ok(l_idx) = usize::try_from(u32::from(l_ord)) else {
-            return None;
-        };
-        let Ok(r_idx) = usize::try_from(u32::from(r_ord)) else {
-            return None;
-        };
-        let l_col = *left.output_cols.get(l_idx)?;
-        let r_col = *right.output_cols.get(r_idx)?;
-        match (l_col, r_col) {
-            (
-                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
-                PrefixOutCol::Tree(_, PrefixPhysicalCol::File),
-            ) => {}
-            (
-                PrefixOutCol::Tree(lr, PrefixPhysicalCol::Id),
-                PrefixOutCol::Tree(rr, PrefixPhysicalCol::Id),
-            ) => id_pairs.push((lr, rr)),
-            _ => return None,
-        }
-    }
-    let (host_reg, rhs_anchor) = match id_pairs.as_slice() {
-        [(lr, rr)] => (*lr, *rr),
-        [(lp, rp), (lc, rc)]
-            if has_parent_child(&left, *lp, *lc) == Presence::Present
-                && has_parent_child(&right, *rp, *rc) == Presence::Present =>
-        {
-            (*lc, *rc)
-        }
-        [(lc, rc), (lp, rp)]
-            if has_parent_child(&left, *lp, *lc) == Presence::Present
-                && has_parent_child(&right, *rp, *rc) == Presence::Present =>
-        {
-            (*lc, *rc)
-        }
-        _ => return None,
-    };
-    let check = chain_to_existential_check(&right, rhs_anchor, host_reg, CheckPolarity::NotExists)?;
+    let pair = resolve_antijoin_pair(
+        &left,
+        &right,
+        bound.source_shapes.first()?,
+        bound.source_shapes.get(1)?,
+        args,
+    )?;
+    let check = chain_to_existential_check(&right, pair.rhs, pair.host, CheckPolarity::NotExists)?;
     if right_res.is_direct == Presence::Absent {
         collect_chain_text_buckets(
             &right,
@@ -576,6 +575,7 @@ fn resolve_axis_domain(
         || !dom.links.is_empty()
         || !dom.guards.is_empty()
         || !dom.checks.is_empty()
+        || !dom.child_counts.is_empty()
     {
         return None;
     }
@@ -707,6 +707,7 @@ pub(crate) fn try_probed_sibling_check(
         || probed.links.len() != 1
         || !probed.guards.is_empty()
         || !probed.checks.is_empty()
+        || !probed.child_counts.is_empty()
     {
         return None;
     }

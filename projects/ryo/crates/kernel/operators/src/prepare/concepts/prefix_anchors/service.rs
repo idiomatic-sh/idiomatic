@@ -152,9 +152,16 @@ fn build_anchor_plan(
     let mut used_links = vec![Presence::Absent; links.len()];
     let mut hops: Vec<HopOp> = Vec::with_capacity(links.len());
     let mut branch_weight = 0_u8;
+    let mut branching_hops = 0_u8;
 
     while bound_count < total_regs {
         let next = pick_next_hop(links, axis_indices, &used_links, bound)?;
+        if next.weight.0 >= 4 {
+            branching_hops = branching_hops.saturating_add(1);
+            if total_regs > 4 && branching_hops > 2 {
+                return None;
+            }
+        }
         if let Some(slot) = used_links.get_mut(next.link_idx.0) {
             *slot = Presence::Present;
         }
@@ -196,7 +203,7 @@ fn build_anchor_plan(
 fn build_emit_regs(output_cols: &[PrefixOutCol], fallback_anchor: PrefixReg) -> EmitMapping {
     let mut emit_regs: Vec<PrefixReg> = Vec::with_capacity(MAX_PATTERN_REGS);
     for col in output_cols {
-        if let PrefixOutCol::Tree(reg, _) = col
+        if let PrefixOutCol::Tree(reg, _) | PrefixOutCol::ChildCount(reg, _) = col
             && !emit_regs.contains(reg)
         {
             emit_regs.push(*reg);
@@ -208,21 +215,22 @@ fn build_emit_regs(output_cols: &[PrefixOutCol], fallback_anchor: PrefixReg) -> 
     } else {
         emit_regs.sort_unstable();
     }
+    let map_reg = |reg: PrefixReg| -> PrefixReg {
+        emit_regs
+            .iter()
+            .position(|entry| *entry == reg)
+            .and_then(|idx| match u8::try_from(idx) {
+                Ok(raw) => Some(PrefixReg(raw)),
+                Err(_) => None,
+            })
+            .unwrap_or(PrefixReg(0))
+    };
     let remapped: Vec<PrefixOutCol> = output_cols
         .iter()
         .map(|col| match *col {
-            PrefixOutCol::Tree(reg, phys) => {
-                let slot = emit_regs
-                    .iter()
-                    .position(|entry| *entry == reg)
-                    .and_then(|idx| match u8::try_from(idx) {
-                        Ok(raw) => Some(PrefixReg(raw)),
-                        Err(_) => None,
-                    })
-                    .unwrap_or(PrefixReg(0));
-                PrefixOutCol::Tree(slot, phys)
-            }
-            other @ PrefixOutCol::Const(..) => other,
+            PrefixOutCol::Tree(reg, phys) => PrefixOutCol::Tree(map_reg(reg), phys),
+            PrefixOutCol::ChildCount(reg, idx) => PrefixOutCol::ChildCount(map_reg(reg), idx),
+            other @ (PrefixOutCol::Const(..) | PrefixOutCol::ConstText(_)) => other,
         })
         .collect();
     EmitMapping {
@@ -310,6 +318,7 @@ pub(crate) fn build_tree_pattern(chain: &ChainState) -> Option<BuiltPattern> {
         axes: axes.into_boxed_slice(),
         guards: chain.guards.clone().into_boxed_slice(),
         checks: chain.checks.clone().into_boxed_slice(),
+        child_counts: chain.child_counts.clone().into_boxed_slice(),
         anchors: anchors.into_boxed_slice(),
         emit_regs: mapped.emit_regs,
         upstream_text_kinds: canonical_words(&upstream_text_kinds),
@@ -528,6 +537,7 @@ pub(crate) fn compute_fingerprint(
         PredKey,
         crate::prepare::concepts::prefix::types::PrefixPredicateId,
     >,
+    texts: &[crate::prepare::concepts::prefix::types::PrefixPatternBytes],
     matchers: &[PrefixMatcher],
     node_to_matcher: &[Option<PrefixMatcherId>],
 ) -> PrefixFingerprint {
@@ -541,6 +551,10 @@ pub(crate) fn compute_fingerprint(
     for (id, key) in ordered_preds {
         id.hash(&mut hasher);
         key.hash(&mut hasher);
+    }
+    texts.len().hash(&mut hasher);
+    for text in texts {
+        text.hash(&mut hasher);
     }
     matchers.len().hash(&mut hasher);
     for matcher in matchers {

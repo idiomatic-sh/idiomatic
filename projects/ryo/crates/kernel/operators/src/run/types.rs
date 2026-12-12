@@ -294,8 +294,9 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
         rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
-    /// Reusable worker-local scratch for fused single-pass syntax prefix execution.
-    pub prefix: crate::run::concepts::prefix::types::PrefixScratch,
+    /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
+    /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
+    pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,
 }
 
 impl<S: ryo_table::Tables> From<WorkerStorage<S>> for FileBuffers<S> {

@@ -54,7 +54,7 @@ pub(crate) fn run(
     arguments: &GroupDigestArguments,
     resources: &mut impl Resources,
     file: ryo_table::CellWord,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
         cursors, ordinal, ordinals, row_numbers,
@@ -126,7 +126,7 @@ pub(crate) fn write_digest(
     keys: &[impl ryo_table::ColumnRead],
     digest: ryo_table::CellWord,
     count: ryo_table::RowCount,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) {
     groups::write_numbers(
         source,

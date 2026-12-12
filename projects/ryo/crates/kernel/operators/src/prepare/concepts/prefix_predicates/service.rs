@@ -215,7 +215,9 @@ pub(crate) fn resolve_any_symbol_col(
             | PrefixPhysicalCol::Span
             | PrefixPhysicalCol::Ordinal,
         )
-        | PrefixOutCol::Const(..) => None,
+        | PrefixOutCol::Const(..)
+        | PrefixOutCol::ConstText(_)
+        | PrefixOutCol::ChildCount(..) => None,
     }
 }
 

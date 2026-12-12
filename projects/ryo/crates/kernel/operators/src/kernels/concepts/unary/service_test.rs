@@ -7,21 +7,20 @@ use instrumentation::Off;
 
 #[test]
 fn runs_unary_kernels_end_to_end() {
-    type Eval<'a> = crate::kernels::types::Evaluation<
-        'a,
-        crate::RunService<
-            crate::KernelsService<crate::CompareService<Off>, Off>,
-            crate::StopsService<Off>,
-            Off,
-        >,
-        crate::test_tables::Store,
-        crate::test_worker::Inputs,
-        crate::test_worker::Context,
-    >;
     assert_ne!(
-        std::any::type_name_of_val(&|eval: &mut Eval<'_>, op, recipe, source, shape, out| {
-            execute_unary(eval, op, recipe, source, shape, out)
-        }),
+        std::any::type_name_of_val(
+            &|ctx: &mut super::service::UnaryContext<'_, crate::test_worker::Context>,
+              scratch: &mut super::service::UnaryScratch<'_>,
+              op,
+              recipe,
+              source: &crate::test_tables::TestReader<'_, false>,
+              shape,
+              out: &mut crate::test_tables::TestWriter| {
+                execute_unary::<crate::test_tables::Store, _>(
+                    ctx, scratch, op, recipe, source, shape, out,
+                )
+            }
+        ),
         ""
     );
     assert_ne!(
