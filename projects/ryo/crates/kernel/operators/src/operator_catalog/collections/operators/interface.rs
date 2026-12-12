@@ -151,9 +151,10 @@ pub(crate) trait AntijoinKernel {
 }
 
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::RunPhase;
 /// Expand pattern captures on a materialized source.
 pub(crate) trait CaptureKernel {
+    /// Execution phase supplied by the worker.
+    type Phase<'a>;
     /// Bound arguments supplied for this item.
     type Arguments;
     /// Enumerate capture slots and intern the matching spellings for this file.
@@ -162,7 +163,7 @@ pub(crate) trait CaptureKernel {
         arguments: &Self::Arguments,
         source: &impl TableColumns,
         shape: &Shape,
-        phase: &RunPhase<'_>,
+        phase: &Self::Phase<'_>,
         resources: &mut impl Resources,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;

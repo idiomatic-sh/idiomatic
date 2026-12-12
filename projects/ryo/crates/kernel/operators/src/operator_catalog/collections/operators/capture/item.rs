@@ -196,6 +196,7 @@ item!(Capture, CaptureArguments);
 
 impl<Owner: OperationInstruments> CaptureKernel for Owner {
     type Arguments = CaptureArguments;
+    type Phase<'a> = RunPhase<'a>;
     /// Enumerate capture slots and intern the matching spellings for this file.
     fn capture(
         &self,
