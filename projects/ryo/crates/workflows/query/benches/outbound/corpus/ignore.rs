@@ -1,6 +1,6 @@
 //! Replay the `corpus/ignore` outbound adapter across all four corpora.
 
-use crate::corpus_walk::{ExpectedWalk, Source, Walk, verify_walk, walk};
+use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk, verify_walk, walk};
 use crate::outbound::corpus::memory::{expected_lines, load_corpus, materialize_corpus};
 use instrumentation::Instruments;
 use ryo_language::RootPath;
@@ -43,12 +43,17 @@ where
         let missing = std::fs::File::open(repo_dir.path().join("missing.absent"))
             .expect_err("fixture has no missing.absent")
             .to_string();
-        let mut files: Vec<_> = fixture
-            .files
-            .iter()
-            .map(|file| (file.path.clone(), file.bytes()))
-            .collect();
-        files.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut files = Vec::with_capacity(fixture.files.len());
+        for file in &fixture.files {
+            let metadata = std::fs::metadata(repo_dir.path().join(&file.path))
+                .map_err(|error| ReplayError::new(error.to_string()))?;
+            files.push(ExpectedFile {
+                path: file.path.clone(),
+                bytes: file.bytes(),
+                metadata: Some(metadata),
+            });
+        }
+        files.sort_by(|left, right| left.path.cmp(&right.path));
         let expected = ExpectedWalk {
             files,
             summary: expected,

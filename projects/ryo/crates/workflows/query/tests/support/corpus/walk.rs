@@ -9,10 +9,20 @@ use ryo_query::outbound::corpus::types::{
 use ryo_replay::{OracleChecks, ReplayError};
 use std::path::{Path, PathBuf};
 
+/// Original file before any observed adapter calls.
+pub(crate) struct ExpectedFile {
+    /// Path within this fixture.
+    pub(crate) path: String,
+    /// Untouched fixture bytes.
+    pub(crate) bytes: Vec<u8>,
+    /// Independent metadata snapshot for a disk file.
+    pub(crate) metadata: Option<std::fs::Metadata>,
+}
+
 /// Independent answers derived from the pinned input before running the adapter.
 pub(crate) struct ExpectedWalk {
     /// Paths in walk order and their original contents.
-    pub(crate) files: Vec<(String, Vec<u8>)>,
+    pub(crate) files: Vec<ExpectedFile>,
     /// Captured aggregate answer.
     pub(crate) summary: Vec<String>,
     /// Expected diagnosis when the missing path is opened.
@@ -103,22 +113,69 @@ pub(crate) enum Source {
     Memory,
 }
 
+/// Verify the native stat values independently of the adapter's shared stamp builder.
+#[cfg(unix)]
+fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
+    use ryo_query::outbound::corpus::types::DiskMode;
+    use std::os::unix::fs::MetadataExt as _;
+    let FileOrigin::Disk {
+        identity,
+        modified,
+        changed,
+        mode: DiskMode::Posix(bits),
+    } = origin
+    else {
+        return false;
+    };
+    let nanos =
+        |seconds: i64, part: i64| i128::from(seconds) * 1_000_000_000_i128 + i128::from(part);
+    identity.device.0 == metadata.dev()
+        && identity.inode.0 == metadata.ino()
+        && bits.0 == metadata.mode()
+        && i128::from(modified.0) == nanos(metadata.mtime(), metadata.mtime_nsec())
+        && i128::from(changed.0) == nanos(metadata.ctime(), metadata.ctime_nsec())
+}
+
+/// Hosts without POSIX identity expose the modification time and an unsupported mode.
+#[cfg(not(unix))]
+fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
+    use ryo_query::outbound::corpus::types::DiskMode;
+    let FileOrigin::Disk {
+        identity,
+        modified,
+        changed,
+        mode: DiskMode::Unsupported,
+    } = origin
+    else {
+        return false;
+    };
+    identity == Default::default()
+        && changed.0 == 0_u64
+        && metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|time| time.as_nanos() == u128::from(modified.0))
+}
+
 /// Require one coherent snapshot for the original bytes at this exact path.
-fn valid_file(file: &ReadFile, path: &str, bytes: &[u8], source: Source) -> bool {
+fn valid_file(file: &ReadFile, expected: &ExpectedFile, source: Source) -> bool {
     let stamp = file.entry.stamp;
     let executable = match source {
         Source::Disk if !cfg!(unix) => FileExecutable::Unsupported,
         Source::Disk | Source::Memory => FileExecutable::PosixNotExecutable,
     };
-    file.entry.path.as_ref() == path
-        && file.version.bytes.as_ref() == bytes
+    let correct_origin = match (source, &expected.metadata) {
+        (Source::Disk, Some(metadata)) => matches_native(stamp.origin, metadata),
+        (Source::Memory, None) => stamp.origin == FileOrigin::Given,
+        _ => false,
+    };
+    correct_origin
+        && file.entry.path.as_ref() == expected.path
+        && file.version.bytes.as_ref() == expected.bytes
         && matches!(&file.stat, FileStat::Found(entry) if entry == &file.entry)
         && file.version.stamp == stamp
-        && matches!(
-            (source, stamp.origin),
-            (Source::Disk, FileOrigin::Disk { .. }) | (Source::Memory, FileOrigin::Given)
-        )
-        && usize::try_from(stamp.size.0) == Ok(bytes.len())
+        && usize::try_from(stamp.size.0) == Ok(expected.bytes.len())
         && stamp.executable == executable
         && file.executable == executable
         && file.state == ObservedEntryState::File
@@ -202,13 +259,14 @@ pub(crate) fn verify_walk(
             )))
         },
     );
-    for (index, (path, bytes)) in expected.files.iter().enumerate() {
+    for (index, reference) in expected.files.iter().enumerate() {
+        let path = &reference.path;
         checks.check(
             &format!("file {index}"),
             if walk
                 .files
                 .get(index)
-                .is_some_and(|file| valid_file(file, path, bytes, source))
+                .is_some_and(|file| valid_file(file, reference, source))
             {
                 Ok(())
             } else {
@@ -224,7 +282,7 @@ pub(crate) fn verify_walk(
             expected
                 .files
                 .iter()
-                .map(|(path, _)| (PathBuf::from(path), ObservedEntryState::File)),
+                .map(|file| (PathBuf::from(&file.path), ObservedEntryState::File)),
         );
         observed.sort_by(|left, right| left.0.cmp(&right.0));
     }

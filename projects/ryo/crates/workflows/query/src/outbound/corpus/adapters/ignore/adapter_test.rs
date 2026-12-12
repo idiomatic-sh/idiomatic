@@ -41,6 +41,20 @@ fn passes_contract() {
         NoopInstruments,
     );
     check(&adapter);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let path = FilePath::from("a/one.rs".to_owned());
+        let native = fs::metadata(dir.path().join(path.as_ref())).expect("seed file");
+        let version = adapter
+            .read(CorpusEntry::Listed(&path))
+            .expect("seeded file");
+        let FileOrigin::Disk { identity, .. } = version.stamp.origin else {
+            panic!("a disk corpus must retain native identity");
+        };
+        assert_eq!(identity.device.0, native.dev());
+        assert_eq!(identity.inode.0, native.ino());
+    }
 
     let via_factory = ignore_factory(
         root,
