@@ -23,6 +23,8 @@ pub enum Question {
     Replaced,
     /// The top level of the repository the product is at the top of.
     Top,
+    /// A hook name attempting directory traversal.
+    Traversal,
 }
 
 /// The steps a row takes before it inspects the hook.
@@ -70,6 +72,18 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::RemovedTwice,
         expect: Expect::Value(std::borrow::Cow::Borrowed("absent")),
     },
+    Case {
+        name: CaseName("a_traversal_hook_name_is_refused"),
+        word: Word::Refuses,
+        input: || Question::Traversal,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, HooksError::Unwritable { path, .. } if path == "../escape") {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
 ];
 
 /// Runs the contract's rows against one implementation, over the product at `root`, which is in a repository.
@@ -81,6 +95,11 @@ pub fn check(adapter: &impl HooksPort, root: &ProductRoot) {
     let name = HookName("pre-commit".into());
     let script = |body: &str| ScriptText(format!("#!/bin/sh\n{body}\n").into());
     let subject = |question: Input| -> Result<Value, Failure> {
+        if matches!(question, Question::Traversal) {
+            let bad = HookName("../escape".into());
+            adapter.install(root, &bad, &script("evil"))?;
+            return Ok(std::borrow::Cow::Borrowed("unexpected"));
+        }
         // Every row starts from no hook, whatever the row before it left.
         adapter.remove(root, &name)?;
         if matches!(question, Question::Top) {
@@ -95,7 +114,7 @@ pub fn check(adapter: &impl HooksPort, root: &ProductRoot) {
             }));
         }
         match question {
-            Question::Top | Question::Untouched => {}
+            Question::Top | Question::Untouched | Question::Traversal => {}
             Question::Installed => adapter.install(root, &name, &script("first"))?,
             Question::Replaced => {
                 adapter.install(root, &name, &script("first"))?;
@@ -118,4 +137,5 @@ pub fn check(adapter: &impl HooksPort, root: &ProductRoot) {
         ))
     };
     run(CASES, Word::Succeeds, subject);
+    run(CASES, Word::Refuses, subject);
 }

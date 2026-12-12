@@ -16,6 +16,10 @@ pub(super) const JUNIT: &str = "junit";
 pub(super) const TIMEOUT: u64 = 600;
 /// The segment of a path that names the directory it is in.
 pub(super) const CURRENT: &str = ".";
+/// Why a member pattern that is not relative to the workspace root is refused.
+pub(super) const OUTSIDE_ROOT: &str = "it is not a relative glob inside the workspace root";
+/// Why a member directory whose canonical path leaves the workspace root is refused.
+pub(super) const ESCAPES_ROOT: &str = "it escapes the workspace root";
 /// Why a member that matches no directory is refused.
 pub(super) const NO_DIRECTORY: &str = "it is no directory, or its glob matches none";
 /// Why a member with no manifest is refused.

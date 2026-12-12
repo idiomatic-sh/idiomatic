@@ -128,6 +128,15 @@ pub struct HookWord(pub Box<str>);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HookName(pub Box<str>);
 
+/// Whether a [`HookName`] is a safe single-segment git hook name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookValidity {
+    /// Non-empty, neither `.` nor `..`, using only ASCII alphanumeric characters, `-`, `_`, or `.`.
+    Valid,
+    /// Empty, dot-segment, path separator, NUL, whitespace, or other unsafe character.
+    Invalid,
+}
+
 /// The hooks that are mapped, listed for a refusal to name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HookList(pub Box<str>);
@@ -144,6 +153,15 @@ pub struct Hook {
 /// A glob of directories, relative to the workspace root, that each hold a member product's `asymptote.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Member(pub Box<str>);
+
+/// Whether a [`Member`] pattern is a safe relative glob inside the workspace root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberValidity {
+    /// Non-empty relative path/glob without `..`, `**`, backslashes, or root/drive prefixes.
+    Valid,
+    /// Empty, absolute, drive-prefixed, backslash-containing, parent-traversing, or recursive (`**`).
+    Invalid,
+}
 
 /// A release of asymptote, as `asymptote --version` names it: `0.1.0`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

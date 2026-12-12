@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::constants::{BMF, HEADER, JUNIT, SARIF, TIMEOUT};
-use asymptote_values::domain::manifest::service::{hook, known_hooks};
+use asymptote_values::domain::manifest::service::{hook, known_hooks, member_validity};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Direction, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec,
-    Percent, Pin, Seconds, Target, Tool, Version,
+    Argument, Argv, Direction, Fix, Group, Hook, HookWord, Manifest, Member, MemberValidity,
+    Output, Pathspec, Percent, Pin, Seconds, Target, Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;
 use asymptote_values::domain::violations::types::ToolId;
@@ -234,11 +234,11 @@ impl TryFrom<ManifestSchema> for Manifest {
             .members
             .into_iter()
             .map(|member| {
-                let climbs = member.split('/').any(|part| part == ".." || part == "**");
-                if member.is_empty() || member.starts_with('/') || climbs {
+                let candidate = Member(member.as_str().into());
+                if member_validity(&candidate) == MemberValidity::Invalid {
                     return Err(Error::Member(member));
                 }
-                Ok(Member(member.into()))
+                Ok(candidate)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut seen = BTreeSet::new();
