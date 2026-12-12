@@ -10,8 +10,12 @@ use ryo_operators::{
 use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{RuleId, RuleRole, WrittenText};
+use ryo_plan::{PlanError, PlanLoweringError, RuleCut, RuleId, RuleRole, WrittenText};
 use ryo_programs::load::service::{LoadEnv, LoadService};
+use ryo_programs::{
+    LoadedRules, ProgramsSnapshotFault, RuleRefusal, bases, program_cut, program_emit,
+    snapshot_programs,
+};
 use ryo_query::outbound::load::factory::programs as programs_load;
 use ryo_query::outbound::load::interface::LoadPort as _;
 use ryo_query::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
@@ -53,15 +57,92 @@ impl LoadEnv for ReplayLoadEnv {
     type Instruments = InnerOff;
 }
 
-/// Maps fixture rule descriptors onto genuine RyoQL query text for real `ryo_programs` compilation.
-fn real_ryoql_for_rule(spec_query: &str) -> String {
-    if spec_query == "???" {
-        String::from("let broken = ???;")
-    } else {
-        String::from(
-            "let rows = select lines from \"filesystem.line-count\";\nemit rows subject lines key(lines);",
-        )
+#[path = "../../tests/support/load/queries.rs"]
+mod queries;
+use queries::real_ryoql_for_rule;
+
+/// The captured rules, independent of the input text passed to the real loader.
+pub(crate) struct LoadExpected {
+    /// Descriptor order determines the original rule ordinals.
+    queries: Vec<String>,
+    /// Summary from the reference run.
+    summary: Vec<String>,
+}
+
+/// Inspect the returned programs before reporting the number of admissions.
+fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<String, ReplayError> {
+    let [group] = loaded else {
+        return Err(ReplayError::new(format!(
+            "expected one loaded group, got {}",
+            loaded.len()
+        )));
+    };
+    let mut refused = group.refused.iter();
+    let mut admitted = Vec::new();
+    for (index, query) in expected.queries.iter().enumerate() {
+        let ordinal = RuleOrdinal::from(u32::try_from(index).expect("small rule fixture"));
+        if query == "???" {
+            if !refused.next().is_some_and(|error| {
+                error.rule == ordinal && matches!(&error.refusal,
+                    RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::Unread(reason))) if !reason.as_ref().is_empty()
+                )
+            }) {
+                return Err(ReplayError::new(format!("missing parse refusal for {ordinal:?}")));
+            }
+            continue;
+        }
+        let (relation, subject, cut) = match query.as_str() {
+            "filesystem.line-count" => ("filesystem.line-count", "lines", RuleCut::FileLocal),
+            "cross_file" => ("filesystem.file", "path", RuleCut::ProjectOnly),
+            other => return Err(ReplayError::new(format!("unknown load fixture {other}"))),
+        };
+        let emit = program_emit(&group.programs, ordinal);
+        let inputs = bases(&group.programs, ordinal);
+        let actual_cut = program_cut(&group.programs, ordinal);
+        if emit.subject.as_ref() != subject
+            || !matches!(emit.key.as_slice(), [key] if key.as_ref() == subject)
+            || !matches!(inputs, [base] if base.name.as_ref() == relation)
+            || !matches!(
+                (&cut, actual_cut),
+                (RuleCut::FileLocal, RuleCut::FileLocal)
+                    | (RuleCut::ProjectOnly, RuleCut::ProjectOnly)
+            )
+        {
+            return Err(ReplayError::new(format!(
+                "wrong program for {ordinal:?}: {emit:?}, {inputs:?}, {actual_cut:?}"
+            )));
+        }
+        admitted.push(ordinal);
     }
+    if refused.next().is_some() {
+        return Err(ReplayError::new("unexpected additional refusal"));
+    }
+    match snapshot_programs(&group.programs) {
+        Ok(snapshot)
+            if group.refused.is_empty()
+                && snapshot
+                    .admitted_index
+                    .iter()
+                    .map(|entry| entry.rule)
+                    .eq(admitted.iter().copied())
+                && snapshot
+                    .emit_index
+                    .iter()
+                    .map(|entry| entry.rule)
+                    .eq(admitted.iter().copied()) => {}
+        Err(ProgramsSnapshotFault::HasRefusals) if !group.refused.is_empty() => {}
+        _ => {
+            return Err(ReplayError::new(
+                "wrong admitted rules or refusal snapshot policy",
+            ));
+        }
+    }
+    Ok(format!(
+        "query.load\tgroups={}\tadmitted={}\trefused={}",
+        loaded.len(),
+        admitted.len(),
+        group.refused.len()
+    ))
 }
 
 /// Prepared state for [`LoadReplay`].
@@ -81,9 +162,9 @@ where
 {
     const OPERATION: OperationId = OperationId::new("query.load");
     type Prepared = LoadState<I>;
-    type Expected = Vec<String>;
+    type Expected = LoadExpected;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = Result<Vec<LoadedRules>, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -93,6 +174,14 @@ where
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
         let expected = expected_lines(capture, "query.load\t")?;
+        let expected = LoadExpected {
+            queries: fixture
+                .rules
+                .iter()
+                .map(|spec| spec.query.clone())
+                .collect(),
+            summary: expected,
+        };
         Ok(Preparation {
             prepared: LoadState { fixture, kit },
             expected,
@@ -141,9 +230,9 @@ where
             let id = RuleId::try_from(WrittenText::from(spec.id.clone()))
                 .map_err(|err| ReplayError::new(format!("{err:?}")))?;
             owned_ids.push(id);
-            owned_texts.push(RuleText::Written(QueryText::from(real_ryoql_for_rule(
-                &spec.query,
-            ))));
+            let source = real_ryoql_for_rule(&spec.query)
+                .ok_or_else(|| ReplayError::new(format!("unknown fixture query {}", spec.query)))?;
+            owned_texts.push(RuleText::Written(QueryText::from(source.to_owned())));
         }
         let rules: Vec<LoadRule<'_>> = owned_ids
             .iter()
@@ -168,21 +257,15 @@ where
             hosted: &[],
             languages: &[],
         }];
-        let loaded = adapter.load(LoadGroups { groups: &group });
-        let refused: usize = loaded.iter().map(|item| item.refused.len()).sum();
-        let admitted = rules.len().saturating_sub(refused);
-        Ok(vec![format!(
-            "query.load\tgroups={}\tadmitted={admitted}\trefused={refused}",
-            loaded.len()
-        )])
+        Ok(adapter.load(LoadGroups { groups: &group }))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => matches_rows(checks, "query.load summary", expected, &rows),
+        match actual.and_then(|groups| verify_programs(expected, &groups)) {
+            Ok(row) => matches_rows(checks, "query.load summary", &expected.summary, &[row]),
             Err(err) => checks.check("query.load summary", Err(err)),
         }
     }
