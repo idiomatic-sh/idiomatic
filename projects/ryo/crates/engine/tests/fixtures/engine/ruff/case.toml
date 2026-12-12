@@ -18,11 +18,29 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.screen.contents_and_checks" = "src/screen/service.rs"
 "engine.scan.visit_and_publish" = "src/scan/concepts/file_visit/service.rs"
 "engine.cross_file.receive_and_evaluate" = "src/cross_file/concepts/population/service.rs"
+"engine.screen.prepare_screens" = "src/screen/service.rs"
+"engine.screen.prepare.arrange" = "src/screen/concepts/cost/service.rs"
+"engine.execute.open" = "src/scan/service.rs"
+"engine.cross_file.cross_file" = "src/cross_file/service.rs"
+"engine.cross_file.carry.join" = "src/cross_file/concepts/carry/service.rs"
+"engine.cross_file.population.files" = "src/cross_file/concepts/project_collect/service.rs"
+"engine.cross_file.last_reader.count" = "src/cross_file/concepts/last_reader/service.rs"
+"engine.cross_file.spread" = "src/cross_file/concepts/spread/service.rs"
+"engine.cross_file.evaluate.frame" = "src/cross_file/concepts/evaluate/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 6
 "engine.scan.visit_and_publish" = 6
 "engine.cross_file.receive_and_evaluate" = 2
+"engine.screen.prepare_screens" = 1
+"engine.screen.prepare.arrange" = 1
+"engine.execute.open" = 1
+"engine.cross_file.cross_file" = 1
+"engine.cross_file.carry.join" = 1
+"engine.cross_file.population.files" = 1
+"engine.cross_file.last_reader.count" = 1
+"engine.cross_file.spread" = 1
+"engine.cross_file.evaluate.frame" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -394,3 +412,57 @@ operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.spread.job"
 calls = 1
 counts = { rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.prepare_screens"
+point = "screen.prepare_screens"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "engine.screen.prepare.arrange"
+point = "screen.prepare.arrange"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.execute.open"
+point = "execute.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.cross_file"
+point = "cross_file.cross_file"
+calls = 1
+counts = { rows_out = 8 }
+
+[[points]]
+operation = "engine.cross_file.carry.join"
+point = "cross_file.carry.join"
+calls = 1
+counts = { rows_in = 6 }
+
+[[points]]
+operation = "engine.cross_file.population.files"
+point = "cross_file.population.files"
+calls = 1
+counts = { rows_out = 6 }
+
+[[points]]
+operation = "engine.cross_file.last_reader.count"
+point = "cross_file.last_reader.count"
+calls = 1
+counts = { rows_out = 6 }
+
+[[points]]
+operation = "engine.cross_file.spread"
+point = "cross_file.spread"
+calls = 1
+counts = { rows_out = 2 }
+
+[[points]]
+operation = "engine.cross_file.evaluate.frame"
+point = "cross_file.evaluate.frame"
+calls = 1
+counts = {}
