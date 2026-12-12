@@ -97,6 +97,9 @@ pub(crate) fn bindings_observed() {
         }
         assert!(expected.insert(format!("operators.compare.bind.{word}")));
     }
+    assert!(expected.insert(
+        "ryo_operators::compare::concepts::glob_matching::service::compile_globs".to_owned()
+    ));
     let snapshot = kit.snapshot().expect("binding spans closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(

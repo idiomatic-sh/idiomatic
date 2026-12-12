@@ -25,3 +25,10 @@ operation = "scalar.glob_any.bind"
 point = "ryo_operators::compare::collections::functions::glob_any::item::bind"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "scalar.glob_any.bind"
+point = "ryo_operators::compare::concepts::glob_matching::service::compile_globs"
+calls = 1
+counts = {}
+outcomes = { Interpreted = 1 }

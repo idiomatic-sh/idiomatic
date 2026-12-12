@@ -981,16 +981,15 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
         symbols: &mut impl Intern,
         admission: &mut Option<Box<OperatorFault>>,
     ) -> Result<Scalar, OperatorFault> {
+        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
         use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, Function};
         let bound = if expression.function == Function::GlobAny
             && let [left, PlanExpression::List(items)] = &*expression.arguments
         {
             let patterns = glob_patterns(items)?;
-            let program = crate::compare::concepts::glob_matching::service::bind(
-                patterns.iter().map(|pattern| {
-                    crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
-                }),
-            );
+            let program = self.functions.compile_globs(patterns.iter().map(|pattern| {
+                crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
+            }));
             Ok(Scalar::Test(
                 BoundComparison::from(BoundPredicate::Globs(program)),
                 Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),

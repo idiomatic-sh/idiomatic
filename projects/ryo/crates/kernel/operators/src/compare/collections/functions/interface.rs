@@ -45,14 +45,17 @@ pub(crate) enum FunctionKind {
 /// Declare the actual production operation and its static capability together at the item.
 macro_rules! scalar_operation {
     (Predicate(|$right:ident| $work:block)) => {
+        scalar_operation!(Predicate(|functions, $right| $work));
+    };
+    (Predicate(|$owner:ident, $right:ident| $work:block)) => {
         const KIND: super::super::interface::FunctionKind =
             super::super::interface::FunctionKind::Predicate;
         fn operation<Owner>() -> super::super::interface::FunctionOperation<Owner>
         where
             Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
         {
-            super::super::interface::FunctionOperation::Predicate(|functions, $right| {
-                instrumentation::Instruments::measure(functions.operation_observer(),
+            super::super::interface::FunctionOperation::Predicate(|$owner, $right| {
+                instrumentation::Instruments::measure($owner.operation_observer(),
                     concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
                     || $work,
                 )

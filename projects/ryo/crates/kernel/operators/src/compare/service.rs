@@ -484,13 +484,14 @@ impl<I: Instruments> Compare for CompareService<I> {
         result
     }
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
+        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
         let start = self
             .functions
             .instruments()
             .enter(glob_any::item::GlobAnyItem::POINT.into());
-        let bound = crate::compare::concepts::glob_matching::service::bind(patterns.iter().map(
-            |pattern| crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref()),
-        ));
+        let bound = self.functions.compile_globs(patterns.iter().map(|pattern| {
+            crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
+        }));
         self.functions.instruments().leave(start, &[]);
         Ok(BoundComparison::from(BoundPredicate::Globs(bound)))
     }
