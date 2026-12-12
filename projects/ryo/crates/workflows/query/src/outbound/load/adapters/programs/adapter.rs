@@ -132,7 +132,7 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
                 } else {
                     let compiled = load_uncached(&self.loader, group);
                     if compiled.refused.is_empty()
-                        && let Some(payload) =
+                        && let Ok(payload) =
                             cache.encoder.encode_programs_payload(&compiled.programs)
                         && let Some(encoded) = encode_pack(&cache.build, key, payload)
                     {

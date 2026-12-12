@@ -335,9 +335,9 @@ impl<I: instrumentation::Instruments> ProgramEncoder<I> {
     pub(crate) fn encode_programs_payload(
         &self,
         programs: &ryo_programs::Programs,
-    ) -> Option<WireOwnedBytes> {
-        let snap = ryo_programs::snapshot_programs(programs).ok()?;
-        Some(self.instruments.measure(
+    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault> {
+        let snap = ryo_programs::snapshot_programs(programs)?;
+        Ok(self.instruments.measure(
             concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
             || {
                 let mut writer = self
