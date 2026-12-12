@@ -499,7 +499,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         &self,
         branches: &[ChainState],
         compiler: &mut PrefixCompiler,
-        register_chain: fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
+        register_chain: impl Fn(&ChainState, &mut PrefixCompiler) -> Option<PrefixNodeBinding>,
     ) -> Option<PrefixNodeBinding> {
         use instrumentation::Instruments as _;
         let kit = self.operation_observer();

@@ -2,12 +2,12 @@
 
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::PrefixPatternBytes;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr,
 };
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
-use crate::prepare::concepts::prefix_predicates::service::eval_predicate;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::TextBytes;
@@ -509,4 +509,44 @@ where
         }
     }
     EvalOutcome::Match
+}
+
+/// Evaluate one [`BytePredicate`] directly against a raw byte slice (zero dictionary interning).
+#[inline]
+pub(crate) fn eval_predicate(pred: &BytePredicate, text: TextBytes<'_>) -> PredicateOutcome {
+    let bytes: &[u8] = text.into();
+    let matched = match pred {
+        BytePredicate::Eq(target) => bytes == target.0.as_ref(),
+        BytePredicate::Ne(target) => bytes != target.0.as_ref(),
+        BytePredicate::InSet(set) => in_byte_set(set, text) == Presence::Present,
+        BytePredicate::NotInSet(set) => in_byte_set(set, text) == Presence::Absent,
+        BytePredicate::StartsWith(prefix) => bytes.starts_with(prefix.0.as_ref()),
+        BytePredicate::EndsWith(suffix) => bytes.ends_with(suffix.0.as_ref()),
+        BytePredicate::Regex(regex) => regex.is_match(bytes),
+        BytePredicate::Glob(program) => {
+            return crate::compare::concepts::glob_matching::service::holds(program, text);
+        }
+    };
+    if matched {
+        PredicateOutcome::Holds
+    } else {
+        PredicateOutcome::Fails
+    }
+}
+
+/// Check membership of `text` in a sorted unique byte-slice set.
+#[inline]
+fn in_byte_set(set: &[PrefixPatternBytes], text: TextBytes<'_>) -> Presence {
+    let bytes: &[u8] = text.into();
+    let found = if set.len() <= 8 {
+        set.iter().any(|item| item.0.as_ref() == bytes)
+    } else {
+        set.binary_search_by(|item| item.0.as_ref().cmp(bytes))
+            .is_ok()
+    };
+    if found {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
 }
