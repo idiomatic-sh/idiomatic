@@ -86,3 +86,47 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     );
     assert_eq!(scratch.all_spans_invalid_own, PrefixEpoch(1));
 }
+
+#[test]
+fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches() {
+    use super::interface::PatternDispatch as _;
+    use crate::compare::types::LiteralWord;
+    use crate::prepare::concepts::prefix::types::{
+        PatternKindDispatch, PrefixDispatchOffset, SyntaxPrefixProgram,
+    };
+    use crate::run::concepts::prefix::types::PrefixKindDispatch;
+    let kit = instrumentation::recording::Recorder::default();
+    let service = crate::prefix::PrefixService::new(kit.clone());
+    let program = SyntaxPrefixProgram {
+        kind_words_snapshot: Box::from([LiteralWord(12)]),
+        pattern_dispatch: PatternKindDispatch {
+            matcher_node_base: Box::from([PrefixDispatchOffset(0)]),
+            ..PatternKindDispatch::default()
+        },
+        ..SyntaxPrefixProgram::default()
+    };
+    let mut cache = PrefixKindDispatch::default();
+    for word in [10_u64, 11] {
+        let resolved =
+            service.resolve_pattern_dispatch(&program, &[CellWord::from(word)], &mut cache);
+        assert!(!std::ptr::eq(resolved, &raw const program.pattern_dispatch));
+        assert_eq!(cache.kind_words, [LiteralWord(word)]);
+    }
+    // A repeated vocabulary must preserve the populated dispatch. A rebuild
+    // from this empty matcher list would erase the marker.
+    cache.pattern_dispatch.matcher_node_base = Box::from([PrefixDispatchOffset(0)]);
+    let reused = service.resolve_pattern_dispatch(&program, &[CellWord::from(11_u64)], &mut cache);
+    assert_eq!(
+        reused.matcher_node_base.as_ref(),
+        &[PrefixDispatchOffset(0)]
+    );
+    assert!(!std::ptr::eq(reused, &raw const program.pattern_dispatch));
+    let exact = service.resolve_pattern_dispatch(&program, &[CellWord::from(12_u64)], &mut cache);
+    assert!(std::ptr::eq(exact, &raw const program.pattern_dispatch));
+    assert_eq!(cache.kind_words, [LiteralWord(11)]);
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    let point =
+        "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch";
+    assert_eq!(points[point].calls, 4);
+}
