@@ -5,7 +5,7 @@ use super::super::constants::{
     INVALID_UTF8, NOT_UTF8, PARSER_ERROR, RETAINED_WALK_NODE_CAP, UNSUPPORTED_SYNTAX,
 };
 use super::super::declaration::service::DeclarationCheck as _;
-use super::super::embedded::service::embedded;
+use super::super::embedded::service::{EmbeddedWriter as _, finish_embedded};
 use super::super::future::service::FutureImportsCheck as _;
 use super::super::lexical::service::LexicalRecovery as _;
 use super::super::lexical::service::{offset, readable};
@@ -202,6 +202,16 @@ fn module_walker<'b, 'w, 't>(
     }
 }
 
+/// Scratch vectors carried from one round of nested string annotations to the next.
+struct StringBuffers<'p> {
+    /// Unclosed nodes while the segment is written.
+    open_ends: Vec<Offset>,
+    /// Positions selected by the language for this round.
+    hosts: Vec<Position>,
+    /// Borrowed source texts used by nested segments.
+    texts: Vec<NameText<'p>>,
+}
+
 impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
     fn emit_diagnostics(
@@ -280,6 +290,65 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
                 refusal.at,
             );
         }
+    }
+
+    /// Selects the host strings for this round and keeps the enclosing AST alive
+    /// while nested annotations borrow from it.
+    fn embedded<'p, F>(
+        &self,
+        builder: &mut FileTreeWriter<'_>,
+        mut tree: WalkedTree<'p>,
+        buffers: StringBuffers<'p>,
+        emit_fields: FieldRequest,
+        read: &mut F,
+    ) -> EmbeddedDone
+    where
+        F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
+    {
+        let StringBuffers {
+            mut open_ends,
+            mut hosts,
+            mut texts,
+        } = buffers;
+        hosts.clear();
+        read(Walked::Strings(&tree), &mut hosts);
+        tree.strings.clear();
+        if hosts.is_empty() {
+            return finish_embedded(tree, open_ends, hosts, Vec::new());
+        }
+        let round_exprs = self.write_round(
+            builder,
+            &mut tree,
+            &mut open_ends,
+            &hosts,
+            &mut texts,
+            emit_fields,
+        );
+        if round_exprs.is_empty() || tree.strings.is_empty() {
+            let embedded_rounds = if round_exprs.is_empty() {
+                Vec::new()
+            } else {
+                vec![round_exprs]
+            };
+            return finish_embedded(tree, open_ends, hosts, embedded_rounds);
+        }
+        let mut tree: WalkedTree<'_> = tree;
+        tree.nodes
+            .reserve_exact(tree.parents.len().saturating_sub(tree.nodes.len()));
+        NodeService.collect_expr_nodes(&round_exprs, &mut tree.nodes);
+        let mut done = self.embedded(
+            builder,
+            tree,
+            StringBuffers {
+                open_ends,
+                hosts,
+                texts,
+            },
+            emit_fields,
+            read,
+        );
+        done.embedded_rounds.push(round_exprs);
+        done
     }
 
     /// Parses the complete module under the configured target version.
@@ -371,12 +440,14 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
                 text,
                 completeness: module_done.completeness,
             };
-            embedded(
+            self.embedded(
                 builder,
                 tree,
-                module_done.open_ends,
-                module_done.hosts,
-                Vec::new(),
+                StringBuffers {
+                    open_ends: module_done.open_ends,
+                    hosts: module_done.hosts,
+                    texts: Vec::new(),
+                },
                 input.emit_fields,
                 read,
             )

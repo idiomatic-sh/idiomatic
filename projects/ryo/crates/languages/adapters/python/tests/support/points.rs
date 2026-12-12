@@ -51,7 +51,7 @@ struct PointLog {
 
 impl PointLog {
     /// Checks parser ownership and conditional lexical recovery on the most recent walk.
-    fn assert_parser_passes(&self, recovery: usize, semantic: usize) {
+    fn assert_parser_passes(&self, recovery: usize, semantic: usize, rounds: usize) {
         let guard = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -87,6 +87,10 @@ impl PointLog {
             (
                 "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations",
                 semantic,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round",
+                rounds,
             ),
         ] {
             let seen = guard
@@ -206,6 +210,52 @@ impl Instruments for PointLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+/// Checks no selected hosts, a shared batch, and a nested forward reference.
+fn exercise_string_rounds(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    for (source, rounds, count) in [
+        ("x = 'text'\n", 0_usize, 0_usize),
+        ("x: 'T'\ny: 'U'\n", 1, 2),
+        ("x: \"list['T']\"\n", 2, 2),
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("strings.py"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        let mut sink = ColumnSink::default();
+        let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            let relation = Relation::EmbeddedExpression;
+            let answer = file.facts.fill(
+                relation,
+                &super::conformance::all_columns_demand(relation),
+                file.fact_words,
+                &mut sink,
+            );
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "embedded fill for {source}: {answer:?}"
+            );
+        });
+        assert!(walked.is_ok(), "walk {source}: {walked:?}");
+        assert_eq!(
+            sink.columns.first().map(Vec::len),
+            Some(count),
+            "embedded expressions for {source}"
+        );
+        log.assert_parser_passes(0, 1, rounds);
+        log.assert_balanced_and_reset(source);
+    }
+}
+
 /// Exercises `WalkSyntax`, `WalkFinished`, and `WalkModel` telemetry points on `language`.
 fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &PointLog) {
     let mut reader = language.walk().open();
@@ -261,7 +311,7 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
         log.total_count("strings") >= 1_u64,
         "expected strings count >= 1"
     );
-    log.assert_parser_passes(0, 1);
+    log.assert_parser_passes(0, 1, 1);
     log.assert_balanced_and_reset("happy walk");
     exercise_walk_error_points(&mut *reader, &mut tree, &mut symbols, log);
 }
@@ -310,7 +360,7 @@ fn exercise_walk_error_points(
         1_usize,
         "parse-error walk should leave WalkFinished once"
     );
-    log.assert_parser_passes(1, 0);
+    log.assert_parser_passes(1, 0, 0);
     log.assert_balanced_and_reset("parse-error walk");
 
     // Error path 2: Unsupported file returns Err(WalkError::Unsupported) before entering any span.
@@ -516,5 +566,6 @@ pub(crate) fn run() {
     };
 
     exercise_walk_points(&language, &log);
+    exercise_string_rounds(&language, &log);
     exercise_project_points(&language, &log);
 }

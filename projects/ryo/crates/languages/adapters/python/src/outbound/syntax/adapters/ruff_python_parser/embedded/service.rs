@@ -10,7 +10,7 @@ use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
+use crate::domain::node::types::{WalkBuffers, WalkedTree};
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::{parse_expression, parse_string_annotation};
@@ -203,7 +203,7 @@ fn write_segment<'p>(
 
 /// Finishes multi-round embedding by dropping `tree.nodes` and bounding temporary buffers so the
 /// caller can drop the module's token stream before `FileTree` finalization.
-fn finish_embedded(
+pub(in super::super) fn finish_embedded(
     tree: WalkedTree<'_>,
     open_ends: Vec<Offset>,
     hosts: Vec<Position>,
@@ -244,70 +244,46 @@ fn finish_embedded(
     }
 }
 
-/// Continues multi-round embedding using an already-populated `hosts` list for the current round.
-/// Each string annotation is parsed, written, and immediately stripped of its token stream before
-/// moving to the next host.
-pub(crate) fn embedded_with_hosts<'p, F>(
-    builder: &mut FileTreeWriter<'_>,
-    mut tree: WalkedTree<'p>,
-    mut open_ends: Vec<Offset>,
-    hosts: Vec<Position>,
-    mut texts: Vec<NameText<'p>>,
-    emit_fields: FieldRequest,
-    read: &mut F,
-) -> EmbeddedDone
-where
-    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
-{
-    tree.strings.clear();
-    let mut round_exprs: Vec<ModExpression> = Vec::with_capacity(hosts.len());
-    for &host in &hosts {
-        let Some(parsed) = parsed_string(&tree, &texts, host) else {
-            continue;
-        };
-        write_segment(
-            builder,
-            &mut tree,
-            &mut open_ends,
-            &mut texts,
-            &parsed,
-            emit_fields,
-        );
-        round_exprs.push(parsed.parsed.into_syntax());
-    }
-    if round_exprs.is_empty() || tree.strings.is_empty() {
-        let embedded_rounds = if round_exprs.is_empty() {
-            Vec::new()
-        } else {
-            vec![round_exprs]
-        };
-        return finish_embedded(tree, open_ends, hosts, embedded_rounds);
-    }
-    let mut tree: WalkedTree<'_> = tree;
-    tree.nodes
-        .reserve_exact(tree.parents.len().saturating_sub(tree.nodes.len()));
-    NodeService.collect_expr_nodes(&round_exprs, &mut tree.nodes);
-    let mut done = embedded(builder, tree, open_ends, hosts, texts, emit_fields, read);
-    done.embedded_rounds.push(round_exprs);
-    done
+/// Writes one batch of selected string annotations before the walk examines nested strings.
+pub(in super::super) trait EmbeddedWriter {
+    /// Releases each token stream before parsing the next selected string.
+    fn write_round<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        hosts: &[Position],
+        texts: &mut Vec<NameText<'p>>,
+        emit_fields: FieldRequest,
+    ) -> Vec<ModExpression>;
 }
 
-/// Asks `read` which of the strings the walk met since it last asked are type expressions, embeds
-/// each one's expression while immediately dropping its token stream, and repeats for any nested
-/// string literals inside those expressions.
-pub(crate) fn embedded<'p, F>(
-    builder: &mut FileTreeWriter<'_>,
-    tree: WalkedTree<'p>,
-    open_ends: Vec<Offset>,
-    mut hosts: Vec<Position>,
-    texts: Vec<NameText<'p>>,
-    emit_fields: FieldRequest,
-    read: &mut F,
-) -> EmbeddedDone
-where
-    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
-{
-    hosts.clear();
-    read(Walked::Strings(&tree), &mut hosts);
-    embedded_with_hosts(builder, tree, open_ends, hosts, texts, emit_fields, read)
+impl<I: ryo_language::Instruments> EmbeddedWriter for super::super::types::RuffPasses<I> {
+    fn write_round<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        hosts: &[Position],
+        texts: &mut Vec<NameText<'p>>,
+        emit_fields: FieldRequest,
+    ) -> Vec<ModExpression> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.write_round)
+            )));
+        let mut round_exprs = Vec::with_capacity(hosts.len());
+        for &host in hosts {
+            let Some(parsed) = parsed_string(tree, texts, host) else {
+                continue;
+            };
+            write_segment(builder, tree, open_ends, texts, &parsed, emit_fields);
+            round_exprs.push(parsed.parsed.into_syntax());
+        }
+        self.instruments.leave(mark, &[]);
+        round_exprs
+    }
 }
