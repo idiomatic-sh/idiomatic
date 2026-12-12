@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use super::constants::{HERE, PATTERN, PENDING, SEPARATOR, UP};
 use super::errors::WorkspacesError;
-use super::types::{Exclusion, Globbing, Looking, Reason, SegmentMatch, WorkspaceConfiguration};
+use super::types::{
+    Exclusion, Globbing, Looking, Reason, SegmentMatch, WorkspaceConfiguration, WorkspaceMembers,
+};
 
 use crate::domain::dependencies::types::Shared;
 
@@ -171,16 +173,16 @@ fn expand(
 /// # Errors
 ///
 /// `Unreadable` when the root cannot be read, `Member` when a member cannot.
-fn members_of(
-    looking: &mut Looking,
-    root: &RepoPath,
-) -> Result<BTreeSet<RepoPath>, WorkspacesError> {
+fn members_of(looking: &mut Looking, root: &RepoPath) -> Result<WorkspaceMembers, WorkspacesError> {
     let table = load(looking, root).map_err(|reason| WorkspacesError::Unreadable {
         manifest: root.clone(),
         reason,
     })?;
     let Section::Present(workspace) = &table.workspace else {
-        return Ok(BTreeSet::from([root.clone()]));
+        return Ok(WorkspaceMembers {
+            root: table,
+            members: BTreeSet::from([root.clone()]),
+        });
     };
     let directory = PathsService.directory_of(root);
     // A virtual manifest, with no package of its own, is no member of its workspace.
@@ -248,7 +250,10 @@ fn members_of(
             }
         }
     }
-    Ok(members)
+    Ok(WorkspaceMembers {
+        root: table,
+        members,
+    })
 }
 
 /// Whether a pass met anything it was not told: any of the things it asks about.
@@ -302,7 +307,7 @@ impl super::interface::Workspaces for WorkspacesService {
         &self,
         looking: &mut Looking,
         root: &RepoPath,
-    ) -> Result<BTreeSet<RepoPath>, WorkspacesError> {
+    ) -> Result<WorkspaceMembers, WorkspacesError> {
         members_of(looking, root)
     }
 
