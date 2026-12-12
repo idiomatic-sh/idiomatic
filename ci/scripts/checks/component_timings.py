@@ -160,7 +160,7 @@ def deterioration(samples):
     }
 
 
-def compare(label, sample, names):
+def compare(label, sample, names, report_failure=print):
     # Warm both binaries/files before collecting paired measurements.
     sample(0)
     sample(1)
@@ -178,9 +178,8 @@ def compare(label, sample, names):
             raise ValueError(f"{label}: measured points changed in confirmation")
         confirmed = suspect & deterioration(second)
         for key in sorted(confirmed):
-            print(
-                f"REGRESSION {label} {' '.join(key)} pairs(ns)={first[key]} / {second[key]}",
-                flush=True,
+            report_failure(
+                f"REGRESSION {label} {' '.join(key)} pairs(ns)={first[key]} / {second[key]}"
             )
         return bool(confirmed)
     return False
@@ -293,13 +292,32 @@ def run(reference, candidate, target, package_name, selected):
     if not old:
         print("NEW: no baseline captures for this selection.")
         return 0
+    # Asymptote reports the tail of stderr when Cargo writes build progress.
+    # Keep the full transcript on stdout and repeat actionable failures after all builds.
+    failures = []
+
+    def report_failure(message):
+        print(message, flush=True)
+        failures.append(message)
+
+    def failed():
+        for reason in failures:
+            print(reason, file=sys.stderr)
+        print(
+            f"Component timing gate failed ({len(failures)} total).",
+            file=sys.stderr,
+        )
+        return 1
+
     checks = reference_verifier(reference)
     if checks is None:
-        print("UNPRICED: existing captures require a compatible baseline verifier.")
-        return 1
+        report_failure(
+            "UNPRICED: existing captures require a compatible baseline verifier."
+        )
+        return failed()
     lost = False
     for removed in sorted(old.keys() - new.keys()):
-        print(f"RETIRED package {removed}")
+        report_failure(f"RETIRED package {removed}")
         lost = True
     regressed = False
     compared = 0
@@ -309,7 +327,7 @@ def run(reference, candidate, target, package_name, selected):
             continue
         old_pkg, old_dir, old_cases = old[pkg]
         for removed in sorted(old_cases.keys() - new_cases.keys()):
-            print(f"RETIRED {pkg}/{removed}")
+            report_failure(f"RETIRED {pkg}/{removed}")
             lost = True
         for added in sorted(new_cases.keys() - old_cases.keys()):
             print(f"NEW {pkg}/{added}: timing baseline starts with this revision")
@@ -335,7 +353,9 @@ def run(reference, candidate, target, package_name, selected):
             names = {name for name, _ in scopes}
             for source in sorted(old_fixtures):
                 if pairs.get(source) not in names:
-                    print(f"UNPRICED {label}/{source}: lost baseline comparison")
+                    report_failure(
+                        f"UNPRICED {label}/{source}: lost baseline comparison"
+                    )
                     lost = True
             if not names:
                 continue
@@ -349,12 +369,12 @@ def run(reference, candidate, target, package_name, selected):
                 scopes=scopes,
                 pairs=pairs,
             )
-            regressed |= compare(label, sample, names)
+            regressed |= compare(label, sample, names, report_failure)
             compared += len(names)
     if not compared:
         print("UNPRICED: all selected named workloads changed.")
     print(f"Compared {compared} named component captures on the same runner.")
-    return int(regressed or lost)
+    return failed() if regressed or lost else 0
 
 
 def base_revision():

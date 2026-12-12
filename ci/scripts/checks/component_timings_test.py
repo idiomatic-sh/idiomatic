@@ -1,3 +1,4 @@
+import sys
 from collections import Counter
 from dataclasses import replace
 
@@ -186,13 +187,17 @@ def test_new_instrumentation_preserves_common_timed_work():
 @pytest.mark.parametrize(("ns", "result"), [(10_000, 0), (17_000, 1)])
 @pytest.mark.parametrize("moved", [False, True])
 def test_gate_exit_for_stable_and_slower_verified_processes(
-    tmp_path, monkeypatch, ns, result, moved
+    tmp_path, monkeypatch, ns, result, moved, capsys
 ):
     def inventory(root, *_):
         path = (
             "moved/case.toml" if moved and root.parents[1].name == "head" else FIXTURE
         )
-        return {"pkg": ({}, tmp_path, {"probe": {path: CAPTURE}})}
+        # A later package can fill Asymptote's entire diagnostic tail with build output.
+        return {
+            "pkg": ({}, tmp_path, {"probe": {path: CAPTURE}}),
+            "later": ({}, tmp_path, {"probe": {path: CAPTURE}}),
+        }
 
     monkeypatch.setattr(timings, "inventory", inventory)
     monkeypatch.setattr(
@@ -200,7 +205,17 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
         "reference_verifier",
         lambda _: (verify_report, dispatched_key),
     )
-    monkeypatch.setattr(timings, "build_binary", lambda root, *_: root.parents[1].name)
+
+    builds = Counter()
+
+    def build(root, *_):
+        arm = root.parents[1].name
+        builds[arm] += 1
+        for i in range(25):
+            print(f"Compiling dependency {i}", file=sys.stderr)
+        return arm if builds[arm] == 1 else "later"
+
+    monkeypatch.setattr(timings, "build_binary", build)
 
     def receipt(command, **kwargs):
         cost = ns if command[0] == "head" else 10_000
@@ -212,6 +227,15 @@ def test_gate_exit_for_stable_and_slower_verified_processes(
         timings.run(tmp_path / "base", tmp_path / "head", tmp_path, "pkg", "probe")
         == result
     )
+    output = capsys.readouterr()
+    if result:
+        path = "moved/case.toml" if moved else FIXTURE
+        tail = "\n".join(output.err.splitlines()[-20:])
+        assert f"REGRESSION pkg/probe {path} operation wall_ns" in tail
+        assert "10000" in output.err and "17000" in output.err
+        assert "REGRESSION" in output.out
+    else:
+        assert "REGRESSION" not in output.err
 
 
 def test_old_dispatch_api_is_unpriced(tmp_path):
@@ -227,7 +251,7 @@ def test_old_dispatch_api_is_unpriced(tmp_path):
     "loss", ["changed", "retired", "package", "protocol", "boundary"]
 )
 def test_a_priceable_sibling_cannot_mask_loss_of_an_existing_workload(
-    tmp_path, monkeypatch, loss
+    tmp_path, monkeypatch, loss, capsys
 ):
     def inventory(root, *_):
         cases = {"stable": {FIXTURE: CAPTURE}, "probe": {FIXTURE: CAPTURE}}
@@ -252,6 +276,15 @@ def test_a_priceable_sibling_cannot_mask_loss_of_an_existing_workload(
     )
     monkeypatch.setattr(timings, "compare", lambda *_: False)
     assert timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None) != 0
+    diagnostic = capsys.readouterr().err
+    expected = {
+        "protocol": "compatible baseline verifier",
+        "package": "RETIRED package removed",
+        "retired": "RETIRED pkg/probe",
+        "changed": "UNPRICED pkg/probe/",
+        "boundary": "UNPRICED pkg/probe/",
+    }
+    assert expected[loss] in diagnostic
 
 
 def test_first_capture_can_establish_a_baseline(tmp_path, monkeypatch):
