@@ -226,3 +226,10 @@ pub(crate) enum Verb {
     /// Any other directive.
     Other,
 }
+
+/// Whole-project module assembly, bound once at the provider root.
+#[derive(Debug)]
+pub(crate) struct ModuleAssembler<I> {
+    /// Kit selected by the composition root.
+    pub(crate) instruments: I,
+}

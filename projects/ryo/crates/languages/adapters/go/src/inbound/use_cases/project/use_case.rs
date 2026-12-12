@@ -13,10 +13,11 @@ use crate::domain::manifests::collections::manifests::source_dependency::item::S
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
 use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::manifests::service::ManifestsService;
-use crate::domain::modules::interface::Modules as _;
+use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
 use crate::domain::modules::service::ModulesService;
 use crate::domain::modules::types::{
-    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
+    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, ModuleAssembler,
+    Reason as Said,
 };
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::errors::NotesError;
@@ -48,6 +49,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 pub(crate) struct ProjectContract<P, I> {
     /// Project link resolution over decoded notes.
     links: LinkResolver<I>,
+    /// Assembly of ordered manifest lists.
+    assembler: ModuleAssembler<I>,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and per-file notes decoding.
@@ -60,9 +63,15 @@ where
 {
     /// Builds `ProjectContract` over the injected `ports`.
     #[must_use = "returns the constructed Go ProjectContract"]
-    pub(crate) const fn new(instruments: I, links: LinkResolver<I>, ports: P) -> Self {
+    pub(crate) const fn new(
+        instruments: I,
+        links: LinkResolver<I>,
+        assembler: ModuleAssembler<I>,
+        ports: P,
+    ) -> Self {
         Self {
             links,
+            assembler,
             instruments,
             ports,
         }
@@ -107,11 +116,7 @@ where
                 }),
             }
         }
-        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        GoModules {
-            manifests: ModulesService.sorted(found),
-            refused,
-        }
+        self.assembler.assemble(found, refused)
     }
 }
 

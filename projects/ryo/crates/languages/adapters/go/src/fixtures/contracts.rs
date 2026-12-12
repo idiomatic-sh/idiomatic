@@ -5,6 +5,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService};
+use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -67,6 +68,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
     ProjectContract::new(
         QuietKit,
         LinksService.resolver(QuietKit),
+        ModulesService.assembler(QuietKit),
         NativeProjectPorts {
             manifest: gomod(QuietKit),
             notes: postcard(QuietKit),

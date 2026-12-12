@@ -100,6 +100,7 @@ sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 
 [components]
 "links.resolve" = "src/domain/links/service.rs"
+"modules.assemble" = "src/domain/modules/service.rs"
 "parser.gomod.valid" = "src/outbound/manifest_reading/adapters/gomod/adapter.rs"
 "parser.gomod.invalid" = "src/outbound/manifest_reading/adapters/gomod/adapter.rs"
 "manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
@@ -110,6 +111,7 @@ sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 
 [operations]
 "links.resolve" = 1
+"modules.assemble" = 1
 "parser.gomod.valid" = 1
 "parser.gomod.invalid" = 1
 "manifest.file_package" = 1
@@ -120,6 +122,7 @@ sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 
 [entry_clocks]
 "links.resolve" = "ryo_go::domain::links::service::LinkResolver.linked"
+"modules.assemble" = "ryo_go::domain::modules::service::ModuleAssembler.assemble"
 "parser.gomod.valid" = "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared"
 "parser.gomod.invalid" = "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared"
 "manifest.file_package" = "ryo_go::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
@@ -172,6 +175,7 @@ counts = {}
 
 [expected_outputs]
 "links.resolve" = ["project-answer"]
+"modules.assemble" = ["project-answer"]
 "parser.gomod.valid" = ["project-answer"]
 "parser.gomod.invalid" = ["project-answer"]
 "manifest.file_package" = ["project-answer"]
@@ -183,5 +187,11 @@ counts = {}
 [[points]]
 operation = "links.resolve"
 point = "ryo_go::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "modules.assemble"
+point = "ryo_go::domain::modules::service::ModuleAssembler.assemble"
 calls = 1
 counts = {}
