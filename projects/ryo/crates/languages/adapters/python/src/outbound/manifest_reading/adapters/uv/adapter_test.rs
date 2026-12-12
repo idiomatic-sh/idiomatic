@@ -31,13 +31,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingUvAdapter.claims(&FilePath::from(String::from(path)))
+    ManifestReadingUvAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |_| ManifestReadingUvAdapter,
+        |_| ManifestReadingUvAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
         Sample {
             path: "pyproject.toml",
             readable: "[tool.uv.workspace]\nmembers = []\n",

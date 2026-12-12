@@ -178,8 +178,13 @@ fn names_the_poetry_shape(failure: &Failure) -> Selection {
 }
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_by(|_| ManifestReadingPoetryAdapter, files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_by(
+        |_| ManifestReadingPoetryAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]

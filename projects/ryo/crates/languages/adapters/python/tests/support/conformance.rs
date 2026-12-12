@@ -1257,7 +1257,7 @@ pub(super) fn replay_manifest(
     request.observed_entries = &observed;
     let mut symbols = Symbols::default();
     let mut rows = ryo_language::ProjectFileRows::new();
-    let _resolved = language
+    let resolved = language
         .project()
         .project(&request, &mut symbols, &mut rows)
         .map_err(|error| error.to_string())?;
@@ -1268,6 +1268,20 @@ pub(super) fn replay_manifest(
         partials: Vec::new(),
     };
     rows.drain_into(&mut out);
+    if relation == Relation::PackageDependency && !resolved.refused.is_empty() {
+        if !out.rows.is_empty() {
+            return Err("unexpected rows accompanying a refused package".to_owned());
+        }
+        let reasons: Vec<_> = resolved
+            .refused
+            .iter()
+            .map(|error| (error.path.as_ref(), error.reason.as_ref()))
+            .collect();
+        return Ok(format!(
+            "refused {reasons:?}\npartials {:?}\n",
+            out.partials
+        ));
+    }
     if out.rows.len() != 1 {
         return Err(format!("expected only the requested {relation:?} relation"));
     }

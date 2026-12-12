@@ -1,0 +1,2 @@
+refused [("pyproject.toml", "invalid type: integer `5`, expected a sequence")]
+partials ["pyproject.toml: invalid type: integer `5`, expected a sequence Any"]

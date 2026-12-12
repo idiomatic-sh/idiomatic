@@ -15,20 +15,25 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pip` manifest reading adapter, over every manifest of the run's repository: the files a requirements file includes are read from them.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPipAdapter {
+pub(crate) struct ManifestReadingPipAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
     /// Every manifest of the repository.
     available: Vec<ManifestFile>,
 }
 
-impl ManifestReadingPipAdapter {
+impl<I> ManifestReadingPipAdapter<I> {
     /// The adapter over every manifest of the run's repository.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) fn new(available: Vec<ManifestFile>) -> Self {
-        Self { available }
+    pub(crate) fn new(instruments: I, available: Vec<ManifestFile>) -> Self {
+        Self {
+            instruments,
+            available,
+        }
     }
 }
 
-impl ManifestReadingPort for ManifestReadingPipAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPipAdapter<I> {
     fn manifests(&self) -> &'static [ManifestName] {
         NAMES
     }
@@ -47,14 +52,23 @@ impl ManifestReadingPort for ManifestReadingPipAdapter {
     }
 
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
-        let mut reading = read_manifest(
-            &ManifestPath(manifest.path.as_ref().into()),
-            ryo_language::NameText::from(manifest.text.as_ref()),
-            &self.available,
-        );
-        if demand == MetadataDemand::Diagnostics {
-            reading.declaration = None;
-        }
-        reading
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingPipAdapter.read)
+            )),
+            || {
+                let mut reading = read_manifest(
+                    &ManifestPath(manifest.path.as_ref().into()),
+                    ryo_language::NameText::from(manifest.text.as_ref()),
+                    &self.available,
+                );
+                if demand == MetadataDemand::Diagnostics {
+                    reading.declaration = None;
+                }
+                reading
+            },
+        )
     }
 }

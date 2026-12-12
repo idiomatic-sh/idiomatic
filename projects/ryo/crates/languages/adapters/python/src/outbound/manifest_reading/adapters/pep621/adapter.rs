@@ -12,9 +12,12 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pep621` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPep621Adapter;
+pub(crate) struct ManifestReadingPep621Adapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
-impl ManifestReadingPort for ManifestReadingPep621Adapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPep621Adapter<I> {
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -33,6 +36,13 @@ impl ManifestReadingPort for ManifestReadingPep621Adapter {
     }
 
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
-        super::schemas::read(ryo_language::NameText::from(manifest.text.as_ref()), demand)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingPep621Adapter.read)
+            )),
+            || super::schemas::read(ryo_language::NameText::from(manifest.text.as_ref()), demand),
+        )
     }
 }

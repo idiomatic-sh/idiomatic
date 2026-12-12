@@ -31,13 +31,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPoetryAdapter.claims(&FilePath::from(String::from(path)))
+    ManifestReadingPoetryAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |_| ManifestReadingPoetryAdapter,
+        |_| ManifestReadingPoetryAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
         Sample {
             path: "pyproject.toml",
             readable: "[tool.poetry]\nname = \"demo\"\n",

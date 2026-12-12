@@ -45,9 +45,12 @@ use crate::domain::language::constants::PYTHON_MANIFESTS;
 
 /// Factory building the five Python manifest readers for each project request.
 #[derive(Clone, Copy, Debug, Default)]
-struct PythonReaderFactory;
+struct PythonReaderFactory<I> {
+    /// Measuring kit supplied by the linked provider.
+    instruments: I,
+}
 
-impl ReaderFactory for PythonReaderFactory {
+impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
     fn manifests(&self) -> &'static [ManifestName] {
         PYTHON_MANIFESTS
     }
@@ -58,11 +61,14 @@ impl ReaderFactory for PythonReaderFactory {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let pep621_reader = pep621();
-        let uv_reader = uv();
-        let poetry_reader = poetry();
-        let pip_reader = pip(AvailableManifests(available.to_vec()));
-        let pipenv_reader = pipenv();
+        let pep621_reader = pep621(self.instruments.clone());
+        let uv_reader = uv(self.instruments.clone());
+        let poetry_reader = poetry(self.instruments.clone());
+        let pip_reader = pip(
+            self.instruments.clone(),
+            AvailableManifests(available.to_vec()),
+        );
+        let pipenv_reader = pipenv(self.instruments.clone());
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
@@ -125,7 +131,9 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
-        readers: PythonReaderFactory,
+        readers: PythonReaderFactory {
+            instruments: instruments.clone(),
+        },
         module_context: filesystem(),
         notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
@@ -181,7 +189,9 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
-        readers: PythonReaderFactory,
+        readers: PythonReaderFactory {
+            instruments: instruments.clone(),
+        },
         module_context: filesystem(),
         notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
