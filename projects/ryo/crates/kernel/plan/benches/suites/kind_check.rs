@@ -1,5 +1,6 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
 
+use crate::builder::matches_rows;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal};
 use ryo_plan::lower::service::LowerEnv;
@@ -282,27 +283,6 @@ pub(crate) fn expected_lines(capture: &Capture, prefix: &str) -> Result<Vec<Stri
         )));
     }
     Ok(lines)
-}
-
-/// Record an ordered-line oracle check without using debug formatting.
-pub(crate) fn matches_rows(
-    checks: &mut OracleChecks,
-    name: &str,
-    wanted: &[String],
-    found: &[String],
-) {
-    checks.check(
-        name,
-        if wanted == found {
-            Ok(())
-        } else {
-            Err(ReplayError::new(format!(
-                "expected [{}], observed [{}]",
-                wanted.join(" | "),
-                found.join(" | ")
-            )))
-        },
-    );
 }
 
 /// Replay case verifying known and unknown syntax kind verdicts through [`LowerService::lower`].

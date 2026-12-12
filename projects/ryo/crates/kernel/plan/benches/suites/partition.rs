@@ -1,9 +1,9 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
 
-use crate::suites::expansion::partition_rows;
+use crate::builder::matches_rows;
+use crate::builder::partition_rows;
 use crate::suites::kind_check::{
-    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs, matches_rows,
-    service,
+    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs, service,
 };
 use crate::suites::lower::{
     LowerInput, LowerReplay, PrimaryExpected, prepare_primary, verify_primary,
@@ -629,7 +629,7 @@ fn verify_class(
                 if matches!(call, ryo_operators::OperatorCall::SubtreeClass(_)) {
                     found.push(format!(
                         "{prefix}\tscope={scope:?}\tcut={}",
-                        crate::suites::expansion::format_cut(&rule.cut)
+                        crate::builder::format_cut(&rule.cut)
                     ));
                 }
             }

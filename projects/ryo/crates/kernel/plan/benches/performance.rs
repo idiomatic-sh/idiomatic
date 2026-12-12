@@ -1,5 +1,7 @@
 //! Replay multi-corpus plan lowering and measure each public operation at two input sizes.
 
+#[path = "../tests/support/lower/builder.rs"]
+mod builder;
 mod suites;
 
 use std::io::{self, Write as _};

@@ -1,9 +1,9 @@
 //! Replay lowering, logical program merging, and typed query judgment across the four corpora.
 
-use crate::suites::expansion::{build_worker_rules, lower_rows, verify_scan};
+use crate::builder::matches_rows;
+use crate::builder::{build_worker_rules, lower_rows, verify_scan};
 use crate::suites::kind_check::{
-    CorpusInputs, Environment, default_inputs, expected_lines, load_inputs, matches_rows, service,
-    text,
+    CorpusInputs, Environment, default_inputs, expected_lines, load_inputs, service, text,
 };
 use crate::suites::typing::check_queries;
 use instrumentation::{Instruments, Off};
@@ -439,7 +439,7 @@ pub(crate) fn prepare_primary(
 
 /// Check the primary workload outside the measured call.
 pub(crate) fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut OracleChecks) {
-    let partition = crate::suites::expansion::partition_rows(actual, &expected.rule_ids);
+    let partition = crate::builder::partition_rows(actual, &expected.rule_ids);
     let rules: Vec<_> = lower_rows(actual, &expected.rule_ids)
         .into_iter()
         .filter(|row| row.starts_with("RULE\t"))
@@ -554,7 +554,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for StepInternerReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::suites::expansion::verify_shared(expected, &actual, checks);
+        crate::builder::verify_shared(expected, &actual, checks);
     }
 }
 
@@ -707,7 +707,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for WidenReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::suites::expansion::verify_widening(expected, &actual, checks);
+        crate::builder::verify_widening(expected, &actual, checks);
     }
 }
 

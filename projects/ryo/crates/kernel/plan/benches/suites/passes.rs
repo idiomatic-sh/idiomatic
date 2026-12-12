@@ -1,8 +1,7 @@
 //! Replay marking passes directly over real captured expanded steps.
 
-use crate::suites::kind_check::{
-    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows,
-};
+use crate::builder::matches_rows;
+use crate::suites::kind_check::{CorpusInputs, default_inputs, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{
     CompareService, CountMark, ExistsMark, OperatorCall, OperatorCatalogService, ProbeMark,
