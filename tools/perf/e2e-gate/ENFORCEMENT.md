@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #661. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #675. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -29,6 +29,10 @@ This is the enforcement review for the open stack through #661. The [plan](PLAN.
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## What the later replay checks proved
+
+At #675, 687 of 767 placements have declarations. The workspace passed 824 independently selected operations and 60 workflows at `aa86c2d3f`. The new Go, TypeScript, Markdown and Python checks expose 16 operations at 15 additional placements. For instance, Python has separate positive and negative link decisions. Exact answers check the decision, a unit test checks whether linking ran, and the entry clock identifies the component responsible. A correct answer from an unrelated clock fails attribution.
+
+#663 protects the comparison itself. A regression test loads two different verifier implementations in sequence and checks which one handles the second invocation. This keeps helper imports specific to their revision when a single audit compares several baselines.
 
 At #661, 672 of 767 production placements have declarations, up from 652 at #640. The workspace run at `3c70b2450` passed 808 individually selectable component operations across 1,441 captures plus 60 workflows. A placement can expose several operations. The separate package checks included all 73 Rust selections and all 18 language interface selections.
 
