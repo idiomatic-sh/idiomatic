@@ -34,24 +34,34 @@ pub(crate) fn shape(
     ))
 }
 
-/// Append the interval between the two spans in the caller’s written order.
-pub(crate) fn run(
-    arguments: &SpanBetweenArguments,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    source_len: ryo_table::Count,
-    writer: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::ordinal;
-    write(
-        input,
-        [
-            ordinal(shape, &arguments.start)?,
-            ordinal(shape, &arguments.end)?,
-        ],
-        source_len,
-        writer,
-    )
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::SpanBetweenKernel for Owner
+{
+    type Arguments = SpanBetweenArguments;
+    /// Append the interval between the two spans in the caller’s written order.
+    fn span_between(
+        &self,
+        arguments: &SpanBetweenArguments,
+        input: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        source_len: ryo_table::Count,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use crate::operator_catalog::concepts::columns::service::ordinal;
+                write(
+                    input,
+                    [
+                        ordinal(shape, &arguments.start)?,
+                        ordinal(shape, &arguments.end)?,
+                    ],
+                    source_len,
+                    writer,
+                )
+            })
+    }
 }
 
 /// Append the composed spans after validating the operand columns and file offsets.

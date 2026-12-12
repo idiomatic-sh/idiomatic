@@ -10,6 +10,18 @@ use crate::run::concepts::resources::interface::Resources;
 use ryo_table::Tables;
 /// Dispatch bound operations over one open input.
 pub(crate) trait UnaryKernels {
+    /// Write an eager columnar unary result into the open store writer.
+    fn execute_eager_unary<R>(
+        &self,
+        ctx: &mut UnaryContext<'_, R>,
+        operation: &Call,
+        step: &StepRecipe,
+        source: &impl ryo_table::TableRead,
+        shape: &ryo_table::Shape,
+        out: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        R: Resources;
     /// Evaluate a row-emitting unary operator against its borrowed input.
     fn execute_unary<S, R>(
         &self,

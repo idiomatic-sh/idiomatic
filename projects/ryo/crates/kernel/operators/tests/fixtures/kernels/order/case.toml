@@ -1,0 +1,28 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "order"
+producer = "Frozen output of the #193 native operator worker on the six-row workload from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "a1959443403d8b18fa72d7d41a9982d1263981e2b5aaa148da051754f93a1427"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "d682ab4a9ac8ebe6f5a5ca880d7539d1c5548b8050b673e3edbfbf95eb8a025a"
+
+[components]
+"item.order" = "src/operator_catalog/collections/operators/order/item.rs"
+
+[operations]
+"item.order" = 1
+
+[[points]]
+operation = "item.order"
+point = "ryo_operators::operator_catalog::collections::operators::order::item::run"
+calls = 1
+counts = {}

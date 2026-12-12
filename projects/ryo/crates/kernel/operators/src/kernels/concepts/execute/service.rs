@@ -609,7 +609,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 file_domain,
                 resources: run.resources,
             };
-            unary::execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
+            self.execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
             let result = ryo_table::TableWrite::finish(out);
             publish(run, result);
             return Ok(());

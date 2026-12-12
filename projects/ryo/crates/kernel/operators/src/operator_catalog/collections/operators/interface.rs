@@ -210,3 +210,77 @@ pub(crate) trait UnionKernel {
     where
         S: ryo_table::Tables;
 }
+
+/// Append authored constants to the existing row columns.
+pub(crate) trait ExtendKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Append authored constants to the existing row columns.
+    fn extend(
+        &self,
+        arguments: &Self::Arguments,
+        count: ryo_table::RowCount,
+        symbols: &mut impl Intern,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Compute per-partition rank and change in positional order, then emit rows in source order.
+pub(crate) trait OrderKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Compute per-partition rank and change in positional order, then emit rows in source order.
+    fn order(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Append the interval between the two spans in the caller’s written order.
+pub(crate) trait SpanBetweenKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Append the interval between the two spans in the caller’s written order.
+    fn span_between(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        source_len: ryo_table::Count,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Append both endpoints; splitting a stored span does not need the original file.
+pub(crate) trait SpanBoundsKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Append both endpoints; splitting a stored span does not need the original file.
+    fn span_bounds(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Append rewritten text IDs through the current worker dictionary.
+pub(crate) trait ReplaceKernel {
+    /// Authored operands specific to this physical operator.
+    type Arguments;
+    /// Append rewritten text IDs through the current worker dictionary.
+    fn replace(
+        &self,
+        arguments: &Self::Arguments,
+        pattern: &Result<regex::bytes::Regex, OperatorFault>,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}

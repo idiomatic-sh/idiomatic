@@ -7,6 +7,10 @@ use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::interface::CaptureKernel as _;
 use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
+use crate::operator_catalog::collections::operators::interface::{
+    ExtendKernel as _, OrderKernel as _, ReplaceKernel as _, SpanBetweenKernel as _,
+    SpanBoundsKernel as _,
+};
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
@@ -171,73 +175,6 @@ where
     }
 }
 
-/// Evaluate any single-input operation other than `RenderSyntax` into `out`.
-/// Evaluate a columnar unary operator that writes directly into an eager store writer.
-pub(crate) fn execute_eager_unary<R>(
-    ctx: &mut UnaryContext<'_, R>,
-    operation: &Call,
-    step: &StepRecipe,
-    source: &impl ryo_table::TableRead,
-    shape: &ryo_table::Shape,
-    out: &mut impl ryo_table::TableWrite,
-) -> Result<(), OperatorFault>
-where
-    R: Resources,
-{
-    let resources = &mut *ctx.resources;
-    match operation {
-        Call::Extend(arguments) => {
-            operators::extend::item::run(arguments, source.rows(), resources.symbols(), out)
-        }
-        Call::Order(arguments) => {
-            operators::order::item::run(arguments, source, shape, resources, out)
-        }
-        Call::SpanBetween(arguments) => operators::span_between::item::run(
-            arguments,
-            source,
-            shape,
-            <&[u8]>::from(resources.source()).len().into(),
-            out,
-        ),
-        Call::SpanBounds(arguments) => {
-            operators::span_bounds::item::run(arguments, source, shape, out)
-        }
-        Call::Replace(arguments) => {
-            let pattern = pattern(&step.data)?;
-            operators::replace::item::run(arguments, pattern, source, shape, resources, out)
-        }
-        Call::Antijoin(_)
-        | Call::AsOf(_)
-        | Call::Axis(_)
-        | Call::Base(_)
-        | Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Difference(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Intersection(_)
-        | Call::OrderedDfs(_)
-        | Call::OrderedMatch(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::RenderSyntax(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::SourceMatches(_)
-        | Call::SubtreeClass(_)
-        | Call::Union(_)
-        | Call::Words(_)
-        | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
-    }
-}
-
 /// A cross-file digest uses the original all-ones file identity.
 fn digest_file(phase: &RunPhase<'_>) -> ryo_table::CellWord {
     match phase {
@@ -257,6 +194,68 @@ fn pattern(
 }
 
 impl<Owner: OperationInstruments> UnaryKernels for Owner {
+    /// Write a whole column for each selected unary transform.
+    fn execute_eager_unary<R>(
+        &self,
+        ctx: &mut UnaryContext<'_, R>,
+        operation: &Call,
+        step: &StepRecipe,
+        source: &impl ryo_table::TableRead,
+        shape: &ryo_table::Shape,
+        out: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        R: Resources,
+    {
+        let resources = &mut *ctx.resources;
+        match operation {
+            Call::Extend(arguments) => {
+                self.extend(arguments, source.rows(), resources.symbols(), out)
+            }
+            Call::Order(arguments) => self.order(arguments, source, shape, resources, out),
+            Call::SpanBetween(arguments) => self.span_between(
+                arguments,
+                source,
+                shape,
+                <&[u8]>::from(resources.source()).len().into(),
+                out,
+            ),
+            Call::SpanBounds(arguments) => self.span_bounds(arguments, source, shape, out),
+            Call::Replace(arguments) => {
+                let pattern = pattern(&step.data)?;
+                self.replace(arguments, pattern, source, shape, resources, out)
+            }
+            Call::Antijoin(_)
+            | Call::AsOf(_)
+            | Call::Axis(_)
+            | Call::Base(_)
+            | Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Difference(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Intersection(_)
+            | Call::OrderedDfs(_)
+            | Call::OrderedMatch(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::RenderSyntax(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::SourceMatches(_)
+            | Call::SubtreeClass(_)
+            | Call::Union(_)
+            | Call::Words(_)
+            | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
+        }
+    }
     /// Evaluate a row-emitting unary operator against its borrowed input.
     fn execute_unary<S, R>(
         &self,
