@@ -113,14 +113,14 @@ where
     E::Instruments: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("ScreenService")
-            .field("price", &self.price)
-            .field("clauses", &self.clauses)
-            .field("witness_run", &self.witness_run)
-            .field("compiler", &self.compiler)
-            .field("certificates", &self.certificates)
-            .field("instruments", &self.instruments)
-            .field("next_scope", &self.next_scope)
+        f.debug_struct(stringify!(ScreenService))
+            .field(stringify!(price), &self.price)
+            .field(stringify!(clauses), &self.clauses)
+            .field(stringify!(witness_run), &self.witness_run)
+            .field(stringify!(compiler), &self.compiler)
+            .field(stringify!(certificates), &self.certificates)
+            .field(stringify!(instruments), &self.instruments)
+            .field(stringify!(next_scope), &self.next_scope)
             .finish()
     }
 }

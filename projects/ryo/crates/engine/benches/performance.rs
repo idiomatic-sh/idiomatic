@@ -3,6 +3,9 @@
 /// Shared `RYOENG01` corpus decoder and synthetic file builder.
 #[path = "performance/corpus/bench.rs"]
 mod corpus;
+/// Independently selectable production calls.
+#[path = "performance/dispatch/bench.rs"]
+mod dispatch;
 /// Self-contained local fake `Tables` / `StoreFactory` double with column pooling.
 #[path = "../tests/support/tables/fake.rs"]
 mod fake_store;
@@ -46,29 +49,29 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<screen::ScreenReplay>(&dir)?;
     suite.run_corpus_matrix::<scan::ScanReplay>(&dir)?;
     suite.run_corpus_matrix::<cross_file::CrossFileReplay>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenPlan>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenOrder>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::OpenWorker>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::JoinRequests>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::JoinHandovers>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ProjectFiles>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::LastReaders>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::SpreadJobs>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::FrameProgram>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenContents>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenMatch>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenMiss>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScreenRecovery>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanMatch>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanMiss>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanRead>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanCheck>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanEvaluation>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::ScanPublish>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::CompileRoots>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::FinalizeProofs>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::EvaluateFold>(&dir)?;
-    suite.run_corpus_matrix::<suites::dispatch::LocateFold>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenPlan>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenOrder>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::OpenWorker>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::JoinRequests>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::JoinHandovers>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ProjectFiles>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::LastReaders>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::SpreadJobs>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::FrameProgram>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenContents>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenMatch>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenMiss>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScreenRecovery>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanMatch>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanMiss>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanRead>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanCheck>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanEvaluation>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::ScanPublish>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::CompileRoots>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::FinalizeProofs>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::EvaluateFold>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::LocateFold>(&dir)?;
     suite.finish()
 }
 

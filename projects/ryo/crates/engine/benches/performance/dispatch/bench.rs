@@ -1,8 +1,8 @@
 //! Individually selectable owner clocks for captured engine invocations.
 
-use super::{cross_file, scan, screen};
 use crate::corpus::Branch;
 use crate::corpus::check_ops;
+use crate::suites::{cross_file, scan, screen};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,

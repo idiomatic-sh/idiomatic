@@ -465,7 +465,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
 pub(crate) type ScanExpected = ([u64; 7], Vec<(String, PublishedRows)>);
 
 /// One file with both local projections certified or the filtered projection skipped.
-pub(super) fn branch_case(
+pub(crate) fn branch_case(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
     branch: Branch,
@@ -489,7 +489,7 @@ pub(super) fn branch_case(
 }
 
 /// Replay the non-certifiable lower(name) expression, including real row location.
-pub(super) fn folded_case(
+pub(crate) fn folded_case(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
 ) -> Result<Preparation<ScanPrepared<ryo_replay::ComponentKit>, ScanExpected>, ReplayError> {
