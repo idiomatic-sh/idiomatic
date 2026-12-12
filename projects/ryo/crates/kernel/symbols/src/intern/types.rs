@@ -16,7 +16,9 @@ use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 /// assert_eq!(base.text(id), name);
 /// ```
 #[derive(Debug)]
-pub struct Dictionary {
+pub struct Dictionary<I = instrumentation::Off> {
+    /// Worker measurements, absent for layers opened without instrumentation.
+    pub(crate) instruments: Option<I>,
     /// File origin retained by clear.
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.
@@ -76,4 +78,13 @@ pub enum DictionaryRestoreFault {
     InvalidReservedSlot,
     /// Two ordinary (non-reserved) slots carried identical spelling bytes.
     DuplicateOrdinarySpelling,
+}
+
+/// Worker dictionary operations with distinct costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DictionaryPoint {
+    /// Find an ordinary ID or allocate a new one.
+    Intern,
+    /// Read an ordinary ID without mutation.
+    Find,
 }

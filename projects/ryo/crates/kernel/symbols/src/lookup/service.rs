@@ -254,8 +254,8 @@ fn find_frozen(
 }
 
 /// Probe the read prefix and write suffix using one fingerprint.
-pub(crate) fn find_in_layer(
-    words: &Dictionary,
+pub(crate) fn find_in_layer<I>(
+    words: &Dictionary<I>,
     text: TextBytes<'_>,
     hash: SpellingHash,
 ) -> TextLookup {
@@ -348,12 +348,16 @@ impl Lookup for FrozenDictionary {
     }
 }
 
-impl Lookup for Dictionary {
+impl<I: instrumentation::Instruments> Lookup for Dictionary<I> {
     fn count(&self) -> TextCount {
         self.next
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        find_in_layer(self, text, hash(text))
+        let search = || find_in_layer(self, text, hash(text));
+        match &self.instruments {
+            Some(kit) => kit.measure(crate::intern::types::DictionaryPoint::Find.into(), search),
+            None => search(),
+        }
     }
     #[inline]
     fn text(&self, id: TextId) -> TextBytes<'_> {

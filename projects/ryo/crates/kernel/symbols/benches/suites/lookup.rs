@@ -127,3 +127,58 @@ pub(crate) fn same(bench: Bencher<'_, '_>, size: u32) {
         }
     });
 }
+
+/// Resolve the first known hit after replaying the original insertion prefix.
+pub(crate) struct FindReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for FindReplay {
+    const OPERATION: OperationId = OperationId::new("symbols.lookup.hit");
+    type Prepared = (Dictionary<ryo_replay::ComponentKit>, Box<[u8]>);
+    type Expected = super::intern::builder::Call;
+    type Output<'a> = (&'a Dictionary<ryo_replay::ComponentKit>, TextLookup);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one lookup"));
+        }
+        let captured = restore(capture)?;
+        let mut words = Dictionary::new(&freeze(captured.words), kit.at_point("symbols.find"));
+        let mut calls = captured.calls.into_iter();
+        for call in calls.by_ref().take(captured.hits.start) {
+            if words.intern(call.spelling.as_ref().into()) != call.expected {
+                return Err(ReplayError::new("wrong lookup prestate"));
+            }
+        }
+        let expected = calls
+            .next()
+            .ok_or_else(|| ReplayError::new("missing lookup hit"))?;
+        Ok(Preparation {
+            prepared: (words, expected.spelling.clone()),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        (&state.0, state.0.find(state.1.as_ref().into()))
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "found-id",
+            (actual.1 == TextLookup::Found(expected.expected))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong lookup answer")),
+        );
+        checks.check(
+            "found-spelling",
+            (<&[u8]>::from(actual.0.text(expected.expected)) == expected.spelling.as_ref())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong spelling")),
+        );
+    }
+}

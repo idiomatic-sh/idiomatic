@@ -63,7 +63,7 @@ where
         let checked = CheckedNames::try_from(fixed.0.as_slice())?;
 
         let freeze_start = instruments.enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut base_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut base_words = Dictionary::new(&FrozenDictionary::default(), instruments.clone());
         let _empty = base_words.intern(TextBytes::from(EMPTY_BYTES));
         for &name in checked.as_slice() {
             let text: &str = name.into();

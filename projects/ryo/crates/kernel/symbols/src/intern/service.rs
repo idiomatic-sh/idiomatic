@@ -1,8 +1,8 @@
 //! Allocate and preserve text IDs across file layers and worker snapshots.
 use super::interface::Intern;
 use super::types::{
-    Dictionary, DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, ReadPrefix,
-    SlotEndOffset, SlotOperation,
+    Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
+    ReadPrefix, SlotEndOffset, SlotOperation,
 };
 use crate::history::{service::publish_history, types::WriterLine};
 use crate::lookup::interface::Lookup as _;
@@ -19,6 +19,29 @@ use crate::lookup::types::{
 };
 use std::sync::{Arc, OnceLock, PoisonError};
 
+impl From<DictionaryPoint> for instrumentation::PointName {
+    fn from(value: DictionaryPoint) -> Self {
+        use instrumentation::point_literal;
+        match value {
+            DictionaryPoint::Intern => const { point_literal(super::constants::INTERN) },
+            DictionaryPoint::Find => const { point_literal(super::constants::FIND) },
+        }
+    }
+}
+
+impl<I> Dictionary<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Open a file layer over the supplied immutable dictionary, using the worker’s measurement kit.
+    #[must_use = "retain the writable layer to intern and read spellings"]
+    pub fn new(base: &FrozenDictionary, instruments: I) -> Self {
+        let mut layer = writable(base.clone(), ReadPrefix::Base);
+        layer.instruments = Some(instruments);
+        layer
+    }
+}
+
 /// Start an empty layer sharing all of the base's word IDs.
 #[must_use = "intern new spellings in the returned writable layer"]
 pub fn layer(base: &FrozenDictionary) -> Dictionary {
@@ -26,9 +49,10 @@ pub fn layer(base: &FrozenDictionary) -> Dictionary {
 }
 
 /// Create a write suffix with one handle to the readable prefix.
-fn writable(base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary {
+fn writable<I>(base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary<I> {
     let next = read_prefix(&base, &prefix).count();
     Dictionary {
+        instruments: None,
         base,
         prefix,
         next,
@@ -38,7 +62,7 @@ fn writable(base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary {
 
 /// Borrow the immutable base of a file layer.
 #[must_use = "read the returned base to inspect the IDs this layer keeps when cleared"]
-pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
+pub const fn base<I>(dictionary: &Dictionary<I>) -> &FrozenDictionary {
     &dictionary.base
 }
 
@@ -50,7 +74,7 @@ const SOFT_CAP_SLOTS: usize = 8_192;
 
 /// Forget worker additions. Unshared buffers below soft caps retain their allocation for the next
 /// file; oversized suffixes from large files are released so Peak RSS does not ratchet across files.
-pub fn clear(dictionary: &mut Dictionary) {
+pub fn clear<I>(dictionary: &mut Dictionary<I>) {
     drop(dictionary.own.as_deref().and_then(take_published));
     dictionary.prefix = ReadPrefix::Base;
     dictionary.next = dictionary.base.count();
@@ -99,7 +123,7 @@ pub fn seeded(words: &FrozenDictionary) -> Dictionary {
 
 /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
 #[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
-pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
+pub fn share<I>(dictionary: &Dictionary<I>) -> FrozenDictionary {
     let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
     match &dictionary.own {
         Some(own) if boundary_count(&own.boundaries).0 > 1 => published(prefix, own),
@@ -130,7 +154,7 @@ fn take_published(own: &SymbolSlots) -> Option<FrozenDictionary> {
     cell.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
-impl Drop for Dictionary {
+impl<I> Drop for Dictionary<I> {
     fn drop(&mut self) {
         drop(self.own.as_deref().and_then(take_published));
     }
@@ -138,7 +162,7 @@ impl Drop for Dictionary {
 
 /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
 #[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
-pub fn freeze(mut dictionary: Dictionary) -> FrozenDictionary {
+pub fn freeze<I>(mut dictionary: Dictionary<I>) -> FrozenDictionary {
     let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
     match dictionary.own.take() {
         None => prefix.clone(),
@@ -294,16 +318,26 @@ fn widen(
     wider
 }
 
-impl Intern for Dictionary {
+impl<I: instrumentation::Instruments> Intern for Dictionary<I> {
     fn intern(&mut self, text: TextBytes<'_>) -> TextId {
+        let start = self
+            .instruments
+            .as_ref()
+            .map(|kit| kit.enter(DictionaryPoint::Intern.into()));
         let fingerprint = hash(text);
-        if let TextLookup::Found(id) = find_in_layer(self, text, fingerprint) {
-            return id;
+        let id = match find_in_layer(self, text, fingerprint) {
+            TextLookup::Found(id) => id,
+            TextLookup::Missing => {
+                let id = checked_id(self.next, SlotOperation::Intern);
+                write_slot(self, id, |slots| {
+                    insert_ordinary(slots, id, text, fingerprint);
+                });
+                id
+            }
+        };
+        if let (Some(kit), Some(start)) = (&self.instruments, start) {
+            kit.leave(start, &[]);
         }
-        let id = checked_id(self.next, SlotOperation::Intern);
-        write_slot(self, id, |slots| {
-            insert_ordinary(slots, id, text, fingerprint);
-        });
         id
     }
 
@@ -383,7 +417,7 @@ fn insert_ordinary(
 /// Append directly when the writer has exclusive access. A shared segment retains the
 /// published prefix and gets a fresh writable segment before receiving the next ID.
 #[inline]
-fn write_slot(dictionary: &mut Dictionary, id: TextId, write: impl FnOnce(&mut SymbolSlots)) {
+fn write_slot<I>(dictionary: &mut Dictionary<I>, id: TextId, write: impl FnOnce(&mut SymbolSlots)) {
     if let Some(slots) = dictionary.own.as_mut().and_then(Arc::get_mut) {
         write(slots);
     } else {
@@ -394,7 +428,7 @@ fn write_slot(dictionary: &mut Dictionary, id: TextId, write: impl FnOnce(&mut S
 
 /// The first ID belongs to the writable suffix that assigns all following local slots.
 #[inline(never)]
-fn start_writable(dictionary: &mut Dictionary, first: TextId) -> &mut SymbolSlots {
+fn start_writable<I>(dictionary: &mut Dictionary<I>, first: TextId) -> &mut SymbolSlots {
     if let Some(view) = dictionary.own.as_deref().and_then(take_published) {
         dictionary.prefix = ReadPrefix::Frozen(view);
         dictionary.own = None;

@@ -550,3 +550,19 @@ fn restore_frozen_rejects_corrupted_snapshots() {
         DictionaryRestoreFault::DuplicateOrdinarySpelling
     );
 }
+
+#[test]
+fn worker_layer_measures_new_and_existing_spellings_without_changing_slot_identity() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut words = Dictionary::new(&FrozenDictionary::default(), recorder.clone());
+    let name = TextBytes::from(&b"one"[..]);
+    assert_eq!(words.find(name), TextLookup::Missing);
+    assert_eq!(words.intern(name), 0.into());
+    assert_eq!(words.intern(name), 0.into());
+    assert_eq!(words.find(name), TextLookup::Found(0.into()));
+    assert_eq!(words.text(0.into()), name);
+    let snapshot = recorder.snapshot().expect("closed spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["symbols.intern"].calls, 2);
+    assert_eq!(points["symbols.find"].calls, 2);
+}

@@ -223,3 +223,65 @@ pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
     bench.bench_local(|| black_box(service::seeded(&frozen)));
 }
+
+/// Replay the first ordinary insertion after the captured initial vocabulary.
+pub(crate) struct InsertReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for InsertReplay {
+    const OPERATION: OperationId = OperationId::new("symbols.intern.insert");
+    type Prepared = (Dictionary<ryo_replay::ComponentKit>, Box<[u8]>);
+    type Expected = Call;
+    type Output<'a> = (&'a Dictionary<ryo_replay::ComponentKit>, TextId);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Call>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one insertion"));
+        }
+        let captured = restore(capture)?;
+        let expected = captured
+            .calls
+            .into_iter()
+            .find(|call| u64::from(u32::from(call.expected)) == captured.initial)
+            .ok_or_else(|| ReplayError::new("no first insertion in capture"))?;
+        let words = Dictionary::new(
+            &ryo_symbols::freeze(captured.words),
+            kit.at_point("symbols.intern"),
+        );
+        if words.find(expected.spelling.as_ref().into()) != ryo_symbols::TextLookup::Missing {
+            return Err(ReplayError::new("first insertion already present"));
+        }
+        Ok(Preparation {
+            prepared: (words, expected.spelling.clone()),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let id = state.0.intern(state.1.as_ref().into());
+        (&state.0, id)
+    }
+    fn verify<'a>(expected: &Call, actual: Self::Output<'a>, checks: &mut ryo_replay::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "inserted-id",
+            (actual.1 == expected.expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong new ID")),
+        );
+        checks.check(
+            "inserted-spelling",
+            (<&[u8]>::from(actual.0.text(expected.expected)) == expected.spelling.as_ref())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong new spelling")),
+        );
+        checks.check(
+            "inserted-membership",
+            (actual.0.find(expected.spelling.as_ref().into())
+                == ryo_symbols::TextLookup::Found(expected.expected))
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("wrong new membership")),
+        );
+    }
+}
