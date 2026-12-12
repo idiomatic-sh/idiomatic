@@ -14,6 +14,11 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 
+[components]
+"engine.screen.contents_and_checks" = "src/screen/service.rs"
+"engine.scan.visit_and_publish" = "src/scan/concepts/file_visit/service.rs"
+"engine.cross_file.receive_and_evaluate" = "src/cross_file/concepts/population/service.rs"
+
 [operations]
 "engine.screen.contents_and_checks" = 12
 "engine.scan.visit_and_publish" = 12

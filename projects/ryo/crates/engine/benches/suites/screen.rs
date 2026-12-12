@@ -210,8 +210,8 @@ fn prepare_file(
 }
 
 /// Observed totals `(files, run, skip, exact, asked_first)` from one [`ScreenReplay`] run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ScreenObserved([u64; 5]);
+#[derive(Default)]
+pub(crate) struct ScreenObserved([u64; 5], Vec<[Verdict; 2]>, Vec<Relation>);
 
 /// Prepared state `(service, programs, bound, store, dict, empty_table, files)` for `ScreenReplay`.
 pub(crate) struct ScreenPrepared<I>(
@@ -310,7 +310,9 @@ where
         &mut state.4,
     );
     let mut scratch = ScreenScratch::default();
+    let retain = bencher.is_none();
     let mut pass_once = || {
+        let mut decisions = Vec::new();
         let mut obs = [
             0_u64,
             0,
@@ -328,6 +330,9 @@ where
                 .0
                 .checks(&screens, &bindings, &view, &mut scratch, &mut verdicts);
             obs[0] = obs[0].saturating_add(1);
+            if retain {
+                decisions.push(verdicts);
+            }
             for verdict in verdicts {
                 match verdict {
                     Verdict::Run => obs[1] = obs[1].saturating_add(1),
@@ -337,7 +342,15 @@ where
                 }
             }
         }
-        ScreenObserved(obs)
+        ScreenObserved(
+            obs,
+            decisions,
+            if retain {
+                screens.asked_first().to_vec()
+            } else {
+                Vec::new()
+            },
+        )
     };
     if let Some(bench) = bencher {
         bench.bench_local(|| black_box(pass_once()));
@@ -372,9 +385,28 @@ where
             fixture.files.len(),
         )?;
         let exp = fixture.expected;
+        let mut decisions = Vec::with_capacity(fixture.files.len());
+        for (ordinal, file) in fixture.files.iter().enumerate() {
+            let rows = super::scan::expected_rows(file, ordinal, fixture.present_word.as_bytes())?;
+            decisions.push(if file.events.iter().any(|event| event.0 == 4) {
+                [Verdict::Run; 2]
+            } else {
+                [&rows[0], &rows[1]].map(|binding| {
+                    if binding.is_empty() {
+                        Verdict::Skip
+                    } else {
+                        Verdict::ExactCandidate
+                    }
+                })
+            });
+        }
         Ok(Preparation {
             prepared: build_screen_state(&fixture.present_word, &fixture.files, kit)?,
-            expected: ScreenObserved([exp[0], exp[1], exp[2], exp[3], exp[4]]),
+            expected: ScreenObserved(
+                [exp[0], exp[1], exp[2], exp[3], exp[4]],
+                decisions,
+                vec![Relation::Function],
+            ),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -392,6 +424,18 @@ where
             "screen-asked-first",
         ];
         check_all(checks, &NAMES, &expected.0, &actual.0);
+        checks.check(
+            "screen-binding-verdicts",
+            (expected.1 == actual.1)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("per-file binding verdict mismatch")),
+        );
+        checks.check(
+            "screen-first-relation",
+            (expected.2 == actual.2)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("expected function as the first relation")),
+        );
     }
 }
 
