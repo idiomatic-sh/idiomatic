@@ -28,6 +28,10 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 "query.pack.filter" = "src/outbound/load/adapters/programs/concepts/prefix_pattern_codec/service.rs"
 "query.pack.shapes" = "src/outbound/load/adapters/programs/concepts/operator_codec/service.rs"
 "query.pack.selection" = "src/outbound/load/adapters/programs/concepts/step_codec/service.rs"
+"query.pack.prepared-calls" = "src/outbound/load/adapters/programs/concepts/call_codec/service.rs"
+"query.pack.prepared-select" = "src/outbound/load/adapters/programs/concepts/call_args_codec/service.rs"
+"query.pack.catalog-calls" = "src/outbound/load/adapters/programs/concepts/call_codec/service.rs"
+"query.pack.catalog-select" = "src/outbound/load/adapters/programs/concepts/call_args_codec/service.rs"
 
 [operations]
 "query.load.miss" = 1
@@ -40,6 +44,10 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 "query.pack.filter" = 1
 "query.pack.shapes" = 1
 "query.pack.selection" = 1
+"query.pack.prepared-calls" = 1
+"query.pack.prepared-select" = 1
+"query.pack.catalog-calls" = 1
+"query.pack.catalog-select" = 1
 
 [entry_clocks]
 "query.load.miss" = "load.groups"
@@ -52,6 +60,10 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 "query.pack.filter" = "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter"
 "query.pack.shapes" = "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes"
 "query.pack.selection" = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
+"query.pack.prepared-calls" = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
+"query.pack.prepared-select" = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
+"query.pack.catalog-calls" = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
+"query.pack.catalog-select" = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
 
 [[points]]
 operation = "query.load.miss"
@@ -112,6 +124,30 @@ counts = {}
 [[points]]
 operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
 calls = 1
 counts = {}
 
@@ -180,5 +216,29 @@ counts = {}
 [[points]]
 operation = "query.pack.selection"
 point = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.prepared-calls"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.prepared-select"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.catalog-calls"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pack.catalog-select"
+point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
 calls = 1
 counts = {}

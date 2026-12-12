@@ -1,7 +1,8 @@
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
 
+use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
-use super::super::call_codec::service::{dec_call, enc_call};
+use super::super::call_codec::service::{CallEncoder, dec_call};
 use super::super::operator_codec::service::{
     dec_count, dec_relation, dec_shape, dec_step, enc_count, enc_relation, enc_shape, enc_step,
 };
@@ -263,46 +264,130 @@ fn dec_plan_emit(reader: &mut WireReader<'_>) -> Result<PlanEmit, PackDecodeFaul
     })
 }
 
-/// Write [`CompactCatalogSnapshot`].
-fn enc_catalog(writer: &mut WireWriter, catalog: &CompactCatalogSnapshot) {
-    write_slice(writer, &catalog.catalog_relations, |buf, rel| {
-        write_str(buf, WireStr(rel.name.as_ref()));
-        match rel.source {
-            RelationSource::Catalog(cat) => {
-                write_tag(buf, WireTag(0_u8));
-                enc_relation(buf, cat);
-            }
-            RelationSource::Declared => write_tag(buf, WireTag(1_u8)),
-            RelationSource::Hosted(host) => {
-                write_tag(buf, WireTag(2_u8));
-                write_u32(buf, WireU32(u32::from(host)));
-            }
-            RelationSource::Observation(obs) => {
-                write_tag(buf, WireTag(3_u8));
-                write_u32(buf, WireU32(u32::from(obs)));
-            }
+/// Payload encoder used before the frame is checksummed.
+#[derive(Debug)]
+pub(crate) struct ProgramEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+    /// Encoder for plans.
+    plans: PreparedEncoder<I>,
+    /// Encoder for payload.
+    payload: PayloadWriter<I>,
+    /// Encoder for calls.
+    calls: CallEncoder<I>,
+}
+
+impl<I: instrumentation::Instruments> ProgramEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            plans: PreparedEncoder::new(instruments.clone()),
+            payload: PayloadWriter::new(instruments.clone()),
+            calls: CallEncoder::new(instruments.clone()),
+            instruments,
         }
-        enc_shape(buf, &rel.shape);
-    });
-    write_slice(writer, &catalog.call_pool, enc_call);
-    write_slice(writer, &catalog.planned_rules, |buf, rule| {
-        write_u32(buf, WireU32(u32::from(rule.rule_ordinal)));
-        write_slice(buf, &rule.pool_steps, |inner, idx| {
-            write_u32(inner, WireU32(idx.0));
-        });
-        match &rule.rule_emit {
-            RuleEmit::Unwritten => write_tag(buf, WireTag(0_u8)),
-            RuleEmit::Written(plan) => {
-                write_tag(buf, WireTag(1_u8));
-                enc_plan_emit(buf, plan);
+    }
+
+    /// Write [`CompactCatalogSnapshot`].
+    fn enc_catalog(&self, writer: &mut WireWriter, catalog: &CompactCatalogSnapshot) {
+        write_slice(writer, &catalog.catalog_relations, |buf, rel| {
+            write_str(buf, WireStr(rel.name.as_ref()));
+            match rel.source {
+                RelationSource::Catalog(cat) => {
+                    write_tag(buf, WireTag(0_u8));
+                    enc_relation(buf, cat);
+                }
+                RelationSource::Declared => write_tag(buf, WireTag(1_u8)),
+                RelationSource::Hosted(host) => {
+                    write_tag(buf, WireTag(2_u8));
+                    write_u32(buf, WireU32(u32::from(host)));
+                }
+                RelationSource::Observation(obs) => {
+                    write_tag(buf, WireTag(3_u8));
+                    write_u32(buf, WireU32(u32::from(obs)));
+                }
             }
-        }
-        enc_cut(buf, &rule.rule_cut);
-        enc_slice(buf, &rule.rule_slice);
-        write_slice(buf, &rule.step_scopes, |inner, &scope| {
-            enc_scope(inner, scope);
+            enc_shape(buf, &rel.shape);
         });
-    });
+        self.calls
+            .enc_calls(writer, CallPool::Catalog, &catalog.call_pool);
+        write_slice(writer, &catalog.planned_rules, |buf, rule| {
+            write_u32(buf, WireU32(u32::from(rule.rule_ordinal)));
+            write_slice(buf, &rule.pool_steps, |inner, idx| {
+                write_u32(inner, WireU32(idx.0));
+            });
+            match &rule.rule_emit {
+                RuleEmit::Unwritten => write_tag(buf, WireTag(0_u8)),
+                RuleEmit::Written(plan) => {
+                    write_tag(buf, WireTag(1_u8));
+                    enc_plan_emit(buf, plan);
+                }
+            }
+            enc_cut(buf, &rule.rule_cut);
+            enc_slice(buf, &rule.rule_slice);
+            write_slice(buf, &rule.step_scopes, |inner, &scope| {
+                enc_scope(inner, scope);
+            });
+        });
+    }
+
+    /// Encode [`ProgramsSnapshot`] directly into a compact binary payload buffer.
+    pub(crate) fn encode_programs_payload(&self, snap: &ProgramsSnapshot) -> WireOwnedBytes {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
+            || {
+                let mut writer = self
+                    .payload
+                    .writer_with_bytes(WireBytes(&snap.symbols.bytes.0));
+                write_slice(&mut writer, &snap.symbols.ends, |buf, end| {
+                    write_u32(buf, WireU32(end.0));
+                });
+                write_slice(&mut writer, &snap.symbols.reserved, |buf, &id| {
+                    write_u32(buf, WireU32(u32::from(id)));
+                });
+                write_u32(&mut writer, WireU32(u32::from(snap.absent)));
+                write_len(&mut writer, WireLen(snap.plans.len()));
+                for plan in &snap.plans {
+                    self.plans.enc_prepared(&mut writer, plan);
+                }
+                write_len(&mut writer, WireLen(snap.catalogs.len()));
+                for catalog in &snap.catalogs {
+                    self.enc_catalog(&mut writer, catalog);
+                }
+                enc_rule_index(&mut writer, &snap.admitted_index);
+                write_slice(&mut writer, &snap.admitted, enc_admitted);
+                enc_rule_index(&mut writer, &snap.emit_index);
+                write_slice(&mut writer, &snap.emits, enc_plan_emit);
+                enc_rule_index(&mut writer, &snap.ordinary_coverage);
+                enc_rule_index(&mut writer, &snap.slice_coverage);
+                write_slice(&mut writer, &snap.coverages, enc_coverage);
+                write_slice(&mut writer, &snap.plan_index, |buf, loc| {
+                    write_u32(buf, WireU32(u32::from(loc.rule_ordinal)));
+                    enc_count(buf, loc.catalog_index);
+                    enc_count(buf, loc.planned_index);
+                });
+                match &snap.shared_build {
+                    OptionalSharedPlan::Absent => write_tag(&mut writer, WireTag(0_u8)),
+                    OptionalSharedPlan::Shared(shared) => {
+                        write_tag(&mut writer, WireTag(1_u8));
+                        write_u32(&mut writer, WireU32(shared.shared_plan_id.0));
+                        write_slice(&mut writer, &shared.binding_nodes, |buf, entry| {
+                            enc_count(buf, entry.binding.0);
+                            write_slice(buf, &entry.node_ids, |inner, &id| {
+                                write_u32(inner, WireU32(u32::from(id)));
+                            });
+                        });
+                        write_slice(&mut writer, &shared.loaded_bindings, |buf, entry| {
+                            write_u32(buf, WireU32(u32::from(entry.rule_ordinal)));
+                            enc_count(buf, entry.binding_number.0);
+                            write_u32(buf, WireU32(u32::from(entry.dense_ordinal)));
+                        });
+                    }
+                }
+                writer.bytes
+            },
+        )
+    }
 }
 
 /// Read [`CompactCatalogSnapshot`].
@@ -497,83 +582,6 @@ fn dec_coverage(reader: &mut WireReader<'_>) -> Result<RuleCoverage, PackDecodeF
         negative_project: read_vec(reader, |cur| Ok(RelationName::from(read_string(cur)?.0)))?
             .into_boxed_slice(),
     })
-}
-
-/// Payload encoder used before the frame is checksummed.
-#[derive(Debug)]
-pub(crate) struct ProgramEncoder<I> {
-    /// Root load recorder.
-    instruments: I,
-    /// Encoder for plans.
-    plans: PreparedEncoder<I>,
-    /// Encoder for payload.
-    payload: PayloadWriter<I>,
-}
-
-impl<I: instrumentation::Instruments> ProgramEncoder<I> {
-    /// Bind the load recorder once at cache construction.
-    pub(crate) fn new(instruments: I) -> Self {
-        Self {
-            plans: PreparedEncoder::new(instruments.clone()),
-            payload: PayloadWriter::new(instruments.clone()),
-            instruments,
-        }
-    }
-
-    /// Encode [`ProgramsSnapshot`] directly into a compact binary payload buffer.
-    pub(crate) fn encode_programs_payload(&self, snap: &ProgramsSnapshot) -> WireOwnedBytes {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
-            || {
-                let mut writer = self
-                    .payload
-                    .writer_with_bytes(WireBytes(&snap.symbols.bytes.0));
-                write_slice(&mut writer, &snap.symbols.ends, |buf, end| {
-                    write_u32(buf, WireU32(end.0));
-                });
-                write_slice(&mut writer, &snap.symbols.reserved, |buf, &id| {
-                    write_u32(buf, WireU32(u32::from(id)));
-                });
-                write_u32(&mut writer, WireU32(u32::from(snap.absent)));
-                write_len(&mut writer, WireLen(snap.plans.len()));
-                for plan in &snap.plans {
-                    self.plans.enc_prepared(&mut writer, plan);
-                }
-                write_slice(&mut writer, &snap.catalogs, enc_catalog);
-                enc_rule_index(&mut writer, &snap.admitted_index);
-                write_slice(&mut writer, &snap.admitted, enc_admitted);
-                enc_rule_index(&mut writer, &snap.emit_index);
-                write_slice(&mut writer, &snap.emits, enc_plan_emit);
-                enc_rule_index(&mut writer, &snap.ordinary_coverage);
-                enc_rule_index(&mut writer, &snap.slice_coverage);
-                write_slice(&mut writer, &snap.coverages, enc_coverage);
-                write_slice(&mut writer, &snap.plan_index, |buf, loc| {
-                    write_u32(buf, WireU32(u32::from(loc.rule_ordinal)));
-                    enc_count(buf, loc.catalog_index);
-                    enc_count(buf, loc.planned_index);
-                });
-                match &snap.shared_build {
-                    OptionalSharedPlan::Absent => write_tag(&mut writer, WireTag(0_u8)),
-                    OptionalSharedPlan::Shared(shared) => {
-                        write_tag(&mut writer, WireTag(1_u8));
-                        write_u32(&mut writer, WireU32(shared.shared_plan_id.0));
-                        write_slice(&mut writer, &shared.binding_nodes, |buf, entry| {
-                            enc_count(buf, entry.binding.0);
-                            write_slice(buf, &entry.node_ids, |inner, &id| {
-                                write_u32(inner, WireU32(u32::from(id)));
-                            });
-                        });
-                        write_slice(&mut writer, &shared.loaded_bindings, |buf, entry| {
-                            write_u32(buf, WireU32(u32::from(entry.rule_ordinal)));
-                            enc_count(buf, entry.binding_number.0);
-                            write_u32(buf, WireU32(u32::from(entry.dense_ordinal)));
-                        });
-                    }
-                }
-                writer.bytes
-            },
-        )
-    }
 }
 
 /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact

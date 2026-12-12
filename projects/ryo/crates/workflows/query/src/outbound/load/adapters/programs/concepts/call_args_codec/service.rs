@@ -1,5 +1,6 @@
 //! Direct binary wire encoding and decoding for `OperatorCall` argument structs.
 
+use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
 use super::super::operator_codec::service::{
     dec_alias, dec_constant, dec_expr, dec_step, enc_alias, enc_constant, enc_expr, enc_step,
@@ -82,49 +83,74 @@ pub(crate) fn dec_output_cols(
     })
 }
 
-/// Write [`SelectArguments`].
-pub(crate) fn enc_select(writer: &mut WireWriter, args: &SelectArguments) {
-    write_slice(writer, &args.sources, |buf, src| {
-        enc_step(buf, src.step);
-        enc_alias(buf, &src.alias);
-    });
-    match &args.columns {
-        SelectedColumns::All => write_tag(writer, WireTag(0_u8)),
-        SelectedColumns::Items(items) => {
-            write_tag(writer, WireTag(1_u8));
-            let slice = ryo_operators::operator_catalog::service::items(items);
-            write_slice(writer, slice, |buf, item| {
-                write_str(buf, WireStr(item.name.as_ref()));
-                enc_expr(buf, &item.value);
+/// Encodes select arguments for either persisted pool.
+#[derive(Debug)]
+pub(crate) struct SelectEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> SelectEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Encodes select arguments for either persisted pool.
+    pub(crate) fn enc_select(
+        &self,
+        writer: &mut WireWriter,
+        pool: CallPool,
+        args: &SelectArguments,
+    ) {
+        let point = match pool {
+            CallPool::Prepared => concat!(module_path!(), stringify!(::enc_prepared_select)),
+            CallPool::Catalog => concat!(module_path!(), stringify!(::enc_catalog_select)),
+        };
+        self.instruments.measure(point.into(), || {
+            write_slice(writer, &args.sources, |buf, src| {
+                enc_step(buf, src.step);
+                enc_alias(buf, &src.alias);
             });
-        }
+            match &args.columns {
+                SelectedColumns::All => write_tag(writer, WireTag(0_u8)),
+                SelectedColumns::Items(items) => {
+                    write_tag(writer, WireTag(1_u8));
+                    let slice = ryo_operators::operator_catalog::service::items(items);
+                    write_slice(writer, slice, |buf, item| {
+                        write_str(buf, WireStr(item.name.as_ref()));
+                        enc_expr(buf, &item.value);
+                    });
+                }
+            }
+            match &args.condition {
+                RowCondition::Every => write_tag(writer, WireTag(0_u8)),
+                RowCondition::Tested(expr) => {
+                    write_tag(writer, WireTag(1_u8));
+                    enc_expr(writer, ryo_operators::compare::service::expression(expr));
+                }
+            }
+            match &args.probe {
+                ProbeMark::Unmarked => write_tag(writer, WireTag(0_u8)),
+                ProbeMark::Probed(src) => {
+                    write_tag(writer, WireTag(1_u8));
+                    write_u64(
+                        writer,
+                        WireU64(u64::try_from(usize::from(*src)).unwrap_or(u64::MAX)),
+                    );
+                }
+                ProbeMark::Filtered(expr) => {
+                    write_tag(writer, WireTag(2_u8));
+                    enc_expr(writer, expr);
+                }
+            }
+            let count_tag = match args.count {
+                CountMark::Unmarked => 0_u8,
+                CountMark::Counted => 1_u8,
+            };
+            write_tag(writer, WireTag(count_tag));
+        });
     }
-    match &args.condition {
-        RowCondition::Every => write_tag(writer, WireTag(0_u8)),
-        RowCondition::Tested(expr) => {
-            write_tag(writer, WireTag(1_u8));
-            enc_expr(writer, ryo_operators::compare::service::expression(expr));
-        }
-    }
-    match &args.probe {
-        ProbeMark::Unmarked => write_tag(writer, WireTag(0_u8)),
-        ProbeMark::Probed(src) => {
-            write_tag(writer, WireTag(1_u8));
-            write_u64(
-                writer,
-                WireU64(u64::try_from(usize::from(*src)).unwrap_or(u64::MAX)),
-            );
-        }
-        ProbeMark::Filtered(expr) => {
-            write_tag(writer, WireTag(2_u8));
-            enc_expr(writer, expr);
-        }
-    }
-    let count_tag = match args.count {
-        CountMark::Unmarked => 0_u8,
-        CountMark::Counted => 1_u8,
-    };
-    write_tag(writer, WireTag(count_tag));
 }
 
 /// Read [`SelectArguments`].

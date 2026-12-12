@@ -1,20 +1,23 @@
 //! Direct binary wire encoding and fail-closed decoding for [`OperatorCall`].
 
+use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
 use super::super::call_args_codec::service::{
-    dec_as_of, dec_cols, dec_group_count, dec_misc_call, dec_ordered_dfs, dec_output_cols,
-    dec_select, dec_source_matches, dec_subtree_class, dec_worklist, enc_as_of, enc_cols,
-    enc_group_count, enc_misc_call, enc_ordered_dfs, enc_output_cols, enc_select,
-    enc_source_matches, enc_subtree_class, enc_worklist,
+    SelectEncoder, dec_as_of, dec_cols, dec_group_count, dec_misc_call, dec_ordered_dfs,
+    dec_output_cols, dec_select, dec_source_matches, dec_subtree_class, dec_worklist, enc_as_of,
+    enc_cols, enc_group_count, enc_misc_call, enc_ordered_dfs, enc_output_cols, enc_source_matches,
+    enc_subtree_class, enc_worklist,
 };
 use super::super::operator_codec::service::{
     dec_constant, dec_exists_mark, dec_step, enc_constant, enc_exists_mark, enc_step,
 };
 use super::super::pack_wire::service::{
-    read_i64, read_string, read_tag, read_u32, read_vec, write_i64, write_slice, write_str,
-    write_tag, write_u32,
+    read_i64, read_string, read_tag, read_u32, read_vec, write_i64, write_len, write_slice,
+    write_str, write_tag, write_u32,
 };
-use super::super::pack_wire::types::{WireI64, WireReader, WireStr, WireTag, WireU32, WireWriter};
+use super::super::pack_wire::types::{
+    WireI64, WireLen, WireReader, WireStr, WireTag, WireU32, WireWriter,
+};
 use ryo_operators::{
     AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, ConstantRow,
     CyclesArguments, Direction, EdgeArguments, EdgeKeys, ExtendArguments, ExtendedValue,
@@ -269,153 +272,191 @@ fn enc_union(writer: &mut WireWriter, args: &UnionArguments) {
     write_slice(writer, &args.extra, |buf, &step| enc_step(buf, step));
 }
 
-/// Write [`OperatorCall`] variants `Intersection` through `Worklist` (tags `23..=33`).
-fn enc_call_upper(writer: &mut WireWriter, call: &OperatorCall) {
-    match call {
-        OperatorCall::Intersection(args) => {
-            write_tag(writer, WireTag(23_u8));
-            enc_set(writer, args);
-        }
-        OperatorCall::Order(args) => {
-            write_tag(writer, WireTag(24_u8));
-            enc_order(writer, args);
-        }
-        OperatorCall::OrderedDfs(args) => {
-            write_tag(writer, WireTag(25_u8));
-            enc_ordered_dfs(writer, args);
-        }
-        OperatorCall::OrderedMatch(args) => {
-            write_tag(writer, WireTag(26_u8));
-            enc_ordered_match(writer, args);
-        }
-        OperatorCall::Project(args) => {
-            write_tag(writer, WireTag(27_u8));
-            enc_step(writer, args.from);
-            enc_cols(writer, &args.columns);
-        }
-        OperatorCall::Rows(shared) => {
-            write_tag(writer, WireTag(28_u8));
-            enc_rows(writer, shared);
-        }
-        OperatorCall::Select(args) => {
-            write_tag(writer, WireTag(29_u8));
-            enc_select(writer, args);
-        }
-        OperatorCall::SourceMatches(args) => {
-            write_tag(writer, WireTag(30_u8));
-            enc_source_matches(writer, args);
-        }
-        OperatorCall::SubtreeClass(args) => {
-            write_tag(writer, WireTag(31_u8));
-            enc_subtree_class(writer, args);
-        }
-        OperatorCall::Union(args) => {
-            write_tag(writer, WireTag(32_u8));
-            enc_union(writer, args);
-        }
-        OperatorCall::Worklist(args) => {
-            write_tag(writer, WireTag(33_u8));
-            enc_worklist(writer, args);
-        }
-        OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::Words(_) => {}
-    }
+/// Pool writer shared by the catalog and prepared graph.
+#[derive(Debug)]
+pub(crate) struct CallEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+    /// Encoder for selections.
+    selections: SelectEncoder<I>,
 }
 
-/// Write [`OperatorCall`] onto `writer`.
-pub(crate) fn enc_call(writer: &mut WireWriter, call: &OperatorCall) {
-    match call {
-        OperatorCall::Antijoin(args) => {
-            write_tag(writer, WireTag(0_u8));
-            enc_antijoin(writer, args);
+impl<I: instrumentation::Instruments> CallEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            selections: SelectEncoder::new(instruments.clone()),
+            instruments,
         }
-        OperatorCall::AsOf(args) => {
-            write_tag(writer, WireTag(1_u8));
-            enc_as_of(writer, args);
+    }
+
+    /// Pool writer shared by the catalog and prepared graph.
+    pub(crate) fn enc_calls(
+        &self,
+        writer: &mut WireWriter,
+        pool: CallPool,
+        calls: &[OperatorCall],
+    ) {
+        let point = match pool {
+            CallPool::Prepared => concat!(module_path!(), stringify!(::enc_prepared_calls)),
+            CallPool::Catalog => concat!(module_path!(), stringify!(::enc_catalog_calls)),
+        };
+        self.instruments.measure(point.into(), || {
+            write_len(writer, WireLen(calls.len()));
+            for call in calls {
+                self.enc_call(writer, pool, call);
+            }
+        });
+    }
+
+    /// Write [`OperatorCall`] variants `Intersection` through `Worklist` (tags `23..=33`).
+    fn enc_call_upper(&self, writer: &mut WireWriter, pool: CallPool, call: &OperatorCall) {
+        match call {
+            OperatorCall::Intersection(args) => {
+                write_tag(writer, WireTag(23_u8));
+                enc_set(writer, args);
+            }
+            OperatorCall::Order(args) => {
+                write_tag(writer, WireTag(24_u8));
+                enc_order(writer, args);
+            }
+            OperatorCall::OrderedDfs(args) => {
+                write_tag(writer, WireTag(25_u8));
+                enc_ordered_dfs(writer, args);
+            }
+            OperatorCall::OrderedMatch(args) => {
+                write_tag(writer, WireTag(26_u8));
+                enc_ordered_match(writer, args);
+            }
+            OperatorCall::Project(args) => {
+                write_tag(writer, WireTag(27_u8));
+                enc_step(writer, args.from);
+                enc_cols(writer, &args.columns);
+            }
+            OperatorCall::Rows(shared) => {
+                write_tag(writer, WireTag(28_u8));
+                enc_rows(writer, shared);
+            }
+            OperatorCall::Select(args) => {
+                write_tag(writer, WireTag(29_u8));
+                self.selections.enc_select(writer, pool, args);
+            }
+            OperatorCall::SourceMatches(args) => {
+                write_tag(writer, WireTag(30_u8));
+                enc_source_matches(writer, args);
+            }
+            OperatorCall::SubtreeClass(args) => {
+                write_tag(writer, WireTag(31_u8));
+                enc_subtree_class(writer, args);
+            }
+            OperatorCall::Union(args) => {
+                write_tag(writer, WireTag(32_u8));
+                enc_union(writer, args);
+            }
+            OperatorCall::Worklist(args) => {
+                write_tag(writer, WireTag(33_u8));
+                enc_worklist(writer, args);
+            }
+            OperatorCall::Antijoin(_)
+            | OperatorCall::AsOf(_)
+            | OperatorCall::Axis(_)
+            | OperatorCall::Base(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Difference(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::Words(_) => {}
         }
-        OperatorCall::Axis(args) => {
-            write_tag(writer, WireTag(2_u8));
-            enc_axis(writer, args);
+    }
+
+    /// Write [`OperatorCall`] onto `writer`.
+    fn enc_call(&self, writer: &mut WireWriter, pool: CallPool, call: &OperatorCall) {
+        match call {
+            OperatorCall::Antijoin(args) => {
+                write_tag(writer, WireTag(0_u8));
+                enc_antijoin(writer, args);
+            }
+            OperatorCall::AsOf(args) => {
+                write_tag(writer, WireTag(1_u8));
+                enc_as_of(writer, args);
+            }
+            OperatorCall::Axis(args) => {
+                write_tag(writer, WireTag(2_u8));
+                enc_axis(writer, args);
+            }
+            OperatorCall::Base(rel) => {
+                write_tag(writer, WireTag(3_u8));
+                write_u32(writer, WireU32(u32::from(*rel)));
+            }
+            OperatorCall::Capture(args) => {
+                write_tag(writer, WireTag(4_u8));
+                enc_capture(writer, args);
+            }
+            OperatorCall::Closure(args) => {
+                write_tag(writer, WireTag(5_u8));
+                enc_edge(writer, args);
+            }
+            OperatorCall::Cycles(args) => {
+                write_tag(writer, WireTag(6_u8));
+                enc_cycles(writer, args);
+            }
+            OperatorCall::Difference(args) => {
+                write_tag(writer, WireTag(7_u8));
+                enc_set(writer, args);
+            }
+            OperatorCall::Extend(args) => {
+                write_tag(writer, WireTag(8_u8));
+                enc_extend(writer, args);
+            }
+            OperatorCall::FitsRendered(args) => {
+                write_tag(writer, WireTag(9_u8));
+                enc_fits_rendered(writer, args);
+            }
+            OperatorCall::Follow(args) => {
+                write_tag(writer, WireTag(10_u8));
+                enc_edge(writer, args);
+            }
+            OperatorCall::GroupCount(args) => {
+                write_tag(writer, WireTag(11_u8));
+                enc_group_count(writer, args);
+            }
+            OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Prefixes(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::Words(_) => enc_misc_call(writer, call),
+            OperatorCall::Intersection(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::OrderedMatch(_)
+            | OperatorCall::Project(_)
+            | OperatorCall::Rows(_)
+            | OperatorCall::Select(_)
+            | OperatorCall::SourceMatches(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::Worklist(_) => self.enc_call_upper(writer, pool, call),
         }
-        OperatorCall::Base(rel) => {
-            write_tag(writer, WireTag(3_u8));
-            write_u32(writer, WireU32(u32::from(*rel)));
-        }
-        OperatorCall::Capture(args) => {
-            write_tag(writer, WireTag(4_u8));
-            enc_capture(writer, args);
-        }
-        OperatorCall::Closure(args) => {
-            write_tag(writer, WireTag(5_u8));
-            enc_edge(writer, args);
-        }
-        OperatorCall::Cycles(args) => {
-            write_tag(writer, WireTag(6_u8));
-            enc_cycles(writer, args);
-        }
-        OperatorCall::Difference(args) => {
-            write_tag(writer, WireTag(7_u8));
-            enc_set(writer, args);
-        }
-        OperatorCall::Extend(args) => {
-            write_tag(writer, WireTag(8_u8));
-            enc_extend(writer, args);
-        }
-        OperatorCall::FitsRendered(args) => {
-            write_tag(writer, WireTag(9_u8));
-            enc_fits_rendered(writer, args);
-        }
-        OperatorCall::Follow(args) => {
-            write_tag(writer, WireTag(10_u8));
-            enc_edge(writer, args);
-        }
-        OperatorCall::GroupCount(args) => {
-            write_tag(writer, WireTag(11_u8));
-            enc_group_count(writer, args);
-        }
-        OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::Words(_) => enc_misc_call(writer, call),
-        OperatorCall::Intersection(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Project(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Select(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Worklist(_) => enc_call_upper(writer, call),
     }
 }
 

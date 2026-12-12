@@ -19,6 +19,15 @@ pub(crate) struct PackFrameBytes<'a>(pub &'a [u8]);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EncodedPack(pub Vec<u8>);
 
+/// A pack persists the catalog's logical calls and the prepared graph's physical calls separately.
+#[derive(Clone, Copy)]
+pub(crate) enum CallPool {
+    /// Physical calls referenced by the prepared nodes.
+    Prepared,
+    /// Logical calls referenced by admitted rules.
+    Catalog,
+}
+
 /// Active on-disk pack cache state resolved once at adapter construction.
 #[derive(Debug)]
 pub(crate) struct PackCacheState<K, E> {
