@@ -21,7 +21,7 @@ where
 {
     HtmlWalk {
         ports: WalkPorts {
-            syntax: swc_html_parser(),
+            syntax: swc_html_parser(instruments.clone()),
             instruments,
         },
     }

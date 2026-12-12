@@ -8,7 +8,9 @@ use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug, Default)]
-pub(crate) struct SyntaxRuffPythonParserAdapter {
+pub(crate) struct SyntaxRuffPythonParserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
     /// The settings the factory injects: the target version the parser reads under.
     pub(crate) settings: PythonParserSettings,
     /// Actual whole-file parses, observed per adapter only in tests.
@@ -16,7 +18,7 @@ pub(crate) struct SyntaxRuffPythonParserAdapter {
     pub(crate) file_parses: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl SyntaxPort for SyntaxRuffPythonParserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -25,6 +27,12 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
         buffers: WalkBuffers,
         on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
     ) -> WalkBuffers {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         #[cfg(test)]
         let _previous = self
             .file_parses
@@ -35,6 +43,8 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
             source_kind: options.source_kind,
             emit_fields: options.emit_fields,
         };
-        super::walk::service::walked(&input, builder, buffers, on_walked)
+        let walked = super::walk::service::walked(&input, builder, buffers, on_walked);
+        self.instruments.leave(mark, &[]);
+        walked
     }
 }

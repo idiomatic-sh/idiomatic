@@ -12,7 +12,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     HtmlWalk {
         ports: WalkPorts {
-            syntax: swc_html_parser(),
+            syntax: swc_html_parser(QuietKit),
             instruments: QuietKit,
         },
     }

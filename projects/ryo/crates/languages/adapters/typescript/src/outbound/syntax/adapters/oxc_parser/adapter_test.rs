@@ -96,7 +96,9 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxOxcParserAdapter;
+    let adapter = SyntaxOxcParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    };
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::EmptyRoot => {
@@ -142,7 +144,7 @@ fn subject(ask: Input) -> Value {
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
             let mut scratch =
-                <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+                <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -180,7 +182,9 @@ fn subject(ask: Input) -> Value {
 /// Verifies standalone `read_semantics`, `GraphOnly` + `NodesOnly`, and `Full` produce identical
 /// semantics and control-flow facts across TypeScript, TSX, and JavaScript samples (including
 /// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
-fn check_piggybacked_semantics(adapter: &SyntaxOxcParserAdapter) -> String {
+fn check_piggybacked_semantics(
+    adapter: &SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit>,
+) -> String {
     let samples = [
         (
             Dialect::TypeScript,
@@ -201,7 +205,7 @@ fn check_piggybacked_semantics(adapter: &SyntaxOxcParserAdapter) -> String {
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
         let mut scratch =
-            <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+            <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,

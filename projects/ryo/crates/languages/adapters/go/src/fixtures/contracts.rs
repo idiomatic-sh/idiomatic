@@ -41,7 +41,7 @@ where
 pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
     GoWalk {
         ports: WalkPorts {
-            syntax: tree_sitter_go(),
+            syntax: tree_sitter_go(QuietKit),
             notes: postcard(),
             instruments: QuietKit,
         },

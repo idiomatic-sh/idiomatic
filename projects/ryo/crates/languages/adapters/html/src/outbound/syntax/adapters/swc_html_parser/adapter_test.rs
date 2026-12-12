@@ -67,26 +67,40 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
         Given::Empty => {
-            check(&SyntaxSwcHtmlParserAdapter);
-            let shown = elements_of(&SyntaxSwcHtmlParserAdapter, "")
-                .map_err(|err| format!("walk failed: {err:?}"))?
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            check(&SyntaxSwcHtmlParserAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            let shown = elements_of(
+                &SyntaxSwcHtmlParserAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                "",
+            )
+            .map_err(|err| format!("walk failed: {err:?}"))?
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             (
                 shown,
                 "source-file document document-mode element name namespace element name namespace element name namespace",
             )
         }
         Given::Text => {
-            check(&SyntaxSwcHtmlParserAdapter);
-            let shown = elements_of(&SyntaxSwcHtmlParserAdapter, "a")
-                .map_err(|err| format!("walk failed: {err:?}"))?
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            check(&SyntaxSwcHtmlParserAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            let shown = elements_of(
+                &SyntaxSwcHtmlParserAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                "a",
+            )
+            .map_err(|err| format!("walk failed: {err:?}"))?
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             (
                 shown,
                 "source-file document document-mode element name namespace element name namespace element name namespace text value characters",
@@ -111,13 +125,15 @@ fn succeeds() {
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
     let mut tree = FileTree::default();
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    SyntaxSwcHtmlParserAdapter
-        .read(
-            SyntaxSource(source.as_bytes()),
-            SourcePath::from("a.html"),
-            &mut builder,
-        )
-        .map_err(|err| format!("adapter walk failed: {err:?}"))?;
+    SyntaxSwcHtmlParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(
+        SyntaxSource(source.as_bytes()),
+        SourcePath::from("a.html"),
+        &mut builder,
+    )
+    .map_err(|err| format!("adapter walk failed: {err:?}"))?;
     let finished = ryo_language::finished(&mut builder);
     let count = u32::try_from(usize::from(finished.element_count())).unwrap_or(u32::MAX);
     let mut tree_rows = Vec::new();

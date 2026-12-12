@@ -36,6 +36,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_toml::outbound::syntax::adapters::toml_parser::adapter.read" => ("syntax.read", "comment", "input.toml"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "toml.walk.syntax" => ("walk.syntax", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

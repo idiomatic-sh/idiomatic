@@ -53,7 +53,7 @@ where
 {
     GoWalk {
         ports: WalkPorts {
-            syntax: tree_sitter_go(),
+            syntax: tree_sitter_go(instruments.clone()),
             notes: postcard(),
             instruments,
         },

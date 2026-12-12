@@ -28,7 +28,10 @@ use ryo_language::{
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SyntaxPulldownCmarkAdapter;
+pub(crate) struct SyntaxPulldownCmarkAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
@@ -177,7 +180,7 @@ fn handle_event(
     }
 }
 
-impl SyntaxPort for SyntaxPulldownCmarkAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxPulldownCmarkAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -186,6 +189,12 @@ impl SyntaxPort for SyntaxPulldownCmarkAdapter {
         walk: &mut WalkBuffers,
         builder: &mut FileTreeWriter<'_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         let content = MarkdownText(<&str>::from(
             TreesService.readable_text(ByteSlice::from(text.0)).0,
         ));
@@ -250,5 +259,6 @@ impl SyntaxPort for SyntaxPulldownCmarkAdapter {
         } else {
             SyntaxAcceptance::Rejected
         });
+        self.instruments.leave(mark, &[]);
     }
 }

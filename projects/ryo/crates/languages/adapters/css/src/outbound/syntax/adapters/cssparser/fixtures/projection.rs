@@ -259,7 +259,10 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     let mut table = FileTree::default();
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    SyntaxCssparserAdapter.read(
+    SyntaxCssparserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(
         SyntaxSource(text.as_bytes()),
         SourcePath::from("a.css"),
         &mut scratch,

@@ -36,6 +36,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_css::outbound::syntax::adapters::cssparser::adapter.read" => ("syntax.read", "comment", "input.css"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "css.walk.syntax" => ("walk.syntax", "comment", "input.css"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

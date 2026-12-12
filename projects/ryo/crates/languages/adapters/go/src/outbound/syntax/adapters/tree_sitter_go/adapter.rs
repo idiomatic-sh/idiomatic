@@ -36,7 +36,10 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTreeSitterGoAdapter;
+pub(crate) struct SyntaxTreeSitterGoAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 /// The offset of a byte index of the file.
 fn offset(index: ByteIndex) -> Offset {
@@ -538,7 +541,7 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl SyntaxPort for SyntaxTreeSitterGoAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
     type Scratch = TreeSitterScratch;
 
     fn read(
@@ -547,6 +550,13 @@ impl SyntaxPort for SyntaxTreeSitterGoAdapter {
         scratch: &mut Self::Scratch,
         builder: &mut FileTreeWriter<'_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         walk_with_scratch(text, scratch, &mut GoTreeWriter { builder });
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -264,7 +264,12 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = tree_of(&SyntaxTomlParserAdapter, bytes);
+    let tree = tree_of(
+        &SyntaxTomlParserAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
+        bytes,
+    );
     if dump.starts_with("refused") {
         let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
         let says = usize::from(tree.syntax_error_count()) > 0
@@ -315,12 +320,19 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxTomlParserAdapter);
-            let shown = elements_of(&SyntaxTomlParserAdapter, text)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            check(&SyntaxTomlParserAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            let shown = elements_of(
+                &SyntaxTomlParserAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Cow::Owned(shown))
         }
         Given::Standard(text, dump) => {

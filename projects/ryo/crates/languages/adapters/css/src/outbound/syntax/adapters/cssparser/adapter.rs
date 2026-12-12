@@ -23,7 +23,10 @@ use ryo_language::{
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxCssparserAdapter;
+pub(crate) struct SyntaxCssparserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
     type Prelude = ();
@@ -186,7 +189,7 @@ where
     writer.out
 }
 
-impl SyntaxPort for SyntaxCssparserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -194,6 +197,12 @@ impl SyntaxPort for SyntaxCssparserAdapter {
         scratch: &mut CssScratch,
         builder: &mut FileTreeWriter<'_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Stylesheet)),
             field_bits(Field::None),
@@ -232,5 +241,6 @@ impl SyntaxPort for SyntaxCssparserAdapter {
         } else {
             SyntaxAcceptance::Rejected
         });
+        self.instruments.leave(mark, &[]);
     }
 }

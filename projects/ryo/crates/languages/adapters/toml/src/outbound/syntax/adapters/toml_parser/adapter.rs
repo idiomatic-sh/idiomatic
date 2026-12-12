@@ -35,7 +35,10 @@ use toml_parser::{ErrorSink, ParseError, Source, Span};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTomlParserAdapter;
+pub(crate) struct SyntaxTomlParserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
     // ignore: idiomatic.arch/no-dyn-trait - toml_parser::parser::EventReceiver upstream trait signature takes &mut dyn ErrorSink
@@ -230,7 +233,7 @@ where
     }
 }
 
-impl SyntaxPort for SyntaxTomlParserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -238,6 +241,12 @@ impl SyntaxPort for SyntaxTomlParserAdapter {
         scratch: &mut ParserScratch,
         builder: &mut FileTreeWriter<'_>,
     ) -> Result<(), WalkError> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         let length = offset(Count::from(text.0.len()));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Toml)),
@@ -273,6 +282,7 @@ impl SyntaxPort for SyntaxTomlParserAdapter {
         } else {
             SyntaxAcceptance::Rejected
         });
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }

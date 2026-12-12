@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "3398039021f51be79fd854fc33c6175e28528a18c533e97ee780bea0a55e3fac"
 
 [components]
+"syntax.read" = "src/outbound/syntax/adapters/swc_html_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"syntax.read" = 1
 "walk.syntax" = 1
 "fill.comment" = 1
 
@@ -27,10 +29,17 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"syntax.read" = "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter.read"
 "walk.syntax" = "html.walk.syntax"
 
 [[points]]
 operation = "walk.syntax"
 point = "html.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter.read"
 calls = 1
 counts = {}

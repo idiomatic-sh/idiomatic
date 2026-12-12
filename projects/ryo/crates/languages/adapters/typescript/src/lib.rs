@@ -161,7 +161,7 @@ where
 {
     TypeScriptWalk {
         ports: WalkPorts {
-            syntax: oxc_parser(),
+            syntax: oxc_parser(instruments.clone()),
             embedded: TypeScriptEmbeddedReaders,
             notes: postcard(),
             instruments,

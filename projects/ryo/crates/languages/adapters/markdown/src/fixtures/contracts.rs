@@ -12,7 +12,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     MarkdownWalk {
         ports: WalkPorts {
-            syntax: pulldown_cmark(),
+            syntax: pulldown_cmark(QuietKit),
             instruments: QuietKit,
         },
     }

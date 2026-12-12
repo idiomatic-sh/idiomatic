@@ -49,7 +49,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> Value {
     let mut tree = FileTree::default();
     let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
-    let walked = swc_html_parser().read(
+    let walked = swc_html_parser(crate::fixtures::contract::QuietKit).read(
         SyntaxSource(b"<section id=\"s\"><h1>Hello  <span>world</span></h1><p>Read <code>x</code> <a href=\"a.html\">now</a>.</p></section>"),
         SourcePath::from("doc.html"),
         &mut writer,

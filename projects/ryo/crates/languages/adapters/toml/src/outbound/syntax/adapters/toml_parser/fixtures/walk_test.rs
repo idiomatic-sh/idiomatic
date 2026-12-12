@@ -97,7 +97,12 @@ fn tree_piece(tree: &FileTree, at: Position) -> Walked {
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let tree = tree_of(&SyntaxTomlParserAdapter, text.as_bytes());
+    let tree = tree_of(
+        &SyntaxTomlParserAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
+        text.as_bytes(),
+    );
     tree_piece(&tree, Position::from(0_u32))
 }
 

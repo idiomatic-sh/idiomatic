@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "624bc34e16bfe27a725583ffe707c6286db770f3c272cb2275e52b04e8c8000e"
 
 [components]
+"syntax.read" = "src/outbound/syntax/adapters/toml_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"syntax.read" = 1
 "walk.syntax" = 1
 "fill.comment" = 1
 
@@ -27,10 +29,17 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"syntax.read" = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter.read"
 "walk.syntax" = "toml.walk.syntax"
 
 [[points]]
 operation = "walk.syntax"
 point = "toml.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter.read"
 calls = 1
 counts = {}

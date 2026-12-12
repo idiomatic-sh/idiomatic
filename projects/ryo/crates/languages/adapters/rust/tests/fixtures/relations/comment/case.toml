@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "afac0f6a4442a89c1483d95b1661026f65da13dd6cfe73614f2e8956797d5c51"
 
 [components]
+"syntax.read" = "src/outbound/syntax/adapters/ra_ap_syntax/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"syntax.read" = 1
 "walk.syntax" = 1
 "fill.comment" = 1
 
@@ -27,10 +29,17 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"syntax.read" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter.read"
 "walk.syntax" = "rust.walk.syntax"
 
 [[points]]
 operation = "walk.syntax"
 point = "rust.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter.read"
 calls = 1
 counts = {}

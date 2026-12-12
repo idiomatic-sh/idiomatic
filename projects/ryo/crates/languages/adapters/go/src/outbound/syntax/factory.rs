@@ -4,6 +4,8 @@
 
 /// The `tree_sitter_go` syntax adapter: the parser library the language reads with.
 #[must_use = "returns the tree-sitter-go syntax adapter"]
-pub(crate) fn tree_sitter_go() -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::tree_sitter_go::adapter::SyntaxTreeSitterGoAdapter
+pub(crate) fn tree_sitter_go(
+    instruments: impl ryo_language::Instruments,
+) -> impl crate::outbound::syntax::interface::SyntaxPort {
+    super::adapters::tree_sitter_go::adapter::SyntaxTreeSitterGoAdapter { instruments }
 }

@@ -37,7 +37,10 @@ use ryo_language::{
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxJsoncParserAdapter;
+pub(crate) struct SyntaxJsoncParserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 /// The offset of a byte index of the text.
 fn offset(index: Count) -> Offset {
@@ -235,7 +238,7 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl SyntaxPort for SyntaxJsoncParserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxJsoncParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -244,6 +247,12 @@ impl SyntaxPort for SyntaxJsoncParserAdapter {
         open: &mut Vec<OpenConstruct>,
         builder: &mut FileTreeWriter<'_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                ".read"
+            )));
         let readable = TreesService.readable_text(ByteSlice::from(text.0));
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
@@ -265,6 +274,7 @@ impl SyntaxPort for SyntaxJsoncParserAdapter {
         } else {
             SyntaxAcceptance::Rejected
         });
+        self.instruments.leave(mark, &[]);
     }
 }
 

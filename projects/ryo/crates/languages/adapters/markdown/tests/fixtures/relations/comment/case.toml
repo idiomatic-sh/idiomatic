@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "ed14310976915a05f83651befdbb1be20cfd8d6751023c9236887bdfc76703fa"
 
 [components]
+"syntax.read" = "src/outbound/syntax/adapters/pulldown_cmark/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"syntax.read" = 1
 "walk.syntax" = 1
 "fill.comment" = 1
 
@@ -27,10 +29,17 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"syntax.read" = "ryo_markdown::outbound::syntax::adapters::pulldown_cmark::adapter.read"
 "walk.syntax" = "markdown.walk.syntax"
 
 [[points]]
 operation = "walk.syntax"
 point = "markdown.walk.syntax"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.read"
+point = "ryo_markdown::outbound::syntax::adapters::pulldown_cmark::adapter.read"
 calls = 1
 counts = {}

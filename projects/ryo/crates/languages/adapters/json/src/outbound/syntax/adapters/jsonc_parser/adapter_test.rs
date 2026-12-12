@@ -148,7 +148,10 @@ fn read(bytes: &[u8], dialect: Dialect) -> FileTree {
     let mut builder = writer(&mut table, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
-    SyntaxJsoncParserAdapter.read(
+    SyntaxJsoncParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(
         SyntaxSource(bytes),
         dialect,
         &mut decodings,
@@ -257,12 +260,20 @@ fn reports(text: &str, dialect: Dialect) -> String {
 fn evaluate(given: Input) -> Result<String, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxJsoncParserAdapter);
-            Ok(elements_of(&SyntaxJsoncParserAdapter, text, Dialect::Jsonc)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" "))
+            check(&SyntaxJsoncParserAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            Ok(elements_of(
+                &SyntaxJsoncParserAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                text,
+                Dialect::Jsonc,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" "))
         }
         Given::Reports(text, dialect) => Ok(reports(text, dialect)),
         Given::Standard(text, dump) => {

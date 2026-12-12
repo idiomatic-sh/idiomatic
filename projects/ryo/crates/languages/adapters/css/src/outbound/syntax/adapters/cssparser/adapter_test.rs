@@ -181,12 +181,19 @@ fn agrees(text: &str, print: &str) -> bool {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxCssparserAdapter);
-            let shown = elements_of(&SyntaxCssparserAdapter, text)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            check(&SyntaxCssparserAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            let shown = elements_of(
+                &SyntaxCssparserAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Seen::Elements(Box::leak(shown.into_boxed_str())))
         }
         Given::Standard(text, print) => {

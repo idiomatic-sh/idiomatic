@@ -49,7 +49,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_targets` scenario through the cssparser adapter.
 fn subject(scenario: Input) -> Value {
-    let adapter = cssparser();
+    let adapter = cssparser(crate::fixtures::contract::QuietKit);
     let mut tree = FileTree::default();
     let mut scratch = CssScratch::default();
     match scenario {
