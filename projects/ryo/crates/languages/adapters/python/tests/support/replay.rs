@@ -210,13 +210,17 @@ fn read_fill(
             let answer = file
                 .facts
                 .fill(relation, &demand, file.fact_words, &mut sink);
-            if !matches!(answer, FactAnswer::Answered(FillExtent::Asked)) {
-                output = Err(ReplayError::new(format!(
-                    "unexpected relation answer: {answer:?}"
-                )));
+            let kinds = CatalogService.kinds(relation);
+            if let Err(error) = ryo_replay::rows::validate_fill(
+                relation,
+                &answer,
+                &FactAnswer::Answered(FillExtent::Asked),
+                &sink.columns,
+                kinds.len(),
+            ) {
+                output = Err(error);
                 return;
             }
-            let kinds = CatalogService.kinds(relation);
             let words = ryo_language::share(file.fact_words);
             let decoded =
                 decode_columns(&sink, kinds, &words, bytes, shown, walk.unknown_reasons());
@@ -233,7 +237,7 @@ fn read_fill(
 }
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
-struct Provider;
+pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
     type Port = LanguageConnection;

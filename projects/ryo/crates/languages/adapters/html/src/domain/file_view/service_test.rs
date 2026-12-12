@@ -12,8 +12,7 @@ use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    Count, FactAnswer, FileTree, FrozenDictionary, Lookup as _, NameText, Position, SourcePath,
-    TextId,
+    Count, FileTree, FrozenDictionary, Lookup as _, NameText, Position, SourcePath, TextId,
 };
 
 /// Scenarios exercising `FileViewService`.
@@ -70,9 +69,9 @@ fn subject(scenario: Scenario) -> Value {
                     && <&str>::from(FileViewService.property(finished, at, Property::Value))
                         == " hi "
             });
-            check::<CommentItem>();
             let answer = reading::<CommentItem>("<!-- hi -->");
-            if root_ok && has_comment && matches!(answer, FactAnswer::Answered(_)) {
+            check::<CommentItem>(&answer);
+            if root_ok && has_comment {
                 "ok"
             } else {
                 "mismatch"

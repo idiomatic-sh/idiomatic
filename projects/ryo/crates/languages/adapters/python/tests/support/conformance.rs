@@ -454,7 +454,7 @@ fn check_one_catalog_relation(
 }
 
 /// Put decoded and authored rows in the order and representative numbering of conformance.
-pub(super) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
+pub(crate) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
     rows.sort();
     if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
         canonicalize_representative_column(rows, 1_usize);

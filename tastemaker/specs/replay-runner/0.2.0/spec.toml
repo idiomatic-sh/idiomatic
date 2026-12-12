@@ -27,6 +27,8 @@ templates = [
   { alias = "toml", template = "role", file = "src/outbound/capture/adapters/toml.rs", description = "The capture reader and its wire format.", params = { declaration = "pub(crate) mod adapter; mod schemas;" } },
   { alias = "reader", template = "role", file = "src/outbound/capture/adapters/toml/adapter.rs", description = "Read and verify local artifacts against their pinned digests.", params = { declaration = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}" } },
   { alias = "schemas", template = "role", file = "src/outbound/capture/adapters/toml/schemas.rs", description = "TOML manifest and role definitions at the encoding boundary.", params = { declaration = "pub(super) enum Role { Input, Expected, Other }" } },
+  { alias = "rows", file = "src/rows.rs", template = "role", description = "Verify typed provider results and component ownership.", params = { declaration = "pub trait RowProvider {}" } },
+  { alias = "row-proofs", file = "src/rows_test.rs", template = "role", description = "Reject altered values and missing registrations.", params = { declaration = "#[test] fn an_empty_registry_fails_before_loading_inputs() {}" } },
   { alias = "recording", file = "src/recording.rs", template = "role", description = "Collect the shared recorder plus Ryo sample timings.", params = { declaration = "impl Instruments for RecordingKit {}" } },
   { alias = "proof", template = "role", file = "src/registration_test.rs", description = "The typed entry point and point/row values through the actual facade.", params = { declaration = "#[test] fn binds_the_real_instruments_contract() {}" } },
   { alias = "stock-entry", template = "role", file = "src/benches.rs", description = "Expose paired native qualification and its worker.", params = { declaration = "pub mod worker;" } },
@@ -77,6 +79,8 @@ given.files."runner/src/outbound/capture/adapters.rs" = "pub(crate) mod toml;"
 given.files."runner/src/outbound/capture/adapters/toml.rs" = "pub(crate) mod adapter; mod schemas;"
 given.files."runner/src/outbound/capture/adapters/toml/adapter.rs" = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}"
 given.files."runner/src/outbound/capture/adapters/toml/schemas.rs" = "pub(super) enum Role { Input, Expected, Other }"
+given.files."runner/src/rows.rs" = "pub trait RowProvider {}"
+given.files."runner/src/rows_test.rs" = "#[test] fn an_empty_registry_fails_before_loading_inputs() {}"
 given.files."runner/src/recording.rs" = "impl Instruments for RecordingKit {}"
 given.files."runner/src/registration_test.rs" = "#[test] fn binds_the_real_instruments_contract() {}"
 given.files."runner/src/benches.rs" = "pub mod worker;"

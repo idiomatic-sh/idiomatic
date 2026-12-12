@@ -1,0 +1,45 @@
+description = "Each enrolled provider runs its collection's typed row and instrumentation contract."
+why = "Collection-specific production paths, row constructors and central test registrations belong to the provider architecture."
+rules = [
+  { rule = "idiomatic.arch/item-contract@0.3.0", include = ["Cargo.toml", "src/domain/relations/collections/relations/*/item.rs", "tests/support/relations.rs", "tests/points.rs"], params = { owners = ["**/adapters/*/Cargo.toml", "adapters/*/Cargo.toml"], implementations = ["**/src/domain/relations/collections/relations/*/item.rs", "src/domain/relations/collections/relations/*/item.rs"], registries = ["**/tests/support/relations.rs", "tests/support/relations.rs"], runner = "item_fixtures", registration = "fixture", oracle = "expected", tests = ["**/tests/points.rs", "tests/points.rs"], test-marker = "test", entry = "relation_item_contracts", registry-call = "support::relations::item_fixtures", check = "check_item_contracts" }, description = "Every concrete relation has independent expected rows and a measured production entry in the central unit suite." },
+]
+
+[given]
+files."tastemaker.toml" = """
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/provider-item-units", include = ["adapters/{name}"] }]
+"""
+files."adapters/first/Cargo.toml" = "[package]\nname=\"first\"\nversion=\"0.0.0\""
+files."adapters/first/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+files."adapters/first/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
+
+[[scenarios]]
+id = "registered"
+scenario = "A typed relation and its independent reference belong to the central runner."
+given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+
+[[scenarios]]
+id = "omitted"
+scenario = "A new provider item without its own reference remains uncovered."
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
+
+[[scenarios]]
+id = "other-provider-cannot-cover"
+scenario = "An identically named item and an exercised registry in another provider cannot cover this implementation."
+given.files."adapters/second/Cargo.toml" = "[package]\nname=\"second\"\nversion=\"0.0.0\""
+given.files."adapters/second/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
+given.files."adapters/second/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]
+
+[[scenarios]]
+id = "other-provider-cannot-run-registry"
+scenario = "A provider's own registry remains uncovered when only a neighboring provider exercises its suite."
+given.files."adapters/first/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+given.files."adapters/first/tests/points.rs" = "fn helper() { check_item_contracts(support::relations::item_fixtures()); }"
+given.files."adapters/second/Cargo.toml" = "[package]\nname=\"second\"\nversion=\"0.0.0\""
+given.files."adapters/second/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
+given.files."adapters/second/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+given.files."adapters/second/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "adapters/first/src/domain/relations/collections/relations/function/item.rs" }]

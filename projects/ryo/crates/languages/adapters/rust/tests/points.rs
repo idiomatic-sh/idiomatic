@@ -22,84 +22,19 @@ fn relation_item_contracts() -> Result<(), String> {
 fn check_item_contracts(
     fixtures: Vec<support::relations::RelationFixture>,
     link: impl Fn(
-        support::points::PointLog,
+        ryo_replay::ComponentKit,
     ) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>,
 ) -> Result<(), String> {
-    use std::{collections::BTreeSet, fs, path::Path};
-    use support::points::{Event, PointLog};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let collection = Path::new("src/domain/relations/collections/relations");
-    let mut remaining = BTreeSet::new();
-    for entry in fs::read_dir(root.join(collection)).map_err(|err| err.to_string())? {
-        let entry = entry.map_err(|err| err.to_string())?;
-        if entry.path().join("item.rs").is_file() {
-            let _inserted = remaining.insert(entry.file_name());
-        }
-    }
-    if fixtures.is_empty() {
-        return Err("collection has no registered unit cases".to_owned());
-    }
-    for fixture in fixtures {
-        let folder = fixture.expected.relation;
-        if !remaining.remove(std::ffi::OsStr::new(folder)) {
-            return Err(format!(
-                "{folder}: duplicate case or missing production item"
-            ));
-        }
-        let source = collection.join(folder).join("item.rs");
-        let log = PointLog::default();
-        let linked = link(log.clone()).map_err(|err| err.to_string())?;
-        let shown = format!("{folder}/input.rs");
-        let input = fs::read(root.join("tests/fixtures/relations").join(&shown))
-            .map_err(|err| err.to_string())?;
-        let actual = support::conformance::read_catalog_fixture(
-            &linked,
-            fixture.relation,
-            &shown,
-            &input,
-            &mut BTreeSet::new(),
-        )?;
-        if fixture.expected.rows.is_empty() || actual != fixture.expected.rows {
-            return Err(format!(
-                "{folder}: decoded rows {actual:?}, expected {:?}",
-                fixture.expected.rows
-            ));
-        }
-        let events = log.snapshot()?;
-        let entries: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Enter(name, file)
-                    if name.rsplit('.').next() == Some("fill")
-                        && Path::new(file).ends_with(&source) =>
-                {
-                    Some((*name, *file))
-                }
-                Event::Enter(..) | Event::Leave(..) => None,
-            })
-            .collect();
-        let [point] = entries.as_slice() else {
-            return Err(format!(
-                "{folder}: expected one production item entry on the root kit, observed {entries:?}"
-            ));
-        };
-        let leaves = events
-            .iter()
-            .filter(|event| matches!(event, Event::Leave(start, _) if start == point))
-            .count();
-        if leaves != 1 {
-            return Err(format!(
-                "{folder}: expected one completed item span, observed {leaves}"
-            ));
-        }
-    }
-    if remaining.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "production items without a unit contract: {remaining:?}"
-        ))
-    }
+    use ryo_replay::rows::RowProvider as _;
+    ryo_replay::rows::check_item_contracts(
+        fixtures,
+        env!("CARGO_MANIFEST_DIR"),
+        |case| (case.expected.relation, case.relation, case.expected.rows),
+        link,
+        support::replay::Provider::read,
+        support::replay::Provider::expected,
+    )
+    .map_err(|err| err.to_string())
 }
 
 /// Removing a typed case leaves its ordinary production item uncovered.
@@ -132,7 +67,7 @@ fn changed_reference_fails() {
 #[test]
 fn substituted_recorder_fails() {
     let failure = check_item_contracts(support::relations::item_fixtures(), |_| {
-        ryo_rust::linked(support::points::PointLog::default())
+        ryo_rust::linked(ryo_replay::RecordingKit::default().component())
     })
     .expect_err("substituted recorder");
     assert!(
@@ -156,7 +91,7 @@ fn partial_answer_fails() {
         support::conformance::validate_fill(ryo_language::Relation::Function, &answer, &sink, 1)
             .expect_err("partial fill with expected data");
     assert!(
-        failure.contains("complete answer for the requested columns"),
+        failure.contains("expected Answered(Asked) for the requested columns"),
         "{failure}"
     );
 }

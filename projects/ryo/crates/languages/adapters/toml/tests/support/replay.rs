@@ -5,7 +5,7 @@ use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
 use std::{collections::BTreeSet, path::Path};
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
-struct Provider;
+pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
     type Port = LanguageConnection;

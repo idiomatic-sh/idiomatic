@@ -63,7 +63,7 @@ params = { internal-packages = { variable = "internal-packages" } }
 
 [[specs]]
 spec = "idiomatic.ryo/provider-item-units"
-include = ["crates/languages/adapters/rust"]
+include = ["crates/languages/adapters/{lang}"]
 
 [[specs]]
 spec = "idiomatic.arch/distribution"

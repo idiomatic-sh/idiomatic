@@ -58,20 +58,27 @@ fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
     RelationFixture { relation, expected }
 }
 
-/// Returns all 11 catalog relation fixtures for TOML.
-#[must_use = "returns all 11 catalog relation fixtures for conformance testing"]
-pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
-    vec![
+/// Typed expected rows for each member of this provider’s production collection.
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
         fixture(Relation::Comment, comment::expected()),
         fixture(Relation::Entry, entry::expected()),
         fixture(Relation::Mapping, mapping::expected()),
-        fixture(Relation::SemanticChild, semantic_child::expected()),
-        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
         fixture(Relation::SequenceElement, sequence_element::expected()),
         fixture(Relation::SourceLocation, source_location::expected()),
         fixture(Relation::StringLiteral, string_literal::expected()),
-        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxError, syntax_error::expected()),
+    ])
+}
+
+/// All catalog fixtures, including independently handled projections and readers.
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    let mut cases = item_fixtures();
+    cases.extend([
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
-    ]
+    ]);
+    cases
 }

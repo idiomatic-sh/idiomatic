@@ -10,8 +10,8 @@ use crate::types::TomlPoint;
 use crate::{linked, register};
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    FactAnswer, FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
-    NumberedWalk, PointName, ProjectEngine,
+    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
+    PointName, ProjectEngine,
 };
 
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
@@ -107,11 +107,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check::<CommentItem>();
-            assert!(
-                matches!(reading::<CommentItem>("# hello\n"), FactAnswer::Answered(_)),
-                "reading helper must fill CommentItem"
-            );
+            check::<CommentItem>(&reading::<CommentItem>("# hello\n"));
             let fixtures = crate::fixtures::expected();
             let shape_ok = match fixtures.shape {
                 Some(crate::fixtures::contract::Shape::Walk(walk)) => {

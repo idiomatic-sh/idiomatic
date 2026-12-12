@@ -10,21 +10,31 @@ param oracle: string;
 param tests: set<string>;
 param test-marker: string;
 param entry: string;
+param owners: set<string>;
 param registry-call: string;
 param check: string;
 let files = select path from "filesystem.file" where glob_any(path, $implementations);
 let items = capture(from=files, path="path", pattern="{*base}/{member}/{leaf}", separator="/", captures=["base","member","leaf"]);
+let markers = select path from "filesystem.file" where glob_any(path, $owners);
+let roots = capture(from=markers, path="path", pattern="{*scope}/{marker}", separator="/", captures=["scope","marker"]);
+let scopes = extend(from=roots, values={"k": "scope"});
+let relevant = select path from "filesystem.file" where glob_any(path, $implementations) or glob_any(path, $registries) or glob_any(path, $tests);
+let all-files = capture(from=relevant, path="path", pattern="{*full}", captures=["full"]);
+let names = extend(from=all-files, values={"k": "scope"});
+let at = select f.path as file, r.scope as scope from names as f join scopes as r on f.k = r.k where starts_with(f.full, concat(r.scope, "/"));
+let owned-items = select i.path as path, i.member as member, a.scope as scope from items as i join at as a on i.path = a.file;
 let calls = select occurrence, target, file, owner from "static-call" where glob_any(file, $registries);
 let runners = select id from "defines" where name = $runner;
 let entries = select c.occurrence as occurrence, c.file as file from calls as c join runners as r on c.owner = r.id where c.target = $registration;
 let arguments = select a.expression as expr, e.file as file from entries as e join "call-argument" as a on e.occurrence = a.call where a.position = 1;
 let children = select c.child as callee, a.file as file from arguments as a join "syntax-child" as c on a.expr = c.parent;
-let supplied = select call.target as target from children as c join calls as call on c.callee = call.occurrence;
+let supplied = select call.target as target, c.file as file from children as c join calls as call on c.callee = call.occurrence;
 let modules = capture(from=supplied, path="target", pattern="{member}::{method}", captures=["member","method"]);
 let objects = capture(from=supplied, path="target", pattern="{member}.{method}", captures=["member","method"]);
 let qualified = union(left=modules, right=objects);
-let members = select member from qualified where method = $oracle;
-let test-calls = select occurrence, target, owner from "static-call" where glob_any(file, $tests);
+let registered = select member, file from qualified where method = $oracle;
+let members = select r.member as member, a.scope as scope from registered as r join at as a on r.file = a.file;
+let test-calls = select occurrence, target, owner, file from "static-call" where glob_any(file, $tests);
 let checked = select occurrence, owner from test-calls where target = $check;
 let marks = select declaration from "decorates" where glob_any(file, $tests) and target = $test-marker;
 let named-tests = select id from "defines" where name = $entry;
@@ -32,11 +42,11 @@ let covered-test = select t.id as id from named-tests as t join marks as m on t.
 let active = select t.occurrence as occurrence from checked as t join covered-test as m on t.owner = m.id;
 let inputs = select a.expression as expr from active as t join "call-argument" as a on t.occurrence = a.call where a.position = 0;
 let input-functions = select c.child as callee from inputs as i join "syntax-child" as c on i.expr = c.parent;
-let test-entries = select r.owner as id from input-functions as i join test-calls as r on i.callee = r.occurrence where r.target = $registry-call;
-let suite-members = extend(from=members, values={"suite": "registered"});
-let active-suite = extend(from=test-entries, values={"suite": "registered"});
-let enrolled = select m.member as member from suite-members as m join active-suite as t on m.suite = t.suite;
-let missing = antijoin(left=items, right=enrolled, left-on=["member"], right-on=["member"]);
+let test-entries = select r.file as file from input-functions as i join test-calls as r on i.callee = r.occurrence where r.target = $registry-call;
+let active-suite = select a.scope as scope from test-entries as t join at as a on t.file = a.file;
+let enrolled = select m.member as member, m.scope as scope from members as m join active-suite as t on m.scope = t.scope;
+let covered = select i.path as path from owned-items as i join enrolled as e on i.scope = e.scope and i.member = e.member;
+let missing = antijoin(left=files, right=covered, left-on=["path"], right-on=["path"]);
 emit missing subject "path" key("path");
 '''
 
@@ -47,6 +57,7 @@ runner = { type = "string", description = "Function that constructs the suite's 
 registration = { type = "string", description = "Constructor accepting the typed selection and its reference data." }
 oracle = { type = "string", description = "Method on the member namespace that returns its typed reference value." }
 
+owners = { type = "set<string>", description = "Marker file at each independently enrolled collection root." }
 entry = { type = "string", description = "The positive test entry that runs the shared suite for all members." }
 check = { type = "string", description = "Behavioral suite that receives the typed registry as its first argument." }
 tests = { type = "set<string>", description = "Test runner files for this collection." }
@@ -60,53 +71,54 @@ help = "Register the item's typed selection with its independent reference and e
 
 [given]
 include = ["**"]
-params = { implementations = ["src/collection/*/item.rs"], registries = ["tests/units.rs"], runner = "cases", registration = "case_of", oracle = "expected", tests = ["tests/suite.rs"], test-marker = "test", entry = "exercised", registry-call = "registry::cases", check = "verify" }
-files."tests/suite.rs" = "#[test] fn exercised() { verify(registry::cases()); }"
-files."src/collection/alpha/item.rs" = "pub struct Alpha;"
+params = { owners = ["pkg/marker"], implementations = ["pkg/src/collection/*/item.rs"], registries = ["pkg/tests/units.rs"], runner = "cases", registration = "case_of", oracle = "expected", tests = ["pkg/tests/suite.rs"], test-marker = "test", entry = "exercised", registry-call = "registry::cases", check = "verify" }
+files."pkg/marker" = "collection"
+files."pkg/tests/suite.rs" = "#[test] fn exercised() { verify(registry::cases()); }"
+files."pkg/src/collection/alpha/item.rs" = "pub struct Alpha;"
 
 [[scenarios]]
 id = "central-typed-case"
 scenario = "The central runner passes a member-specific oracle into its typed registration."
-given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
 
 [[scenarios]]
 id = "missing-test-file"
 scenario = "A new production member requires coverage even when no test file exists."
-then.findings = [{ path = "src/collection/alpha/item.rs" }]
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
 
 [[scenarios]]
 id = "unrelated-call-and-string"
 scenario = "A string, an unconnected oracle call, an unrelated function and a sibling's reference cannot discharge a member."
-given.files."tests/units.rs" = '''
+given.files."pkg/tests/units.rs" = '''
 fn cases() { alpha::expected(); case_of(Choice::Alpha, "alpha"); case_of(Choice::Other, other::expected()); }
 fn elsewhere() { case_of(Choice::Alpha, alpha::expected()); }
 '''
-then.findings = [{ path = "src/collection/alpha/item.rs" }]
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
 
 [[scenarios]]
 id = "new-sibling"
 scenario = "An existing covered item cannot hide a newly placed sibling."
-given.files."src/collection/beta/item.rs" = "pub struct Beta;"
-given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
-then.findings = [{ path = "src/collection/beta/item.rs" }]
+given.files."pkg/src/collection/beta/item.rs" = "pub struct Beta;"
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+then.findings = [{ path = "pkg/src/collection/beta/item.rs" }]
 
 [[scenarios]]
 id = "undiscovered-test"
 scenario = "A complete typed registry without a discovered test cannot cover its members."
-given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
-given.files."tests/suite.rs" = "fn helper() { verify(registry::cases()); }"
-then.findings = [{ path = "src/collection/alpha/item.rs" }]
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "fn helper() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
 
 [[scenarios]]
 id = "unused-registry"
 scenario = "Discarding the inventory and checking a different value cannot discharge the obligation."
-given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
-given.files."tests/suite.rs" = "#[test] fn exercised() { drop(registry::cases()); verify(other()); }"
-then.findings = [{ path = "src/collection/alpha/item.rs" }]
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[test] fn exercised() { drop(registry::cases()); verify(other()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
 
 [[scenarios]]
 id = "other-test"
 scenario = "A different test's call cannot replace the positive suite entry."
-given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
-given.files."tests/suite.rs" = "#[test] fn negative() { verify(registry::cases()); }"
-then.findings = [{ path = "src/collection/alpha/item.rs" }]
+given.files."pkg/tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."pkg/tests/suite.rs" = "#[test] fn negative() { verify(registry::cases()); }"
+then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
