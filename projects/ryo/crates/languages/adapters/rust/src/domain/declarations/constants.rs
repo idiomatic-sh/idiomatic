@@ -1,4 +1,4 @@
-//! The names of the `declarations` concept: which nodes declare their own name, and the note of a name declared more than once.
+//! The names of the `declarations` concept: which nodes declare their own name.
 
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
@@ -21,10 +21,6 @@ pub(crate) const NAMED: [(Kind, Declared); 14] = [
     (Kind::Node(Node::TypeParam), Declared::TypeParameter),
     (Kind::Node(Node::ConstParam), Declared::ConstParameter),
 ];
-
-/// The note of a name that more than one `struct` or `enum` of the file declares.
-pub(crate) const MANY: ryo_language::NameNote =
-    ryo_language::NameNote::from_le_bytes(u32::MAX.to_le_bytes());
 
 /// The kind of the rows `defines` writes for a name a `let` binds.
 pub(crate) const VARIABLE: ryo_language::RowKind = ryo_language::row_kind_literal(b"variable");

@@ -67,7 +67,10 @@ pub(crate) trait Declarations {
         symbols: &mut ryo_language::Symbols,
         bound: ryo_language::Position,
     ) -> Option<Supertrait>;
+}
 
+/// Stream declarations in source order, one relation per request.
+pub(crate) trait WriteDeclarations {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
     /// reference, a slice) the `impl` itself.
@@ -77,10 +80,6 @@ pub(crate) trait Declarations {
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Implementation>;
-}
-
-/// Stream declarations in source order, one relation per request.
-pub(crate) trait WriteDeclarations {
     /// Declared names with refinements and lexical owners.
     fn defines_rows(
         &self,

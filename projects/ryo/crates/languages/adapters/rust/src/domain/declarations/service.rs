@@ -9,7 +9,7 @@ use crate::domain::bindings::types::PossibleConstant;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use crate::domain::implementations::interface::Implementations as _;
+use crate::domain::implementations::interface::{Implementations as _, Index as _};
 use crate::domain::implementations::service::ImplementationsService;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
@@ -22,7 +22,7 @@ use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
 
-use super::constants::{MANY, NAMED};
+use super::constants::NAMED;
 use super::types::{Declaration, Implementation, Supertrait};
 
 use crate::domain::bindings::types::{Constness, LetPattern};
@@ -346,85 +346,6 @@ fn supertrait(
     })
 }
 
-/// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
-/// once and the count of each name is noted. A name declared twice is declared by neither.
-fn declared_once(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    name: ryo_language::Symbol,
-) -> Option<ryo_language::Position> {
-    if ryo_language::Notes::has_noted_words(&ryo_language::NotesService, symbols)
-        == ryo_language::Noted::Nothing
-    {
-        ryo_language::Notes::note_word(
-            &ryo_language::NotesService,
-            symbols,
-            ryo_language::CellWord::from(0),
-        );
-        for at in
-            ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-        {
-            if !matches!(kind(tree, at), Kind::Node(Node::Struct | Node::Enum)) {
-                continue;
-            }
-            let Some(declared) =
-                child(tree, at, Kind::Node(Node::Name)).and_then(|each| name_text(tree, each))
-            else {
-                continue;
-            };
-            let before =
-                ryo_language::Notes::note_of(&ryo_language::NotesService, symbols, declared);
-            ryo_language::Notes::set_note(
-                &ryo_language::NotesService,
-                symbols,
-                declared,
-                if before == ryo_language::NameNote::from(0) {
-                    ryo_language::NameNote::from(u32::from(at) + 1)
-                } else {
-                    MANY
-                },
-            );
-        }
-    }
-    let recorded = ryo_language::Notes::note_of(&ryo_language::NotesService, symbols, name);
-    if recorded == ryo_language::NameNote::from(0) || recorded == MANY {
-        None
-    } else {
-        Some(ryo_language::Position::from(u32::from(recorded) - 1))
-    }
-}
-
-/// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
-/// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
-/// reference, a slice) the `impl` itself.
-fn implementation(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> Option<Implementation> {
-    let written_for = child(tree, at, Kind::Token(Token::ForKw))?;
-    let before =
-        ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, at)
-            .take_while(|each| *each != written_for)
-            .find(|each| is_type(tree, *each) == Typeness::Type)?;
-    let after =
-        ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, at)
-            .skip_while(|each| *each != written_for)
-            .find(|each| is_type(tree, *each) == Typeness::Type)?;
-    let target = named(tree, symbols, before)?;
-    let mut only = ryo_language::NO_SYMBOL;
-    if let Some(path) = path_of(tree, after)
-        .filter(|path| ReferencesService.is_single(tree, *path) == Singleness::Single)
-    {
-        ReferencesService.segments(tree, path, &mut |segment| only = segment);
-    }
-    Some(Implementation {
-        contract: before,
-        target,
-        declaration: declared_once(tree, symbols, only).unwrap_or(at),
-    })
-}
-
 /// Stateless service implementing `Declarations`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DeclarationsService;
@@ -497,20 +418,52 @@ impl Declarations for DeclarationsService {
     ) -> Option<Supertrait> {
         supertrait(tree, symbols, bound)
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
+    for DeclarationWriter<'_, I>
+{
+    /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
+    /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
+    /// reference, a slice) the `impl` itself.
     fn implementation(
         &self,
         tree: &Tree<'_>,
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Implementation> {
-        implementation(tree, symbols, at)
+        let written_for = child(tree, at, Kind::Token(Token::ForKw))?;
+        let before = ryo_language::ElementReads::children(
+            &ryo_language::ElementReadsService,
+            tree.elements,
+            at,
+        )
+        .take_while(|each| *each != written_for)
+        .find(|each| is_type(tree, *each) == Typeness::Type)?;
+        let after = ryo_language::ElementReads::children(
+            &ryo_language::ElementReadsService,
+            tree.elements,
+            at,
+        )
+        .skip_while(|each| *each != written_for)
+        .find(|each| is_type(tree, *each) == Typeness::Type)?;
+        let target = named(tree, symbols, before)?;
+        let mut only = ryo_language::NO_SYMBOL;
+        if let Some(path) = path_of(tree, after)
+            .filter(|path| ReferencesService.is_single(tree, *path) == Singleness::Single)
+        {
+            ReferencesService.segments(tree, path, &mut |segment| only = segment);
+        }
+        Some(Implementation {
+            contract: before,
+            target,
+            declaration: ImplementationsService
+                .index(self.instruments)
+                .declared_once(tree, symbols, only)
+                .unwrap_or(at),
+        })
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
-    for DeclarationWriter<'_, I>
-{
     fn defines_rows(
         &self,
         file: FileParts<'_>,
@@ -626,8 +579,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     });
                 }
             } else {
-                let Some(implemented) = DeclarationsService.implementation(&tree, symbols, at)
-                else {
+                let Some(implemented) = self.implementation(&tree, symbols, at) else {
                     continue;
                 };
                 rows.write(InheritsRow {

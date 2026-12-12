@@ -229,6 +229,9 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
 /// Select each file writer independently of the provider item that requests it.
 fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Inherits at "ryo_rust::domain::implementations::service::ImplementationNames.index" => ("implementations.index", "inherits", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Reference at "ryo_rust::domain::references::service::ReferenceWriter.reference_rows" => ("rows.reference", "reference", "input.rs"),
         StaticCall at "ryo_rust::domain::references::service::ReferenceWriter.static_call_rows" => ("rows.static_call", "static_call", "input.rs"),
         CallArgument at "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows" => ("rows.call_argument", "call_argument", "input.rs"),

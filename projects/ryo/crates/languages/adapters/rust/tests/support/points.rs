@@ -281,10 +281,18 @@ fn check_writer_batches<const N: usize>(
     writers: [(Relation, &str, &str); N],
     cases: [(&str, [usize; N]); 2],
 ) -> Result<(), String> {
+    check_writer_cases(writers, cases.map(|(source, counts)| (source, counts, 0)))
+}
+
+/// Include the expected cold implementation index builds for each source.
+fn check_writer_cases<const N: usize, const M: usize>(
+    writers: [(Relation, &str, &str); N],
+    cases: [(&str, [usize; N], usize); M],
+) -> Result<(), String> {
     use super::contract::all_columns;
     use super::tables_fake::ColumnSink;
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
-    for (source, counts) in cases {
+    for (source, counts, builds) in cases {
         let log = PointLog::default();
         let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
@@ -329,6 +337,7 @@ fn check_writer_batches<const N: usize>(
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
+        check_impl_index(&events, source, builds)?;
         let actual: Vec<_> = events
             .iter()
             .map(|event| match event {
@@ -474,14 +483,17 @@ fn check_definition_batches() -> Result<(), String> {
             "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows",
         ),
     ];
-    check_writer_batches(
+    check_writer_cases(
         writers,
         [
             (
                 "trait Parent {} trait Child: Parent {} struct S; impl Parent for S {}",
                 [4, 2],
+                1,
             ),
-            ("", [0, 0]),
+            ("struct S; impl S {}", [2, 0], 0),
+            ("struct S;", [1, 0], 0),
+            ("", [0, 0], 0),
         ],
     )
 }
@@ -687,4 +699,23 @@ fn check_manifest_roles() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// The lazy implementation index is shared by repeated inheritance fills.
+fn check_impl_index(events: &[Event], source: &str, builds: usize) -> Result<(), String> {
+    const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
+    let index: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(event, Event::Enter(INDEX) | Event::Leave(INDEX, _)))
+        .collect();
+    if matches!(
+        (builds, index.as_slice()),
+        (0, []) | (1, [Event::Enter(INDEX), Event::Leave(INDEX, 0)])
+    ) {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected {builds} index builds for {source:?}, observed {index:?}"
+        ))
+    }
 }

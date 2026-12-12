@@ -11,3 +11,7 @@ pub(crate) const OMITTED: [Kind; 4] = [
     Kind::Node(Node::GenericArgList),
     Kind::Node(Node::WhereClause),
 ];
+
+/// The note of a name that more than one `struct` or `enum` of the file declares.
+pub(crate) const MANY: ryo_language::NameNote =
+    ryo_language::NameNote::from_le_bytes(u32::MAX.to_le_bytes());

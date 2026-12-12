@@ -1,6 +1,6 @@
 //! Unit tests for the `implementations` domain service.
 
-use super::interface::Implementations as _;
+use super::interface::{Implementations as _, Index as _};
 use super::service::ImplementationsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
@@ -18,6 +18,10 @@ use ryo_language::{
 enum Scenario {
     /// Extracts the header name of a trait `impl`.
     TraitImplHeader,
+    /// A local struct name is indexed once and reused for subsequent lookups.
+    Unique,
+    /// Two declarations make the target ambiguous.
+    Duplicate,
 }
 
 /// Case table for `implementations`.
@@ -28,16 +32,71 @@ type Value = &'static str;
 /// Case failure type.
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("reads_impl_header_name"),
-    word: Word::Succeeds,
-    input: || Scenario::TraitImplHeader,
-    expect: Expect::Value("nonempty"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("reads_impl_header_name"),
+        word: Word::Succeeds,
+        input: || Scenario::TraitImplHeader,
+        expect: Expect::Value("nonempty"),
+    },
+    Case {
+        name: CaseName("one_struct_resolves_repeatedly"),
+        word: Word::Succeeds,
+        input: || Scenario::Unique,
+        expect: Expect::Value("single"),
+    },
+    Case {
+        name: CaseName("duplicate_local_names_have_no_target"),
+        word: Word::Succeeds,
+        input: || Scenario::Duplicate,
+        expect: Expect::Value("ambiguous"),
+    },
+];
 
 /// Runs one `implementations` test scenario.
 fn subject(scenario: Input) -> Value {
     match scenario {
+        Scenario::Unique | Scenario::Duplicate => {
+            let piece = if matches!(scenario, Scenario::Unique) {
+                crate::scripted_tree!(SourceFile { Struct { Name {Ident("S")} } })
+            } else {
+                crate::scripted_tree!(SourceFile { Struct { Name {Ident("S")} }, Enum { Name {Ident("S")} } })
+            };
+            let (elements, mut symbols, text) = table_of(&piece);
+            let tree = Tree {
+                elements: &elements,
+                source: ByteSlice::from(text.as_bytes()),
+                file: FileId::from(0_u32),
+            };
+            let Some(at) = ElementReadsService
+                .positions(&elements)
+                .find(|at| kind(&tree, *at) == Kind::Node(Node::Struct))
+            else {
+                return "missing struct";
+            };
+            let Some(name) = ElementReadsService
+                .positions(&elements)
+                .find(|pos| kind(&tree, *pos) == Kind::Node(Node::Name))
+                .and_then(|pos| crate::domain::syntax::service::name_text(&tree, pos))
+            else {
+                return "missing name";
+            };
+            let log = IndexLog::default();
+            let reader = ImplementationsService.index(&log);
+            let first = reader.declared_once(&tree, &mut symbols, name);
+            let next = reader.declared_once(&tree, &mut symbols, name);
+            if log.0.load(std::sync::atomic::Ordering::Relaxed) != 1 {
+                "unexpected index builds"
+            } else if first != next {
+                "changed"
+            } else if first == Some(at) {
+                "single"
+            } else if first.is_none() {
+                "ambiguous"
+            } else {
+                "wrong position"
+            }
+        }
         Scenario::TraitImplHeader => {
             let piece = tree_of("impl A for B {}")
                 .or_else(|| tree_of("impl S {}"))
@@ -76,4 +135,32 @@ fn subject(scenario: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Count completed name table builds for one file.
+#[derive(Clone, Debug, Default)]
+struct IndexLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Instruments for IndexLog {
+    type Start = ryo_language::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            ryo_language::PointName::from(
+                "ryo_rust::domain::implementations::service::ImplementationNames.index"
+            )
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[ryo_language::MeasurementCount]) {
+        assert_eq!(
+            start,
+            ryo_language::PointName::from(
+                "ryo_rust::domain::implementations::service::ImplementationNames.index"
+            )
+        );
+        assert_eq!(counts.len(), 0);
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
 }
