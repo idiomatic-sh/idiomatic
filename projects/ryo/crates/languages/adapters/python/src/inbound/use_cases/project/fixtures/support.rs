@@ -92,6 +92,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
             QuietKit,
@@ -113,6 +114,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
             QuietKit,
@@ -134,6 +136,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
     QuietKit,
 > {
     ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
             QuietKit,

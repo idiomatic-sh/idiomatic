@@ -65,6 +65,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         crate::outbound::module_context::factory::filesystem(QuietKit),
     );
     let contract = ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
             QuietKit,

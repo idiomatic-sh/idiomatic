@@ -4,18 +4,37 @@ use super::interface::{LinksDemand, Manifests};
 use ryo_language::Relation;
 
 /// The `manifests` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ManifestsService;
+#[derive(Clone, Debug)]
+pub(crate) struct ManifestsService<I> {
+    /// Kit chosen at project construction.
+    instruments: I,
+}
 
-impl Manifests for ManifestsService {
+impl<I> ManifestsService<I> {
+    /// Bind the kit selected by the project composition root.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Manifests for ManifestsService<I> {
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
-        if wanted
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestsService.links_demand)
+            )));
+        let demand = if wanted
             .iter()
             .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource))
         {
             LinksDemand::Needed
         } else {
             LinksDemand::Unneeded
-        }
+        };
+        self.instruments.leave(mark, &[]);
+        demand
     }
 }

@@ -29,6 +29,8 @@ pub(crate) trait ReaderFactory: Send + Sync {
 
 /// Collaborator ports injected into `ProjectContract::new`.
 pub(crate) struct ProjectPorts<R, C, N, I> {
+    /// Determines whether the request needs source links.
+    pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,
     /// Project link resolution over decoded notes.
     pub(crate) links: crate::domain::links::types::LinkResolver<I>,
     /// Resolves namespace memberships for grouped and per-file project requests.

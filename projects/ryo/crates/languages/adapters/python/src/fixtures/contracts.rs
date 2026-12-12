@@ -128,6 +128,7 @@ pub(crate) fn walk() -> PythonWalk<
 #[must_use = "caller resolves Python project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
     ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
         namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
             QuietKit,

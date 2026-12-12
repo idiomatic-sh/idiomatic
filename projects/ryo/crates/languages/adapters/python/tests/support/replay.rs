@@ -561,6 +561,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
     ryo_replay::manifest_cases!(
         suite, Provider, super::conformance::LoadedManifestCase,
         super::conformance::load_replay_manifest, super::conformance::replay_manifest;
+        SourceDependency, "source_dependency", "workspace",
+            "ryo_python::domain::manifests::service::ManifestsService.links_demand" as "project.links_needed";
+        PackageDependency, "package_dependency", "workspace",
+            "ryo_python::domain::manifests::service::ManifestsService.links_demand" as "project.links_skipped";
         AnalyzedSource, "analyzed_source", "workspace",
             "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read";
         FilePackage, "file_package", "workspace",

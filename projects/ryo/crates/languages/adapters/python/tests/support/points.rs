@@ -430,6 +430,7 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
     }];
     let notes = [ByteSlice::from(&b""[..]); 3_usize];
     let wanted = [
+        Relation::SourceDependency,
         Relation::PackageDependency,
         Relation::ModuleIdentity,
         Relation::ProjectNamespaceMembership,
@@ -502,6 +503,7 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
         2,
         "each source has one inventory search, independent of ancestor count"
     );
+    assert_link_demand(log, 1, "happy project");
     log.assert_balanced_and_reset("happy project");
     exercise_project_error_points(language, log);
 }
@@ -562,6 +564,7 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
         3,
         "a malformed manifest must still reach all three project readers"
     );
+    assert_link_demand(log, 0, "bad manifest");
     log.assert_balanced_and_reset("bad manifest");
 
     // Error path 4: ProjectContext error (NUL byte in disk root) balances ProjectContext before returning Err.
@@ -1189,4 +1192,18 @@ fn exercise_batches<const N: usize>(
         assert_eq!(visits, 1, "one file for {source}");
         log.assert_balanced_and_reset("row writers");
     }
+}
+
+/// One demand decision per resolution and link analysis only on a requested path.
+fn assert_link_demand(log: &PointLog, expected: usize, scenario: &str) {
+    assert_eq!(
+        log.scope_count("ryo_python::domain::manifests::service::ManifestsService.links_demand"),
+        1,
+        "check project link demand once for {scenario}"
+    );
+    assert_eq!(
+        log.scope_count("ryo_python::domain::links::service::LinkResolver.linked"),
+        expected,
+        "resolve only requested links for {scenario}"
+    );
 }

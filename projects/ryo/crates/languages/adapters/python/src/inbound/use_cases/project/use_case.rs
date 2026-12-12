@@ -5,7 +5,6 @@ use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
-use crate::domain::manifests::service::ManifestsService;
 use crate::domain::project_namespace::interface::ProjectNamespace as _;
 
 use crate::domain::links::types::Linked;
@@ -350,16 +349,17 @@ where
                 reason: ToolMessage::from(each.reason.0.as_ref().to_owned()),
             })
             .collect();
-        let mut derived = if ManifestsService.links_demand(request.wanted) == LinksDemand::Needed {
-            let mut notes = Vec::new();
-            self.decode_notes(request.notes, &mut notes);
-            self.ports.links.linked(request.files, &notes, packages)
-        } else {
-            Linked {
-                packages,
-                ..Linked::default()
-            }
-        };
+        let mut derived =
+            if self.ports.manifests.links_demand(request.wanted) == LinksDemand::Needed {
+                let mut notes = Vec::new();
+                self.decode_notes(request.notes, &mut notes);
+                self.ports.links.linked(request.files, &notes, packages)
+            } else {
+                Linked {
+                    packages,
+                    ..Linked::default()
+                }
+            };
         if request.wanted.contains(&Relation::ModuleIdentity) {
             let mark = self
                 .ports

@@ -161,6 +161,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
         links: LinksService.resolver(instruments.clone()),
         namespace: domain::project_namespace::service::ProjectNamespaceService::new(
             instruments.clone(),
@@ -252,6 +253,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
         links: LinksService.resolver(instruments.clone()),
         namespace: domain::project_namespace::service::ProjectNamespaceService::new(
             instruments.clone(),

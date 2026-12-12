@@ -194,6 +194,8 @@ roles = ["expected"]
 sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 
 [components]
+"project.links_skipped" = "src/domain/manifests/service.rs"
+"project.links_needed" = "src/domain/manifests/service.rs"
 "module_context.given" = "src/domain/module_context/service.rs"
 "project.manifest.valid" = "src/inbound/use_cases/project/service.rs"
 "project.manifest.invalid" = "src/inbound/use_cases/project/service.rs"
@@ -221,6 +223,8 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"project.links_skipped" = 1
+"project.links_needed" = 1
 "module_context.given" = 1
 "project.manifest.valid" = 1
 "project.manifest.invalid" = 1
@@ -248,6 +252,8 @@ sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"project.links_skipped" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+"project.links_needed" = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
 "module_context.given" = "ryo_python::domain::module_context::service::InventoryResolver.given"
 "project.manifest.valid" = "python.project.manifest"
 "project.manifest.invalid" = "python.project.manifest"
@@ -395,6 +401,8 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"project.links_skipped" = ["project-answer"]
+"project.links_needed" = ["project-answer"]
 "module_context.given" = ["project-answer"]
 "project.manifest.valid" = ["project-answer"]
 "project.manifest.invalid" = ["project-answer"]
@@ -448,5 +456,17 @@ counts = { manifests = 3 }
 [[points]]
 operation = "module_context.given"
 point = "ryo_python::domain::module_context::service::InventoryResolver.given"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.links_needed"
+point = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.links_skipped"
+point = "ryo_python::domain::manifests::service::ManifestsService.links_demand"
 calls = 1
 counts = {}
