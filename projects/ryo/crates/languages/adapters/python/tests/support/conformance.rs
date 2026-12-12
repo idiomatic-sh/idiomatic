@@ -1297,7 +1297,10 @@ pub(super) fn replay_manifest(
 pub(super) fn all_columns_extent(relation: Relation) -> ryo_language::FillExtent {
     if matches!(
         relation,
-        Relation::FormatSpecification | Relation::LiteralExpressionParse
+        Relation::FormatSpecification
+            | Relation::LiteralExpressionParse
+            | Relation::FormatParse
+            | Relation::FormatField
     ) {
         ryo_language::FillExtent::Whole
     } else {

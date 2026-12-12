@@ -22,12 +22,9 @@ use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::constants::INCOMPLETE;
 
+use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::inbound::use_cases::walk::readers::format::composition::{
-    argument_kind, error_parts, mapping_key, property_flag, quantity_mode, summary_of,
-};
-use crate::inbound::use_cases::walk::readers::format::constants::{NO_CHARACTER, PERCENT_STRING};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{
@@ -115,8 +112,9 @@ where
         }
         self.raw_segments(syntax, node, read.tokens, read.parses);
         for (ordinal, (token, parsed)) in read.tokens.iter().zip(read.parses.iter()).enumerate() {
-            let summary = summary_of(parsed.as_ref(), DynamicInput::NotObserved);
-            let errors = error_parts(parsed.as_ref());
+            let summary =
+                FormatSyntaxService.summary_of(parsed.as_ref(), DynamicInput::NotObserved);
+            let errors = FormatSyntaxService.error_parts(parsed.as_ref());
             let mut buffer = [0_u8; 4];
             let character = match errors.character {
                 Some(character) => &*character.0.encode_utf8(&mut buffer),
@@ -140,9 +138,10 @@ where
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: property_flag(summary.summary.mapping_present),
-                dynamic_width: property_flag(summary.summary.dynamic_width),
-                dynamic_precision: property_flag(summary.summary.dynamic_precision),
+                mapping_present: FormatSyntaxService.property_flag(summary.summary.mapping_present),
+                dynamic_width: FormatSyntaxService.property_flag(summary.summary.dynamic_width),
+                dynamic_precision: FormatSyntaxService
+                    .property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: NodeService.span_at(syntax, *token),
             });
@@ -270,20 +269,21 @@ where
                         argument_kind: ModelNamesService.fixed_word(
                             words,
                             memo,
-                            argument_kind(&field.argument),
+                            FormatSyntaxService.argument_kind(&field.argument),
                         ),
-                        mapping_key: NodeService.word(words, mapping_key(&field.argument)),
+                        mapping_key: NodeService
+                            .word(words, FormatSyntaxService.mapping_key(&field.argument)),
                         conversion: NodeService
                             .word(words, ryo_language::NameText::from(conversion)),
                         width_mode: ModelNamesService.fixed_word(
                             words,
                             memo,
-                            quantity_mode(field.width),
+                            FormatSyntaxService.quantity_mode(field.width),
                         ),
                         precision_mode: ModelNamesService.fixed_word(
                             words,
                             memo,
-                            quantity_mode(field.precision),
+                            FormatSyntaxService.quantity_mode(field.precision),
                         ),
                         file: syntax.file,
                         span: NodeService.span_at(&syntax, *token),

@@ -1,7 +1,9 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
 use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing as _;
+use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
 use crate::domain::literal_expression_parsing::types::LiteralParseWriter;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
@@ -28,15 +30,23 @@ use ruff_text_size::Ranged as _;
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
 pub(crate) struct LiteralExpressionReader<'p, L, I> {
     /// Whole-file writer for the streamed parse outcomes.
-    pub(crate) writer: LiteralParseWriter<'p, I>,
+    writer: LiteralParseWriter<'p, I>,
     /// Injected string-annotation parser port.
-    pub(crate) port: &'p L,
+    port: &'p L,
 }
 
-impl<L, I: ryo_language::Instruments> LiteralExpressionReader<'_, L, I>
+impl<'p, L, I: ryo_language::Instruments> LiteralExpressionReader<'p, L, I>
 where
     L: LiteralExpressionPort,
 {
+    /// Bind the injected grammar and worker for one requested relation.
+    pub(crate) fn new(port: &'p L, instruments: &'p I) -> Self {
+        Self {
+            port,
+            writer: LiteralExpressionParsingService.writer(instruments),
+        }
+    }
+
     /// Evaluates whether the string literal at `node` parses as a Python type annotation expression.
     fn parsed_as_annotation(
         &self,

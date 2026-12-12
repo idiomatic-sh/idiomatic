@@ -201,3 +201,39 @@ impl std::fmt::Display for FormatCharacter {
         std::fmt::Display::fmt(&self.0, f)
     }
 }
+
+/// The parse summary of one string and its stable outcome label.
+#[derive(Clone, Copy)]
+pub(crate) struct Summarized {
+    /// What the conversions consume and select.
+    pub summary: FormatSummary,
+    /// How the string parsed.
+    pub outcome: ryo_language::NameText<'static>,
+}
+
+/// The error category, character and scalar index of one malformed string, or empty defaults.
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorParts {
+    /// The error category, or `none`.
+    pub category: ryo_language::NameText<'static>,
+    /// The offending character, when the error names one.
+    pub character: Option<FormatCharacter>,
+    /// The scalar index of the error.
+    pub index: ryo_language::Integer,
+}
+
+/// One decoded carrier, with no static parse for a dynamic value.
+#[derive(Debug)]
+pub(crate) struct PercentOutcome {
+    /// Original expression identity.
+    pub(crate) id: ryo_language::Position,
+    /// Grammar answer, unavailable when interpolation determines the input.
+    pub(crate) parsed: Option<FormatParseResult>,
+}
+
+/// Projection of the percent-format grammar into a single requested relation.
+#[derive(Debug)]
+pub(crate) struct PercentWriter<'i, I> {
+    /// Measuring kit borrowed from the linked worker.
+    pub(crate) instruments: &'i I,
+}

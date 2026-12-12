@@ -642,6 +642,7 @@ pub(crate) fn run() {
     exercise_expression_passes(&language, &log);
     exercise_keyed_writers(&language, &log);
     exercise_file_writers(&language, &log);
+    exercise_percent_writers(&language, &log);
     exercise_batches(
         &language,
         &log,
@@ -1292,5 +1293,24 @@ fn assert_link_demand(log: &PointLog, expected: usize, scenario: &str) {
         log.scope_count("ryo_python::domain::links::service::LinkResolver.linked"),
         expected,
         "resolve only requested links for {scenario}"
+    );
+}
+
+/// The percent grammar emits summaries even for malformed inputs, fields only for successful ones.
+fn exercise_percent_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    exercise_batches(
+        language,
+        log,
+        [
+            (
+                Relation::FormatParse,
+                "ryo_python::domain::format_syntax::service::PercentWriter.parse_rows",
+            ),
+            (
+                Relation::FormatField,
+                "ryo_python::domain::format_syntax::service::PercentWriter.field_rows",
+            ),
+        ],
+        [("'%s %d'\n'%n'\n'100%%'\n", [3, 2]), ("pass\n", [0, 0])],
     );
 }

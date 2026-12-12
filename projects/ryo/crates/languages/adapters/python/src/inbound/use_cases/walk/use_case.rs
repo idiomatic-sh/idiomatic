@@ -511,7 +511,7 @@ pub(crate) fn fixed_names() -> FixedNames {
         crate::domain::annotation_evaluation::constants::FIXED_NAMES,
         crate::domain::spec_facts::constants::FIXED_NAMES,
         crate::inbound::use_cases::walk::readers::format_specification::constants::FIXED_NAMES,
-        crate::inbound::use_cases::walk::readers::format::constants::FIXED_NAMES,
+        crate::domain::format_syntax::constants::FIXED_NAMES,
         crate::inbound::use_cases::walk::readers::literal_expression::constants::FIXED_NAMES,
         crate::domain::literal_expression_parsing::constants::FIXED_NAMES,
         &crate::domain::format_syntax::constants::FLAG_SPELLINGS,

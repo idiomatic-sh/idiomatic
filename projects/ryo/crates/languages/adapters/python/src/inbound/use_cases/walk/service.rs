@@ -21,8 +21,6 @@ use crate::domain::rendering::constants::UNRENDERED;
 
 use crate::domain::rendering::types::{RenderRead, RenderRole};
 
-use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
 use crate::domain::standard_format_spec::service::StandardFormatSpecService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
@@ -644,29 +642,29 @@ where
     }
 
     fn format_parse(
-        _instruments: &impl Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
-        let port = file.format_syntax;
+        let reader = FormatReader::new(file.format_syntax, instruments);
         with_python_file(file, |target| {
-            FormatReader { port }.fill_parse(target, words, rows);
+            reader.fill_parse(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }
 
     fn format_field(
-        _instruments: &impl Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
-        let port = file.format_syntax;
+        let reader = FormatReader::new(file.format_syntax, instruments);
         with_python_file(file, |target| {
-            FormatReader { port }.fill_field(target, words, rows);
+            reader.fill_field(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }
@@ -696,13 +694,9 @@ where
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
-        let port = file.literal_expression;
+        let reader = LiteralExpressionReader::new(file.literal_expression, instruments);
         with_python_file(file, |target| {
-            LiteralExpressionReader {
-                port,
-                writer: LiteralExpressionParsingService.writer(instruments),
-            }
-            .fill_parse(target, words, rows);
+            reader.fill_parse(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }
