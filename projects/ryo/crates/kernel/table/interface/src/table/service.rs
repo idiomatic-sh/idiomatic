@@ -53,9 +53,20 @@ pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord) {
         Ok(map.prefix.len()),
         "own words follow the file prefix"
     );
-    let run = u32::try_from(u64::from(run_word));
-    assert!(run.is_ok(), "own word exceeds a run identifier");
-    map.prefix.push(Half::from(run.unwrap_or_default()));
+    map.prefix.push(dictionary_id(run_word));
+}
+
+/// Decode the low half only when it represents the complete dictionary ID.
+fn dictionary_id(word: CellWord) -> Half {
+    let raw = u64::from(word);
+    let [first, second, third, fourth, ..] = raw.to_le_bytes();
+    let compact = u32::from_le_bytes([first, second, third, fourth]);
+    assert_eq!(
+        raw,
+        u64::from(compact),
+        "dictionary word exceeds a 32-bit identifier"
+    );
+    Half::from(compact)
 }
 
 /// Looks up a prefix entry, a reserved word, or the run's absent word.
@@ -78,10 +89,8 @@ pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
 /// The absent word must be a compact run identifier.
 #[must_use = "keep the reserved dictionary to bind special words and resolve absent entries"]
 pub fn reserved_words(absent: CellWord) -> ReservedWords {
-    let number = u32::try_from(u64::from(absent));
-    assert!(number.is_ok(), "absent word exceeds a run identifier");
     ReservedDictionary {
-        absent: Half::from(number.unwrap_or_default()),
+        absent: dictionary_id(absent),
         words: Arc::default(),
     }
     .into()
@@ -93,16 +102,9 @@ pub fn reserved_words(absent: CellWord) -> ReservedWords {
 ///
 /// Both identifiers must fit in a dictionary word.
 pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: CellWord) {
-    let file = u32::try_from(u64::from(file_word));
-    let run = u32::try_from(u64::from(run_word));
-    assert!(
-        file.is_ok() && run.is_ok(),
-        "reserved word exceeds a dictionary identifier"
-    );
-    let _previous = Arc::make_mut(&mut reserved.as_mut().words).insert(
-        Half::from(file.unwrap_or_default()),
-        Half::from(run.unwrap_or_default()),
-    );
+    let file = dictionary_id(file_word);
+    let run = dictionary_id(run_word);
+    let _previous = Arc::make_mut(&mut reserved.as_mut().words).insert(file, run);
 }
 
 /// Translates a word outside the prefix, including out-of-range input.

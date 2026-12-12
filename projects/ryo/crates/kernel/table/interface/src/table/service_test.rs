@@ -87,3 +87,43 @@ fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
         1
     );
 }
+
+#[test]
+fn overflowing_dictionary_ids_never_alias_an_existing_or_absent_slot() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let overflow = CellWord::from(1_u64 << 32_u32);
+    let max = CellWord::from(u64::from(u32::MAX));
+    let check = |fault: Box<dyn std::any::Any + Send>| {
+        let message = fault
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| fault.downcast_ref::<&str>().copied())
+            .expect("assertion message");
+        assert!(
+            message.contains("dictionary word exceeds a 32-bit identifier"),
+            "{message}"
+        );
+    };
+    check(catch_unwind(|| table::reserved_words(overflow)).expect_err("oversized absent word"));
+    let mut reserved = table::reserved_words(max);
+    table::reserve(&mut reserved, 0.into(), 7.into());
+    for (file, run) in [(overflow, 1.into()), (0.into(), overflow)] {
+        check(
+            catch_unwind(AssertUnwindSafe(|| {
+                table::reserve(&mut reserved, file, run);
+            }))
+            .expect_err("oversized reserved mapping"),
+        );
+    }
+    let mut map = table::word_map(WordRenumbering(&[]), reserved);
+    check(
+        catch_unwind(AssertUnwindSafe(|| {
+            table::own(&mut map, 0.into(), overflow);
+        }))
+        .expect_err("oversized owned slot"),
+    );
+    assert_eq!(table::run_word(&map, 0.into()), 7.into());
+    assert_eq!(table::run_word(&map, overflow), max);
+    table::own(&mut map, 0.into(), max);
+    assert_eq!(table::run_word(&map, 0.into()), max);
+}
