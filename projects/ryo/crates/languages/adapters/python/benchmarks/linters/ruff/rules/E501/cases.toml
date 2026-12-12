@@ -33,3 +33,39 @@ name = "tab-in-short-line"
 comparison = "full"
 files = { "case.py" = "if True:\n\tvalue = 1\n" }
 expected = []
+
+[[cases]]
+name = "type-checker-pragma"
+comparison = "full"
+files = { "case.py" = "result = call(argument)  # ty: ignore[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\n" }
+expected = []
+
+[[cases]]
+name = "overlong-prefix-before-pragma"
+comparison = "full"
+files = { "case.py" = "result = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"  # pyright: ignore\n" }
+expected = [{ "file" = "case.py", "start" = 88, "end" = 93, "rule" = "E501" }]
+
+[[cases]]
+name = "pragma-after-comment-text"
+comparison = "full"
+files = { "case.py" = "result = value  # explanation xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  # type: ignore\n" }
+expected = [{ "file" = "case.py", "start" = 88, "end" = 98, "rule" = "E501" }]
+
+[[cases]]
+name = "non-http-url-in-final-word"
+comparison = "full"
+files = { "case.py" = "name = \"s3://bucket/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n" }
+expected = []
+
+[[cases]]
+name = "url-starts-past-limit"
+comparison = "full"
+files = { "case.py" = "value = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx s3://bucket/end\"\n" }
+expected = [{ "file" = "case.py", "start" = 88, "end" = 106, "rule" = "E501" }]
+
+[[cases]]
+name = "spdx-missing-separator"
+comparison = "full"
+files = { "case.py" = "#SPDX-License-Identifier: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" }
+expected = [{ "file" = "case.py", "start" = 88, "end" = 96, "rule" = "E501" }]
