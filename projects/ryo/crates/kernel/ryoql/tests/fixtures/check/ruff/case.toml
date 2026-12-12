@@ -11,7 +11,11 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with its 8 transitive C
 request_sha256 = "417967b4e310948a3784d1f76b45bf5fbfed8bf94932f56a8731c84167412ca7"
 findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
 
+[entry_clocks]
+"ryoql.syntax.read" = "ryoql.syntax.read"
+
 [components]
+"ryoql.root-program" = "src/program_text/service.rs"
 "ryoql.select-remap" = "src/remapping/service.rs"
 "ryoql.arguments" = "src/binding/service.rs"
 "ryoql.call-link" = "src/linking/service.rs"
@@ -27,6 +31,7 @@ findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca5
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.root-program" = 1
 "ryoql.select-remap" = 1
 "ryoql.arguments" = 1
 "ryoql.call-link" = 1
@@ -1646,7 +1651,122 @@ point = "ryo_ryoql::remapping::service::remap_select"
 calls = 165
 counts = {}
 
+[[points]]
+operation = "ryoql.root-program"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_text::service::program"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_text::service::program"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_text::service::program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program_text::service::program"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.root-program" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.select-remap" = ["bound-input-and-scalar"]
 "ryoql.arguments" = ["bound-input-and-scalar"]
 "ryoql.call-link" = ["import-and-call-sites"]

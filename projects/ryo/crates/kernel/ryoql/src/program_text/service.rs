@@ -13,6 +13,7 @@ use crate::query_tokens::types::{
 };
 use crate::syntax::constants::expectation;
 use crate::syntax::errors::SyntaxError;
+use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,60 +39,77 @@ pub(crate) fn unreadable(
     }
 }
 
-/// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
-pub(crate) fn program(input: &mut LocatingSlice<&'_ str>) -> ModalResult<WrittenProgram> {
-    let mut parameters = Vec::new();
-    let mut imports = Vec::new();
-    let mut steps = Vec::new();
-    let mut emit = None;
-    let mut observations = Vec::new();
-    loop {
-        multispace0.void().parse_next(input)?;
-        if opt(eof).parse_next(input)?.is_some() {
-            break;
-        }
-        match line.parse_next(input)? {
-            ProgramLine::Import(import) => imports.push(import),
-            ProgramLine::Parameter(parameter) => parameters.push(parameter),
-            ProgramLine::Step(step) => steps.push(step),
-            ProgramLine::Observe(output) => observations.push(output),
-            ProgramLine::Emit(found) => {
-                if emit.replace(found).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
+/// Parse one root document into a written program.
+pub(crate) struct ProgramReader<'i, I> {
+    /// Instruments supplied by the syntax reader.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> ProgramReader<'i, I> {
+    /// Borrow the syntax reader's instruments for this document.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
+    pub(crate) fn program(
+        &self,
+        input: &mut LocatingSlice<&'_ str>,
+    ) -> ModalResult<WrittenProgram> {
+        let point = concat!(module_path!(), stringify!(::program)).into();
+        self.instruments.measure(point, || {
+            let mut parameters = Vec::new();
+            let mut imports = Vec::new();
+            let mut steps = Vec::new();
+            let mut emit = None;
+            let mut observations = Vec::new();
+            loop {
+                multispace0.void().parse_next(input)?;
+                if opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match line.parse_next(input)? {
+                    ProgramLine::Import(import) => imports.push(import),
+                    ProgramLine::Parameter(parameter) => parameters.push(parameter),
+                    ProgramLine::Step(step) => steps.push(step),
+                    ProgramLine::Observe(output) => observations.push(output),
+                    ProgramLine::Emit(found) => {
+                        if emit.replace(found).is_some() {
+                            return Err(winnow::error::ErrMode::Cut(
+                                winnow::error::ContextError::new(),
+                            ));
+                        }
+                    }
                 }
             }
-        }
-    }
-    match emit {
-        Some(mut emit) => {
-            assign_step_identities(&mut steps, &mut emit.step);
-            for output in &mut observations {
-                output.step.1 = identified(
-                    steps
-                        .iter()
-                        .rev()
-                        .find(|step| step.name.0 == output.step.0)
-                        .and_then(|step| identity_of(step.name.1)),
-                );
+            match emit {
+                Some(mut emit) => {
+                    assign_step_identities(&mut steps, &mut emit.step);
+                    for output in &mut observations {
+                        output.step.1 = identified(
+                            steps
+                                .iter()
+                                .rev()
+                                .find(|step| step.name.0 == output.step.0)
+                                .and_then(|step| identity_of(step.name.1)),
+                        );
+                    }
+                    Ok(WrittenProgram {
+                        linked: Linking::Unlinked,
+                        imports,
+                        origins: Vec::new(),
+                        fragment_contracts: Vec::new(),
+                        step_origins: BTreeMap::new(),
+                        observations,
+                        emit_origin: Attribution::Unlocated,
+                        parameters,
+                        steps,
+                        emit,
+                    })
+                }
+                None => Err(winnow::error::ErrMode::Cut(
+                    winnow::error::ContextError::new(),
+                )),
             }
-            Ok(WrittenProgram {
-                linked: Linking::Unlinked,
-                imports,
-                origins: Vec::new(),
-                fragment_contracts: Vec::new(),
-                step_origins: BTreeMap::new(),
-                observations,
-                emit_origin: Attribution::Unlocated,
-                parameters,
-                steps,
-                emit,
-            })
-        }
-        None => Err(winnow::error::ErrMode::Cut(
-            winnow::error::ContextError::new(),
-        )),
+        })
     }
 }
 

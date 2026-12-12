@@ -296,3 +296,33 @@ impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
         );
     }
 }
+
+/// Isolate the written program parser before syntax desugaring.
+pub(crate) struct ProgramReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ProgramReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.root-program");
+    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Expected = (Vec<String>, Vec<String>);
+    type Output<'a> = (
+        &'a ryo_ryoql::QuerySourceId,
+        Result<WrittenProgram, SyntaxError>,
+    );
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::syntax::ReadReplay::prepare(
+            capture,
+            kit.at_point("ryo_ryoql::program_text::service::program"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+    }
+}

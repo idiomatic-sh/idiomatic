@@ -444,3 +444,23 @@ fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
     assert_eq!(expanded.emit.subject, explicit.emit.subject);
     assert_eq!(expanded.emit.key, explicit.emit.key);
 }
+
+#[test]
+fn root_program_balances_a_complete_read_and_a_missing_emit() {
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = super::service::ProgramReader::new(&kit);
+    let program = reader
+        .program(&mut winnow::stream::LocatingSlice::new(crate::cases::ROOT))
+        .expect("complete root");
+    assert_eq!(program.steps.len(), 1);
+    assert!(matches!(
+        reader.program(&mut winnow::stream::LocatingSlice::new(
+            "let hits=select * from \"function\";"
+        )),
+        Err(winnow::error::ErrMode::Cut(_))
+    ));
+    let snapshot = kit.snapshot().expect("balanced parser spans");
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = &thread.points["ryo_ryoql::program_text::service::program"];
+    assert_eq!(point.calls, 2);
+}

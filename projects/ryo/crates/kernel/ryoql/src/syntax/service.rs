@@ -223,7 +223,8 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         let start = self
             .instruments
             .enter(PointName::from(RyoqlPoint::SyntaxRead));
-        let result = crate::program_text::service::program
+        let reader = crate::program_text::service::ProgramReader::new(&self.instruments);
+        let result = (|input: &mut LocatingSlice<&str>| reader.program(input))
             .parse(LocatingSlice::new(<&str>::from(text)))
             .map_err(|error| crate::program_text::service::unreadable(&error))
             .and_then(crate::program_text::service::desugar_program);

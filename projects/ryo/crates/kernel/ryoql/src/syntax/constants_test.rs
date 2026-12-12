@@ -78,7 +78,13 @@ fn misread(name: &str, text: &str) -> usize {
             .map_or(1, |_| 0)
     }
     match name {
-        "program" => whole(crate::program_text::service::program, text),
+        "program" => whole(
+            |input: &mut LocatingSlice<&str>| {
+                crate::program_text::service::ProgramReader::new(&instrumentation::Off)
+                    .program(input)
+            },
+            text,
+        ),
         "fragment_program" => whole(crate::program_text::service::fragment_program, text),
         "fragment_line" => whole(crate::program_line::service::fragment_line, text),
         "fragment_input_line" => whole(crate::program_line::service::fragment_input_line, text),
