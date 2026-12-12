@@ -77,3 +77,27 @@ impl<I: Instruments> ReplayCase<I> for UnionReplay {
         crate::suites::verify(expected, actual, checks);
     }
 }
+
+/// Isolate only the private bound union operation; preparation restores supplied materialized inputs.
+pub(crate) struct UnionItemReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for UnionItemReplay {
+    const OPERATION: OperationId = OperationId::new("item.union");
+    type Prepared = builder::Work<ryo_replay::ComponentKit>;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        crate::suites::prepare(capture, kit.component(), false, Self::OPERATION)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}

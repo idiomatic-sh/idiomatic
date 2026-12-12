@@ -129,6 +129,7 @@ where
 
 /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
 pub(crate) fn union_many<D, S, P, R>(
+    instruments: &impl instrumentation::Instruments,
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     step: &StepRecipe,
@@ -154,6 +155,7 @@ where
         return Err(OperatorFault::NotRun);
     };
     let result = operators::union::item::union_many(
+        instruments,
         &mut state.store,
         prepared,
         width,

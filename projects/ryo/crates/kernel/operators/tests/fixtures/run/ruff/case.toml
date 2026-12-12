@@ -26,11 +26,13 @@ roles = ["expected"]
 sha256 = "63b080764c766e76708dbf0017ec4cc6df2a6cd65ac26d9401a167cfa9ed1370"
 
 [components]
+"item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
 prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"item.union" = 1
 catalog-project-shape = 1
 prepare-union = 1
 stop-project = 1
@@ -99,3 +101,15 @@ point = "operators.stop"
 calls = 1
 counts = {}
 outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "union"
+point = "ryo_operators::operator_catalog::collections::operators::union::item::union_many"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.union"
+point = "ryo_operators::operator_catalog::collections::operators::union::item::union_many"
+calls = 1
+counts = {}

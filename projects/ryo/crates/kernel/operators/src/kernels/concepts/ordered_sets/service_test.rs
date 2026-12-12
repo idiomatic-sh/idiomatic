@@ -36,7 +36,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
     );
     assert_ne!(
         std::any::type_name_of_val(&|run: &mut Eval<'_>, node, step, sources| {
-            union_many(run, node, step, sources)
+            union_many(&Off, run, node, step, sources)
         }),
         ""
     );
