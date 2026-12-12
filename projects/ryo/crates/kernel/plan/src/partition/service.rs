@@ -41,6 +41,15 @@ impl<I> PartitionService<I> {
     }
 }
 
+/// Push total single-source predicates out of cross-file selects into file-local filters.
+pub(crate) fn pushdown_cut_filters(
+    steps: &mut Steps,
+    rule: RuleOrdinal,
+    rule_emit: &mut RuleEmit,
+) -> ryo_tree::Presence {
+    crate::partition::concepts::pushdown::service::pushdown_cut_filters(steps, rule, rule_emit)
+}
+
 /// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
 #[must_use = "Constructing PartitionedRule has no effect unless returned from Partition::cut."]
 pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {

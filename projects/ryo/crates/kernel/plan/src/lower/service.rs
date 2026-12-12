@@ -93,6 +93,21 @@ pub struct LowerParts<E: LowerEnv> {
     pub instruments: E::Instruments,
 }
 
+/// Borrowed context passed to [`LowerService::finish_pack_rules`].
+#[derive(Clone, Copy)]
+struct PackFinishInput<'a> {
+    /// Original pack programs.
+    pack: &'a PackPrograms,
+    /// Expanded pack steps and rule records.
+    expanded: &'a ExpandedPack,
+    /// Syntax kind vocabularies for kind checking.
+    kinds: &'a KindVocabularies,
+    /// Optional native unique-key column name per admitted plan relation.
+    unique_keys: &'a [Option<NameText<'static>>],
+    /// Whether rules that declare observations should be skipped after a pack-level refusal.
+    skip_observing: ryo_tree::Presence,
+}
+
 /// Concrete [`Lower`] service holding its eight injected collaborators.
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
@@ -141,15 +156,20 @@ impl<E: LowerEnv> LowerService<E> {
         }
     }
 
-    /// Split, kind-check, and partition every emitting rule of a pack.
+    /// Split, kind-check, push cut filters, and partition every emitting rule of a pack.
     fn finish_pack_rules(
         &self,
-        pack: &PackPrograms,
-        expanded: &ExpandedPack,
-        kinds: &KindVocabularies,
+        input: PackFinishInput<'_>,
+        shared_data: &mut SharedPlanData,
         plan: &mut Plan,
-        skip_observing: ryo_tree::Presence,
     ) {
+        let PackFinishInput {
+            pack,
+            expanded,
+            kinds,
+            unique_keys,
+            skip_observing,
+        } = input;
         let is_observing = |ordinal| {
             pack.rules.iter().any(|rule| {
                 rule.ordinal == ordinal
@@ -187,8 +207,8 @@ impl<E: LowerEnv> LowerService<E> {
                 continue;
             }
             let SplitRuleSteps {
-                steps: rule_steps,
-                emit: rule_emit,
+                steps: mut rule_steps,
+                emit: mut rule_emit,
             } = if single_rule_pack {
                 SplitRuleSteps {
                     steps: expanded.steps.clone(),
@@ -208,6 +228,21 @@ impl<E: LowerEnv> LowerService<E> {
                     reason: PlanError::UnknownKind(unknown),
                 });
                 continue;
+            }
+            if crate::partition::service::pushdown_cut_filters(
+                &mut rule_steps,
+                rule.ordinal,
+                &mut rule_emit,
+            ) == ryo_tree::Presence::Present
+            {
+                unfold_base_projections(&mut rule_steps, &plan.relations, unique_keys);
+                {
+                    let inner = rule_steps.as_mut();
+                    intern_steps(shared_data, &mut inner.calls, &inner.shapes);
+                }
+                let compacted = split_rule_steps(&rule_steps, rule.ordinal, &rule_emit);
+                rule_steps = compacted.steps;
+                rule_emit = compacted.emit;
             }
             let PartitionedRuleData { cut, slice, scopes } =
                 PartitionedRuleData::from(self.partition.cut(&rule_steps, rule.ordinal));
@@ -560,28 +595,27 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 .rules
                 .iter()
                 .any(|rule| rule.role == RuleRole::Observed);
-            if has_observers && !expanded.unplanned.is_empty() {
+            let skip_observing = if has_observers && !expanded.unplanned.is_empty() {
                 let refused = record_observing_pack_refusal(pack, &expanded, &mut plan);
                 for _ in 0..usize::from(refused) {
                     self.instruments
                         .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
-                self.finish_pack_rules(
-                    pack,
-                    &expanded,
-                    request.kinds,
-                    &mut plan,
-                    ryo_tree::Presence::Present,
-                );
+                ryo_tree::Presence::Present
             } else {
-                self.finish_pack_rules(
+                ryo_tree::Presence::Absent
+            };
+            self.finish_pack_rules(
+                PackFinishInput {
                     pack,
-                    &expanded,
-                    request.kinds,
-                    &mut plan,
-                    ryo_tree::Presence::Absent,
-                );
-            }
+                    expanded: &expanded,
+                    kinds: request.kinds,
+                    unique_keys: &unique_keys,
+                    skip_observing,
+                },
+                &mut shared_data,
+                &mut plan,
+            );
 
             self.instruments.leave(
                 pack_start,

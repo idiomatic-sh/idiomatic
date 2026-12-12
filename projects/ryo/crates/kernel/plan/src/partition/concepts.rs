@@ -8,4 +8,5 @@ pub(crate) mod demand;
 pub(crate) mod filters;
 pub(crate) mod locality;
 pub(crate) mod origin;
+pub(crate) mod pushdown;
 pub(crate) mod subtree;

@@ -11,7 +11,7 @@ use crate::partition::concepts::columns::service::{
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::crossings::types::SubjectUse;
 use crate::partition::concepts::demand::service::{
-    collect_ancestor_domains, collect_join_domains, collect_reach_domains, collect_walk_domains,
+    collect_ancestor_domains, collect_keyed_domains, collect_reach_domains,
 };
 use crate::partition::concepts::filters::service::{crossing_columns, crossing_keys};
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
@@ -60,10 +60,7 @@ pub(crate) fn compute_rule_cut(
         return RuleCut::ProjectOnly;
     }
     let cross_readers = collect_cross_readers(steps, local, &reached);
-    let mut keyed = collect_join_domains(steps, rule, local, &input_set);
-    for (src, demand) in collect_walk_domains(steps, rule, local, &reached, &input_set) {
-        let _entry = keyed.entry(src).or_insert(demand);
-    }
+    let keyed = collect_keyed_domains(steps, rule, local, &reached, &input_set);
     let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
     let reach = collect_reach_domains(steps, rule, local, &reached, &input_set);
     let subjects = compute_subject_scopes(steps, rule, &input_set);

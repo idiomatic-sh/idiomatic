@@ -21,14 +21,16 @@ use ryo_operators::{
     Direction, Function, OperatorCall, PlanConstant, PlanExpression, RowCondition, RuleOrdinal,
     SelectArguments, SelectedColumns, StepNumber,
 };
+use ryo_relations::NodeExtent;
 use ryo_table::{CellKind, ColumnNumber, Count};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Prove keyed node domains for crossing inputs driven by 2-way total cross-file selects.
-pub(crate) fn collect_join_domains(
+/// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
+pub(crate) fn collect_keyed_domains(
     steps: &Steps,
     rule: RuleOrdinal,
     local: &[Locality],
+    reached: &[StepReach],
     inputs: &BTreeSet<StepNumber>,
 ) -> BTreeMap<StepNumber, KeyedDemand> {
     let mut found = BTreeMap::new();
@@ -36,14 +38,22 @@ pub(crate) fn collect_join_domains(
         if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
             continue;
         }
+        let extent = native_child_extent(steps, source);
         let mut binding: Option<ColumnNumber> = None;
         let mut parts = Vec::new();
         let bounded = readers(steps, source)
             .iter()
             .copied()
-            .filter(|&reader| locality_at(local, reader) != Locality::Local)
+            .filter(|&reader| {
+                reach_at(reached, reader) == StepReach::Reached
+                    && locality_at(local, reader) != Locality::Local
+            })
             .all(|reader| {
-                let Some(demand) = join_reader_demand(steps, local, source, reader) else {
+                let demand = join_reader_demand(steps, local, source, reader).or_else(|| {
+                    let ext = extent?;
+                    axis_reader_demand(steps, local, source, reader, ext)
+                });
+                let Some(demand) = demand else {
                     return false;
                 };
                 parts.push(demand.nodes);
@@ -102,64 +112,42 @@ fn join_reader_demand(
     })
 }
 
-/// Prove parent-keyed walk domains for native child edges read only by descendant/child axes.
-pub(crate) fn collect_walk_domains(
+/// Prove one cross-file hierarchy axis reader's keyed node demand on a native `(parent, child)` table.
+fn axis_reader_demand(
     steps: &Steps,
-    rule: RuleOrdinal,
     local: &[Locality],
-    reached: &[StepReach],
-    inputs: &BTreeSet<StepNumber>,
-) -> BTreeMap<StepNumber, KeyedDemand> {
-    let mut found = BTreeMap::new();
-    for &source in inputs {
-        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
-            continue;
-        }
-        let Some(extent) = native_child_extent(steps, source) else {
-            continue;
-        };
-        let mut parts = Vec::new();
-        let bounded = readers(steps, source)
-            .iter()
-            .copied()
-            .filter(|&reader| {
-                reach_at(reached, reader) == StepReach::Reached
-                    && locality_at(local, reader) != Locality::Local
-            })
-            .all(|reader| {
-                let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(reader)) else {
-                    return false;
-                };
-                if axis.relation != source
-                    || axis.from == source
-                    || axis.domain == source
-                    || !matches!(axis.direction, Direction::Descendant | Direction::Child)
-                {
-                    return false;
-                }
-                let Some(id_col) = find_column_index(shape(steps, axis.from), ID_COLUMN) else {
-                    return false;
-                };
-                let Some(start) = node_origin(steps, local, axis.from, id_col, ORIGIN_DEPTH) else {
-                    return false;
-                };
-                parts.push(union_demands(vec![
-                    start.clone(),
-                    NodeDemand::Below(Box::new(start), extent),
-                ]));
-                true
-            });
-        if bounded && !parts.is_empty() {
-            drop(found.insert(
-                source,
-                KeyedDemand {
-                    column: ColumnNumber::from(0_u32),
-                    nodes: union_demands(parts),
-                },
-            ));
-        }
+    source: StepNumber,
+    reader: StepNumber,
+    extent: NodeExtent,
+) -> Option<KeyedDemand> {
+    let OperatorCall::Axis(axis) = calls(steps).get(usize::from(reader))? else {
+        return None;
+    };
+    if axis.relation != source || axis.from == source || axis.domain == source {
+        return None;
     }
-    found
+    let id_col = find_column_index(shape(steps, axis.from), ID_COLUMN)?;
+    let start = node_origin(steps, local, axis.from, id_col, ORIGIN_DEPTH)?;
+    let (column, nodes) = match axis.direction {
+        Direction::Child => (ColumnNumber::from(0_u32), start),
+        Direction::Descendant => (
+            ColumnNumber::from(0_u32),
+            union_demands(vec![
+                start.clone(),
+                NodeDemand::Below(Box::new(start), extent),
+            ]),
+        ),
+        Direction::Parent => (ColumnNumber::from(1_u32), start),
+        Direction::Ancestor | Direction::NearestAncestor => (
+            ColumnNumber::from(1_u32),
+            union_demands(vec![
+                start.clone(),
+                NodeDemand::Above(Box::new(start), extent),
+            ]),
+        ),
+        Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => return None,
+    };
+    Some(KeyedDemand { column, nodes })
 }
 
 /// Prove `BelowAncestorDomain` for native child edges read only by ancestor axes sharing one local domain.
