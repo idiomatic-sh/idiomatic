@@ -64,6 +64,23 @@ impl OracleChecks {
             Err(ReplayError::new(errors.join("; ")))
         }
     }
+    /// A passing subset cannot replace the complete output contract of this capture.
+    pub(crate) fn require_outputs(&mut self, expected: &crate::artifacts::ExpectedOutputs) {
+        for name in &expected.0 {
+            if !self.rows.iter().any(|row| row.name == *name) {
+                self.check(
+                    name,
+                    Err(ReplayError::new(format!("missing expected output {name}"))),
+                );
+            }
+        }
+        for row in &mut self.rows {
+            if row.result.is_ok() && !expected.0.contains(&row.name) {
+                row.result = Err(ReplayError::new(format!("undeclared output {}", row.name)));
+            }
+        }
+    }
+
     /// Preserve a recorder validation failure before addressing logical observations.
     pub(crate) fn recording_error(&mut self, error: ReplayError) {
         self.check("recording", Err(error));

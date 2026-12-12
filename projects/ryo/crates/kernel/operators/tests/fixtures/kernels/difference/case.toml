@@ -26,3 +26,6 @@ operation = "item.difference"
 point = "ryo_operators::operator_catalog::collections::operators::difference::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.difference" = ["ordered-table-and-dictionary"]

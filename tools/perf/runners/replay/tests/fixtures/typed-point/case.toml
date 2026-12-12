@@ -18,6 +18,12 @@ counts = {}
 outcomes = { complete = 1 }
 
 [operations]
+sample = 1
+"sample.outcomes" = 1
+later = 1
+intermittent = 1
+unprepared = 1
+panics = 1
 reader-batch = 2
 miscounted-dispatch = 2
 nested-entry = 1
@@ -100,3 +106,19 @@ operation = "reader-batch"
 point = "component.read"
 calls = 2
 counts = {}
+
+[expected_outputs]
+sample = ["ids", "spelling", "ordering"]
+"sample.outcomes" = ["completion"]
+later = ["completion"]
+intermittent = ["completion"]
+unprepared = ["completion"]
+panics = ["completion"]
+reader-batch = ["batch"]
+miscounted-dispatch = ["dispatch"]
+nested-entry = ["nested"]
+miscounted-entry = ["entry"]
+verifier-only = ["output"]
+component-read = ["read"]
+wrong-component = ["owner"]
+extra-calls = ["calls"]

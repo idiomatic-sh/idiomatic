@@ -49,3 +49,8 @@ operation = "fill.binding_shadow.key"
 point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill_key"
 calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"fill.binding_shadow.key" = ["decoded-rows"]
+"fill.binding_shadow.distinct.py" = ["decoded-rows"]
+"fill.binding_shadow.py" = ["decoded-rows"]

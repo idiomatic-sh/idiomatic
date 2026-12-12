@@ -86,3 +86,7 @@ point = "ryo_operators::run::service::install"
 calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
+
+[expected_outputs]
+"item.antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

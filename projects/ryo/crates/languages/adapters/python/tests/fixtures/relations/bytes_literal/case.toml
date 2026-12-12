@@ -23,3 +23,6 @@ operation = "fill.bytes_literal"
 point = "ryo_python::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.bytes_literal" = ["decoded-rows"]

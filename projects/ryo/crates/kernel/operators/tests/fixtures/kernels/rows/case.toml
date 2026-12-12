@@ -26,3 +26,6 @@ operation = "item.rows"
 point = "ryo_operators::operator_catalog::collections::operators::rows::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.rows" = ["ordered-table-and-dictionary"]

@@ -26,3 +26,6 @@ operation = "item.subtree-class"
 point = "ryo_operators::operator_catalog::collections::operators::subtree_class::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.subtree-class" = ["ordered-table-and-dictionary"]

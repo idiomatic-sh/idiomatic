@@ -61,3 +61,10 @@ operation = "file_view.fill_relation"
 point = "ryo_rust::domain::file_view::service::FileViewService.fill_relation"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"walk.comment" = ["decoded-rows"]
+"syntax.read" = ["decoded-rows"]
+"walk.syntax" = ["decoded-rows"]
+"file_view.fill_relation" = ["decoded-rows"]
+"fill.comment" = ["decoded-rows"]

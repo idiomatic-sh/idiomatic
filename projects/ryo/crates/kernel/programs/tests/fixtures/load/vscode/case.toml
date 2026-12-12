@@ -118,3 +118,7 @@ point = "programs.bind.rule"
 calls = 2
 counts = {}
 outcomes = { accepted = 2 }
+
+[expected_outputs]
+"programs.load" = ["load-summary", "load-admitted-rules"]
+"programs.bind" = ["bind-summary", "bind-rules", "bind-inputs"]

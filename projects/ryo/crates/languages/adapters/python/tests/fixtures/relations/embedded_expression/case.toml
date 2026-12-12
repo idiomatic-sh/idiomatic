@@ -23,3 +23,6 @@ operation = "fill.embedded_expression"
 point = "ryo_python::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.embedded_expression" = ["decoded-rows"]

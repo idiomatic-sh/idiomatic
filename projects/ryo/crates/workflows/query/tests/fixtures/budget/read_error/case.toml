@@ -24,3 +24,6 @@ point = "query.budget.check"
 calls = 1
 counts = {}
 outcomes = { read_error = 1 }
+
+[expected_outputs]
+"query.budget.read_error" = ["memory read error"]

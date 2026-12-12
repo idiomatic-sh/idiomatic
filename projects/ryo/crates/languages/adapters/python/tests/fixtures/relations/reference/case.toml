@@ -36,3 +36,7 @@ operation = "fill.reference.key"
 point = "ryo_python::domain::relations::collections::relations::reference::item::ReferenceItem.fill_key"
 calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
+
+[expected_outputs]
+"fill.reference" = ["decoded-rows"]
+"fill.reference.key" = ["decoded-rows"]

@@ -608,6 +608,8 @@ roles = ["input", "expected"]
 sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 [operations]
 "bmf.sample" = 2
+[expected_outputs]
+"bmf.sample" = ["exact-count"]
 [[points]]
 operation = "bmf.sample"
 point = "bmf.point"

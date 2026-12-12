@@ -25,3 +25,6 @@ operation = "scalar.numeric_gte.bind"
 point = "ryo_operators::compare::collections::functions::numeric_gte::item::bind"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"scalar.numeric_gte.bind" = ["bound-verdicts"]

@@ -23,3 +23,6 @@ operation = "fill.pattern_parse"
 point = "ryo_typescript::domain::relations::collections::relations::pattern_parse::item::PatternParseItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.pattern_parse" = ["decoded-rows"]

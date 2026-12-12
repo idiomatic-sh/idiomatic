@@ -23,3 +23,6 @@ operation = "fill.sequence_element"
 point = "ryo_toml::domain::relations::collections::relations::sequence_element::item::SequenceElementItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.sequence_element" = ["decoded-rows"]

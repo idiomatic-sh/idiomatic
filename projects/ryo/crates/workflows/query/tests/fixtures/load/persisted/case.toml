@@ -242,3 +242,19 @@ operation = "query.pack.catalog-select"
 point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"query.load.miss" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.load.hit" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.key" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.payload" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.plan" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.pool" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.prefix" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.filter" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.shapes" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.selection" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.prepared-calls" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.prepared-select" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.catalog-calls" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.catalog-select" = ["persisted frame and compiler calls", "prepared syntax selection"]

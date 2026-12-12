@@ -75,3 +75,10 @@ operation = "fill.compiler_feature.ts"
 point = "ryo_typescript::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.compiler_feature.cjs" = ["decoded-rows"]
+"fill.compiler_feature.js" = ["decoded-rows"]
+"fill.compiler_feature.jsx" = ["decoded-rows"]
+"fill.compiler_feature.mjs" = ["decoded-rows"]
+"fill.compiler_feature.ts" = ["decoded-rows"]

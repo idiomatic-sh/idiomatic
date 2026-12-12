@@ -23,3 +23,6 @@ operation = "fill.assigns"
 point = "ryo_python::domain::relations::collections::relations::assigns::item::AssignsItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.assigns" = ["decoded-rows"]

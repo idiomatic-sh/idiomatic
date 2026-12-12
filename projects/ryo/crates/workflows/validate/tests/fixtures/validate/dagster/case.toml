@@ -148,3 +148,8 @@ operation = "validate.validate"
 point = "validate.validate.summary"
 calls = 2
 counts = {}
+
+[expected_outputs]
+"validate.validate" = ["validate-verdicts"]
+"validate.check" = ["check-summary-and-locate"]
+"validate.judge" = ["judge-steps-and-headings"]

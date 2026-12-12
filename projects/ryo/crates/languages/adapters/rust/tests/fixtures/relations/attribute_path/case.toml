@@ -23,3 +23,6 @@ operation = "fill.attribute_path"
 point = "ryo_rust::domain::relations::collections::relations::attribute_path::item::AttributePathItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.attribute_path" = ["decoded-rows"]

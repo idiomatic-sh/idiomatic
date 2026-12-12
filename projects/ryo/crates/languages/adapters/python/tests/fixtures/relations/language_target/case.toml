@@ -23,3 +23,6 @@ operation = "fill.language_target"
 point = "ryo_python::domain::relations::collections::relations::language_target::item::LanguageTargetItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.language_target" = ["decoded-rows"]

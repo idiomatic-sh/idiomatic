@@ -23,3 +23,6 @@ operation = "fill.parameter"
 point = "ryo_go::domain::relations::collections::relations::parameter::item::ParameterItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.parameter" = ["decoded-rows"]

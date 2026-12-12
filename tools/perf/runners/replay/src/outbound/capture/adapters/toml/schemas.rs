@@ -24,6 +24,9 @@ pub(super) struct Manifest {
     #[serde(default)]
     /// Number of logical operations per case.
     pub operations: BTreeMap<String, u64>,
+    /// Every declared operation must name its required output comparisons.
+    #[serde(default)]
+    pub expected_outputs: BTreeMap<String, Vec<String>>,
     /// Crate-relative production source whose first measured entry identifies this component.
     #[serde(default)]
     pub components: BTreeMap<String, PathBuf>,

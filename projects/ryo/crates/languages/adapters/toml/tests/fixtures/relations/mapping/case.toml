@@ -23,3 +23,6 @@ operation = "fill.mapping"
 point = "ryo_toml::domain::relations::collections::relations::mapping::item::MappingItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.mapping" = ["decoded-rows"]

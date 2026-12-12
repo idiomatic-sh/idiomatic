@@ -36,3 +36,7 @@ operation = "fill.compiler_feature.py"
 point = "ryo_python::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.compiler_feature.disabled.py" = ["decoded-rows"]
+"fill.compiler_feature.py" = ["decoded-rows"]

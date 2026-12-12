@@ -26,3 +26,6 @@ operation = "item.fits-rendered"
 point = "ryo_operators::operator_catalog::collections::operators::fits_rendered::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.fits-rendered" = ["ordered-table-and-dictionary"]

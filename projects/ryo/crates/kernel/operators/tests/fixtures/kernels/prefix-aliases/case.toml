@@ -43,3 +43,8 @@ operation = "prepare.index-prefix"
 point = "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
 calls = 1
 counts = { rows_in = 4, rows_out = 3 }
+
+[expected_outputs]
+"prepare.index-prefix" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"run.write-prefix-hits" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"prepare.compile-prefix" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

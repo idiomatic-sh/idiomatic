@@ -23,3 +23,6 @@ operation = "fill.interpolated_string_literal"
 point = "ryo_python::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.interpolated_string_literal" = ["decoded-rows"]

@@ -23,3 +23,6 @@ operation = "fill.identifier"
 point = "ryo_python::domain::relations::collections::relations::identifier::item::IdentifierItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.identifier" = ["decoded-rows"]

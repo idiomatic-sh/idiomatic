@@ -26,3 +26,6 @@ operation = "item.group-min"
 point = "ryo_operators::operator_catalog::collections::operators::group_min::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.group-min" = ["ordered-table-and-dictionary"]

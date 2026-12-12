@@ -26,3 +26,6 @@ operation = "item.span-bounds"
 point = "ryo_operators::operator_catalog::collections::operators::span_bounds::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.span-bounds" = ["ordered-table-and-dictionary"]

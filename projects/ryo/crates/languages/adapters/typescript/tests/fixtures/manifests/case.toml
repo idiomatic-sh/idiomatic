@@ -309,3 +309,19 @@ operation = "parser.tsconfig.invalid"
 point = "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"parser.npm.valid" = ["project-answer"]
+"parser.npm.invalid" = ["project-answer"]
+"parser.bun.valid" = ["project-answer"]
+"parser.bun.invalid" = ["project-answer"]
+"parser.pnpm.valid" = ["project-answer"]
+"parser.pnpm.invalid" = ["project-answer"]
+"parser.tsconfig.valid" = ["project-answer"]
+"parser.tsconfig.invalid" = ["project-answer"]
+"manifest.analyzed_source" = ["project-answer"]
+"manifest.file_package" = ["project-answer"]
+"manifest.manifest_diagnostic" = ["project-answer"]
+"manifest.package_dependency" = ["project-answer"]
+"manifest.source_dependency" = ["project-answer"]
+"manifest.workspace_member" = ["project-answer"]

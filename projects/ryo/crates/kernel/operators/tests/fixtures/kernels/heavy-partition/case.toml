@@ -27,3 +27,6 @@ point = "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibilit
 calls = 1
 counts = {}
 outcomes = { Eligible = 1 }
+
+[expected_outputs]
+"kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

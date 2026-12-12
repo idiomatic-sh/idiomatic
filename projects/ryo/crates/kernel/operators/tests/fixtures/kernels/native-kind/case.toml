@@ -36,3 +36,7 @@ point = "ryo_operators::stops::concepts::sets::service::excludes_kinds"
 calls = 1
 counts = {}
 outcomes = { Proceed = 1 }
+
+[expected_outputs]
+"stop.exclude-kinds" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"run.select-bucket" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

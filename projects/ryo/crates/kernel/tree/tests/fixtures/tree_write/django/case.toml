@@ -31,3 +31,10 @@ operation = "tree.locate.place"
 point = "tree.locate.line_starts"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
+"tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
+"tree.tree_text.read" = ["original-and-decoded-token-text", "property-text"]
+"tree.numbering.place" = ["preorder-parents-and-sibling-ordinals"]
+"tree.locate.place" = ["off-and-recorded-positions", "reversed-positions-after-file-reset", "source-lines-and-character-columns"]

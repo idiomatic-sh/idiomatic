@@ -151,3 +151,9 @@ point = "language.project.file_rows"
 calls = 5
 counts = {}
 outcomes = { resolved = 5 }
+
+[expected_outputs]
+"language.author.build_and_index" = ["elements", "symbols", "shape-classes", "distinct-keys", "inside-targets", "exact-floats", "flow-words"]
+"language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "fixed-words"]
+"language.walk.visit_batch" = ["files-walked", "elements", "token-words", "filled-rows", "projections"]
+"language.project.resolve_manifests" = ["entries", "workspace-rows", "dep-rows", "file-rows", "refused", "coverage"]

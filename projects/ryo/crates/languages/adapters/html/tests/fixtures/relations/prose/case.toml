@@ -23,3 +23,6 @@ operation = "fill.prose"
 point = "ryo_html::domain::relations::collections::relations::prose::item::ProseItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.prose" = ["decoded-rows"]

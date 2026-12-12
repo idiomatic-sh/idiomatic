@@ -1,8 +1,8 @@
 //! Verify the manifest's provenance and read its digest-pinned artifacts.
 use super::schemas;
 use crate::artifacts::{
-    Artifacts, Calls, CaptureManifestDigest, PointCounts, RecordedName, RecordedOperation,
-    RecordedPoint, VerifiedArtifactBytes,
+    Artifacts, Calls, CaptureManifestDigest, ExpectedOutputs, PointCounts, RecordedName,
+    RecordedOperation, RecordedPoint, VerifiedArtifactBytes,
 };
 use crate::error::{ReplayError, ReplayProblem};
 use sha2::{Digest as _, Sha256};
@@ -120,7 +120,10 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
     }
     let entry_clocks = decode_clocks(manifest.entry_clocks, &manifest.points, &components)
         .map_err(|error| fail(&error))?;
+    let expected_outputs = decode_outputs(manifest.expected_outputs, &manifest.operations)
+        .map_err(|error| fail(&error))?;
     Ok(Artifacts {
+        expected_outputs,
         components,
         entry_clocks,
         files,
@@ -202,4 +205,35 @@ pub(crate) fn index_input(
         rows_in: span.rows_in.into(),
         rows_out: span.rows_out.into(),
     })
+}
+
+/// Bind each captured operation to its complete set of named output checks.
+fn decode_outputs(
+    declarations: BTreeMap<String, Vec<String>>,
+    operations: &BTreeMap<String, u64>,
+) -> Result<BTreeMap<RecordedOperation, ExpectedOutputs>, ReplayError> {
+    if !declarations.keys().eq(operations.keys()) {
+        return Err(ReplayError::new(
+            "expected_outputs must cover exactly the declared operations",
+        ));
+    }
+    declarations
+        .into_iter()
+        .map(|(operation, names)| {
+            let mut outputs = std::collections::BTreeSet::new();
+            if names.is_empty()
+                || names.into_iter().any(|name| {
+                    name.is_empty()
+                        || name.trim() != name
+                        || name.chars().any(char::is_control)
+                        || !outputs.insert(name)
+                })
+            {
+                return Err(ReplayError::new(format!(
+                    "invalid or duplicate expected outputs for {operation}"
+                )));
+            }
+            Ok((RecordedOperation(operation), ExpectedOutputs(outputs)))
+        })
+        .collect()
 }

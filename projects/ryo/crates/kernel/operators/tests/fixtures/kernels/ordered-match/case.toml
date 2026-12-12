@@ -58,3 +58,8 @@ point = "ryo_operators::operator_catalog::concepts::ordered_match_keys::service:
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"kernel.merge-keys" = ["ordered-table-and-dictionary"]
+"kernel.ordered-groups" = ["ordered-table-and-dictionary"]
+"item.ordered-match" = ["ordered-table-and-dictionary"]

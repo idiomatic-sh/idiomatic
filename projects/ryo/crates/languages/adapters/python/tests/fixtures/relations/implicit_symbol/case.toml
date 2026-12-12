@@ -23,3 +23,6 @@ operation = "fill.implicit_symbol"
 point = "ryo_python::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.implicit_symbol" = ["decoded-rows"]

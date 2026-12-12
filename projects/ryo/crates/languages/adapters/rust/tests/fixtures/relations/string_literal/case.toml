@@ -23,3 +23,6 @@ operation = "fill.string_literal"
 point = "ryo_rust::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.string_literal" = ["decoded-rows"]

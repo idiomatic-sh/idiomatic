@@ -32,3 +32,6 @@ point = "ryo_operators::compare::concepts::glob_matching::service::compile_globs
 calls = 1
 counts = {}
 outcomes = { Interpreted = 1 }
+
+[expected_outputs]
+"scalar.glob_any.bind" = ["bound-verdicts"]

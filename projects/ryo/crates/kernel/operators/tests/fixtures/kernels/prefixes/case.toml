@@ -26,3 +26,6 @@ operation = "item.prefixes"
 point = "ryo_operators::operator_catalog::collections::operators::prefixes::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.prefixes" = ["ordered-table-and-dictionary"]

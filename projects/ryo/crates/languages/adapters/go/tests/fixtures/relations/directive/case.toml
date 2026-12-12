@@ -23,3 +23,6 @@ operation = "fill.directive"
 point = "ryo_go::domain::relations::collections::relations::directive::item::DirectiveItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.directive" = ["decoded-rows"]

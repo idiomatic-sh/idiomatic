@@ -44,3 +44,8 @@ point = "ryo_operators::kernels::concepts::select_order::service::choose_paired_
 calls = 1
 counts = {}
 outcomes = { Left = 1 }
+
+[expected_outputs]
+"kernel.paired-order" = ["ordered-table-and-dictionary"]
+"kernel.as-of" = ["ordered-table-and-dictionary"]
+"item.as-of" = ["ordered-table-and-dictionary"]

@@ -23,3 +23,6 @@ operation = "fill.binding_use"
 point = "ryo_typescript::domain::relations::collections::relations::binding_use::item::BindingUseItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.binding_use" = ["decoded-rows"]

@@ -23,3 +23,6 @@ operation = "fill.annotation_evaluation"
 point = "ryo_python::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.annotation_evaluation" = ["decoded-rows"]

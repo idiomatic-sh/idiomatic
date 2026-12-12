@@ -23,3 +23,6 @@ operation = "fill.standard_library_import"
 point = "ryo_python::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.standard_library_import" = ["decoded-rows"]

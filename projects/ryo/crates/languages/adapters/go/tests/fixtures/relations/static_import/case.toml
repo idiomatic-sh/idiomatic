@@ -72,3 +72,10 @@ operation = "manifest.analyzed_source"
 point = "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"manifest.analyzed_source" = ["project-answer"]
+"notes.extract" = ["note-bytes"]
+"notes.read" = ["project-answer"]
+"notes.write" = ["note-bytes"]
+"fill.static_import" = ["decoded-rows"]

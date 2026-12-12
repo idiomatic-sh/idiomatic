@@ -36,3 +36,7 @@ operation = "fill.binding_use.py"
 point = "ryo_python::domain::relations::collections::relations::binding_use::item::BindingUseItem.fill"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"fill.binding_use.builtin.py" = ["decoded-rows"]
+"fill.binding_use.py" = ["decoded-rows"]

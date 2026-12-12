@@ -26,3 +26,6 @@ operation = "item.closure"
 point = "ryo_operators::operator_catalog::collections::operators::closure::item::run"
 calls = 1
 counts = {}
+
+[expected_outputs]
+"item.closure" = ["ordered-table-and-dictionary"]
