@@ -174,7 +174,7 @@ impl AddUseCaseImpl {
             }
         };
         workspace.files = governed(
-            repository.list(&base)?.0,
+            repository.walk(&base)?.files,
             file,
             member,
             |path: &RepoPath| self.role_of(repository, path),

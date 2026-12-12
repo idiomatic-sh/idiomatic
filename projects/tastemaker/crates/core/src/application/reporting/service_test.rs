@@ -325,6 +325,7 @@ fn succeeds() {
     a_file_that_has_what_it_had_is_not_read_again();
     an_allow_pattern_that_does_not_compile_is_refused();
     injected_sources_change_identity();
+    unreadable_contract_target_reports_unknown();
     run(CASES, Word::Succeeds, |scenario| {
         Ok::<_, Failure>(subject(scenario))
     });
@@ -666,6 +667,47 @@ fn injected_sources_change_identity() {
         report.findings[0].fingerprint
     };
     assert_ne!(identity("a=1"), identity("long_name=42"));
+}
+
+/// Application-level `mismatches` reports `#unknown` when `read` returns `None`, never substituting empty text.
+fn unreadable_contract_target_reports_unknown() {
+    use std::collections::BTreeMap;
+    use tastemaker_values::domain::applications::types::Compared;
+    use tastemaker_values::domain::contracts::types::{
+        Contract, RenderedContent, TemplateIdentity,
+    };
+    use tastemaker_values::domain::definitions::types::Exactness;
+    let plan = Plan {
+        contracts: vec![Contract {
+            target: RepoPath("demo/file.txt".into()),
+            rendered: RepoPath("rendered/demo/file.txt".into()),
+            text: RenderedContent("expected\n".into()),
+            identity: TemplateIdentity("demo".into()),
+            exact: Exactness::Verbatim,
+        }],
+        ..Plan::default()
+    };
+    let data = BTreeMap::new();
+    let none = BTreeSet::new();
+    let findings = super::service::mismatches(
+        &plan,
+        Compared {
+            data: &data,
+            unread: &none,
+            dropped: &none,
+        },
+        &|_| None,
+    );
+    assert_eq!(findings.len(), 1, "one #unknown finding");
+    assert_eq!(
+        &*tastemaker_values::domain::findings::service::printed(&findings[0].rule).0,
+        "demo#unknown"
+    );
+    assert!(
+        findings[0].message.0.contains("could not be read"),
+        "expected unreadable reason, got: {}",
+        findings[0].message.0
+    );
 }
 
 /// A cell of a row the lint call answered.

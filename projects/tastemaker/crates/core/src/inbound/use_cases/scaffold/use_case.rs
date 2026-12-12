@@ -230,7 +230,7 @@ impl ScaffoldUseCaseImpl {
         let member =
             |directory: &RepoPath| Coverage::from(first_match(&members, directory).is_some());
         let files = tastemaker_values::domain::definitions::service::governed(
-            repository.list(&root)?.0,
+            repository.walk(&root)?.files,
             file,
             member,
             |path: &RepoPath| self.role_of(repository, path),
@@ -435,7 +435,6 @@ impl ScaffoldUseCaseImpl {
         workspace: &Workspace,
         placing: &Placing<'_>,
         entry: &TemplateEntry,
-        _request: &ScaffoldRequest,
         report: &mut ScaffoldReport,
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
@@ -512,12 +511,7 @@ impl ScaffoldUseCaseImpl {
         let mut visited = BTreeSet::new();
         let limit = staged.drafts.len().saturating_mul(2).saturating_add(2);
         for _ in 0..limit {
-            let state = staged
-                .texts
-                .iter()
-                .map(|(path, text)| (path.0.clone(), text.0.clone()))
-                .collect::<Vec<_>>();
-            if !visited.insert(state) {
+            if !visited.insert(service::staged_state_digest(&staged.texts)) {
                 return Err(ScaffoldError::Unsettled);
             }
             let mut loaded = workspace.loaded.clone();
@@ -800,7 +794,6 @@ impl ScaffoldUseCaseImpl {
         workspace: &Workspace,
         at: &RepoPath,
         captured: &Captures,
-        request: &ScaffoldRequest,
         report: &mut ScaffoldReport,
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
@@ -825,7 +818,7 @@ impl ScaffoldUseCaseImpl {
                     directory: &base,
                     values: captured,
                 };
-                self.write(workspace, &placing, sibling, request, report, staged)?;
+                self.write(workspace, &placing, sibling, report, staged)?;
             }
         }
         Ok(())
@@ -883,14 +876,7 @@ impl ScaffoldUseCaseImpl {
                     .any(|spelled| *spelled.0 == *request.entry.0)
             }) {
                 self.template_unread(workspace, composition, entry, request)?;
-                self.write(
-                    workspace,
-                    &placing,
-                    entry,
-                    request,
-                    &mut report,
-                    &mut staged,
-                )?;
+                self.write(workspace, &placing, entry, &mut report, &mut staged)?;
                 self.finish(workspace, request, &mut report, &mut staged)?;
                 return Ok(Some(report));
             }
@@ -913,14 +899,7 @@ impl ScaffoldUseCaseImpl {
             if let Some(spec) = workspace.loaded.specs.get(&spec_release(placer)) {
                 self.spec_unread(workspace, placer, spec, request)?;
             }
-            self.instance(
-                workspace,
-                &placing,
-                composition,
-                request,
-                &mut report,
-                &mut staged,
-            )?;
+            self.instance(workspace, &placing, composition, &mut report, &mut staged)?;
             // The enclosing instance's file that declares this one, as `module_file` writes it for the workspace's own.
             for sibling in outer
                 .templates
@@ -931,14 +910,7 @@ impl ScaffoldUseCaseImpl {
                     directory: &enclosing.dir,
                     values: &values,
                 };
-                self.write(
-                    workspace,
-                    &beside,
-                    sibling,
-                    request,
-                    &mut report,
-                    &mut staged,
-                )?;
+                self.write(workspace, &beside, sibling, &mut report, &mut staged)?;
             }
             self.finish(workspace, request, &mut report, &mut staged)?;
             return Ok(Some(report));
@@ -953,7 +925,6 @@ impl ScaffoldUseCaseImpl {
         &self,
         workspace: &Workspace,
         placing: &Placing<'_>,
-        request: &ScaffoldRequest,
         report: &mut ScaffoldReport,
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
@@ -972,7 +943,7 @@ impl ScaffoldUseCaseImpl {
             }) {
                 entry.header.version = loaded.version.clone();
             }
-            match self.write(workspace, placing, &entry, request, report, staged) {
+            match self.write(workspace, placing, &entry, report, staged) {
                 Ok(()) | Err(ScaffoldError::Unwritten { .. }) => {}
                 Err(error) => return Err(error),
             }
@@ -985,7 +956,6 @@ impl ScaffoldUseCaseImpl {
         workspace: &Workspace,
         placing: &Placing<'_>,
         composition: &Composition,
-        request: &ScaffoldRequest,
         report: &mut ScaffoldReport,
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
@@ -1011,13 +981,13 @@ impl ScaffoldUseCaseImpl {
                 continue;
             }
             // A spec's instance leaves out a file its template writes nothing into: its tool or its author writes it.
-            match self.write(workspace, placing, entry, request, report, staged) {
+            match self.write(workspace, placing, entry, report, staged) {
                 Ok(()) | Err(ScaffoldError::Unwritten { .. }) => {}
                 Err(ScaffoldError::Capture { .. }) if optional == Optionality::Optional => {}
                 Err(error) => return Err(error),
             }
         }
-        self.local_placed(workspace, placing, request, report, staged)?;
+        self.local_placed(workspace, placing, report, staged)?;
         for entry in &composition.specs {
             let Some(spec) = workspace.loaded.specs.get(&spec_release(entry)) else {
                 continue;
@@ -1059,7 +1029,6 @@ impl ScaffoldUseCaseImpl {
                         values: &nested,
                     },
                     &spec.composition,
-                    request,
                     report,
                     staged,
                 )?;
@@ -1106,14 +1075,7 @@ impl ScaffoldUseCase for ScaffoldUseCaseImpl {
                     directory: &directory,
                     values: &values,
                 };
-                self.write(
-                    &workspace,
-                    &placing,
-                    entry,
-                    &request,
-                    &mut report,
-                    &mut staged,
-                )?;
+                self.write(&workspace, &placing, entry, &mut report, &mut staged)?;
                 self.finish(&workspace, &request, &mut report, &mut staged)?;
                 return Ok(report);
             }
@@ -1142,18 +1104,10 @@ impl ScaffoldUseCase for ScaffoldUseCaseImpl {
                     &workspace,
                     &placing,
                     &spec.composition,
-                    &request,
                     &mut report,
                     &mut staged,
                 )?;
-                self.module_file(
-                    &workspace,
-                    &at,
-                    &captured,
-                    &request,
-                    &mut report,
-                    &mut staged,
-                )?;
+                self.module_file(&workspace, &at, &captured, &mut report, &mut staged)?;
                 self.finish(&workspace, &request, &mut report, &mut staged)?;
                 return Ok(report);
             }

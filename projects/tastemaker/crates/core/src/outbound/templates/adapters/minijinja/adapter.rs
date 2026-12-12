@@ -6,7 +6,11 @@ use heck::{
     ToUpperCamelCase as _,
 };
 
-use super::constants::{CAMEL, KEBAB, KEBAB_TEXT, PASCAL, REFUSE, SHOUTY, SNAKE};
+use super::constants::{
+    CAMEL, KEBAB, KEBAB_TEXT, MAX_RENDERED_BYTES, OUTPUT_TOO_LARGE, PASCAL, REFUSE, SHOUTY, SNAKE,
+    TEMPLATE_FUEL_LIMIT,
+};
+use super::types::{ByteLimit, OutputStatus, RenderedBuffer};
 use crate::outbound::templates::errors::TemplatesError;
 use crate::outbound::templates::interface::TemplatesPort;
 use tastemaker_values::domain::contexts::constants::{
@@ -30,6 +34,7 @@ impl TemplatesMinijinjaAdapter {
         let mut environment = minijinja::Environment::new();
         environment.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         environment.set_keep_trailing_newline(true);
+        environment.set_fuel(Some(TEMPLATE_FUEL_LIMIT));
         environment.add_filter(PASCAL, |value: &str| value.to_upper_camel_case());
         environment.add_filter(CAMEL, |value: &str| value.to_lower_camel_case());
         environment.add_filter(SNAKE, |value: &str| value.to_snake_case());
@@ -47,23 +52,82 @@ impl TemplatesMinijinjaAdapter {
         Self { environment }
     }
 
-    /// The names `template` reads that neither `given` nor the environment's globals hold, in order.
-    fn unset(&self, template: &TemplateText, given: &minijinja::Value) -> Vec<ContextKey> {
-        let Ok(parsed) = self.environment.template_from_str(&template.0) else {
-            return Vec::new();
-        };
-        let mut unset = parsed
-            .undeclared_variables(false)
+    /// The names `parsed` reads that neither `given` nor the environment's globals hold, in order.
+    fn unset(
+        &self,
+        parsed: &minijinja::Template<'_, '_>,
+        given: &minijinja::Value,
+    ) -> Vec<ContextKey> {
+        parsed
+            .undeclared_variables(true)
             .into_iter()
-            .filter(|name| {
-                given.get_attr(name).is_ok_and(|value| value.is_undefined())
-                    && self.environment.globals().all(|(global, _)| global != name)
+            .filter_map(|name| {
+                let mut segments = name.split('.');
+                let first = segments.next()?;
+                let mut current = match given.get_attr(first) {
+                    Ok(value) if !value.is_undefined() => value,
+                    Ok(_) => {
+                        if let Some((_, global)) = self
+                            .environment
+                            .globals()
+                            .find(|(global, _)| *global == first)
+                        {
+                            global
+                        } else {
+                            return Some(ContextKey(
+                                first.replace(IDENTIFIER_JOIN, KEBAB_TEXT).into(),
+                            ));
+                        }
+                    }
+                    Err(_) => {
+                        return Some(ContextKey(
+                            first.replace(IDENTIFIER_JOIN, KEBAB_TEXT).into(),
+                        ));
+                    }
+                };
+                let mut end = first.len();
+                for segment in segments {
+                    end += 1 + segment.len();
+                    match current.get_attr(segment) {
+                        Ok(value) if !value.is_undefined() => current = value,
+                        Ok(_) | Err(_) => {
+                            // Said as it is written, `item-trait`, never as the identifier the template reads it by.
+                            return name.get(..end).map(|missing| {
+                                ContextKey(missing.replace(IDENTIFIER_JOIN, KEBAB_TEXT).into())
+                            });
+                        }
+                    }
+                }
+                None
             })
-            // Said as it is written, `item-trait`, never as the identifier the template reads it by.
-            .map(|name| ContextKey(name.replace(IDENTIFIER_JOIN, KEBAB_TEXT).into()))
-            .collect::<Vec<_>>();
-        unset.sort();
-        unset
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+/// Sink that caps rendered template output at `limit` bytes before failing the write.
+struct BoundedWriter {
+    /// Bytes written so far.
+    buffer: RenderedBuffer,
+    /// Maximum allowed output bytes.
+    limit: ByteLimit,
+    /// Tracks whether a write attempted to exceed `limit`.
+    status: OutputStatus,
+}
+
+impl std::io::Write for BoundedWriter {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        if self.buffer.0.len().saturating_add(chunk.len()) > self.limit.0 {
+            self.status = OutputStatus::Exceeded;
+            return Err(std::io::Error::other(OUTPUT_TOO_LARGE));
+        }
+        self.buffer.0.extend_from_slice(chunk);
+        Ok(chunk.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -140,14 +204,33 @@ impl TemplatesPort for TemplatesMinijinjaAdapter {
         template: &TemplateText,
         context: &RenderContext,
     ) -> Result<FileText, TemplatesError> {
+        let parsed = self
+            .environment
+            .template_from_str(&template.0)
+            .map_err(|error| TemplatesError::Render {
+                reason: error.to_string(),
+            })?;
         let given = values(context);
-        self.environment
-            .render_str(&template.0, &given)
-            .map(|text| FileText(text.into()))
-            .map_err(|error| {
-                let unset = self.unset(template, &given);
+        let mut writer = BoundedWriter {
+            buffer: RenderedBuffer::default(),
+            limit: ByteLimit(MAX_RENDERED_BYTES),
+            status: OutputStatus::Within,
+        };
+        match parsed.render_to_write(&given, &mut writer) {
+            Ok(_) => String::from_utf8(writer.buffer.0)
+                .map(|text| FileText(text.into()))
+                .map_err(|error| TemplatesError::Render {
+                    reason: error.to_string(),
+                }),
+            Err(error) => {
+                if writer.status == OutputStatus::Exceeded {
+                    return Err(TemplatesError::Render {
+                        reason: OUTPUT_TOO_LARGE.to_owned(),
+                    });
+                }
+                let unset = self.unset(&parsed, &given);
                 if error.kind() == minijinja::ErrorKind::UndefinedError && !unset.is_empty() {
-                    TemplatesError::Unset {
+                    Err(TemplatesError::Unset {
                         reason: error.to_string(),
                         names: unset.iter().fold(String::new(), |names, name| {
                             if names.is_empty() {
@@ -156,13 +239,14 @@ impl TemplatesPort for TemplatesMinijinjaAdapter {
                                 format!("{names}, `{}`", name.0)
                             }
                         }),
-                    }
+                    })
                 } else {
-                    TemplatesError::Render {
+                    Err(TemplatesError::Render {
                         reason: error.to_string(),
-                    }
+                    })
                 }
-            })
+            }
+        }
     }
 
     fn reads(&self, template: &TemplateText) -> Result<ContextKeys, TemplatesError> {

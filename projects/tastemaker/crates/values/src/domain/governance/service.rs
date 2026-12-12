@@ -6,7 +6,7 @@ use super::types::{Answers, Decision, Governance, Governing, Inclusion};
 use crate::domain::applications::types::{GlobText, LintRuleId, Plan, PlannedRule, Purpose};
 use crate::domain::paths::service::relative;
 use crate::domain::paths::types::RepoPath;
-use crate::domain::selectors::types::{PathRest, PatternFailure, SetCompiler, SetGlob};
+use crate::domain::selectors::types::{Coverage, PathRest, PatternFailure, SetCompiler, SetGlob};
 
 /// The rule's `globs` compiled as one set, or why one does not compile.
 fn compiled(
@@ -36,16 +36,11 @@ fn governing(sets: &dyn SetCompiler, rule: &PlannedRule) -> Result<Governing, Pa
 
 /// Whether `test` lets the rule read `rest`, a path relative to the lint call's root.
 fn reads(test: &Governing, rest: PathRest<'_>) -> Governance {
-    let mut passing = Vec::new();
     let included = match &test.include {
         Inclusion::Every => true,
-        Inclusion::Only(include) => {
-            include.passing(rest, &mut passing);
-            !passing.is_empty()
-        }
+        Inclusion::Only(include) => include.passes(rest) == Coverage::Covered,
     };
-    test.exclude.passing(rest, &mut passing);
-    if included && passing.is_empty() {
+    if included && test.exclude.passes(rest) == Coverage::Uncovered {
         Governance::Governs
     } else {
         Governance::Idle

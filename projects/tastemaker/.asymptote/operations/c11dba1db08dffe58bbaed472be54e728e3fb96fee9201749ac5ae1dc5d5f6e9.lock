@@ -1,0 +1,6 @@
+version = 1
+parents = ["65f5e6f285c4a8fa06fd18d9fe85e316f528b27c318207504bd3710c859ba9b0"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/idiomatic-rust/bounded-engine-state", path = "crates/core/src/outbound/analysis/adapters/ryo/adapter.rs", level = "error", fingerprint = "f1ad19dd45ad6f96" },
+]

@@ -116,6 +116,52 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             }
         }),
     },
+    Case {
+        name: CaseName("a_nested_unset_attribute_is_named_as_unset"),
+        word: Word::Refuses,
+        input: || Asked::Render("{{ present.missing_entry }}"),
+        expect: Expect::Refusal(|actual| {
+            if matches!(actual, TemplatesError::Unset { names, .. } if names == "`present.missing-entry`")
+            {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_runaway_loop_is_stopped_by_fuel"),
+        word: Word::Refuses,
+        input: || {
+            Asked::Render(
+                "{% for i in range(1000) %}{% for j in range(1000) %}x{% endfor %}{% endfor %}",
+            )
+        },
+        expect: Expect::Refusal(|actual| {
+            if matches!(actual, TemplatesError::Render { reason } if reason.contains("fuel")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_template_exceeding_the_output_size_cap_is_refused"),
+        word: Word::Refuses,
+        input: || {
+            Asked::Render(
+                "{% set chunk = '0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789' %}{% set big = chunk ~ chunk ~ chunk ~ chunk ~ chunk ~ chunk ~ chunk ~ chunk ~ chunk ~ chunk %}{% for i in range(5000) %}{{ big }}{% endfor %}",
+            )
+        },
+        expect: Expect::Refusal(|actual| {
+            if matches!(actual, TemplatesError::Render { reason } if reason.contains("maximum size limit"))
+            {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
 ];
 
 fn expected(content: &str) -> &'static str {

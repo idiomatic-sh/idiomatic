@@ -1,12 +1,14 @@
 //! The matching port, implemented with globset: the glob every path passes first, and the regex that binds captures and
 //! reads `?` as one character.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
+use super::constants::COMPILED_PATTERNS;
+use super::types::CompiledPatterns;
 use crate::outbound::matching::interface::MatchingPort;
 use tastemaker_values::domain::captures::types::CaptureValue;
 use tastemaker_values::domain::selectors::types::{
-    Binding, Coverage, GlobIndex, PathRest, PathSet, PathTest, PatternFailure, Spelling,
+    Binding, Coverage, GlobMatches, PathRest, PathSet, PathTest, PatternFailure, Spelling,
 };
 
 /// The globset matching adapter: each spelling compiled once, the first time it is asked for, and kept for the run: an
@@ -14,14 +16,10 @@ use tastemaker_values::domain::selectors::types::{
 #[derive(Debug, Default)]
 pub(crate) struct MatchingGlobsetAdapter {
     /// What it has compiled so far, so a spelling is compiled once a run.
-    compiled: Kept,
+    pub(super) compiled: CompiledPatterns,
 }
 
-/// The spellings compiled so far, each with its test.
-#[derive(Default)]
-struct Kept(std::sync::Mutex<std::collections::HashMap<Spelling, Arc<dyn PathTest>>>);
-
-impl std::fmt::Debug for Kept {
+impl std::fmt::Debug for CompiledPatterns {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple(std::any::type_name::<Self>())
             .finish_non_exhaustive()
@@ -77,11 +75,16 @@ impl PathTest for Compiled {
 struct Together(globset::GlobSet);
 
 impl PathSet for Together {
-    fn passing(&self, rest: PathRest<'_>, into: &mut Vec<GlobIndex>) {
-        let mut found = Vec::new();
-        self.0.matches_into(rest.0, &mut found);
-        into.clear();
-        into.extend(found.into_iter().map(GlobIndex));
+    fn passes(&self, rest: PathRest<'_>) -> Coverage {
+        if self.0.is_match(rest.0) {
+            Coverage::Covered
+        } else {
+            Coverage::Uncovered
+        }
+    }
+
+    fn passing(&self, rest: PathRest<'_>, into: &mut GlobMatches) {
+        self.0.matches_into(rest.0, &mut into.0);
     }
 }
 
@@ -115,20 +118,36 @@ impl MatchingPort for MatchingGlobsetAdapter {
             .compiled
             .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
             .get(spelling)
             .cloned();
         if let Some(kept) = kept {
             return Ok(kept);
         }
         let compiled = Self::fresh(spelling)?;
+        let mut cache = self
+            .compiled
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = cache.entries.get(spelling) {
+            return Ok(Arc::clone(existing));
+        }
+        while cache.entries.len() >= COMPILED_PATTERNS {
+            if let Some(oldest) = cache.order.pop_front() {
+                drop(cache.entries.remove(&oldest));
+            } else {
+                break;
+            }
+        }
+        cache.order.push_back(spelling.clone());
         drop(
-            self.compiled
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            cache
+                .entries
                 .insert(spelling.clone(), Arc::clone(&compiled)),
         );
+        drop(cache);
         Ok(compiled)
     }
 }

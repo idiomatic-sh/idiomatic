@@ -228,7 +228,7 @@ impl ExplainUseCaseImpl {
             }
         };
         let files = tastemaker_values::domain::definitions::service::governed(
-            repository.list(&root)?.0,
+            repository.walk(&root)?.files,
             file,
             member,
             |path: &RepoPath| self.role_of(repository, path),

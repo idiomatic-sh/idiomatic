@@ -76,7 +76,8 @@ fn global_excludes() -> Result<Value, Failure> {
     if let Some(repository) = std::env::args().find(|argument| argument.ends_with(LISTED)) {
         let files = disk()
             .open(&MachinePath(repository.into()))
-            .list(&RepoPath::default())?;
+            .walk(&RepoPath::default())?
+            .files;
         return Ok(if files.iter().any(|path| &*path.0 == "kept.txt") {
             String::new()
         } else {
@@ -353,7 +354,7 @@ fn listed(
         std::fs::create_dir_all(path.parent().expect("a directory")).map_err(failure)?;
         std::fs::write(path, "x").map_err(failure)?;
     }
-    let files = adapter.open(root).list(&RepoPath(under.into()))?;
+    let files = adapter.open(root).walk(&RepoPath(under.into()))?.files;
     let found = files
         .iter()
         .map(|path| &*path.0)
@@ -402,7 +403,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::NotUtf8 => {
             std::fs::create_dir_all(directory.path().join(".git")).map_err(failure)?;
             not_utf8(directory.path())?;
-            let files = disk().open(&root).list(&RepoPath::default())?;
+            let files = disk().open(&root).walk(&RepoPath::default())?.files;
             return Ok(format!("{} files listed", files.len()));
         }
         Scenario::Looped => return looped_read(directory.path(), &root),

@@ -15,9 +15,6 @@ pub(super) const PLACED_COLUMNS: [&str; 6] = [
 pub(super) const PLACED_SUMMARY: &str =
     "A file a template entry placed, and the entry; Tastemaker's own relation";
 
-/// Why a blank query is not one ryo runs.
-pub(super) const BLANK_QUERY: &str = "the query is blank";
-
 /// How ryo begins the refusal of an operation a query calls that it has none of.
 pub(super) const UNKNOWN_OPERATION: &str = "no operation named";
 /// Where a query's author finds the relations there are.

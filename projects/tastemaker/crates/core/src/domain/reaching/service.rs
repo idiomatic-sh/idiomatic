@@ -23,8 +23,8 @@ use tastemaker_values::domain::placement::types::Placement;
 use tastemaker_values::domain::scopes::types::{Scope, ScopeIndex};
 use tastemaker_values::domain::selectors::service::{covers_any, resolve};
 use tastemaker_values::domain::selectors::types::{
-    Coverage, GlobForm, GlobIndex, MatcherShape, PathRest, PathSet, PatternCompiler, Resolved,
-    ResolvedSelectors, SelectionContext, SetGlob,
+    Coverage, GlobForm, GlobIndex, GlobMatches, MatcherShape, PathRest, PathSet, PatternCompiler,
+    Resolved, ResolvedSelectors, SelectionContext, SetGlob,
 };
 
 /// What each scope's rule entries select, by the scope and the entry's `include` and `exclude`: the scopes in parallel,
@@ -267,16 +267,16 @@ fn scope_files(
         .iter()
         .filter(|file| !placement.excluded.contains(*file));
     let prefix = scope.dir.0.len() + usize::from(!scope.dir.0.is_empty());
-    let mut directories: HashMap<PathRest<'_>, Vec<GlobIndex>> = HashMap::new();
-    let mut passing = Vec::new();
+    let mut directories: HashMap<PathRest<'_>, GlobMatches> = HashMap::new();
+    let mut passing = GlobMatches::default();
     let mut hit = vec![false; width.0];
     let mut reached: Vec<Vec<RepoPath>> = vec![Vec::new(); shaped.len()];
     for file in candidates {
         hit.fill(false);
         let rest = file.0.get(prefix..).unwrap_or_default();
         set.passing(PathRest(rest), &mut passing);
-        for position in &passing {
-            if let Some(mark) = hit.get_mut(position.0) {
+        for &position in &passing.0 {
+            if let Some(mark) = hit.get_mut(position) {
                 *mark = true;
             }
         }
@@ -284,12 +284,12 @@ fn scope_files(
         while let Some((directory, _)) = above.rsplit_once(PATH_SEPARATOR) {
             above = directory;
             let found = directories.entry(PathRest(directory)).or_insert_with(|| {
-                let mut found = Vec::new();
+                let mut found = GlobMatches::default();
                 set.passing(PathRest(directory), &mut found);
                 found
             });
-            for position in found.iter() {
-                if let Some(mark) = hit.get_mut(position.0) {
+            for &position in &found.0 {
+                if let Some(mark) = hit.get_mut(position) {
                     *mark = true;
                 }
             }

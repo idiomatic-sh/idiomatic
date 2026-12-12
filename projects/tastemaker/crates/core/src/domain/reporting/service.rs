@@ -1,5 +1,5 @@
 //! Pure report settlement and identity construction over already supplied values.
-use super::constants::{DROPPED, EMPTY, SEPARATOR, UNANSWERED, UNREAD};
+use super::constants::{DROPPED, EMPTY, SEPARATOR, UNANSWERED, UNREAD, UNREADABLE};
 use super::types::{Blindness, Candidate, Fingerprinted, IncomingText, Standing};
 use tastemaker_values::domain::applications::service::readable_shape;
 use tastemaker_values::domain::applications::types::{Compared, Plan};
@@ -212,6 +212,7 @@ fn blind(contract: &Contract, reason: Blindness) -> Finding {
         Blindness::Unread => UNREAD,
         Blindness::Dropped => DROPPED,
         Blindness::Unanswered => UNANSWERED,
+        Blindness::Unreadable => UNREADABLE,
     };
     finding(
         check_id(&contract.identity, UNKNOWN),
@@ -277,12 +278,13 @@ fn departure(contract: &Contract, text: BorrowedText<'_>) -> Option<Finding> {
 /// Compare one placed contract with its supplied source, through the rows of the shared relations both answered: a
 /// data document by its keys and elements, an exact document block by block in order, code by its declarations. A
 /// verbatim content is also its text, byte for byte, which needs no language; any other contract the comparison cannot
-/// read is `#unknown`, never a pass.
+/// read is `#unknown`, never a pass. When `text` is absent for a comparison that requires the target's text, reports
+/// `#unknown` instead of silently substituting empty text.
 #[must_use]
 pub fn mismatch(
     contract: &Contract,
     compared: &Compared<'_>,
-    text: BorrowedText<'_>,
+    text: Option<BorrowedText<'_>>,
 ) -> Vec<Finding> {
     use crate::domain::blocks::service::{blocks, sequence};
     use crate::domain::declarations::service::declarations;
@@ -309,6 +311,9 @@ pub fn mismatch(
     let found = facts(rows(&contract.target));
     let Some(shape) = readable_shape(contract, compared, &expected) else {
         if verbatim {
+            let Some(text) = text else {
+                return vec![blind(contract, Blindness::Unreadable)];
+            };
             return departure(contract, text).into_iter().collect();
         }
         let reason = if dropped.contains(&contract.target) || dropped.contains(&contract.rendered) {
@@ -318,15 +323,24 @@ pub fn mismatch(
         } else {
             Blindness::Unanswered
         };
+        if reason == Blindness::Dropped {
+            return vec![blind(contract, reason)];
+        }
+        let Some(text) = text else {
+            return vec![blind(contract, Blindness::Unreadable)];
+        };
         // A file the comparison cannot read is met when it holds its template's text, line by line in order (all of
         // it and no more for an exact template); else it is `#unknown`, never a pass.
-        if reason != Blindness::Dropped && holds_text(contract, text) == Holding::Holds {
+        if holds_text(contract, text) == Holding::Holds {
             return Vec::new();
         }
         return vec![blind(contract, reason)];
     };
     let mismatches = match shape {
         Shape::Document => {
+            let Some(text) = text else {
+                return vec![blind(contract, Blindness::Unreadable)];
+            };
             return sequence(
                 &blocks(&expected, ComparedText(&contract.text.0)),
                 &blocks(&found, ComparedText(text.0)),
@@ -352,6 +366,9 @@ pub fn mismatch(
     if mismatches.is_empty() && verbatim {
         // The declarations are the same but the file is not the content: a verbatim template places its text whole, so the
         // first line that departs is what the finding says.
+        let Some(text) = text else {
+            return vec![blind(contract, Blindness::Unreadable)];
+        };
         return departure(contract, text).into_iter().collect();
     }
     mismatches
