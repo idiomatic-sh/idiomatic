@@ -35,10 +35,4 @@ counts = {}
 operation = "fill.scope.key"
 point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.fill_key"
 calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.scope.key"
-point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.key_dispatch"
-calls = 1
 counts = { key_count = 1, key_ordinal = 1 }

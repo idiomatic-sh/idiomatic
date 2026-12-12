@@ -48,10 +48,4 @@ counts = {}
 operation = "fill.binding_read.key"
 point = "ryo_python::domain::relations::collections::relations::binding_read::item::BindingReadItem.fill_key"
 calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.binding_read.key"
-point = "ryo_python::domain::relations::collections::relations::binding_read::item::BindingReadItem.key_dispatch"
-calls = 1
 counts = { key_count = 1, key_ordinal = 1 }

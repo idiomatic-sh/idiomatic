@@ -113,6 +113,7 @@ def main() -> None:
         operations = defaultdict(Counter)
         sources = {}
         single_points = defaultdict(dict)
+        keyed_operations = set()
         for manifest in sorted((directory / "tests/fixtures").rglob("case.toml")):
             raw = manifest.read_bytes()
             capture = tomllib.loads(raw.decode())
@@ -129,6 +130,8 @@ def main() -> None:
                 points = [
                     p for p in capture.get("points", []) if p["operation"] == operation
                 ]
+                if any(point["point"].endswith(".fill_key") for point in points):
+                    keyed_operations.add(operation)
                 if len(points) == 1 and points[0]["calls"] == 1:
                     single_points[operation][digest] = points[0]["point"]
         if not operations:
@@ -192,7 +195,9 @@ def main() -> None:
                 verify_report(
                     operation, expected, result.stdout, single_points[operation]
                 )
-                key = dispatched_key(result.stdout)
+                key = dispatched_key(
+                    result.stdout, required=operation in keyed_operations
+                )
                 if key is not None:
                     keys_by_source[sources[operation]][operation] = key
             except (ValueError, KeyError) as error:

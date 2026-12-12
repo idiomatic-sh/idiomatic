@@ -87,7 +87,12 @@ impl Instruments for ComponentKit {
         }
     }
 
-    fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+    fn measure_with_counts<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
         let previous = {
             let mut state = self
                 .0
@@ -100,7 +105,7 @@ impl Instruments for ComponentKit {
         };
         let start = self.0.enter(point);
         let result = operation();
-        self.0.leave(start, &[]);
+        self.0.leave(start, counts);
         let mut state = self
             .0
             .0

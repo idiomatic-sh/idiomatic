@@ -13,33 +13,26 @@ class DispatchedKey:
 
 def sample_key(metrics, points):
     """Verify the key and the inclusive interval for one completed production call."""
-    fills = [
-        (name, data) for name, data in points if name.endswith((".fill", ".fill_key"))
-    ]
-    dispatches = [
-        (name, data) for name, data in points if name.endswith(".key_dispatch")
-    ]
-    if not dispatches and not any(name.endswith(".fill_key") for name, _ in fills):
+    keyed = [(name, values) for name, values in points if name.endswith(".fill_key")]
+    for name, values in points:
+        if ("key_count" in values or "key_ordinal" in values) and not name.endswith(
+            ".fill_key"
+        ):
+            raise ValueError("key counters must belong to the production keyed fill")
+    if not keyed:
         return None
-    if len(fills) != 1 or len(dispatches) != 1:
-        raise ValueError("expected one keyed component and its own single dispatch")
-    parent, interval = fills[0]
-    name, counts = dispatches[0]
-    if (
-        not parent.endswith(".fill_key")
-        or interval["calls"] != "1"
-        or name != parent.removesuffix(".fill_key") + ".key_dispatch"
-    ):
-        raise ValueError("key evidence must belong to the selected keyed component")
+    if len(keyed) != 1 or any(name.endswith(".fill") for name, _ in points):
+        raise ValueError("expected one keyed fill per selected sample")
+    _, interval = keyed[0]
     if any(interval[clock] != metrics[clock] for clock in ("wall_ns", "thread_cpu_ns")):
         raise ValueError("keyed replay did not time the production call")
-    key = DispatchedKey(int(counts["key_count"]), int(counts["key_ordinal"]))
-    if counts["calls"] != "1" or not 1 <= key.ordinal <= key.count:
+    key = DispatchedKey(int(interval["key_count"]), int(interval["key_ordinal"]))
+    if interval["calls"] != "1" or not 1 <= key.ordinal <= key.count:
         raise ValueError(f"invalid production key dispatch {key}")
     return key
 
 
-def dispatched_key(transcript: str) -> DispatchedKey | None:
+def dispatched_key(transcript: str, *, required: bool = False) -> DispatchedKey | None:
     """Each verified REPLAY owns the points that precede the next sample or suite summary."""
     observed = set()
     metrics = None
@@ -67,7 +60,10 @@ def dispatched_key(transcript: str) -> DispatchedKey | None:
         raise ValueError(
             "one selector dispatched different production key slots across captures"
         )
-    return next(iter(observed), None)
+    key = next(iter(observed), None)
+    if required and key is None:
+        raise ValueError("declared keyed operation did not dispatch a key")
+    return key
 
 
 def verify_complete(source: str, operations: dict[str, DispatchedKey]) -> None:

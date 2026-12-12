@@ -13,9 +13,21 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     #[track_caller]
     #[inline]
     fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure_with_counts(point, &[], operation)
+    }
+
+    /// Measure a synchronous operation with counters known at its production call site.
+    #[track_caller]
+    #[inline]
+    fn measure_with_counts<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
         let start = self.enter(point);
         let result = operation();
-        self.leave(start, &[]);
+        self.leave(start, counts);
         result
     }
 
