@@ -130,14 +130,15 @@ pub(crate) fn root_flag(edge: &crate::edge::Edge) -> String {
     let start = std::path::Path::new(edge.start.0.as_ref());
     let here = std::path::Path::new(edge.here.0.as_ref());
     let display = if let Ok(relative) = start.strip_prefix(here) {
-        let cleaned: std::path::PathBuf = relative
+        let raw = relative
             .components()
             .skip_while(|part| matches!(part, std::path::Component::CurDir))
-            .collect();
-        if cleaned.as_os_str().is_empty() {
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if raw.is_empty() {
             return String::new();
         }
-        let raw = cleaned.display().to_string();
         if raw.starts_with('-') {
             format!("./{raw}")
         } else {
