@@ -106,6 +106,8 @@ pub struct PrefixPassInput<'a, T> {
     pub source: OpenFileBytes<'a>,
     /// Dictionary words indexed by grammar `KindBits`.
     pub kind_words: &'a [ryo_table::CellWord],
+    /// Dictionary words indexed by grammar `FieldCode`.
+    pub field_words: &'a [ryo_table::CellWord],
     /// Per-kind text carriage flags indexed by `KindBits`.
     pub text_kinds: &'a [TextCarriage],
 }

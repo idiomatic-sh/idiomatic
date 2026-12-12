@@ -1322,6 +1322,7 @@ fn run_group_prefix_passes<S, H, P, O, F>(
                 tree: lent_file.tree,
                 source: ryo_operators::OpenFileBytes::from(<&[u8]>::from(loop_ctx.source_bytes)),
                 kind_words: group.kind_words.as_slice(),
+                field_words: group.fixed_field_words.as_slice(),
                 text_kinds: &group.text_kinds,
             },
             |rel| {

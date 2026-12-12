@@ -84,8 +84,9 @@ impl<I: Instruments> StopsService<I> {
         if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
             return StopAnswer::Proceed;
         }
-        if crate::run::concepts::prefix::service::is_known_empty(program, node, buffers, inputs)
-            == Presence::Present
+        if crate::run::concepts::prefix::service::is_known_empty(
+            program, node, buffers, inputs, resources,
+        ) == Presence::Present
         {
             return StopAnswer::Empty;
         }

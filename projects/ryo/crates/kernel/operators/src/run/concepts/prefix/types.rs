@@ -2,7 +2,7 @@
 
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
-    PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
+    PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
 };
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use ryo_table::Position;
@@ -52,6 +52,10 @@ pub(crate) enum MatcherEvalStatus {
     AllKindsOwn,
     /// Pure kind-only matcher evaluated non-empty under `NativeExtent::Whole` (read from `FileTree` CSR).
     AllKindsWhole,
+    /// Multi-hop `TreePattern` eligible under `NativeExtent::Own`, deferred for lazy on-demand evaluation.
+    PendingOwn,
+    /// Multi-hop `TreePattern` eligible under `NativeExtent::Whole`, deferred for lazy on-demand evaluation.
+    PendingWhole,
 }
 
 /// Epoch-stamped per-matcher result stored in [`PrefixScratch::states`] (16 bytes).
@@ -78,6 +82,8 @@ pub(crate) struct PrefixKindDispatch {
     pub kind_offsets: Vec<PrefixDispatchOffset>,
     /// Flat CSR matcher entries.
     pub kind_entries: Vec<PrefixMatcherId>,
+    /// Lazily resolved `KindBits` CSR for `TreePattern` matchers.
+    pub pattern_dispatch: PatternKindDispatch,
 }
 
 /// Reusable worker-local scratch for single-pass syntax prefix execution and lazy materialization.
@@ -103,6 +109,26 @@ pub(crate) struct PrefixScratch {
     pub multi_hits: Vec<PrefixHit>,
     /// Reusable per-kind scratch listing active non-trivial matchers on the current kind.
     pub kind_active: Vec<PrefixMatcherId>,
+    /// Per-file active multi-hop tree-pattern matchers executed after the single-node CSR pass.
+    pub pattern_active: Vec<PrefixMatcherId>,
+    /// Per-`KindBits` epoch stamps caching span-bounds validity for `upstream_text_kinds` (`Own` extent).
+    pub spans_valid_own: Vec<PrefixEpoch>,
+    /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Own` extent).
+    pub spans_invalid_own: Vec<PrefixEpoch>,
+    /// Per-`KindBits` epoch stamps caching span-bounds validity (`Whole` extent).
+    pub spans_valid_whole: Vec<PrefixEpoch>,
+    /// Per-`KindBits` epoch stamps caching span-bounds invalidity (`Whole` extent).
+    pub spans_invalid_whole: Vec<PrefixEpoch>,
+    /// File epoch when every `TextCarriage::Carries` element in `Own` passed span validation.
+    pub all_spans_valid_own: PrefixEpoch,
+    /// File epoch when at least one `TextCarriage::Carries` element in `Own` failed span validation.
+    pub all_spans_invalid_own: PrefixEpoch,
+    /// File epoch when every `TextCarriage::Carries` element in `Whole` passed span validation.
+    pub all_spans_valid_whole: PrefixEpoch,
+    /// File epoch when at least one `TextCarriage::Carries` element in `Whole` failed span validation.
+    pub all_spans_invalid_whole: PrefixEpoch,
+    /// Reusable stack for `Axis(Descendant)` walks inside multi-hop patterns (shrunk in `ended`).
+    pub desc_stack: Vec<Position>,
     /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
     pub dispatch_cache: PrefixKindDispatch,
     /// Fingerprint of the program cached inside `root_matchers`.

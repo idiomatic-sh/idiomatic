@@ -591,6 +591,7 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
             tree: run.tree,
             source: OpenFileBytes::from(run.source),
             kind_words: run.kind_words,
+            field_words: &[],
             text_kinds: run.text_kinds,
         },
         |rel| {
@@ -1322,6 +1323,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             tree: &tree,
             source: OpenFileBytes::from(source.as_slice()),
             kind_words,
+            field_words: &[],
             text_kinds: &text_kinds,
         },
         |_| NativeExtent::Own,

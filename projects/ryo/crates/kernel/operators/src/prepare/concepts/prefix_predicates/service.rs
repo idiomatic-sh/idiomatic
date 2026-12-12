@@ -4,11 +4,11 @@ use crate::compare::types::{
     BoundComparison, BoundPredicate, Comparator, LiteralWord, Membership, PredicateOutcome, Scalar,
 };
 use crate::prepare::concepts::prefix::schema::{
-    CompiledExpr, KindConstraint, PredKey, PrefixCompiler,
+    CompiledExpr, KindConstraint, PredKey, PrefixColMap, PrefixCompiler,
 };
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ConditionNeeds, PrefixAtom, PrefixCondition, PrefixExpr, PrefixOutCol,
-    PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId,
+    PrefixPatternBytes, PrefixPhysicalCol, PrefixPredicateId, PrefixReg,
 };
 use ryo_symbols::{Lookup, TextBytes, TextId};
 use ryo_table::CellKind;
@@ -159,25 +159,83 @@ fn or_expr(
     }
 }
 
-/// Resolve a `Scalar::Column(0, col, Symbol)` against `cols`, returning `Kind` or `Text`.
-fn resolve_symbol_col(scalar: &Scalar, cols: &[PrefixOutCol]) -> Option<PrefixPhysicalCol> {
+/// Look up `(source, col)` in a [`PrefixColMap`] without allocating or cloning scalar AST nodes.
+#[inline]
+pub(crate) fn resolve_col_map(
+    cols: PrefixColMap<'_>,
+    source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    col: ryo_table::ColumnNumber,
+) -> Option<PrefixOutCol> {
+    let Ok(idx) = usize::try_from(u32::from(col)) else {
+        return None;
+    };
+    match cols {
+        PrefixColMap::Single(slice) => (usize::from(source) == 0)
+            .then(|| slice.get(idx).copied())
+            .flatten(),
+        PrefixColMap::Pair { left, right } => match usize::from(source) {
+            0 => left.get(idx).copied(),
+            1 => right.get(idx).copied(),
+            _ => None,
+        },
+        PrefixColMap::Side {
+            source: expected,
+            cols: slice,
+        } => (source == expected)
+            .then(|| slice.get(idx).copied())
+            .flatten(),
+    }
+}
+
+/// Register paired with its resolved symbol column (`Kind`, `Text`, or `Field`).
+pub(crate) struct RegSymbolCol {
+    /// Target pattern register.
+    pub reg: PrefixReg,
+    /// Resolved symbol physical column (`Kind`, `Text`, or `Field`).
+    pub col: PrefixPhysicalCol,
+}
+
+/// Resolve a `Scalar::Column(src, col, Symbol)` against `cols`, returning [`RegSymbolCol`].
+pub(crate) fn resolve_any_symbol_col(
+    scalar: &Scalar,
+    cols: PrefixColMap<'_>,
+) -> Option<RegSymbolCol> {
     let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
         return None;
     };
-    if usize::from(*source) != 0 {
-        return None;
-    }
-    let Ok(idx) = usize::try_from(u32::from(*col)) else {
-        return None;
-    };
-    match cols.get(idx)? {
-        PrefixOutCol::Tree(kind @ (PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text)) => {
-            Some(*kind)
-        }
+    match resolve_col_map(cols, *source, *col)? {
         PrefixOutCol::Tree(
-            PrefixPhysicalCol::Id | PrefixPhysicalCol::File | PrefixPhysicalCol::Span,
+            reg,
+            col @ (PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text | PrefixPhysicalCol::Field),
+        ) => Some(RegSymbolCol { reg, col }),
+        PrefixOutCol::Tree(
+            _,
+            PrefixPhysicalCol::Id
+            | PrefixPhysicalCol::File
+            | PrefixPhysicalCol::Span
+            | PrefixPhysicalCol::Ordinal,
         )
         | PrefixOutCol::Const(..) => None,
+    }
+}
+
+/// Resolve a `Scalar::Column(src, col, Symbol)` against `cols` for `target_reg`, returning `Kind` or `Text`.
+fn resolve_symbol_col(
+    scalar: &Scalar,
+    target_reg: PrefixReg,
+    cols: PrefixColMap<'_>,
+) -> Option<PrefixPhysicalCol> {
+    let resolved = resolve_any_symbol_col(scalar, cols)?;
+    if resolved.reg != target_reg {
+        return None;
+    }
+    match resolved.col {
+        PrefixPhysicalCol::Kind | PrefixPhysicalCol::Text => Some(resolved.col),
+        PrefixPhysicalCol::Field
+        | PrefixPhysicalCol::Id
+        | PrefixPhysicalCol::File
+        | PrefixPhysicalCol::Span
+        | PrefixPhysicalCol::Ordinal => None,
     }
 }
 
@@ -234,18 +292,23 @@ fn compile_membership(
             let id = intern_predicate(compiler, key, pred)?;
             Some(CompiledExpr::Atom(PrefixAtom::Text(id)))
         }
-        PrefixPhysicalCol::Id | PrefixPhysicalCol::File | PrefixPhysicalCol::Span => None,
+        PrefixPhysicalCol::Id
+        | PrefixPhysicalCol::File
+        | PrefixPhysicalCol::Span
+        | PrefixPhysicalCol::Ordinal
+        | PrefixPhysicalCol::Field => None,
     }
 }
 
-/// Compile a pre-bound `Scalar::Test` over a `Text` column into a [`CompiledExpr`].
+/// Compile a pre-bound `Scalar::Test` over a `Text` column of `target_reg` into a [`CompiledExpr`].
 fn compile_test(
     bound_cmp: &BoundComparison,
     subject: &Scalar,
-    cols: &[PrefixOutCol],
+    target_reg: PrefixReg,
+    cols: PrefixColMap<'_>,
     compiler: &mut PrefixCompiler,
 ) -> Option<CompiledExpr> {
-    if resolve_symbol_col(subject, cols)? != PrefixPhysicalCol::Text {
+    if resolve_symbol_col(subject, target_reg, cols)? != PrefixPhysicalCol::Text {
         return None;
     }
     let (key, pred) = match bound_cmp.as_ref() {
@@ -287,13 +350,60 @@ fn compile_test(
     Some(CompiledExpr::Atom(PrefixAtom::Text(id)))
 }
 
-/// Compile a `Select` scalar condition over `cols` into a [`CompiledExpr`].
+/// Compile a `Kind` or `Text` equality/inequality comparison into a [`CompiledExpr`].
+fn compile_compare_scalar(
+    op: Comparator,
+    left: &Scalar,
+    right: &Scalar,
+    target_reg: PrefixReg,
+    cols: PrefixColMap<'_>,
+    symbols: &impl Lookup,
+    compiler: &mut PrefixCompiler,
+) -> Option<CompiledExpr> {
+    let (col, word) = match (left, right) {
+        (col_expr, Scalar::Value(CellKind::Symbol, literal))
+        | (Scalar::Value(CellKind::Symbol, literal), col_expr) => (
+            resolve_symbol_col(col_expr, target_reg, cols)?,
+            LiteralWord(u64::from(*literal)),
+        ),
+        _ => return None,
+    };
+    if word.0 == u64::MAX {
+        return None;
+    }
+    let eq = op == Comparator::Equal;
+    match col {
+        PrefixPhysicalCol::Kind => Some(CompiledExpr::Atom(if eq {
+            PrefixAtom::KindEq(word)
+        } else {
+            PrefixAtom::KindNe(word)
+        })),
+        PrefixPhysicalCol::Text => {
+            let bytes = symbol_bytes(word, symbols)?;
+            let (key, pred) = if eq {
+                (PredKey::Eq(bytes.clone()), BytePredicate::Eq(bytes))
+            } else {
+                (PredKey::Ne(bytes.clone()), BytePredicate::Ne(bytes))
+            };
+            let id = intern_predicate(compiler, key, pred)?;
+            Some(CompiledExpr::Atom(PrefixAtom::Text(id)))
+        }
+        PrefixPhysicalCol::Id
+        | PrefixPhysicalCol::File
+        | PrefixPhysicalCol::Span
+        | PrefixPhysicalCol::Ordinal
+        | PrefixPhysicalCol::Field => None,
+    }
+}
+
+/// Compile a `Select` scalar condition over register `target_reg` into a [`CompiledExpr`].
 /// When `preserve_fault_shape == Present`, `Not(...)` and `Or(False, ...)` keep their exact
 /// syntactic structure so `extract_kinds` matches `native_tables::materialize_bucket`'s span-fault
 /// domain.
-pub(crate) fn compile_scalar(
+pub(crate) fn compile_reg_scalar(
     scalar: &Scalar,
-    cols: &[PrefixOutCol],
+    target_reg: PrefixReg,
+    cols: PrefixColMap<'_>,
     symbols: &impl Lookup,
     compiler: &mut PrefixCompiler,
     preserve_fault_shape: Presence,
@@ -304,18 +414,53 @@ pub(crate) fn compile_scalar(
             1 => Some(CompiledExpr::True),
             _ => None,
         },
-        Scalar::And(left, right) => Some(and_expr(
-            compile_scalar(left, cols, symbols, compiler, preserve_fault_shape)?,
-            compile_scalar(right, cols, symbols, compiler, preserve_fault_shape)?,
-            preserve_fault_shape,
-        )),
-        Scalar::Or(left, right) => Some(or_expr(
-            compile_scalar(left, cols, symbols, compiler, preserve_fault_shape)?,
-            compile_scalar(right, cols, symbols, compiler, preserve_fault_shape)?,
-            preserve_fault_shape,
-        )),
+        Scalar::And(left, right) => {
+            let lhs = compile_reg_scalar(
+                left,
+                target_reg,
+                cols,
+                symbols,
+                compiler,
+                preserve_fault_shape,
+            )?;
+            let rhs = compile_reg_scalar(
+                right,
+                target_reg,
+                cols,
+                symbols,
+                compiler,
+                preserve_fault_shape,
+            )?;
+            Some(and_expr(lhs, rhs, preserve_fault_shape))
+        }
+        Scalar::Or(left, right) => {
+            let lhs = compile_reg_scalar(
+                left,
+                target_reg,
+                cols,
+                symbols,
+                compiler,
+                preserve_fault_shape,
+            )?;
+            let rhs = compile_reg_scalar(
+                right,
+                target_reg,
+                cols,
+                symbols,
+                compiler,
+                preserve_fault_shape,
+            )?;
+            Some(or_expr(lhs, rhs, preserve_fault_shape))
+        }
         Scalar::Not(inner) => {
-            let inner_expr = compile_scalar(inner, cols, symbols, compiler, preserve_fault_shape)?;
+            let inner_expr = compile_reg_scalar(
+                inner,
+                target_reg,
+                cols,
+                symbols,
+                compiler,
+                preserve_fault_shape,
+            )?;
             if preserve_fault_shape == Presence::Present {
                 Some(CompiledExpr::Not(Box::new(inner_expr)))
             } else {
@@ -323,39 +468,10 @@ pub(crate) fn compile_scalar(
             }
         }
         Scalar::Compare(op @ (Comparator::Equal | Comparator::NotEqual), left, right) => {
-            let (col, word) = match (left.as_ref(), right.as_ref()) {
-                (col_expr, Scalar::Value(CellKind::Symbol, literal))
-                | (Scalar::Value(CellKind::Symbol, literal), col_expr) => (
-                    resolve_symbol_col(col_expr, cols)?,
-                    LiteralWord(u64::from(*literal)),
-                ),
-                _ => return None,
-            };
-            if word.0 == u64::MAX {
-                return None;
-            }
-            let eq = *op == Comparator::Equal;
-            match col {
-                PrefixPhysicalCol::Kind => Some(CompiledExpr::Atom(if eq {
-                    PrefixAtom::KindEq(word)
-                } else {
-                    PrefixAtom::KindNe(word)
-                })),
-                PrefixPhysicalCol::Text => {
-                    let bytes = symbol_bytes(word, symbols)?;
-                    let (key, pred) = if eq {
-                        (PredKey::Eq(bytes.clone()), BytePredicate::Eq(bytes))
-                    } else {
-                        (PredKey::Ne(bytes.clone()), BytePredicate::Ne(bytes))
-                    };
-                    let id = intern_predicate(compiler, key, pred)?;
-                    Some(CompiledExpr::Atom(PrefixAtom::Text(id)))
-                }
-                PrefixPhysicalCol::Id | PrefixPhysicalCol::File | PrefixPhysicalCol::Span => None,
-            }
+            compile_compare_scalar(*op, left, right, target_reg, cols, symbols, compiler)
         }
         Scalar::Member(left, items, membership) => {
-            let col = resolve_symbol_col(left, cols)?;
+            let col = resolve_symbol_col(left, target_reg, cols)?;
             let mut words = Vec::with_capacity(items.len());
             for item in items {
                 let Scalar::Value(CellKind::Symbol, word) = item else {
@@ -366,10 +482,12 @@ pub(crate) fn compile_scalar(
             compile_membership(col, &words, *membership, symbols, compiler)
         }
         Scalar::MemberSet(left, CellKind::Symbol, set, membership) => {
-            let col = resolve_symbol_col(left, cols)?;
+            let col = resolve_symbol_col(left, target_reg, cols)?;
             compile_membership(col, &set.words, *membership, symbols, compiler)
         }
-        Scalar::Test(bound_cmp, subject, _) => compile_test(bound_cmp, subject, cols, compiler),
+        Scalar::Test(bound_cmp, subject, _) => {
+            compile_test(bound_cmp, subject, target_reg, cols, compiler)
+        }
         Scalar::Column(..)
         | Scalar::Value(..)
         | Scalar::Compare(..)
@@ -377,6 +495,24 @@ pub(crate) fn compile_scalar(
         | Scalar::RejectedPattern(..)
         | Scalar::Call(..) => None,
     }
+}
+
+/// Compile a `Select` scalar condition over register `PrefixReg(0)` into a [`CompiledExpr`].
+pub(crate) fn compile_scalar(
+    scalar: &Scalar,
+    cols: &[PrefixOutCol],
+    symbols: &impl Lookup,
+    compiler: &mut PrefixCompiler,
+    preserve_fault_shape: Presence,
+) -> Option<CompiledExpr> {
+    compile_reg_scalar(
+        scalar,
+        PrefixReg(0),
+        PrefixColMap::Single(cols),
+        symbols,
+        compiler,
+        preserve_fault_shape,
+    )
 }
 
 /// Whether `expr` is a pure positive kind constraint matching `native_tables::materialize_bucket`.
@@ -495,6 +631,9 @@ pub(crate) fn extract_kinds(expr: &CompiledExpr, reads_base_text: Presence) -> K
 
 /// Whether a top-level kind atom is already guaranteed by CSR dispatch over `required_kinds`.
 fn is_redundant_kind_atom(atom: &PrefixAtom, required_kinds: &[LiteralWord]) -> Presence {
+    if required_kinds.is_empty() {
+        return Presence::Absent;
+    }
     let redundant = match atom {
         PrefixAtom::KindEq(word) => required_kinds == [*word],
         PrefixAtom::KindIn(words) => required_kinds

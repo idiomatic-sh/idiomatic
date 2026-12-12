@@ -1,0 +1,561 @@
+//! Build canonical [`TreePattern`]s with all valid rarest-kind [`AnchorPlan`]s and emitted register mappings.
+
+use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, PredKey};
+use crate::prepare::concepts::prefix::types::{
+    AnchorPlan, AnchorWeight, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx, PatternAxisSpec,
+    PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
+    PrefixOutCol, PrefixReg, TreePattern,
+};
+use crate::prepare::concepts::prefix_fields::service::build_node_check;
+use crate::prepare::types::BoundGraph;
+use ryo_table::{CellWord, Count};
+use ryo_tree::{KindBits, Presence};
+
+/// Emitted register list paired with output columns remapped into `0..emit_regs.len()`.
+struct EmitMapping {
+    /// Sorted unique registers emitted per matched hit tuple.
+    emit_regs: Box<[PrefixReg]>,
+    /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
+    remapped_output: Box<[PrefixOutCol]>,
+}
+
+/// Compiled [`TreePattern`] paired with output columns remapped to emitted hit slots `0..emit_regs.len()`.
+pub(crate) struct BuiltPattern {
+    /// Canonical multi-hop tree pattern ready for deduplication.
+    pub pattern: TreePattern,
+    /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
+    pub remapped_output: Box<[PrefixOutCol]>,
+}
+
+/// Index into a chain's `links` slice during greedy anchor planning.
+#[derive(Clone, Copy)]
+struct AnchorLinkIdx(usize);
+
+/// Selected next hop for greedy [`build_anchor_plan`] traversal.
+struct ChosenHop {
+    /// Index in `links` consumed by this hop.
+    link_idx: AnchorLinkIdx,
+    /// Runtime hop opcode.
+    op: HopOp,
+    /// Target register bound by this hop.
+    target: PrefixReg,
+    /// Static branching weight added to the anchor plan.
+    weight: AnchorWeight,
+}
+
+/// Pick the lowest-branching unused hop from any bound register to an unbound register.
+fn pick_next_hop(
+    links: &[ChainLink],
+    axis_indices: &[Option<PatternAxisIdx>],
+    used_links: &[Presence],
+    bound: [Presence; MAX_PATTERN_REGS],
+) -> Option<ChosenHop> {
+    let mut best: Option<ChosenHop> = None;
+    for (link_idx, link) in links.iter().enumerate() {
+        if used_links.get(link_idx).copied() != Some(Presence::Absent) {
+            continue;
+        }
+        let cand = match link {
+            ChainLink::ParentChild { parent, child } => {
+                let p_idx = usize::from(parent.0);
+                let c_idx = usize::from(child.0);
+                if bound.get(c_idx).copied() == Some(Presence::Present)
+                    && bound.get(p_idx).copied() == Some(Presence::Absent)
+                {
+                    Some(ChosenHop {
+                        link_idx: AnchorLinkIdx(link_idx),
+                        op: HopOp::ToParent {
+                            from: *child,
+                            target: *parent,
+                        },
+                        target: *parent,
+                        weight: AnchorWeight(1),
+                    })
+                } else if bound.get(p_idx).copied() == Some(Presence::Present)
+                    && bound.get(c_idx).copied() == Some(Presence::Absent)
+                {
+                    Some(ChosenHop {
+                        link_idx: AnchorLinkIdx(link_idx),
+                        op: HopOp::ToChild {
+                            from: *parent,
+                            target: *child,
+                        },
+                        target: *child,
+                        weight: AnchorWeight(4),
+                    })
+                } else {
+                    None
+                }
+            }
+            ChainLink::Axis {
+                from,
+                related,
+                direction,
+                ..
+            } => {
+                let f_idx = usize::from(from.0);
+                let r_idx = usize::from(related.0);
+                if bound.get(f_idx).copied() == Some(Presence::Present)
+                    && bound.get(r_idx).copied() == Some(Presence::Absent)
+                    && let Some(axis) = axis_indices.get(link_idx).copied().flatten()
+                {
+                    let is_functional = matches!(
+                        direction,
+                        crate::prepare::concepts::prefix::types::AxisPatternDir::Parent
+                            | crate::prepare::concepts::prefix::types::AxisPatternDir::NearestAncestor
+                            | crate::prepare::concepts::prefix::types::AxisPatternDir::NextSibling
+                            | crate::prepare::concepts::prefix::types::AxisPatternDir::PreviousSibling
+                    );
+                    Some(ChosenHop {
+                        link_idx: AnchorLinkIdx(link_idx),
+                        op: HopOp::Axis {
+                            from: *from,
+                            target: *related,
+                            axis,
+                        },
+                        target: *related,
+                        weight: AnchorWeight(if is_functional { 2 } else { 8 }),
+                    })
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(next) = cand
+            && best
+                .as_ref()
+                .is_none_or(|prev| next.weight.0 < prev.weight.0)
+        {
+            best = Some(next);
+            if best.as_ref().is_some_and(|item| item.weight.0 == 1) {
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// Build one [`AnchorPlan`] starting at `anchor` using greedy preference for O(1) `ToParent` hops.
+fn build_anchor_plan(
+    reg_count: Count,
+    links: &[ChainLink],
+    axis_indices: &[Option<PatternAxisIdx>],
+    anchor: PrefixReg,
+) -> Option<AnchorPlan> {
+    let total_regs = usize::from(reg_count);
+    let mut bound = [Presence::Absent; MAX_PATTERN_REGS];
+    let anchor_idx = usize::from(anchor.0);
+    *bound.get_mut(anchor_idx)? = Presence::Present;
+    let mut bound_count = 1_usize;
+    let mut used_links = vec![Presence::Absent; links.len()];
+    let mut hops: Vec<HopOp> = Vec::with_capacity(links.len());
+    let mut branch_weight = 0_u8;
+
+    while bound_count < total_regs {
+        let next = pick_next_hop(links, axis_indices, &used_links, bound)?;
+        if let Some(slot) = used_links.get_mut(next.link_idx.0) {
+            *slot = Presence::Present;
+        }
+        if let Some(slot) = bound.get_mut(usize::from(next.target.0)) {
+            *slot = Presence::Present;
+        }
+        bound_count += 1;
+        branch_weight = branch_weight.saturating_add(next.weight.0);
+        hops.push(next.op);
+    }
+
+    // Any remaining unused links connect two already-bound registers; verify them explicitly.
+    for (link_idx, link) in links.iter().enumerate() {
+        if used_links.get(link_idx).copied() == Some(Presence::Present) {
+            continue;
+        }
+        match link {
+            ChainLink::ParentChild { parent, child } => {
+                hops.push(HopOp::VerifyParent {
+                    child: *child,
+                    parent: *parent,
+                });
+            }
+            ChainLink::Axis { .. } => {
+                // Closing a cycle with a transitive axis link is not supported; skip this anchor.
+                return None;
+            }
+        }
+    }
+
+    Some(AnchorPlan {
+        anchor,
+        hops: hops.into_boxed_slice(),
+        branch_weight: AnchorWeight(branch_weight),
+    })
+}
+
+/// Compute the minimal sorted emitted register slice and remap `output_cols` into `0..emit_regs.len()`.
+fn build_emit_regs(output_cols: &[PrefixOutCol], fallback_anchor: PrefixReg) -> EmitMapping {
+    let mut emit_regs: Vec<PrefixReg> = Vec::with_capacity(MAX_PATTERN_REGS);
+    for col in output_cols {
+        if let PrefixOutCol::Tree(reg, _) = col
+            && !emit_regs.contains(reg)
+        {
+            emit_regs.push(*reg);
+        }
+    }
+    if emit_regs.is_empty() {
+        // Constant-only or 0-column output still needs 1 register word per hit to count rows.
+        emit_regs.push(fallback_anchor);
+    } else {
+        emit_regs.sort_unstable();
+    }
+    let remapped: Vec<PrefixOutCol> = output_cols
+        .iter()
+        .map(|col| match *col {
+            PrefixOutCol::Tree(reg, phys) => {
+                let slot = emit_regs
+                    .iter()
+                    .position(|entry| *entry == reg)
+                    .and_then(|idx| match u8::try_from(idx) {
+                        Ok(raw) => Some(PrefixReg(raw)),
+                        Err(_) => None,
+                    })
+                    .unwrap_or(PrefixReg(0));
+                PrefixOutCol::Tree(slot, phys)
+            }
+            other @ PrefixOutCol::Const(..) => other,
+        })
+        .collect();
+    EmitMapping {
+        emit_regs: emit_regs.into_boxed_slice(),
+        remapped_output: remapped.into_boxed_slice(),
+    }
+}
+
+/// Deduplicate and sort a slice of `LiteralWord`s into a boxed slice.
+fn canonical_words(words: &[LiteralWord]) -> Box<[LiteralWord]> {
+    let mut out = words.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out.into_boxed_slice()
+}
+
+/// Lower a multi-register [`ChainState`] into a canonical [`BuiltPattern`], or `None` if no valid
+/// kind-constrained anchor can reach every register.
+pub(crate) fn build_tree_pattern(chain: &ChainState) -> Option<BuiltPattern> {
+    if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
+        return None;
+    }
+    let _rel = chain.elements_rel?;
+    let mut nodes: Vec<NodeCheck> = Vec::with_capacity(chain.regs.len());
+    for reg in &chain.regs {
+        nodes.push(build_node_check(reg)?);
+    }
+    let mut axes: Vec<PatternAxisSpec> = Vec::new();
+    let mut axis_indices: Vec<Option<PatternAxisIdx>> = Vec::with_capacity(chain.links.len());
+    for link in &chain.links {
+        match link {
+            ChainLink::ParentChild { .. } => axis_indices.push(None),
+            ChainLink::Axis {
+                direction,
+                domain,
+                exists,
+                ..
+            } => {
+                let Ok(idx) = u8::try_from(axes.len()) else {
+                    return None;
+                };
+                axes.push(PatternAxisSpec {
+                    direction: *direction,
+                    domain: domain.clone(),
+                    exists: *exists,
+                });
+                axis_indices.push(Some(PatternAxisIdx(idx)));
+            }
+        }
+    }
+
+    let mut anchors: Vec<AnchorPlan> = Vec::new();
+    for (reg_idx, node) in nodes.iter().enumerate() {
+        if node.required_kinds.is_empty() {
+            continue;
+        }
+        let Ok(raw_reg) = u8::try_from(reg_idx) else {
+            continue;
+        };
+        if let Some(plan) = build_anchor_plan(
+            Count::from(nodes.len()),
+            &chain.links,
+            &axis_indices,
+            PrefixReg(raw_reg),
+        ) {
+            anchors.push(plan);
+        }
+    }
+    let first_anchor = anchors.first()?.anchor;
+    let mapped = build_emit_regs(&chain.output_cols, first_anchor);
+
+    let mut upstream_text_kinds = chain.upstream_text_kinds.clone();
+    let mut upstream_all_spans = chain.upstream_all_spans;
+    for (reg, node) in chain.regs.iter().zip(&nodes) {
+        if reg.reads_base_text == Presence::Present {
+            if reg.unfiltered_text_source == Presence::Present || node.required_kinds.is_empty() {
+                upstream_all_spans = Presence::Present;
+            } else {
+                upstream_text_kinds.extend_from_slice(&node.required_kinds);
+            }
+        }
+    }
+    let pattern = TreePattern {
+        nodes: nodes.into_boxed_slice(),
+        axes: axes.into_boxed_slice(),
+        guards: chain.guards.clone().into_boxed_slice(),
+        checks: chain.checks.clone().into_boxed_slice(),
+        anchors: anchors.into_boxed_slice(),
+        emit_regs: mapped.emit_regs,
+        upstream_text_kinds: canonical_words(&upstream_text_kinds),
+        upstream_text_fields: canonical_words(&chain.upstream_text_fields),
+        rhs_text_kinds: canonical_words(&chain.rhs_text_kinds),
+        rhs_text_fields: canonical_words(&chain.rhs_text_fields),
+        upstream_all_spans,
+        rhs_all_spans: chain.rhs_all_spans,
+    };
+    Some(BuiltPattern {
+        pattern,
+        remapped_output: mapped.remapped_output,
+    })
+}
+
+/// Append all resolved `KindBits` for `required` into `out`, deduplicated in ascending order.
+fn push_resolved_codes(
+    required: &[LiteralWord],
+    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    out: &mut Vec<KindBits>,
+) {
+    let mut local: Vec<KindBits> = Vec::new();
+    for &word in required {
+        if let Some(codes) = word_to_codes.get(&word) {
+            local.extend_from_slice(codes);
+        }
+    }
+    local.sort_unstable();
+    local.dedup();
+    out.extend_from_slice(&local);
+}
+
+/// Build the flat CSR [`PatternKindDispatch`] resolving every `TreePattern` kind word to `KindBits` once.
+pub(crate) fn build_pattern_dispatch(
+    matchers: &[PrefixMatcher],
+    kind_words: &[CellWord],
+) -> PatternKindDispatch {
+    if kind_words.is_empty()
+        || !matchers
+            .iter()
+            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
+    {
+        return PatternKindDispatch::default();
+    }
+    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
+        rustc_hash::FxHashMap::default();
+    for (code_idx, &word) in kind_words.iter().enumerate() {
+        if let Ok(code) = u16::try_from(code_idx) {
+            word_to_codes
+                .entry(LiteralWord(u64::from(word)))
+                .or_default()
+                .push(KindBits::from(code));
+        }
+    }
+    let mut matcher_node_base = Vec::with_capacity(matchers.len());
+    let mut matcher_text_base = Vec::with_capacity(matchers.len());
+    let mut node_offsets: Vec<PrefixDispatchOffset> = Vec::new();
+    let mut node_codes: Vec<KindBits> = Vec::new();
+    let mut text_offsets: Vec<PrefixDispatchOffset> = Vec::new();
+    let mut text_codes: Vec<KindBits> = Vec::new();
+
+    for matcher in matchers {
+        let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
+            matcher_node_base.push(PrefixDispatchOffset(u32::MAX));
+            matcher_text_base.push(PrefixDispatchOffset(u32::MAX));
+            continue;
+        };
+        let node_base = u32::try_from(node_offsets.len()).unwrap_or(u32::MAX);
+        let text_base = u32::try_from(text_offsets.len()).unwrap_or(u32::MAX);
+        matcher_node_base.push(PrefixDispatchOffset(node_base));
+        matcher_text_base.push(PrefixDispatchOffset(text_base));
+        for node in &pattern.nodes {
+            node_offsets.push(PrefixDispatchOffset(
+                u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
+            ));
+            push_resolved_codes(&node.required_kinds, &word_to_codes, &mut node_codes);
+        }
+        text_offsets.push(PrefixDispatchOffset(
+            u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+        ));
+        push_resolved_codes(
+            &pattern.upstream_text_kinds,
+            &word_to_codes,
+            &mut text_codes,
+        );
+        text_offsets.push(PrefixDispatchOffset(
+            u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+        ));
+        push_resolved_codes(&pattern.rhs_text_kinds, &word_to_codes, &mut text_codes);
+    }
+    node_offsets.push(PrefixDispatchOffset(
+        u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
+    ));
+    text_offsets.push(PrefixDispatchOffset(
+        u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
+    ));
+    PatternKindDispatch {
+        matcher_node_base: matcher_node_base.into_boxed_slice(),
+        matcher_text_base: matcher_text_base.into_boxed_slice(),
+        node_offsets: node_offsets.into_boxed_slice(),
+        node_codes: node_codes.into_boxed_slice(),
+        text_offsets: text_offsets.into_boxed_slice(),
+        text_codes: text_codes.into_boxed_slice(),
+    }
+}
+
+/// Map each dictionary kind word in `kind_words` to the grammar codes that carry it.
+fn map_kind_word_codes(
+    kind_words: &[CellWord],
+) -> rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> {
+    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
+        rustc_hash::FxHashMap::default();
+    for (code_idx, &word) in kind_words.iter().enumerate() {
+        if let Ok(code) = u16::try_from(code_idx) {
+            word_to_codes
+                .entry(LiteralWord(u64::from(word)))
+                .or_default()
+                .push(KindBits::from(code));
+        }
+    }
+    word_to_codes
+}
+
+/// Scatter one single-node matcher into CSR `entries` across all grammar codes for its required kinds.
+fn scatter_matcher(
+    id: PrefixMatcherId,
+    required_kinds: &[LiteralWord],
+    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
+    cursor: &mut [PrefixDispatchOffset],
+    entries: &mut [PrefixMatcherId],
+) {
+    for &word in required_kinds {
+        let Some(codes) = word_to_codes.get(&word) else {
+            continue;
+        };
+        for &code in codes {
+            let Some(pos) = cursor.get_mut(usize::from(u16::from(code))) else {
+                continue;
+            };
+            let dst = usize::try_from(pos.0).unwrap_or(usize::MAX);
+            if let Some(entry) = entries.get_mut(dst) {
+                *entry = id;
+            }
+            pos.0 = pos.0.saturating_add(1);
+        }
+    }
+}
+
+/// Build the flat CSR `(kind_offsets, kind_entries)` indexed by `u16 KindBits` for single-node matchers.
+pub(crate) fn build_kind_dispatch(
+    matchers: &[PrefixMatcher],
+    kind_words: &[CellWord],
+    offsets: &mut Vec<PrefixDispatchOffset>,
+    entries: &mut Vec<PrefixMatcherId>,
+) {
+    offsets.clear();
+    entries.clear();
+    if kind_words.is_empty() || matchers.is_empty() {
+        return;
+    }
+    let word_to_codes = map_kind_word_codes(kind_words);
+    let kind_count = kind_words.len();
+    let mut counts = vec![0_u32; kind_count];
+    for matcher in matchers {
+        let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
+            continue;
+        };
+        for &word in required_kinds {
+            if let Some(codes) = word_to_codes.get(&word) {
+                for &code in codes {
+                    if let Some(slot) = counts.get_mut(usize::from(u16::from(code))) {
+                        *slot = slot.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+    offsets.resize(kind_count + 1, PrefixDispatchOffset(0));
+    let mut total = 0_u32;
+    for (idx, count) in counts.iter().enumerate() {
+        if let Some(slot) = offsets.get_mut(idx) {
+            *slot = PrefixDispatchOffset(total);
+        }
+        total = total.saturating_add(*count);
+    }
+    if let Some(last) = offsets.last_mut() {
+        *last = PrefixDispatchOffset(total);
+    }
+    let Ok(total_usize) = usize::try_from(total) else {
+        offsets.clear();
+        return;
+    };
+    entries.resize(total_usize, PrefixMatcherId(0));
+    let mut cursor = offsets.clone();
+    for (matcher_idx, matcher) in matchers.iter().enumerate() {
+        let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
+            continue;
+        };
+        let Ok(mid) = u32::try_from(matcher_idx) else {
+            break;
+        };
+        scatter_matcher(
+            PrefixMatcherId(mid),
+            required_kinds,
+            &word_to_codes,
+            &mut cursor,
+            entries,
+        );
+    }
+}
+
+/// Compute a deterministic 64-bit fingerprint over predicates, full matchers, bindings, and graph topology.
+pub(crate) fn compute_fingerprint(
+    graph: &BoundGraph,
+    pred_keys: &rustc_hash::FxHashMap<
+        PredKey,
+        crate::prepare::concepts::prefix::types::PrefixPredicateId,
+    >,
+    matchers: &[PrefixMatcher],
+    node_to_matcher: &[Option<PrefixMatcherId>],
+) -> PrefixFingerprint {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let mut hasher = rustc_hash::FxHasher::default();
+    pred_keys.len().hash(&mut hasher);
+    let mut ordered_preds: Vec<(u32, &PredKey)> =
+        pred_keys.iter().map(|(key, id)| (id.0, key)).collect();
+    ordered_preds.sort_unstable_by_key(|&(id, _)| id);
+    for (id, key) in ordered_preds {
+        id.hash(&mut hasher);
+        key.hash(&mut hasher);
+    }
+    matchers.len().hash(&mut hasher);
+    for matcher in matchers {
+        matcher.hash(&mut hasher);
+    }
+    graph.nodes.len().hash(&mut hasher);
+    for (node, entry) in graph.nodes.iter().zip(node_to_matcher) {
+        entry
+            .map_or(u64::MAX, |id| u64::from(id.0))
+            .hash(&mut hasher);
+        node.inputs.len().hash(&mut hasher);
+        for &input in &node.inputs {
+            u32::from(input).hash(&mut hasher);
+        }
+    }
+    let finished = hasher.finish();
+    PrefixFingerprint(if finished == 0 { 1 } else { finished })
+}

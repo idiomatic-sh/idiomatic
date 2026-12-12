@@ -109,6 +109,20 @@ fn discover_root_matchers(
             if !found.contains(&mid) {
                 found.push(mid);
             }
+            if let Some(matcher) = prefix
+                .matchers
+                .get(usize::try_from(mid.0).unwrap_or(usize::MAX))
+                && let crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(pattern) =
+                    &matcher.plan
+            {
+                for node in &pattern.nodes {
+                    if let Some(seed_mid) = node.seed
+                        && !found.contains(&seed_mid)
+                    {
+                        found.push(seed_mid);
+                    }
+                }
+            }
             continue;
         }
         let Some(bound) = program.as_ref().nodes.get(idx) else {
@@ -210,47 +224,103 @@ pub fn run_prefix_pass<S, T>(
     execute_active_pass(program, input, resolve_extent, buffers);
 }
 
-/// O(1) stop check returning `Presence::Present` iff `node` was proved empty by `PrefixScratch`.
+/// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
+/// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
+/// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
 pub(crate) fn is_known_empty<S>(
     program: &PreparedProgram,
     node: PlanNodeId,
-    buffers: &FileBuffers<S>,
+    buffers: &mut FileBuffers<S>,
     inputs: &impl PlanInputs<S>,
+    resources: &mut impl Resources,
 ) -> Presence
 where
     S: Tables,
 {
-    let scratch = &buffers.as_ref().prefix;
-    if scratch.suspended_depth.0 > 0 {
-        return Presence::Absent;
-    }
-    let prefix = &program.as_ref().prefix;
-    if scratch.evaluated_fingerprint != prefix.fingerprint {
-        return Presence::Absent;
-    }
-    let Some(mid) = prefix
-        .node_to_matcher
-        .get(plan_index(node).0)
-        .copied()
-        .flatten()
-    else {
-        return Presence::Absent;
+    let (mid, matcher_rel, edges_rel) = {
+        let scratch = &buffers.as_ref().prefix;
+        if scratch.suspended_depth.0 > 0 {
+            return Presence::Absent;
+        }
+        let prefix = &program.as_ref().prefix;
+        if scratch.evaluated_fingerprint != prefix.fingerprint {
+            return Presence::Absent;
+        }
+        let Some(mid) = prefix
+            .node_to_matcher
+            .get(plan_index(node).0)
+            .copied()
+            .flatten()
+        else {
+            return Presence::Absent;
+        };
+        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+        let (Some(matcher), Some(&state)) = (prefix.matchers.get(idx), scratch.states.get(idx))
+        else {
+            return Presence::Absent;
+        };
+        if state.epoch != scratch.file_epoch {
+            return Presence::Absent;
+        }
+        (mid, matcher.relation, matcher.edges_relation)
+    };
+    let extent = match (
+        inputs.native_extent(matcher_rel),
+        edges_rel.map(|edge_rel| inputs.native_extent(edge_rel)),
+    ) {
+        (NativeExtent::Own, None | Some(NativeExtent::Own)) => NativeExtent::Own,
+        (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => NativeExtent::Whole,
+        _ => return Presence::Absent,
     };
     let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-    let (Some(matcher), Some(&state)) = (prefix.matchers.get(idx), scratch.states.get(idx)) else {
-        return Presence::Absent;
-    };
-    if state.epoch != scratch.file_epoch {
-        return Presence::Absent;
-    }
-    if matches!(
-        (state.status, inputs.native_extent(matcher.relation)),
+    let status = buffers
+        .as_ref()
+        .prefix
+        .states
+        .get(idx)
+        .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
+    match (status, extent) {
         (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-    ) {
-        Presence::Present
-    } else {
-        Presence::Absent
+        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => Presence::Present,
+        (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
+        | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole) => {
+            let field_words = match inputs.field_words() {
+                crate::run::types::FieldWords::Fixed(words)
+                | crate::run::types::FieldWords::File(words) => words,
+            };
+            let pass_in = PrefixPassInput {
+                tree: inputs.tree(),
+                source: resources.source(),
+                kind_words: inputs.kind_words(),
+                field_words,
+                text_kinds: inputs.text_kinds(),
+            };
+            crate::run::concepts::prefix_pattern_eval::service::eval_pending_matcher(
+                &program.as_ref().prefix,
+                mid,
+                &pass_in,
+                Some(Count::from(
+                    crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
+                )),
+                &mut buffers.as_mut().prefix,
+            );
+            let after = buffers
+                .as_ref()
+                .prefix
+                .states
+                .get(idx)
+                .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
+            if matches!(
+                (after, extent),
+                (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                    | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+            ) {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        _ => Presence::Absent,
     }
 }
 
@@ -275,6 +345,8 @@ pub(crate) fn clear_file(scratch: &mut PrefixScratch) {
     scratch.multi_hits.clear();
     scratch.active_list.clear();
     scratch.kind_active.clear();
+    scratch.pattern_active.clear();
+    scratch.desc_stack.clear();
 }
 
 /// Clear per-file prefix state and shrink scratch arenas back to soft caps at file end.
@@ -291,6 +363,12 @@ pub(crate) fn end_file_and_shrink(scratch: &mut PrefixScratch) {
     }
     if scratch.kind_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
         scratch.kind_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.pattern_active.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.pattern_active.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
+    }
+    if scratch.desc_stack.capacity() > SOFT_CAP_PREFIX_ACTIVE {
+        scratch.desc_stack.shrink_to(SOFT_CAP_PREFIX_ACTIVE);
     }
 }
 

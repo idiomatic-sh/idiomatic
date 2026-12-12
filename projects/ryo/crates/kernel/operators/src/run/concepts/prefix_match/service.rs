@@ -1,15 +1,17 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
 
-use crate::compare::types::{LiteralWord, PredicateOutcome};
+use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, PrefixAtom, PrefixCondition, PrefixExpr,
+    BytePredicate, FieldCondition, NodeCheck, PatternChildOrdinal, PrefixAtom, PrefixCondition,
+    PrefixExpr,
 };
+use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::prepare::concepts::prefix_predicates::service::eval_predicate;
 use crate::run::concepts::resources::types::OpenFileBytes;
-use crate::run::types::TextCarriage;
+use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::TextBytes;
-use ryo_table::Position;
-use ryo_tree::{Presence, TokenText, TreeRead};
+use ryo_table::{CellWord, Position};
+use ryo_tree::{FieldCode, Presence, TokenText, TreeRead};
 
 /// Outcome of evaluating a [`PrefixCondition`] against one tree element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,4 +223,129 @@ pub(crate) fn eval_condition(
         }
         PrefixCondition::Tree(expr) => eval_expr(expr, predicates, kind_word, text, span),
     }
+}
+
+/// Evaluate a [`FieldCondition`] against `field_code` using `field_words` (`NO_FIELD` uses `matches_empty`).
+#[inline]
+pub(crate) fn eval_field_condition(
+    cond: &FieldCondition,
+    field_code: FieldCode,
+    field_words: &[CellWord],
+) -> Presence {
+    let idx = usize::from(u16::from(field_code));
+    let Some(&word) = field_words.get(idx) else {
+        return match cond {
+            FieldCondition::Positive { matches_empty, .. }
+            | FieldCondition::Negative { matches_empty, .. } => *matches_empty,
+        };
+    };
+    let target = LiteralWord(u64::from(word));
+    match cond {
+        FieldCondition::Positive { words, .. } => {
+            let found = if words.len() <= 8 {
+                words.contains(&target)
+            } else {
+                words.binary_search(&target).is_ok()
+            };
+            if found {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        FieldCondition::Negative { words, .. } => {
+            let excluded = if words.len() <= 8 {
+                words.contains(&target)
+            } else {
+                words.binary_search(&target).is_ok()
+            };
+            if excluded {
+                Presence::Absent
+            } else {
+                Presence::Present
+            }
+        }
+    }
+}
+
+/// Evaluate a child ordinal comparison (`lhs <op> rhs`).
+#[inline]
+pub(crate) const fn eval_ordinal_cmp(
+    lhs: PatternChildOrdinal,
+    rhs: PatternChildOrdinal,
+    op: Comparator,
+) -> Presence {
+    let holds = match op {
+        Comparator::Equal => lhs.0 == rhs.0,
+        Comparator::NotEqual => lhs.0 != rhs.0,
+        Comparator::Less => lhs.0 < rhs.0,
+        Comparator::LessOrEqual => lhs.0 <= rhs.0,
+        Comparator::Greater => lhs.0 > rhs.0,
+        Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
+    };
+    if holds {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Evaluate a complete [`NodeCheck`] on tree position `pos` with zero dictionary interning.
+#[inline]
+pub(crate) fn eval_node_check<T>(
+    check: &NodeCheck,
+    predicates: &[BytePredicate],
+    input: &PrefixPassInput<'_, T>,
+    pos: Position,
+) -> EvalOutcome
+where
+    T: TreeRead,
+{
+    if check.must_have_parent == Presence::Present
+        && (u32::from(pos) == 0 || input.tree.parent_of(pos) == pos)
+    {
+        return EvalOutcome::NoMatch;
+    }
+    if field_is_always(&check.field) == Presence::Absent
+        && eval_field_condition(&check.field, input.tree.field_of(pos), input.field_words)
+            == Presence::Absent
+    {
+        return EvalOutcome::NoMatch;
+    }
+    let kind_code = usize::from(u16::from(input.tree.kind_of(pos)));
+    let Some(&raw_kind_word) = input.kind_words.get(kind_code) else {
+        return EvalOutcome::Fallback;
+    };
+    let kind_word = LiteralWord(u64::from(raw_kind_word));
+    if !check.required_kinds.is_empty() {
+        let matched = if check.required_kinds.len() <= 8 {
+            check.required_kinds.contains(&kind_word)
+        } else {
+            check.required_kinds.binary_search(&kind_word).is_ok()
+        };
+        if !matched {
+            return EvalOutcome::NoMatch;
+        }
+    }
+    let text =
+        if check.needs_text == Presence::Present || check.reads_base_text == Presence::Present {
+            let carriage = input
+                .text_kinds
+                .get(kind_code)
+                .copied()
+                .unwrap_or(TextCarriage::Omitted);
+            let resolved = resolve_text(input.tree, input.source, pos, carriage);
+            if check.reads_base_text == Presence::Present && resolved.is_none() {
+                return EvalOutcome::Fallback;
+            }
+            resolved
+        } else {
+            Some(TextBytes::from([].as_slice()))
+        };
+    let span = if check.needs_span == Presence::Present {
+        resolve_span(input.tree, input.source, pos)
+    } else {
+        SpanBytes::NoSpan
+    };
+    eval_condition(&check.condition, predicates, kind_word, text, span)
 }
