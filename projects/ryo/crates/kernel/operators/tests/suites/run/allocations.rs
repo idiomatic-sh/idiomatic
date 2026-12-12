@@ -273,6 +273,7 @@ fn build_declared_work<'plan>(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
     let mut context = builder::Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };

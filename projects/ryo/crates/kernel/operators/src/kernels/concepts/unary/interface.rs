@@ -55,4 +55,15 @@ pub(crate) trait UnaryKernels {
     ) -> Result<(), OperatorFault>
     where
         R: Resources;
+    /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
+    fn run_render<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &crate::prepare::types::BoundNode,
+        args: &crate::operator_catalog::collections::operators::render_syntax::item::RenderSyntaxArguments,
+        source: &S::Reader<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources;
 }

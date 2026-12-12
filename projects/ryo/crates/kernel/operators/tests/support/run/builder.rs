@@ -141,6 +141,8 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
 }
 /// Source bytes and the dictionary used for rendering and interning.
 pub(crate) struct Context {
+    /// Captured renderer spellings by syntax context and requested node.
+    pub rendered: std::collections::BTreeMap<String, Vec<Option<String>>>,
     /// Per-worker interned text.
     pub dictionary: ryo_symbols::Dictionary,
     /// Contents of the open source file.
@@ -152,8 +154,17 @@ impl ops::RenderRows for &mut Context {
         requests: impl Iterator<Item = ops::RenderRequest<'a>>,
         mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
     ) -> Result<(), ops::OperatorFault> {
-        for _ in requests {
-            each(ops::RenderOutcome::NotApplicable)?;
+        use ryo_symbols::Intern as _;
+        for request in requests {
+            let text = self
+                .rendered
+                .get(request.context.as_ref())
+                .and_then(|words| words.get(usize::try_from(u32::from(request.node)).ok()?))
+                .and_then(Option::as_ref);
+            let outcome = text.map_or(ops::RenderOutcome::NotApplicable, |word| {
+                ops::RenderOutcome::Rendered(self.dictionary.intern(word.as_bytes().into()))
+            });
+            each(outcome)?;
         }
         Ok(())
     }
@@ -276,6 +287,7 @@ where
     });
     let node = nodes.last().ok_or(ops::OperatorFault::MissingInput)?;
     let mut context = Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };

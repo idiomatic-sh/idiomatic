@@ -1291,6 +1291,7 @@ fn run_real_plan(
     let driver = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
     let mut worker = running::open(&Store::<false>::default(), WorkerShare(1_usize.into()));
     let mut context = builder::Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary: dict,
         bytes: b"fixture text".to_vec(),
     };

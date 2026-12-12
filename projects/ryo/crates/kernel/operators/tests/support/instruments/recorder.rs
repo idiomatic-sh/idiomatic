@@ -38,48 +38,21 @@ pub(crate) fn operations_observed() {
                 "{point}"
             );
         }
-        if matches!(
-            kind,
-            ops::OperatorName::Select
-                | ops::OperatorName::Base
-                | ops::OperatorName::Axis
-                | ops::OperatorName::OrderedDfs
-                | ops::OperatorName::SubtreeClass
-                | ops::OperatorName::Worklist
-                | ops::OperatorName::Closure
-                | ops::OperatorName::Cycles
-                | ops::OperatorName::Follow
-                | ops::OperatorName::Rows
-                | ops::OperatorName::OrderedMatch
-                | ops::OperatorName::AsOf
-                | ops::OperatorName::GroupMin
-                | ops::OperatorName::GroupMax
-                | ops::OperatorName::Difference
-                | ops::OperatorName::Intersection
-                | ops::OperatorName::GroupCount
-                | ops::OperatorName::GroupDigest
-                | ops::OperatorName::GroupOrdinal
-                | ops::OperatorName::Prefixes
-                | ops::OperatorName::Words
-                | ops::OperatorName::Rank
-                | ops::OperatorName::SourceMatches
-                | ops::OperatorName::FitsRendered
-                | ops::OperatorName::Extend
-                | ops::OperatorName::Replace
-                | ops::OperatorName::SpanBetween
-                | ops::OperatorName::SpanBounds
-                | ops::OperatorName::Order
-        ) {
-            let module = word.replace('-', "_");
-            let point = format!(
-                "ryo_operators::operator_catalog::collections::operators::{module}::item::run"
-            );
-            assert_eq!(
-                points.get(point.as_str()).map(|data| data.calls),
-                Some(1),
-                "{point}"
-            );
-        }
+        let module = word.replace('-', "_");
+        let method = match word {
+            "antijoin" => "run_with_context",
+            "project" => "project",
+            "union" => "union_many",
+            _ => "run",
+        };
+        let point = format!(
+            "ryo_operators::operator_catalog::collections::operators::{module}::item::{method}"
+        );
+        assert_eq!(
+            points.get(point.as_str()).map(|data| data.calls),
+            Some(1),
+            "{point}"
+        );
         assert!(visited.insert(kind), "{word}");
     }
     let mut expected = catalog.operators().iter().copied().collect::<BTreeSet<_>>();

@@ -24,7 +24,7 @@ use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_order::service as select_order;
-use crate::kernels::concepts::unary::service as unary;
+use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operator_catalog::collections::operators;
@@ -2642,7 +2642,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     .functions
                     .instruments()
                     .enter(crate::kernels::constants::RENDER.into());
-                let answer = unary::run_render(run, node, args, &source);
+                let answer = self.run_render(run, node, args, &source);
                 self.functions.instruments().leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)

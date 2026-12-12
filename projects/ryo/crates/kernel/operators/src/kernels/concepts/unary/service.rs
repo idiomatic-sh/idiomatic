@@ -23,6 +23,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
 use crate::run::types::RunPhase;
+use operators::interface::RenderSyntaxKernel as _;
 use ryo_table::{TableWrite as _, Tables};
 
 /// Writer allocation mode for a single-input unary operator.
@@ -136,29 +137,6 @@ where
     writer(buffers, node, room)
 }
 
-/// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
-pub(crate) fn run_render<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &crate::prepare::types::BoundNode,
-    args: &operators::render_syntax::item::RenderSyntaxArguments,
-    source: &S::Reader<'_>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Resources,
-{
-    let Some(shape) = node.source_shapes.first() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let result = {
-        let mut out = open(run.buffers, run.node, &node.call, source)?;
-        operators::render_syntax::item::run(args, source, shape, run.resources, &mut out)?;
-        out.finish()
-    };
-    crate::run::service::publish(run, result);
-    Ok(())
-}
-
 /// Report the effective file-domain guarantee for `run` in its active phase.
 pub(crate) fn effective_file_domain<D, S, P, R>(
     run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -197,6 +175,30 @@ fn pattern(
 }
 
 impl<Owner: OperationInstruments> UnaryKernels for Owner {
+    /// Run `RenderSyntax` over an already-opened source reader and publish its finished table.
+    fn run_render<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &crate::prepare::types::BoundNode,
+        args: &operators::render_syntax::item::RenderSyntaxArguments,
+        source: &S::Reader<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources,
+    {
+        let Some(shape) = node.source_shapes.first() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let result = {
+            let mut out = open(run.buffers, run.node, &node.call, source)?;
+            self.render_syntax(args, source, shape, run.resources, &mut out)?;
+            out.finish()
+        };
+        crate::run::service::publish(run, result);
+        Ok(())
+    }
+
     /// Write a whole column for each selected unary transform.
     fn execute_eager_unary<R>(
         &self,

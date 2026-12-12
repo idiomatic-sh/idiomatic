@@ -29,6 +29,7 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         extent: NativeExtent::Own,
     };
     let mut resources = builder::Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
