@@ -226,3 +226,36 @@ fn succeeds_empty_worker_release_and_borrow_finish() {
         CellWord::from(43_u64)
     );
 }
+
+#[test]
+fn missing_pack_descriptor_reports_both_widths_without_consuming_the_source() {
+    let mut store = open_store();
+    let shape = store.prepare(&pair_shape());
+    let mut writer = store.write(&shape, RowCount::from(1));
+    let key = CellWord::from(17_u64);
+    writer.row(&[CellWord::from(1_u64), key]);
+    let table = writer.finish();
+    let result = store.pack(&table, CellWord::from(1_u64), [PackedColumn::Original]);
+    assert_eq!(
+        result.err(),
+        Some(ryo_table::TableError::WrongColumnCount {
+            filled: Count::from(1),
+            shape: Count::from(2)
+        })
+    );
+    let packed = store
+        .pack(
+            &table,
+            CellWord::from(1_u64),
+            [
+                PackedColumn::Constant(CellWord::from(3_u64)),
+                PackedColumn::Original,
+            ],
+        )
+        .expect("retry with both descriptors");
+    assert_eq!(
+        packed.cell(RowNumber::from(0), ColumnNumber::from(0)),
+        CellWord::from(3_u64)
+    );
+    assert_eq!(packed.cell(RowNumber::from(0), ColumnNumber::from(1)), key);
+}
