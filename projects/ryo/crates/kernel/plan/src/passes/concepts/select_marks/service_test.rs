@@ -1,10 +1,10 @@
 //! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
 
-use crate::cases::single_pack;
+use crate::cases::{LogEvent, TestEventLog, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::passes::concepts::select_marks::service::{
-    flatten_unions, mark_counts, mark_pushdowns, mark_semijoins,
+    SelectMarks, flatten_unions, mark_counts, mark_pushdowns,
 };
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, ProbeMark};
@@ -25,12 +25,19 @@ fn select_marks_marks_semijoin_and_pushdown() {
         declared: &[],
         bound_observations: &[],
     });
-    assert_eq!(mark_semijoins(&mut expanded.steps).0, 1);
+    let log = TestEventLog::default();
+    let marks = SelectMarks::new(log.clone());
+    assert_eq!(log.events(), Vec::<LogEvent>::new());
+    marks.mark_semijoins(&mut expanded.steps);
+    assert!(
+        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
+        if name == "plan.passes.semijoins" && point == name && counts == &[("rows_out".to_owned(), 1)])
+    );
     assert_eq!(mark_counts(&mut expanded.steps).0, 0);
     assert_eq!(mark_pushdowns(&mut expanded.steps).0, 0);
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
         call,
-        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(_))
+        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(side) if usize::from(side) == 1)
     )));
 }
 
@@ -50,6 +57,12 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
         declared: &[],
         bound_observations: &[],
     });
+    let log = TestEventLog::default();
+    SelectMarks::new(log.clone()).mark_semijoins(&mut expanded.steps);
+    assert!(
+        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
+        if name == "plan.passes.semijoins" && point == name && counts == &[("rows_out".to_owned(), 0)])
+    );
     assert_eq!(mark_pushdowns(&mut expanded.steps).0, 1);
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
         call,

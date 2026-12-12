@@ -9,10 +9,12 @@ source = "django/db/models/query.py"
 workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments plus E902 lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
 [components]
+"plan.passes.semijoins" = "src/passes/concepts/select_marks/service.rs"
 "plan.typing.check" = "src/typing/service.rs"
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.passes.semijoins" = 1
 "plan.typing.check" = 3
 "plan.lower" = 1
 "plan.logical" = 1
@@ -424,7 +426,14 @@ point = "plan.typing"
 calls = 3
 counts = { rows_in = 249 }
 
+[[points]]
+operation = "plan.passes.semijoins"
+point = "plan.passes.semijoins"
+calls = 1
+counts = { rows_out = 16 }
+
 [expected_outputs]
+"plan.passes.semijoins" = ["archived-mark-counts", "semijoin-probe-sides"]
 "plan.typing.check" = ["captured-typed-verdicts", "type-mismatch-control"]
 "plan.lower" = ["lower-summary", "lower-planned-rules", "lower-relations"]
 "plan.logical" = ["logical-merged-nodes"]
