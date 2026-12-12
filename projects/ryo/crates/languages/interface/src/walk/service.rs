@@ -7,6 +7,10 @@ impl super::interface::WalkScratch for () {
 
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
+/// An optional instrument parameter on the item, as in `Item<I> => Relation, walk(Walk<I>)`,
+/// lets the walk lend a typed, construction-bound reader to its fillers through the file view.
+/// This parameter is omitted from the measured item name.
+///
 /// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are
 /// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
 /// against `<Relation as RelationsItem>::KEYS`. The `method` form instruments a provider-local
@@ -28,7 +32,7 @@ macro_rules! fills {
         )
     };
     (
-        $item:ident => $relation:ty, walk ($walk:ty)
+        $item:ident $(<$kit:ident>)? => $relation:ty, walk ($walk:ty)
         |$file:ident, $words:ident, $rows:ident|
         { $($body:tt)* }
         $(
@@ -37,7 +41,7 @@ macro_rules! fills {
             { $($key_body:tt)* }
         )*
     ) => {
-        impl $crate::FillItem for $item {
+        impl $(<$kit: $crate::Instruments>)? $crate::FillItem for $item $(<$kit>)? {
             type Walk = $walk;
             type Relation = $relation;
 
@@ -52,13 +56,13 @@ macro_rules! fills {
         }
 
         $crate::fills! {
-            @keyed $item, $relation, $walk;
+            @keyed $item $(<$kit>)?, $relation, $walk;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
     };
-    (@keyed $item:ident, $relation:ty, $walk:ty;) => {};
+    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;) => {};
     (
-        @keyed $item:ident, $relation:ty, $walk:ty;
+        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
         $crate::fills!(@no_duplicate_keys $( $column ),+);
@@ -82,7 +86,7 @@ macro_rules! fills {
             };
         )+
 
-        impl $crate::KeyedFillItem for $item {
+        impl $(<$kit: $crate::Instruments>)? $crate::KeyedFillItem for $item $(<$kit>)? {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 
             fn fill_key(
@@ -98,8 +102,8 @@ macro_rules! fills {
                         // Resolve the typed key inventory at compile time. The actual
                         // matching production arm contributes its own one-based slot.
                         const ACTIVE: $crate::Column = $column;
-                        const INVENTORY: (u64, u64) = {
-                            let mut keys = <$item as $crate::KeyedFillItem>::KEYS;
+                        let inventory = const {
+                            let mut keys = <Self as $crate::KeyedFillItem>::KEYS;
                             let mut count = 0_u64;
                             let mut ordinal = 0_u64;
                             while let [head, tail @ ..] = keys {
@@ -117,11 +121,11 @@ macro_rules! fills {
                             &[
                                 $crate::MeasurementCount {
                                     name: ::core::stringify!(key_count).into(),
-                                    value: INVENTORY.0.into(),
+                                    value: inventory.0.into(),
                                 },
                                 $crate::MeasurementCount {
                                     name: ::core::stringify!(key_ordinal).into(),
-                                    value: INVENTORY.1.into(),
+                                    value: inventory.1.into(),
                                 },
                             ],
                             || { $($body)* },

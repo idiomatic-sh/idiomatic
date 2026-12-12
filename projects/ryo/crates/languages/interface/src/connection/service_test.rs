@@ -273,9 +273,9 @@ impl MockState {
     }
 }
 
-struct TokenLinkFill;
+struct TokenLinkFill<I>(std::marker::PhantomData<I>);
 crate::fills! {
-    TokenLinkFill => TokenLink, walk(MockWalk) |file, _words, rows| {
+    TokenLinkFill<I> => TokenLink, walk(MockWalk) |file, _words, rows| {
         for index in 0_u32..3_u32 { rows.write(link_row(file.file, index)); }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
@@ -321,7 +321,7 @@ impl Fillers for MockWalk {
 
     compact_methods! {
         fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<TokenLinkFill>(instruments, file, words, demand, rows)
+            ConnectionService.filled_keyed::<TokenLinkFill<Off>>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
