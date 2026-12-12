@@ -120,7 +120,7 @@ where
     I: Instruments,
 {
     ProjectContract::new(RustProjectPorts {
-        manifest: toml(),
+        manifest: toml(instruments.clone()),
         matching: globset(),
         scheduler: job_scheduler(),
         conditions: cargo_platform(),

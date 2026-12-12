@@ -345,7 +345,7 @@ pub(crate) fn use_case(
         files.push((source.to_owned(), String::new()));
     }
     ProjectContract::new(FakeProjectPorts {
-        manifest: toml(),
+        manifest: toml(QuietKit),
         files,
         matching: globset(),
         scheduler: JobSchedulingFake,

@@ -115,7 +115,7 @@ where
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
-        manifest: toml(),
+        manifest: toml(QuietKit),
         matching: globset(),
         scheduler: job_scheduler(),
         conditions: cargo_platform(),

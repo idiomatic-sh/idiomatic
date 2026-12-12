@@ -39,7 +39,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
                 .present(fake.text(&path))
                 .ok_or_else(|| Reason(path.0.clone()))
                 .and_then(|text| {
-                    toml()
+                    toml(crate::fixtures::contract::QuietKit)
                         .read(&text)
                         .map_err(|error| Reason(error.to_string().into()))
                 });

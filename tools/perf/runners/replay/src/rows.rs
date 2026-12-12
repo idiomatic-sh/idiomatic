@@ -535,15 +535,17 @@ macro_rules! note_read_case {
 /// Preparation checks every walked file against the capture before any project reader runs.
 #[macro_export]
 macro_rules! manifest_cases {
+    (@id $name:literal) => { concat!("manifest.", $name) };
+    (@id $name:literal, $operation:literal) => { $operation };
     ($suite:expr, $provider:ty, $fixture:ty, $load:path, $read:path;
-        $($relation:ident, $name:literal, $folder:literal, $point:literal;)+
+        $($relation:ident, $name:literal, $folder:literal, $point:literal $(as $operation:literal)?;)+
     ) => {{
         use ryo_language as language;
         let root = ::std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests");
         $({
             struct ManifestCase;
             impl $crate::ReplayCase<$crate::RecordingKit> for ManifestCase {
-                const OPERATION: $crate::OperationId = $crate::OperationId::new(concat!("manifest.", $name));
+                const OPERATION: $crate::OperationId = $crate::OperationId::new($crate::manifest_cases!(@id $name $(, $operation)?));
                 type Prepared = (language::LanguageConnection, $fixture);
                 type Expected = String;
                 type Output<'a> = Result<String, $crate::ReplayError>;

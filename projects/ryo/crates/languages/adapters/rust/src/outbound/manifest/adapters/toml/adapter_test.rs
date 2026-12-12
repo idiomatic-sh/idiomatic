@@ -64,14 +64,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(text: Input) -> Result<Value, Failure> {
-    ManifestTomlAdapter
-        .read(&FileText(text.into()))
-        .map(|manifest| shown(&manifest))
+    ManifestTomlAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(&FileText(text.into()))
+    .map(|manifest| shown(&manifest))
 }
 
 #[test]
 fn succeeds() {
-    check(&ManifestTomlAdapter);
+    check(&ManifestTomlAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }
 

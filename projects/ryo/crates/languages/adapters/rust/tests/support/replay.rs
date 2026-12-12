@@ -139,6 +139,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_rust::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
         WorkspaceMember, "workspace_member", "packages",
             "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
+        PackageDependency, "toml-valid", "toml-valid",
+            "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read" as "parser.toml.valid";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
+            "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read" as "parser.toml.invalid";
     );
     Ok(())
 }

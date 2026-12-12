@@ -150,6 +150,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_go::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_go::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
+        PackageDependency, "gomod-valid", "gomod-valid",
+            "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared" as "parser.gomod.valid";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-module",
+            "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared" as "parser.gomod.invalid";
     );
     Ok(())
 }
