@@ -1,0 +1,167 @@
+description = "Every outbound port has its module, interface, factory, shared contract and at least one adapter. Each member has a module and adapter.rs."
+why = "Start at both the module and its sources. Deleting an interface or hiding an implementation under a different filename must leave a finding even when another adapter of the same port passes."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let ports = capture(from=files, path="path", pattern="{*base}/outbound/{port}.rs", captures=["base", "port"]);
+let interfaces = capture(from=files, path="path", pattern="{*base}/outbound/{port}/interface.rs", captures=["base", "port"]);
+let factories = capture(from=files, path="path", pattern="{*base}/outbound/{port}/factory.rs", captures=["base", "port"]);
+let contracts = capture(from=files, path="path", pattern="{*base}/outbound/{port}/fixtures/contract.rs", captures=["base", "port"]);
+let collections = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters.rs", captures=["base", "port"]);
+let members = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}.rs", captures=["base", "port", "member"]);
+let bodies = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter.rs", captures=["base", "port", "member"]);
+let port-files = capture(from=files, path="path", pattern="{*base}/outbound/{port}/{*file}", captures=["base", "port", "file"]);
+let member-files = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/{*file}", captures=["base", "port", "member", "file"]);
+let absent-interfaces-for-ports = antijoin(left=ports, right=interfaces, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-interfaces-for-ports = project(from=absent-interfaces-for-ports, columns=["path"]);
+let absent-factories-for-ports = antijoin(left=ports, right=factories, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-factories-for-ports = project(from=absent-factories-for-ports, columns=["path"]);
+let absent-contracts-for-ports = antijoin(left=ports, right=contracts, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-contracts-for-ports = project(from=absent-contracts-for-ports, columns=["path"]);
+let absent-collections-for-ports = antijoin(left=ports, right=collections, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-collections-for-ports = project(from=absent-collections-for-ports, columns=["path"]);
+let absent-members-for-ports = antijoin(left=ports, right=members, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-members-for-ports = project(from=absent-members-for-ports, columns=["path"]);
+let absent-ports-for-port-files = antijoin(left=port-files, right=ports, left-on=["base", "port"], right-on=["base", "port"]);
+let missing-ports-for-port-files = project(from=absent-ports-for-port-files, columns=["path"]);
+let absent-bodies-for-members = antijoin(left=members, right=bodies, left-on=["base", "port", "member"], right-on=["base", "port", "member"]);
+let missing-bodies-for-members = project(from=absent-bodies-for-members, columns=["path"]);
+let absent-members-for-member-files = antijoin(left=member-files, right=members, left-on=["base", "port", "member"], right-on=["base", "port", "member"]);
+let missing-members-for-member-files = project(from=absent-members-for-member-files, columns=["path"]);
+let also-factories-for-ports = union(left=missing-interfaces-for-ports, right=missing-factories-for-ports);
+let also-contracts-for-ports = union(left=also-factories-for-ports, right=missing-contracts-for-ports);
+let also-collections-for-ports = union(left=also-contracts-for-ports, right=missing-collections-for-ports);
+let also-members-for-ports = union(left=also-collections-for-ports, right=missing-members-for-ports);
+let also-ports-for-port-files = union(left=also-members-for-ports, right=missing-ports-for-port-files);
+let also-bodies-for-members = union(left=also-ports-for-port-files, right=missing-bodies-for-members);
+let also-members-for-member-files = union(left=also-bodies-for-members, right=missing-members-for-member-files);
+emit also-members-for-member-files subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+message = "incomplete outbound port or adapter at {path}"
+help = "Keep <port>.rs beside interface.rs, factory.rs, fixtures/contract.rs and adapters.rs in <port>/. Each adapters/<member>.rs needs <member>/adapter.rs."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "complete"
+scenario = "A port and its implementation are present."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+
+[[scenarios]]
+id = "missing-interface"
+scenario = "The interface file was deleted."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache.rs' }]
+
+[[scenarios]]
+id = "missing-factory"
+scenario = "The factory file was deleted."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache.rs' }]
+
+[[scenarios]]
+id = "missing-contract"
+scenario = "The contract file was deleted."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache.rs' }]
+
+[[scenarios]]
+id = "missing-adapters"
+scenario = "The adapters file was deleted."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache.rs' }]
+
+[[scenarios]]
+id = "no-members"
+scenario = "A port needs at least one implementation."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache.rs' }]
+
+[[scenarios]]
+id = "orphan-module"
+scenario = "Deleting the implementation leaves an adapter module."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache/adapters/memory.rs' }]
+
+[[scenarios]]
+id = "alternate-layout"
+scenario = "A nonstandard adapter cannot hide behind another member."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/disk.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/disk/grammar/service.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache/adapters/disk.rs' }]
+
+[[scenarios]]
+id = "orphan-member"
+scenario = "An undeclared implementation also counts."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache/adapters/disk/adapter.rs' }]
+
+[[scenarios]]
+id = "orphan-port"
+scenario = "An interface cannot disappear from the module tree."
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/cache/interface.rs' }]
+
+[[scenarios]]
+id = "separate-ports"
+scenario = "A second port cannot borrow a complete sibling."
+given.files.'demo/src/outbound/cache.rs' = ''
+given.files.'demo/src/outbound/cache/interface.rs' = ''
+given.files.'demo/src/outbound/cache/factory.rs' = ''
+given.files.'demo/src/outbound/cache/fixtures/contract.rs' = ''
+given.files.'demo/src/outbound/cache/adapters.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory.rs' = ''
+given.files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = ''
+given.files.'demo/src/outbound/disk.rs' = ''
+then.findings = [{ path = 'demo/src/outbound/disk.rs' }]
