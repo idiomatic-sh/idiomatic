@@ -145,20 +145,20 @@ impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
 }
 
 /// Drop guard guaranteeing `Instruments::leave` runs even if the wrapped query panics.
-struct LintLeaveGuard<'a, K: Instruments> {
+pub(super) struct LintLeaveGuard<'a, K: Instruments> {
     /// Measuring kit owning the entered span.
-    kit: &'a K,
+    pub(super) kit: &'a K,
     /// Active start token, taken once when leaving.
-    start: Option<K::Start>,
+    pub(super) start: Option<K::Start>,
     /// Input request count.
-    rows_in: CountAmount,
+    pub(super) rows_in: CountAmount,
     /// Output answer count (0 if unwinding due to a panic).
-    rows_out: CountAmount,
+    pub(super) rows_out: CountAmount,
 }
 
 /// Closed instrumentation point vocabulary emitted by SDK `Linter` composition and rounds.
 #[derive(Clone, Copy, Debug)]
-enum SdkRunPoint {
+pub(super) enum SdkRunPoint {
     /// Emitted around `Linter` construction.
     LinterNew,
     /// Emitted around non-empty `Linter::lint` rounds.
@@ -227,18 +227,7 @@ impl<U: QueryUseCase, K: Instruments> QueryUseCase for Measured<U, K> {
         if requests.is_empty() {
             return Vec::new();
         }
-        let rows_in = CountAmount::from(u64::try_from(requests.len()).unwrap_or(u64::MAX));
-        let start = self.kit.enter(PointName::from(SdkRunPoint::LinterLint));
-        let mut guard = LintLeaveGuard {
-            kit: &self.kit,
-            start: Some(start),
-            rows_in,
-            rows_out: CountAmount::from(0_u64),
-        };
-        let answers = self.inner.query(requests);
-        guard.rows_out = CountAmount::from(u64::try_from(answers.len()).unwrap_or(u64::MAX));
-        drop(guard);
-        answers
+        self.lint_round(requests)
     }
 }
 

@@ -23,6 +23,18 @@ const FILES_QUERY: &str =
 
 /// Builds a synthetic `QueryRequest` with `file_count` in-memory files.
 fn sample_request(file_count: usize) -> QueryRequest {
+    let sources = (0_usize..file_count)
+        .map(|idx| CaseSource {
+            path: FilePath::from(format!("src/file_{idx:03}.txt")),
+            text: SourceText::from(format!("line {idx}\n")),
+            executable: ExecutablePermission::PosixNotExecutable,
+        })
+        .collect();
+    request_from_sources(sources)
+}
+
+/// Send supplied in-memory sources through the same public query as the Divan benches.
+fn request_from_sources(sources: Vec<CaseSource>) -> QueryRequest {
     let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
     let id = RuleId::try_from(WrittenText::from(String::from("list-files"))).expect("rule id");
     let mut rules = BTreeMap::new();
@@ -37,13 +49,6 @@ fn sample_request(file_count: usize) -> QueryRequest {
             observations: Vec::new(),
         },
     );
-    let sources = (0_usize..file_count)
-        .map(|idx| CaseSource {
-            path: FilePath::from(format!("src/file_{idx:03}.txt")),
-            text: SourceText::from(format!("line {idx}\n")),
-            executable: ExecutablePermission::PosixNotExecutable,
-        })
-        .collect();
     QueryRequest {
         project_inputs: ProjectAuthorityInputs {
             repository: RepositorySource::FromCorpus,
@@ -193,6 +198,7 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(std::io::stdout())?;
     suite.run::<ValidationReplay>(&Capture::manifest(&dir.join("validate")))?;
     suite.run::<CacheReplay>(&Capture::manifest(&dir.join("cache")))?;
+    suite.run::<LintReplay>(&Capture::manifest(&dir.join("lint")))?;
     suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
     suite.finish()
 }
@@ -361,6 +367,85 @@ impl ReplayCase<RecordingKit> for CacheReplay {
                     Err(ReplayError::new("cache snapshots differ"))
                 }
             }),
+        );
+    }
+}
+
+use ryo::query::{Cell, ColumnName, EmittedColumn, EmittedRow, Place, QueryReport, RowKey, Slot};
+
+/// Exercise the public lint entry, including the injected session and round guard.
+struct LintReplay;
+
+impl ReplayCase<RecordingKit> for LintReplay {
+    const OPERATION: OperationId = OperationId::new("sdk.linter.lint");
+    type Prepared = (Linter, Vec<QueryRequest>);
+    type Expected = QueryReport;
+    type Output<'a> = Vec<Result<QueryReport, ryo::query::QueryError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let input = std::str::from_utf8(capture.file("files.tsv")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let mut sources = Vec::new();
+        for line in input.lines() {
+            let (path, text) = line
+                .split_once('\t')
+                .ok_or_else(|| ReplayError::new("expected path and source"))?;
+            sources.push(CaseSource {
+                path: FilePath::from(path.to_owned()),
+                text: SourceText::from(text.to_owned()),
+                executable: ExecutablePermission::PosixNotExecutable,
+            });
+        }
+        let paths = std::str::from_utf8(capture.file("paths.expected")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let rule = RuleId::try_from(WrittenText::from(String::from("list-files")))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let mut expected = QueryReport::default();
+        for path in paths.lines() {
+            let value = Slot::Value(Cell::File(FilePath::from(path.to_owned())));
+            expected.rows.push(EmittedRow {
+                rule: rule.clone(),
+                subject: value.clone(),
+                key: RowKey(vec![value.clone()]),
+                place: Place::Missing,
+                columns: vec![EmittedColumn {
+                    name: ColumnName::from(String::from("path")),
+                    value,
+                }],
+            });
+        }
+        if expected.rows.is_empty() {
+            return Err(ReplayError::new("expected at least one file"));
+        }
+        let linter = Linter::instrumented(
+            LanguageRegistrations::default(),
+            WorkerPool::current_thread(InstrumentsOff),
+            cache::off(),
+            kit.at_point("sdk.linter.lint"),
+            report::off(),
+        );
+        Ok(Preparation {
+            prepared: (linter, vec![request_from_sources(sources)]),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.lint(std::mem::take(&mut state.1))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "complete-file-report",
+            match actual.as_slice() {
+                [Ok(report)] if report == expected => Ok(()),
+                _ => Err(ReplayError::new(format!(
+                    "unexpected lint reports {actual:?}"
+                ))),
+            },
         );
     }
 }

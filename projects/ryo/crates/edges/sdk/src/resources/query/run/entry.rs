@@ -1,11 +1,14 @@
 //! `query run` composed entries: inherent `impl Linter` and inherent `impl Runner`.
 
+use super::composition::{LintLeaveGuard, Measured, SdkRunPoint};
 use super::composition::{build_linter, build_runner, build_silent_linter, build_silent_runner};
 use super::connections::connect;
 use super::schemas::read as read_run_request;
 use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::KeptRun;
 use crate::domain::language::types::LanguageRegistrations;
+use instrumentation::{CountAmount, PointName};
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 // ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_query::application::pipeline::types::{CorpusQueryRequest as QueryRequest, QueryReport};
@@ -102,5 +105,26 @@ impl Runner {
     pub fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         let checked = read_run_request(request)?;
         self.inner.run(checked)
+    }
+}
+
+impl<U: QueryUseCase, K: Instruments> Measured<U, K> {
+    /// Time a nonempty round, including the inner dispatch. The guard balances unwinding.
+    pub(super) fn lint_round(
+        &self,
+        requests: Vec<QueryRequest>,
+    ) -> Vec<Result<QueryReport, QueryError>> {
+        let rows_in = CountAmount::from(u64::try_from(requests.len()).unwrap_or(u64::MAX));
+        let start = self.kit.enter(PointName::from(SdkRunPoint::LinterLint));
+        let mut guard = LintLeaveGuard {
+            kit: &self.kit,
+            start: Some(start),
+            rows_in,
+            rows_out: CountAmount::from(0_u64),
+        };
+        let answers = self.inner.query(requests);
+        guard.rows_out = CountAmount::from(u64::try_from(answers.len()).unwrap_or(u64::MAX));
+        drop(guard);
+        answers
     }
 }
