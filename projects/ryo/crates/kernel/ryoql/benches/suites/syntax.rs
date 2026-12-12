@@ -165,3 +165,52 @@ pub(crate) fn syntax_bundle(
     });
     Ok(())
 }
+
+/// A primary source document admitted before invoking the reader.
+pub(crate) struct ReadInput<I: Instruments> {
+    /// Caller-selected reader.
+    parser: SyntaxService<Environment<I>>,
+    /// Borrow the written bytes directly from the restored request.
+    request: QueryRequest,
+}
+
+/// Measure one complete parse of the first captured root.
+pub(crate) struct ReadReplay<I>(PhantomData<I>);
+impl<I: Instruments> ReplayCase<I> for ReadReplay<I> {
+    const OPERATION: OperationId = OperationId::new("ryoql.syntax.read");
+    type Prepared = ReadInput<I>;
+    type Output<'a> = (
+        &'a ryo_ryoql::QuerySourceId,
+        Result<WrittenProgram, ryo_ryoql::SyntaxError>,
+    );
+    type Expected = (Vec<String>, Vec<String>);
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let request = documents(capture)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing primary root"))?;
+        let id = root_id(&request.text);
+        let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
+        let steps = expected(capture, &format!("STEP\t{id}\t"))?;
+        Ok(Preparation {
+            prepared: ReadInput {
+                parser: SyntaxService::new(kit),
+                request,
+            },
+            expected: (roots, steps),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let doc = &state.request.text;
+        (root_id(doc), state.parser.read(root(doc)))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        SyntaxReplay::<I>::verify(expected, vec![actual], checks);
+    }
+}

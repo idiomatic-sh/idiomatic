@@ -284,3 +284,24 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "max-lines",
     },
 ];
+
+#[test]
+fn read_records_one_entry_for_each_complete_root_and_refusal() {
+    use crate::{
+        Syntax as _, SyntaxError, SyntaxService,
+        cases::{Environment, ROOT},
+    };
+    use instrumentation::recording::Recorder;
+    let kit = Recorder::default();
+    let reader = SyntaxService::<Environment<Recorder>>::new(kit.clone());
+    let program = reader.read(ROOT.into()).expect("valid root");
+    assert_eq!(program.steps.len(), 1);
+    assert_eq!(program.emit.step.0.to_string(), "hits");
+    assert!(matches!(
+        reader.read("broken".into()),
+        Err(SyntaxError::Unreadable { .. })
+    ));
+    let snapshot = kit.snapshot().expect("balanced root reads");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryoql.syntax.read"].calls, 2);
+}

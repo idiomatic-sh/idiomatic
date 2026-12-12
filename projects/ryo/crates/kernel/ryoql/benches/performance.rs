@@ -73,6 +73,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
     )?;
     suite.run_corpus_matrix::<suites::check::SummaryReplay>(&subject_dir)?;
+    suite
+        .run_corpus_matrix::<suites::syntax::ReadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::conditions::LocationReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
