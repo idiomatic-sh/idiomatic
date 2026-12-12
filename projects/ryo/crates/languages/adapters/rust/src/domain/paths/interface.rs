@@ -7,6 +7,14 @@ use super::types::{
 
 /// Operations provided by the `paths` domain concept.
 pub(crate) trait Paths {
+    /// Reader of the request's project selection.
+    type Selector<I: ryo_language::Instruments>: SelectProject;
+
+    /// Bind the selector to the worker that will resolve projects.
+    fn selector<I>(&self, instruments: I) -> Self::Selector<I>
+    where
+        I: ryo_language::Instruments;
+
     /// What a section holds, none when it is absent.
     fn present<T>(&self, section: Section<T>) -> Option<T>;
 
@@ -65,7 +73,10 @@ pub(crate) trait Paths {
     fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)
     where
         K: Ord;
+}
 
+/// Decide which project phases the supplied manifests and requested relations require.
+pub(crate) trait SelectProject {
     /// Whether the manifests a run supplies include a manifest of the language.
     fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply;
 

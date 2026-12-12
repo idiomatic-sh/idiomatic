@@ -2,7 +2,9 @@
 
 use super::constants::{CUTS, DIRECTORY_OWNER, HERE, MANIFEST, SEPARATOR, UP};
 
-use super::types::{Asked, Lying, ManifestSupply, Ownership, PathLinking, Relative, Settlement};
+use super::types::{
+    Asked, Lying, ManifestSupply, Ownership, PathLinking, ProjectSelector, Relative, Settlement,
+};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Height;
 use crate::domain::paths::types::RepoPath;
@@ -245,6 +247,15 @@ fn linking_of(wanted: &[ryo_language::Relation]) -> PathLinking {
 pub(crate) struct PathsService;
 
 impl super::interface::Paths for PathsService {
+    type Selector<I: ryo_language::Instruments> = ProjectSelector<I>;
+
+    fn selector<I>(&self, instruments: I) -> Self::Selector<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ProjectSelector { instruments }
+    }
+
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         present(section)
     }
@@ -319,12 +330,32 @@ impl super::interface::Paths for PathsService {
     {
         fulfil(asked, answer);
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::SelectProject for ProjectSelector<I> {
     fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
-        supply_of(manifests)
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectSelector.supply_of)
+            )));
+        let answer = supply_of(manifests);
+        self.instruments.leave(start, &[]);
+        answer
     }
 
     fn linking_of(&self, wanted: &[ryo_language::Relation]) -> PathLinking {
-        linking_of(wanted)
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectSelector.linking_of)
+            )));
+        let answer = linking_of(wanted);
+        self.instruments.leave(start, &[]);
+        answer
     }
 }

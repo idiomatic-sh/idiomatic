@@ -14,6 +14,7 @@ use crate::domain::packages::{
     interface::Packages as _, service::PackagesService, types::PackageReader,
 };
 use crate::domain::paths::types::Section;
+use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::outbound::conditions::factory::cargo_platform;
@@ -42,6 +43,8 @@ pub(crate) struct Wrote {
 pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<QuietKit>,
+    /// Decides which project phases the request requires.
+    selector: ProjectSelector<QuietKit>,
     /// Reads packages once per workspace discovery round.
     package_reader: PackageReader<QuietKit>,
     /// Serial project link merger.
@@ -75,6 +78,7 @@ where
     type Conditions = C;
     type Notes = N;
     type Indexer = PackageIndexBuilder<QuietKit>;
+    type Selector = ProjectSelector<QuietKit>;
     type PackageReader = PackageReader<QuietKit>;
     type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
@@ -103,6 +107,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn selector(&self) -> &Self::Selector {
+        &self.selector
     }
 
     fn package_reader(&self) -> &Self::PackageReader {
@@ -375,6 +383,7 @@ pub(crate) fn use_case(
     }
     ProjectContract::new(FakeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
+        selector: PathsService.selector(QuietKit),
         package_reader: PackagesService.reader(QuietKit),
         merger: LinksService.merger(
             QuietKit,

@@ -25,7 +25,7 @@ use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::{Packages as _, ReadPackages};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{PackageRefusal, Packages};
-use crate::domain::paths::interface::Paths as _;
+use crate::domain::paths::interface::{Paths as _, SelectProject};
 use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
@@ -92,6 +92,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
     type Notes: NotesPort;
     /// Builds the file and package ownership index before linking.
     type Indexer: BuildIndex;
+    /// Selects project work from the supplied manifest paths and requested relations.
+    type Selector: SelectProject;
     /// Reads each round of Cargo package discovery.
     type PackageReader: ReadPackages;
     /// Merges per-file examination results into project links.
@@ -119,6 +121,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
     /// Borrows the package index builder.
     fn indexer(&self) -> &Self::Indexer;
+    /// Borrows the request selector.
+    fn selector(&self) -> &Self::Selector;
     /// Borrows the reader for each round of the workspace search.
     fn package_reader(&self) -> &Self::PackageReader;
 
@@ -488,7 +492,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let receipt = ProjectContextService.receipt(request.observed_entries);
-        if PathsService.supply_of(request.manifests) == ManifestSupply::NoManifest {
+        if self.env.selector().supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,
                 refused: Vec::new(),
@@ -521,7 +525,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
                 reason: ToolMessage::from(each.reason.0.to_string()),
             })
             .collect();
-        let mut derived = if PathsService.linking_of(request.wanted) == PathLinking::Asked {
+        let mut derived = if self.env.selector().linking_of(request.wanted) == PathLinking::Asked {
             self.linked(request, &packages)?
         } else {
             Linked::default()

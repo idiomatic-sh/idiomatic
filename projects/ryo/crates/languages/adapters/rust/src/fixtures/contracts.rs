@@ -12,6 +12,7 @@ use crate::domain::package_index::{
 use crate::domain::packages::{
     interface::Packages as _, service::PackagesService, types::PackageReader,
 };
+use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -38,6 +39,8 @@ use ryo_language::{Instruments, RootPath};
 struct NativeProjectPorts<M, P, S, C, N> {
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<QuietKit>,
+    /// Decides which project phases the request requires.
+    selector: ProjectSelector<QuietKit>,
     /// Reads packages once per workspace discovery round.
     package_reader: PackageReader<QuietKit>,
     /// Serial project link merger.
@@ -70,6 +73,7 @@ where
     type Conditions = C;
     type Notes = N;
     type Indexer = PackageIndexBuilder<QuietKit>;
+    type Selector = ProjectSelector<QuietKit>;
     type PackageReader = PackageReader<QuietKit>;
     type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
@@ -96,6 +100,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn selector(&self) -> &Self::Selector {
+        &self.selector
     }
 
     fn package_reader(&self) -> &Self::PackageReader {
@@ -152,6 +160,7 @@ where
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
+        selector: PathsService.selector(QuietKit),
         package_reader: PackagesService.reader(QuietKit),
         merger: LinksService.merger(
             QuietKit,

@@ -198,6 +198,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         AnalyzedSource, "missing-module-facts", "missing-module",
             "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of" as "fact_notes.restore";
         SourceDependency, "source_dependency", "packages",
+            "ryo_rust::domain::paths::service::ProjectSelector.supply_of" as "paths.supply";
+        SourceDependency, "source_dependency", "packages",
+            "ryo_rust::domain::paths::service::ProjectSelector.linking_of" as "paths.linking";
+        SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::package_index::service::PackageIndexBuilder.build" as "package_index.build";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
             "ryo_rust::domain::packages::service::PackageReader.read" as "packages.read";

@@ -169,6 +169,8 @@ roles = ["expected"]
 sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 
 [components]
+"paths.linking" = "src/domain/paths/service.rs"
+"paths.supply" = "src/domain/paths/service.rs"
 "module_tree.draw" = "src/domain/module_tree/service.rs"
 "fact_notes.restore" = "src/domain/fact_notes/service.rs"
 "package_index.build" = "src/domain/package_index/service.rs"
@@ -187,6 +189,8 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"paths.linking" = 1
+"paths.supply" = 1
 "module_tree.draw" = 1
 "fact_notes.restore" = 1
 "package_index.build" = 1
@@ -205,6 +209,8 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"paths.linking" = "ryo_rust::domain::paths::service::ProjectSelector.linking_of"
+"paths.supply" = "ryo_rust::domain::paths::service::ProjectSelector.supply_of"
 "module_tree.draw" = "ryo_rust::domain::module_tree::service::TreeBuilder.tree"
 "fact_notes.restore" = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of"
 "package_index.build" = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build"
@@ -289,6 +295,8 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"paths.linking" = ["project-answer"]
+"paths.supply" = ["project-answer"]
 "module_tree.draw" = ["project-answer"]
 "fact_notes.restore" = ["project-answer"]
 "package_index.build" = ["project-answer"]
@@ -333,5 +341,17 @@ counts = {}
 [[points]]
 operation = "fact_notes.restore"
 point = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "paths.supply"
+point = "ryo_rust::domain::paths::service::ProjectSelector.supply_of"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "paths.linking"
+point = "ryo_rust::domain::paths::service::ProjectSelector.linking_of"
 calls = 1
 counts = {}

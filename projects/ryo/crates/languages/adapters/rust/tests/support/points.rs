@@ -222,6 +222,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         notes: &note_slices,
         wanted: &wanted,
     };
+    check_project_selection(req)?;
     let mut proj_symbols = Symbols::default();
     let mut out = Collect::default();
     let resolved = linked
@@ -585,4 +586,70 @@ fn assert_project_link(out: &Collect) {
         links.is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row.starts_with(&[1, 2]))),
         "expected a link from src/a.rs to src/b.rs, got {links:?}"
     );
+}
+
+/// An absent manifest stops before linking demand is inspected. A package-only read skips the link index.
+fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
+    const SUPPLY: &str = "ryo_rust::domain::paths::service::ProjectSelector.supply_of";
+    const LINKING: &str = "ryo_rust::domain::paths::service::ProjectSelector.linking_of";
+    const INDEX: &str = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build";
+    for (manifests, wanted, expected, answer) in [
+        (&[][..], request.wanted, &[SUPPLY][..], None),
+        (
+            request.manifests,
+            &[Relation::FilePackage][..],
+            &[SUPPLY, LINKING][..],
+            Some(Relation::FilePackage),
+        ),
+        (
+            request.manifests,
+            request.wanted,
+            &[SUPPLY, LINKING, INDEX][..],
+            Some(Relation::SourceDependency),
+        ),
+    ] {
+        let log = PointLog::default();
+        let linked =
+            ryo_rust::linked(log.clone()).map_err(|err| format!("project selector: {err}"))?;
+        let req = ProjectRequest {
+            manifests,
+            wanted,
+            ..request
+        };
+        let mut out = Collect::default();
+        let result = linked
+            .project()
+            .project(&req, &mut Symbols::default(), &mut out)
+            .map_err(|err| format!("select project phases: {err}"))?;
+        assert!(
+            result.refused.is_empty(),
+            "unexpected refusal: {:?}",
+            result.refused
+        );
+        match answer {
+            None => assert!(
+                out.rows.values().all(Vec::is_empty),
+                "unexpected rows without a manifest"
+            ),
+            Some(relation) => assert!(
+                out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+                "empty {relation:?} rows {out:?}"
+            ),
+        }
+        let actual: Vec<_> = log
+            .snapshot()?
+            .iter()
+            .map(|event| match event {
+                Event::Enter(name) => (*name, true),
+                Event::Leave(name, _) => (*name, false),
+            })
+            .filter(|(name, _)| matches!(*name, SUPPLY | LINKING | INDEX))
+            .collect();
+        let ordered: Vec<_> = expected
+            .iter()
+            .flat_map(|name| [(*name, true), (*name, false)])
+            .collect();
+        assert_eq!(actual, ordered, "project selection for {wanted:?}");
+    }
+    Ok(())
 }

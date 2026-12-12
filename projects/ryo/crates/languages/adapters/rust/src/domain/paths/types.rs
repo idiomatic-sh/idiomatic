@@ -190,3 +190,10 @@ pub(crate) enum PathLinking {
     /// It does not.
     NotAsked,
 }
+
+/// Reads the paths and relation demands supplied for one project request.
+#[derive(Debug)]
+pub(crate) struct ProjectSelector<I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: I,
+}
