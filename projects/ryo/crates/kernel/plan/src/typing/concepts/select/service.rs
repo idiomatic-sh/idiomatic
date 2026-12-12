@@ -17,6 +17,7 @@ use crate::typing::types::{
     ColumnKey, FieldIndex, JoinSideAlias, KindCompat, NativeEdges, OperandKind, RelationLookupKey,
     SideColumn, TypeWord, TypedStep, TypingState,
 };
+use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_relations::Vocabulary;
 use ryo_relations::description::types::ColumnDescription;
@@ -27,100 +28,125 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, ColumnName};
 
-/// Type a `Select` expression (single source or 2-way `Join`).
-pub(crate) fn type_select(
-    state: &TypingState<'_>,
-    name: &StepName,
-    select: &Select,
-) -> Result<TypedStep, TypingError> {
-    let left = resolve_source(state, &select.from)?;
-    match &select.join {
-        Joining::Alone => {
-            check_conditions(state, &select.filters, &left.fields, &[], &[])?;
-            let fields = project_select(state, &select.columns, &left.fields, &[], &[])?;
-            let native_edges = if left.native_edges == NativeEdges::Native
-                && matches!(select.columns, Columns::Every)
-            {
-                NativeEdges::Native
-            } else {
-                NativeEdges::Other
-            };
-            Ok(TypedStep {
-                name: Some(name.clone()),
-                fields,
-                scope: left.scope,
-                native_edges,
-            })
-        }
-        Joining::Joined(join) => {
-            let right = resolve_source(state, &join.source)?;
-            let left_alias = alias_text(&select.from.alias);
-            let right_alias = alias_text(&join.source.alias);
-            let mut combined = left.fields.clone();
-            let left_len = combined.len();
-            combined.extend(right.fields.iter().cloned());
-            let mut sides = Vec::new();
-            let mut known_aliases = Vec::new();
-            if let Some(al) = left_alias {
-                known_aliases.push(al);
-                for (idx, col) in left.fields.iter().enumerate() {
-                    sides.push(SideColumn {
-                        alias: al,
-                        column: ColumnKey(col.name.as_ref()),
-                        index: FieldIndex(idx),
-                    });
+/// Resolve select inputs, filter validity and projected column types.
+#[derive(Debug)]
+pub(crate) struct SelectTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> SelectTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Type a `Select` expression (single source or 2-way `Join`).
+    pub(crate) fn type_select(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        select: &Select,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_select)).into();
+        self.instruments.measure(point, || {
+            let left = resolve_source(state, &select.from)?;
+            match &select.join {
+                Joining::Alone => {
+                    check_conditions(state, &select.filters, &left.fields, &[], &[])?;
+                    let fields = project_select(state, &select.columns, &left.fields, &[], &[])?;
+                    let native_edges = if left.native_edges == NativeEdges::Native
+                        && matches!(select.columns, Columns::Every)
+                    {
+                        NativeEdges::Native
+                    } else {
+                        NativeEdges::Other
+                    };
+                    Ok(TypedStep {
+                        name: Some(name.clone()),
+                        fields,
+                        scope: left.scope,
+                        native_edges,
+                    })
+                }
+                Joining::Joined(join) => {
+                    let right = resolve_source(state, &join.source)?;
+                    let left_alias = alias_text(&select.from.alias);
+                    let right_alias = alias_text(&join.source.alias);
+                    let mut combined = left.fields.clone();
+                    let left_len = combined.len();
+                    combined.extend(right.fields.iter().cloned());
+                    let mut sides = Vec::new();
+                    let mut known_aliases = Vec::new();
+                    for (alias, fields, offset) in [
+                        (left_alias, &left.fields, 0_usize),
+                        (right_alias, &right.fields, left_len),
+                    ] {
+                        let Some(alias) = alias else {
+                            continue;
+                        };
+                        known_aliases.push(alias);
+                        for (index, column) in fields.iter().enumerate() {
+                            sides.push(SideColumn {
+                                alias,
+                                column: ColumnKey(column.name.as_ref()),
+                                index: FieldIndex(offset + index),
+                            });
+                        }
+                    }
+                    let mut has_anchored_key = false;
+                    let mut has_span_key = false;
+                    for key in &join.on {
+                        let left_col = resolve_col_ref(
+                            state.span,
+                            &key.left,
+                            &combined,
+                            &sides,
+                            &known_aliases,
+                        )?;
+                        let right_col = resolve_col_ref(
+                            state.span,
+                            &key.right,
+                            &combined,
+                            &sides,
+                            &known_aliases,
+                        )?;
+                        let l_kind = left_col.kind;
+                        let r_kind = right_col.kind;
+                        if kinds_equal_compatible(l_kind, r_kind) == KindCompat::Incompatible {
+                            return Err(TypingError::KindMismatch { span: state.span });
+                        }
+                        match l_kind {
+                            CellKind::File | CellKind::Node => has_anchored_key = true,
+                            CellKind::Span => has_span_key = true,
+                            CellKind::Symbol | CellKind::Number | CellKind::Flag => {}
+                        }
+                    }
+                    let cross_input =
+                        left.scope == StepScope::CrossFile || right.scope == StepScope::CrossFile;
+                    if cross_input && has_span_key && !has_anchored_key {
+                        return Err(TypingError::CrossFileSpanKey { span: state.span });
+                    }
+                    check_conditions(state, &select.filters, &combined, &sides, &known_aliases)?;
+                    let fields =
+                        project_select(state, &select.columns, &combined, &sides, &known_aliases)?;
+                    let scope = if left.scope == StepScope::PerFile
+                        && right.scope == StepScope::PerFile
+                        && (has_anchored_key || has_span_key)
+                    {
+                        StepScope::PerFile
+                    } else {
+                        StepScope::CrossFile
+                    };
+                    Ok(TypedStep {
+                        name: Some(name.clone()),
+                        fields,
+                        scope,
+                        native_edges: NativeEdges::Other,
+                    })
                 }
             }
-            if let Some(al) = right_alias {
-                known_aliases.push(al);
-                for (idx, col) in right.fields.iter().enumerate() {
-                    sides.push(SideColumn {
-                        alias: al,
-                        column: ColumnKey(col.name.as_ref()),
-                        index: FieldIndex(left_len + idx),
-                    });
-                }
-            }
-            let mut has_anchored_key = false;
-            let mut has_span_key = false;
-            for key in &join.on {
-                let left_col =
-                    resolve_col_ref(state.span, &key.left, &combined, &sides, &known_aliases)?;
-                let right_col =
-                    resolve_col_ref(state.span, &key.right, &combined, &sides, &known_aliases)?;
-                let l_kind = left_col.kind;
-                let r_kind = right_col.kind;
-                if kinds_equal_compatible(l_kind, r_kind) == KindCompat::Incompatible {
-                    return Err(TypingError::KindMismatch { span: state.span });
-                }
-                match l_kind {
-                    CellKind::File | CellKind::Node => has_anchored_key = true,
-                    CellKind::Span => has_span_key = true,
-                    CellKind::Symbol | CellKind::Number | CellKind::Flag => {}
-                }
-            }
-            let cross_input =
-                left.scope == StepScope::CrossFile || right.scope == StepScope::CrossFile;
-            if cross_input && has_span_key && !has_anchored_key {
-                return Err(TypingError::CrossFileSpanKey { span: state.span });
-            }
-            check_conditions(state, &select.filters, &combined, &sides, &known_aliases)?;
-            let fields = project_select(state, &select.columns, &combined, &sides, &known_aliases)?;
-            let scope = if left.scope == StepScope::PerFile
-                && right.scope == StepScope::PerFile
-                && (has_anchored_key || has_span_key)
-            {
-                StepScope::PerFile
-            } else {
-                StepScope::CrossFile
-            };
-            Ok(TypedStep {
-                name: Some(name.clone()),
-                fields,
-                scope,
-                native_edges: NativeEdges::Other,
-            })
-        }
+        })
     }
 }
 

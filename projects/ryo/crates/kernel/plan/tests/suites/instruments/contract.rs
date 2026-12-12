@@ -79,6 +79,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
+        "ryo_plan::typing::concepts::select::service::type_select",
         "plan.passes.uses",
         "plan.passes.semijoins",
         "plan.passes.counts",

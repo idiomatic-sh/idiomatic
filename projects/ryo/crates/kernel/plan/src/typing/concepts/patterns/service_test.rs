@@ -2,7 +2,7 @@
 
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::patterns::service::type_replace;
-use crate::typing::concepts::select::service::type_select;
+use crate::typing::concepts::select::service::SelectTypes;
 use ryo_ryoql::Expression;
 
 #[test]
@@ -16,7 +16,9 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = type_select(&ok_state, &ok.linked.steps[0].name, select).expect("select");
+    let first = SelectTypes::new(instrumentation::Off)
+        .type_select(&ok_state, &ok.linked.steps[0].name, select)
+        .expect("select");
     ok_state.steps.push(first);
     let Expression::Call(ok_call) = &ok.linked.steps[1].expression else {
         panic!("expected replace");
@@ -32,7 +34,9 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let bad_first = type_select(&bad_state, &bad.linked.steps[0].name, bad_select).expect("select");
+    let bad_first = SelectTypes::new(instrumentation::Off)
+        .type_select(&bad_state, &bad.linked.steps[0].name, bad_select)
+        .expect("select");
     bad_state.steps.push(bad_first);
     let Expression::Call(bad_call) = &bad.linked.steps[1].expression else {
         panic!("expected replace");

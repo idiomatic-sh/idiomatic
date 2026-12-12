@@ -2,7 +2,7 @@
 
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::grouping::service::{type_group_or_order, type_span_bounds};
-use crate::typing::concepts::select::service::type_select;
+use crate::typing::concepts::select::service::SelectTypes;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;
 
@@ -18,7 +18,9 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = type_select(&state, &checked.linked.steps[0].name, select).expect("select");
+    let first = SelectTypes::new(instrumentation::Off)
+        .type_select(&state, &checked.linked.steps[0].name, select)
+        .expect("select");
     state.steps.push(first);
     let Expression::Call(bounds_call) = &checked.linked.steps[1].expression else {
         panic!("expected span-bounds");

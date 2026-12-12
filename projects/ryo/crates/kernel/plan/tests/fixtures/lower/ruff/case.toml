@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.select" = "src/typing/concepts/select/service.rs"
 "plan.expansion.fragment-scope" = "src/expansion/concepts/statements/service.rs"
 "plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
@@ -59,6 +60,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.select" = 1
 "plan.expansion.fragment-scope" = 1
 "plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
@@ -248,7 +250,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "0cc35c9e10326a901a6ec1092e50dc1cdb178037c57dbdb0632128f391f9a269"
+sha256 = "5f628782e41598b87e02eb2478260f24f5e432fafd902e2b61a29e2dfe3a412f"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1468,7 +1470,32 @@ point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scop
 calls = 9
 counts = {}
 
+[[points]]
+operation = "plan.typing.select"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 169
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 170
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 170
+counts = {}
+
 [expected_outputs]
+"plan.typing.select" = ["select-headings"]
 "plan.expansion.fragment-scope" = ["fragment-scan"]
 "plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]

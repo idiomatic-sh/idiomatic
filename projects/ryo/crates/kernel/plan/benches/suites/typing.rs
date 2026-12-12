@@ -203,3 +203,104 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
         );
     }
 }
+
+/// One front-checked query and a typing owner restricted to the selected clock.
+pub(crate) struct TypedControl {
+    /// Inject the selected instruments at the typing composition root.
+    service: ryo_plan::TypingService<
+        CatalogService,
+        ryo_relations::DescriptionService,
+        ryo_relations::TermsService,
+        ryo_replay::ComponentKit,
+    >,
+    /// Front-checked outside measurement.
+    query: CheckedQuery,
+}
+
+/// Front-check and restore a single query and its independently declared verdict.
+fn prepare_typed(
+    capture: &Capture,
+    path: &str,
+    prefix: &str,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<TypedControl, Vec<String>>, ReplayError> {
+    let modules =
+        query_module_catalog_try_new([]).map_err(|error| ReplayError::new(error.to_string()))?;
+    let text = crate::suites::kind_check::text(capture, path)?;
+    let query = check_one(QueryRequest {
+        text: with_modules("typed-control".into(), text.into(), &modules)
+            .map_err(|error| ReplayError::new(error.to_string()))?,
+        named: Vec::new(),
+        hosted: Vec::new(),
+        observations: Vec::new(),
+    })?;
+    Ok(Preparation {
+        prepared: TypedControl {
+            service: ryo_plan::TypingService::new(
+                CatalogService,
+                ryo_relations::DescriptionService,
+                ryo_relations::TermsService,
+                kit,
+            ),
+            query,
+        },
+        expected: expected_lines(capture, prefix)?,
+    })
+}
+
+/// Check the exact typed step count and every ordered output heading.
+fn verify_typed(
+    label: &str,
+    prefix: &str,
+    expected: &[String],
+    actual: &Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>,
+    checks: &mut OracleChecks,
+) {
+    let row = match actual {
+        Ok(typed) => {
+            let names = typed
+                .headings
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "{prefix}\tsteps={}\theadings={names}",
+                u64::from(typed.steps)
+            )
+        }
+        Err(fault) => format!("{prefix}\trefused={}", fault.error),
+    };
+    matches_rows(checks, label, expected, &[row]);
+}
+
+/// Check the ordered headings of a filtered syntax selection.
+pub(crate) struct SelectTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for SelectTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.select");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/direct.ryoql",
+            "TYPED-SELECT\t",
+            kit.at_point("ryo_plan::typing::concepts::select::service::type_select"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed("select-headings", "TYPED-SELECT", expected, &actual, checks);
+    }
+}

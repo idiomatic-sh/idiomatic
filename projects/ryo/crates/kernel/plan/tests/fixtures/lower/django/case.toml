@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.select" = "src/typing/concepts/select/service.rs"
 "plan.expansion.fragment-scope" = "src/expansion/concepts/statements/service.rs"
 "plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
@@ -59,6 +60,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.select" = 1
 "plan.expansion.fragment-scope" = 1
 "plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
@@ -244,7 +246,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "790eb64ae167d84420fb3abc7a7f7840bae68b13a89eba0b100ea99b39f5a25f"
+sha256 = "0a8646c2de8aaad39f9fb87a7a8b48fac0fbd05c77c336dd0f810146c09fe2e1"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1525,7 +1527,32 @@ point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scop
 calls = 12
 counts = {}
 
+[[points]]
+operation = "plan.typing.select"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 139
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 140
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 140
+counts = {}
+
 [expected_outputs]
+"plan.typing.select" = ["select-headings"]
 "plan.expansion.fragment-scope" = ["fragment-scan"]
 "plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]

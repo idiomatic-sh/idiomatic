@@ -2,7 +2,7 @@
 
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::graph::service::type_axis;
-use crate::typing::concepts::select::service::type_select;
+use crate::typing::concepts::select::service::SelectTypes;
 use ryo_ryoql::Expression;
 
 #[test]
@@ -18,7 +18,9 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = type_select(&state, &step.name, select).expect("select");
+        let typed = SelectTypes::new(instrumentation::Off)
+            .type_select(&state, &step.name, select)
+            .expect("select");
         state.steps.push(typed);
     }
     let axis_step = &checked.linked.steps[2];

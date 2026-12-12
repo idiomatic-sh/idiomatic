@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.select" = "src/typing/concepts/select/service.rs"
 "plan.expansion.fragment-scope" = "src/expansion/concepts/statements/service.rs"
 "plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
@@ -59,6 +60,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.select" = 1
 "plan.expansion.fragment-scope" = 1
 "plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
@@ -244,7 +246,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "cab53b584759f5201bfb818f8c7d19edd3bd8cb15fa4fba96512dcd88930671b"
+sha256 = "082ad97b42c24fae6b526c1afe524a7431daf57333ecea7873e9ccf22dfdb692"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1535,7 +1537,32 @@ point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scop
 calls = 14
 counts = {}
 
+[[points]]
+operation = "plan.typing.select"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 144
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 145
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::select::service::type_select"
+calls = 145
+counts = {}
+
 [expected_outputs]
+"plan.typing.select" = ["select-headings"]
 "plan.expansion.fragment-scope" = ["fragment-scan"]
 "plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]

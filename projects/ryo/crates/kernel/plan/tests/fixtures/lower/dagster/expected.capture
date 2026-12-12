@@ -41,3 +41,4 @@ JOIN-CALL	sources=0,1	key=l.file=r.file	outputs=id=l.id,file=l.file,span=r.span
 BOUNDS	from=1	span=span	start=lo	end=hi
 CONSTANT-ROW	columns=word,key	cells=call,first
 CONSTANT-ROW	columns=word,key	cells=other,second
+TYPED-SELECT	steps=1	headings=id,file,span

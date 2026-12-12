@@ -2,7 +2,7 @@
 
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::calls::service::type_call;
-use crate::typing::concepts::select::service::type_select;
+use crate::typing::concepts::select::service::SelectTypes;
 use ryo_ryoql::Expression;
 
 #[test]
@@ -17,7 +17,9 @@ fn type_call_validates_union_and_antijoin_calls() {
     let mut state = typing_state(&checked);
     for step in &checked.linked.steps {
         let typed = match &step.expression {
-            Expression::Select(select) => type_select(&state, &step.name, select),
+            Expression::Select(select) => {
+                SelectTypes::new(instrumentation::Off).type_select(&state, &step.name, select)
+            }
             Expression::Call(call) => type_call(&state, &step.name, call),
         }
         .expect("typed step");
