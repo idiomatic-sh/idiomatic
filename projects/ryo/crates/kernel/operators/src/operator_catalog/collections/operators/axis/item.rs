@@ -46,88 +46,27 @@ item!(Axis, AxisArguments);
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::super::interface::AxisKernel for Owner
 {
-    /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
-    fn run_axis<'r, D, S, P, R>(
+    /// Walk a nonempty source over the supplied domain or a native tree domain.
+    fn run_axis<T>(
         &self,
-        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-        node: &crate::prepare::types::BoundNode,
-        args: &AxisArguments,
-        source: &S::Reader<'_>,
-        domain: Option<S::Reader<'r>>,
-        edge_rows: Option<S::Reader<'r>>,
+        source: &impl ryo_table::TableRead,
+        domain: Option<T>,
+        walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault>
     where
-        S: ryo_table::Tables + 'r,
-        P: crate::run::interface::PlanInputs<S>,
+        T: ryo_table::TableRead,
     {
-        use crate::kernels::concepts::axis::service as axis_kernel;
-        use crate::run::concepts::writers::service::{finish_lazy, lazy_writer};
-        use crate::run::service::publish_optional;
-        use crate::run::types::NativeExtent;
         use instrumentation::Instruments as _;
-        use ryo_table::StoredRead as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let result = {
-                    let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-                    let outcome = (|| -> Result<(), OperatorFault> {
-                        if usize::from(source.rows()) > 0 {
-                            if let Some(domain) = domain {
-                                if usize::from(domain.rows()) > 0 {
-                                    let extent =
-                                        axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                                    if let NativeExtent::Filled = extent {
-                                        let Some(edge_rows) = edge_rows else {
-                                            return Err(OperatorFault::MissingInput);
-                                        };
-                                        axis_kernel::run_filled::<S, P>(
-                                            args,
-                                            &node.source_shapes,
-                                            source,
-                                            &domain,
-                                            edge_rows,
-                                            &mut out,
-                                        )?;
-                                    } else {
-                                        axis_kernel::run_tree::<S, P>(
-                                            args,
-                                            &node.source_shapes,
-                                            source,
-                                            &domain,
-                                            run.inputs,
-                                            extent,
-                                            &mut out,
-                                        )?;
-                                    }
-                                }
-                            } else {
-                                let extent =
-                                    axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                                if axis_kernel::is_universal_tree_domain(
-                                    run.program,
-                                    node,
-                                    args,
-                                    run.inputs,
-                                    extent,
-                                ) == axis_kernel::TreeDomainCoverage::Universal
-                                {
-                                    axis_kernel::run_tree_universal::<S, P>(
-                                        args,
-                                        &node.source_shapes,
-                                        source,
-                                        run.inputs,
-                                        extent,
-                                        &mut out,
-                                    )?;
-                                }
-                            }
-                        }
-                        Ok(())
-                    })();
-                    finish_lazy(out, outcome)?
-                };
-                publish_optional(run, result);
-                Ok(())
+                if usize::from(source.rows()) == 0
+                    || domain
+                        .as_ref()
+                        .is_some_and(|rows| usize::from(rows.rows()) == 0)
+                {
+                    return Ok(());
+                }
+                walk(domain)
             })
     }
 }

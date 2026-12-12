@@ -2588,7 +2588,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 let mark = run.buffers.as_ref().temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(run, owner, 0.into(), &slot)?.rows();
-                self.finish_base(run, slot, rows, mark)?;
+                let temporaries = run.buffers.as_ref().temporaries.len().into();
+                self.finish_base(slot, rows, mark, temporaries, |table| {
+                    use operators::base::types::BaseTable;
+                    match table {
+                        BaseTable::Promote(result) => {
+                            drop(run.buffers.as_mut().temporaries.pop());
+                            crate::run::service::publish(run, result);
+                        }
+                        BaseTable::Lend(result) => {
+                            run.output = NodeTable::Materialized(
+                                crate::run::types::TableHandle::Lent(result),
+                            );
+                        }
+                        BaseTable::Empty => {
+                            run.output = NodeTable::Empty;
+                        }
+                    }
+                })?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

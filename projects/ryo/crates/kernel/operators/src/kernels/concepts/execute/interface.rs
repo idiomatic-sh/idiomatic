@@ -33,4 +33,17 @@ pub(crate) trait StandardKernels {
         S: Tables + 'r,
         P: PlanInputs<S>,
         R: Resources;
+    /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
+    fn publish_axis<'r, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
+        source: &S::Reader<'_>,
+        domain: Option<S::Reader<'r>>,
+        edge_rows: Option<S::Reader<'r>>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables + 'r,
+        P: PlanInputs<S>;
 }
