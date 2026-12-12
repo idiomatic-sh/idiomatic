@@ -203,6 +203,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
 /// Runs the `TypescriptPoint` instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_binding_index_lifetime()?;
+    check_writer_rounds()?;
     let log = PointLog::default();
     let linked = ryo_typescript::linked(log.clone())
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
@@ -301,5 +302,106 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         );
     }
     check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
+    Ok(())
+}
+
+/// Compare repeated ordered rows on a populated document and a file without matching syntax.
+fn check_writer_rounds() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::StaticImport,
+            PointName::from(
+                "ryo_typescript::domain::imports::service::ImportsService.static_import_rows",
+            ),
+        ),
+        (
+            Relation::CallArgument,
+            PointName::from(
+                "ryo_typescript::domain::call_argument_reader::service::CallArgumentReaderService.call_argument_rows",
+            ),
+        ),
+        (
+            Relation::Decorates,
+            PointName::from(
+                "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows",
+            ),
+        ),
+        (
+            Relation::Visibility,
+            PointName::from(
+                "ryo_typescript::domain::visibilities::service::VisibilitiesService.visibility_rows",
+            ),
+        ),
+    ];
+    let cases = [
+        (
+            "import { a,b } from 'pkg'; @one @two class C { public run() {} } f(a,b);",
+            [2, 2, 2, 1],
+        ),
+        ("const x = 7;", [0, 0, 0, 0]),
+    ];
+    for (source, expected) in cases {
+        let log = PointLog::default();
+        let linked =
+            ryo_typescript::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("text.ts"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        linked
+            .walk()
+            .open()
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |file, _| {
+                    for ((relation, _), count) in writers.into_iter().zip(expected) {
+                        let demand = all_columns(CatalogService.kinds(relation).len());
+                        let mut first = ColumnSink::default();
+                        let mut again = ColumnSink::default();
+                        for rows in [&mut first, &mut again] {
+                            let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
+                            assert_eq!(
+                                answer,
+                                FactAnswer::Answered(FillExtent::Asked),
+                                "{relation:?} on {source}"
+                            );
+                            assert_eq!(
+                                rows.columns.first().map(Vec::len),
+                                Some(count),
+                                "{relation:?} on {source}"
+                            );
+                        }
+                        assert_eq!(
+                            first.columns, again.columns,
+                            "repeat {relation:?} on {source}"
+                        );
+                    }
+                },
+            )
+            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        let events = log.snapshot()?;
+        assert_all_points_paired(&events);
+        let actual: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Enter(name) if writers.iter().any(|(_, point)| point == name) => Some(*name),
+                Event::Enter(_) | Event::Leave(_) => None,
+            })
+            .collect();
+        let ordered: Vec<_> = writers
+            .into_iter()
+            .flat_map(|(_, point)| [point, point])
+            .collect();
+        assert_eq!(actual, ordered, "one writer per request for {source}");
+    }
     Ok(())
 }

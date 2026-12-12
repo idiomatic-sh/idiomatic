@@ -1,6 +1,10 @@
 //! Implementation of `Decorations`: reads arguments passed by a TypeScript decorator.
 
 use super::interface::Decorations;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use ryo_language::Integer;
+
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, LINE_COMMENT, OPEN_PARAMETERS,
@@ -14,11 +18,65 @@ use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{ByteSlice, Offset, Position, Symbol};
 
-/// Stateless service implementing `Decorations`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DecorationsService;
+/// Whole-file decorates writer and its syntax readers.
+#[derive(Debug)]
+pub(crate) struct DecorationsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl Decorations for DecorationsService {
+impl<'i, I> DecorationsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
+    fn decorates_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DecorationsService.decorates_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
+                let declaration = SyntaxReadingService.parent(file, at);
+                rows.write(ryo_language::DecoratesRow {
+                    occurrence: FileViewService.node_cell(file, at),
+                    declaration: FileViewService.node_cell(file, declaration),
+                    ordinal: Integer::from(
+                        i64::try_from(
+                            NameFactsService
+                                .nodes(file, declaration)
+                                .take_while(|child| *child != at)
+                                .filter(|child| {
+                                    SyntaxReadingService.kind(file, *child)
+                                        == Kind::Node(Node::Decorator)
+                                })
+                                .count(),
+                        )
+                        .unwrap_or(i64::MAX),
+                    ),
+                    target: NameFactsService.target(file, &mut words, at),
+                    arguments: self.arguments(file, &mut words, at),
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
     fn arguments(
         &self,
         tree: &TypeScriptFile<'_>,

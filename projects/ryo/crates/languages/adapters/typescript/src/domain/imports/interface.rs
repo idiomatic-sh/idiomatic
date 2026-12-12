@@ -6,6 +6,14 @@ use ryo_language::{Position, Symbol};
 
 /// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
 pub(crate) trait Imports {
+    /// Stream all static import rows for the requested file.
+    fn static_import_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+    );
+
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
         &self,

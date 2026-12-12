@@ -55,7 +55,7 @@ fn subject((): ()) -> bool {
     let mut dict = layer(&FrozenDictionary::default());
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    ImportsService
+    ImportsService::new(&crate::fixtures::contract::QuietKit)
         .import_source(&file, &mut sink, Position::from(0_u32))
         .is_none()
 }

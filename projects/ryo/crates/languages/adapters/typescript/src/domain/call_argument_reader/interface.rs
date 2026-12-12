@@ -5,7 +5,15 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{Position, Symbol};
 
 /// Operations over call arguments in TypeScript ASTs.
-pub(crate) trait Arguments {
+pub(crate) trait CallArgumentReader {
+    /// Stream all call argument rows for the requested file.
+    fn call_argument_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    );
+
     /// Iterates argument nodes of the call or `new` expression at `call`.
     fn arguments_of<'a>(
         &self,

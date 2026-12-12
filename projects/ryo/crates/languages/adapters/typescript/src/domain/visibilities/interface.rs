@@ -7,6 +7,14 @@ use ryo_language::{ByteSpan, Position, Symbol};
 
 /// Operations extracting visibility modifiers from a TypeScript syntax tree.
 pub(crate) trait Visibilities {
+    /// Stream all visibility rows for the requested file.
+    fn visibility_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
+    );
+
     /// Iterates every visibility entry emitted for declaration/export node `at`.
     fn visible<'a>(
         &self,

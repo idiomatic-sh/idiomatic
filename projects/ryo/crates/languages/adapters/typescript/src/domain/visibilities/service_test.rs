@@ -25,7 +25,8 @@ fn subject((): Input) -> Value {
         from: Offset::from(4_u32),
         to: Offset::from(10_u32),
     };
-    let ByteSpan { start, end } = VisibilitiesService.span(&visible);
+    let ByteSpan { start, end } =
+        VisibilitiesService::new(&crate::fixtures::contract::QuietKit).span(&visible);
     (u32::from(start), u32::from(end))
 }
 

@@ -6,6 +6,14 @@ use ryo_language::{Position, Symbol};
 
 /// Operations reading decorator arguments from a TypeScript syntax tree.
 pub(crate) trait Decorations {
+    /// Stream all decorates rows for the requested file.
+    fn decorates_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
+    );
+
     /// Text between the parentheses of the decorator call at `at`, or empty if not a call.
     fn arguments(
         &self,

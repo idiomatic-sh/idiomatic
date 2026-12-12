@@ -1,7 +1,7 @@
-//! Unit cases for `ArgumentsService`.
+//! Unit cases for `CallArgumentReaderService`.
 
-use super::interface::Arguments as _;
-use super::service::ArgumentsService;
+use super::interface::CallArgumentReader as _;
+use super::service::CallArgumentReaderService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
@@ -56,10 +56,14 @@ fn subject((): ()) -> usize {
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     assert_eq!(
-        ArgumentsService.passed(&file, &mut sink, Position::from(0_u32)),
+        CallArgumentReaderService::new(&crate::fixtures::contract::QuietKit).passed(
+            &file,
+            &mut sink,
+            Position::from(0_u32)
+        ),
         NO_SYMBOL
     );
-    ArgumentsService
+    CallArgumentReaderService::new(&crate::fixtures::contract::QuietKit)
         .arguments_of(&file, Position::from(0_u32))
         .count()
 }

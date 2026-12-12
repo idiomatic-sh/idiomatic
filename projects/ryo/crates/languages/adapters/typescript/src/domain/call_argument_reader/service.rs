@@ -1,0 +1,104 @@
+//! Implementation of `CallArgumentReader`: reads call arguments from a TypeScript syntax tree.
+
+use super::interface::CallArgumentReader;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use ryo_language::Integer;
+
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::NameFacts as _;
+use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax_reading::interface::SyntaxReading as _;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::types::WordSink;
+use ryo_language::{NO_SYMBOL, Position, Symbol};
+
+/// Whole-file call argument writer and its syntax readers.
+#[derive(Debug)]
+pub(crate) struct CallArgumentReaderService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> CallArgumentReaderService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderService<'_, I> {
+    fn call_argument_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(CallArgumentReaderService.call_argument_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::CallExpression),
+                    Kind::Node(Node::NewExpression),
+                ],
+            ) {
+                for (position, argument) in self.arguments_of(file, at).enumerate() {
+                    rows.write(ryo_language::CallArgumentRow {
+                        call: FileViewService.node_cell(file, at),
+                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        expression: FileViewService.node_cell(file, argument),
+                        passes: self.passed(file, &mut words, argument),
+                        file: file.file,
+                        span: FileViewService.span_at(file, argument),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
+    fn arguments_of<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        call: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        NameFactsService
+            .nodes(tree, call)
+            .skip(1)
+            .filter(move |each| {
+                SyntaxReadingService.kind(tree, *each)
+                    != Kind::Node(Node::TSTypeParameterInstantiation)
+            })
+    }
+
+    fn passed(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        argument: Position,
+    ) -> Symbol {
+        let mut current = argument;
+        while SyntaxReadingService.kind(tree, current) == Kind::Node(Node::SpreadElement) {
+            match NameFactsService.nodes(tree, current).next() {
+                Some(inner) => current = inner,
+                None => return NO_SYMBOL,
+            }
+        }
+        if SyntaxReadingService.kind(tree, current) == Kind::Node(Node::Identifier) {
+            NameFactsService.identifier(tree, symbols, current)
+        } else {
+            NO_SYMBOL
+        }
+    }
+}

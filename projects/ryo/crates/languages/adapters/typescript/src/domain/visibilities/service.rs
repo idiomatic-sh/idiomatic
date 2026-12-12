@@ -2,6 +2,9 @@
 
 use super::constants::{ACCESSIBILITIES, SPACE};
 use super::interface::Visibilities;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+
 use super::types::{Declaring, Visible};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
@@ -14,9 +17,19 @@ use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, NameText, Position, Symbol};
 
-/// Stateless service implementing `Visibilities`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct VisibilitiesService;
+/// Whole-file visibility writer and its syntax readers.
+#[derive(Debug)]
+pub(crate) struct VisibilitiesService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> VisibilitiesService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Whether node `at` produces a `defines` row of its own.
 fn defined(tree: &TypeScriptFile<'_>, at: Position) -> Declaring {
@@ -92,7 +105,47 @@ fn keywords<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> impl Iterator<Ite
         })
 }
 
-impl Visibilities for VisibilitiesService {
+impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
+    fn visibility_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::VisibilityRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(VisibilitiesService.visibility_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::ExportNamedDeclaration),
+                    Kind::Node(Node::ExportDefaultDeclaration),
+                    Kind::Node(Node::MethodDefinition),
+                    Kind::Node(Node::PropertyDefinition),
+                    Kind::Node(Node::AccessorProperty),
+                ],
+            ) {
+                for visible in self.visible(file, at) {
+                    rows.write(ryo_language::VisibilityRow {
+                        occurrence: FileViewService.node_cell(file, visible.occurrence),
+                        declaration: FileViewService.node_cell(file, visible.declaration),
+                        text: self.written(file, &mut words, &visible),
+                        file: file.file,
+                        span: self.span(&visible),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
     fn visible<'a>(
         &self,
         tree: &'a TypeScriptFile<'_>,

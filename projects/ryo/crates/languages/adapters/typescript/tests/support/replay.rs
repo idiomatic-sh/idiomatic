@@ -162,6 +162,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         FlowBlockJs as FlowBlock => ("fill.flow_block.js", "flow_block", "input.js"),
         FlowBlockTs as FlowBlock => ("fill.flow_block.ts", "flow_block", "input.ts"),
     );
+    register_writers(&mut suite, &root)?;
     suite.finish()
 }
 
@@ -223,6 +224,17 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared" as "parser.tsconfig.valid";
         ManifestDiagnostic, "tsconfig-invalid", "tsconfig-invalid",
             "ryo_typescript::outbound::manifest_reading::adapters::tsconfig::adapter::ManifestReadingTsconfigAdapter.declared" as "parser.tsconfig.invalid";
+    );
+    Ok(())
+}
+
+/// Select the production batch inside each relation item.
+fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        StaticImport at "ryo_typescript::domain::imports::service::ImportsService.static_import_rows" => ("rows.static_import", "static_import", "input.ts"),
+        CallArgument at "ryo_typescript::domain::call_argument_reader::service::CallArgumentReaderService.call_argument_rows" => ("rows.call_argument", "call_argument", "input.ts"),
+        Decorates at "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows" => ("rows.decorates", "decorates", "input.ts"),
+        Visibility at "ryo_typescript::domain::visibilities::service::VisibilitiesService.visibility_rows" => ("rows.visibility", "visibility", "input.ts"),
     );
     Ok(())
 }
