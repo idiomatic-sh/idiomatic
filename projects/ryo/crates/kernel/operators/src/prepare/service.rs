@@ -2,6 +2,7 @@
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::concepts::prefix::interface::PrefixCompilation as _;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::interface::Prepare;
 use crate::prepare::types::BoundNode;
@@ -422,11 +423,7 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
         let partition_subgraphs = self.precompute_partition_subgraphs(&graph);
         graph.as_mut().partition_subgraphs = partition_subgraphs;
         crate::prepare::concepts::subgraph::service::propagate_probe_reachability(&mut graph);
-        let prefix = crate::prepare::concepts::prefix::service::compile_program(
-            graph.as_ref(),
-            kind_words,
-            symbols,
-        );
+        let prefix = self.compile_program(graph.as_ref(), kind_words, symbols);
         graph.as_mut().prefix = prefix;
         Ok(graph)
     }

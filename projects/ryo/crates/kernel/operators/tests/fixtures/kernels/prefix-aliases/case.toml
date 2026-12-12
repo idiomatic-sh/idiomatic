@@ -1,0 +1,28 @@
+corpus_revision = "737b058bccedf6c3f07aa3ff84f90dae59243251"
+engine_revision = "737b058bccedf6c3f07aa3ff84f90dae59243251"
+operator = "prefix-aliases"
+producer = "Transcribed from prefix_preserves_all_hits_across_three_aliased_kind_codes in projects/ryo/crates/kernel/operators/src/run/service_test/differential/prefix/test.rs."
+workload = "Select syntax node IDs by kind and token text when three kind codes share the same spelling."
+schema = "Input contains grammar names, source bytes, token kind codes with byte ranges, and equality predicates. Expected columns retain every matching node ID in order."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "ee8a60d85e0658b2242ff7cab5b9adfacf3406e3cd0ba89c0024a7365abb372d"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "ab77ee23c212dd2712b25c96c2d1ef5ae805c880f686b4accae355a391dbc044"
+
+[components]
+"prepare.compile-prefix" = "src/prepare/concepts/prefix/service.rs"
+
+[operations]
+"prepare.compile-prefix" = 1
+
+[[points]]
+operation = "prepare.compile-prefix"
+point = "ryo_operators::prepare::concepts::prefix::service::compile_program"
+calls = 1
+counts = { rows_in = 2, rows_out = 1 }

@@ -655,7 +655,7 @@ fn finalize_program(
 }
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
-pub(crate) fn compile_program(
+fn build_program(
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &impl Lookup,
@@ -739,4 +739,37 @@ pub(crate) fn compile_program(
         node_to_binding,
         node_to_matcher,
     )
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PrefixCompilation for Owner
+{
+    fn compile_program(
+        &self,
+        graph: &BoundGraph,
+        kind_words: &[CellWord],
+        symbols: &impl Lookup,
+    ) -> SyntaxPrefixProgram {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::compile_program)).into();
+        let start = kit.enter(point);
+        let program = build_program(graph, kind_words, symbols);
+        kit.leave(
+            start,
+            &[
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_IN.into(),
+                    value: u64::try_from(graph.nodes.len()).unwrap_or(u64::MAX).into(),
+                },
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_OUT.into(),
+                    value: u64::try_from(program.matchers.len())
+                        .unwrap_or(u64::MAX)
+                        .into(),
+                },
+            ],
+        );
+        program
+    }
 }

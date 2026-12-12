@@ -490,3 +490,220 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
         crate::suites::verify(expected, Ok(table), checks);
     }
 }
+
+/// Historical file with three aliased grammar codes.
+#[derive(serde::Deserialize)]
+pub(crate) struct PrefixInput {
+    /// Names indexed by grammar code.
+    kinds: [String; 4],
+    /// Original file contents.
+    source: String,
+    /// Token kinds and half-open byte ranges.
+    tokens: [(u16, u32, u32); 3],
+    /// Selected kind spelling.
+    kind: String,
+    /// Selected token text.
+    text: String,
+}
+
+/// Select node identifiers by kind and token spelling.
+fn prefix_call(input: &PrefixInput) -> ops::OperatorCall {
+    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    let equal = |column: &str, value: &str| {
+        cmp_expr(
+            ops::Comparator::Equal,
+            col_expr(ops::SourceAlias::Unwritten, column),
+            ops::PlanExpression::Literal(ops::PlanConstant::Text(value.to_owned().into())),
+        )
+    };
+    ops::OperatorCall::Select(ops::SelectArguments {
+        sources: vec![ops::SelectSource {
+            step: 0.into(),
+            alias: ops::SourceAlias::Unwritten,
+        }],
+        columns: ops::SelectedColumns::Items(
+            vec![select_item(ops::SourceAlias::Unwritten, "id", "id")].into(),
+        ),
+        condition: ops::RowCondition::Tested(
+            and_expr(equal("kind", &input.kind), equal("text", &input.text)).into(),
+        ),
+        count: ops::CountMark::Unmarked,
+        probe: ops::ProbeMark::Unmarked,
+    })
+}
+
+/// Restore the syntax tree before scanning the captured file.
+fn prefix_tree(input: &PrefixInput) -> ryo_tree::FileTree {
+    use ryo_tree::TreeWrite as _;
+    let mut tree = ryo_tree::FileTree::default();
+    {
+        let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 8.into());
+        writer.enter_node(0.into(), 0.into(), 0.into());
+        for (kind, start, end) in input.tokens {
+            writer.token(kind.into(), 0.into(), start.into(), end.into());
+        }
+        writer.leave_node(4.into());
+        let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    }
+    tree
+}
+
+/// Physical columns of the captured syntax elements.
+fn prefix_shape() -> ryo_table::Shape {
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    Shape::from(
+        [
+            ("id", CellKind::Node),
+            ("kind", CellKind::Symbol),
+            ("text", CellKind::Symbol),
+            ("file", CellKind::File),
+            ("span", CellKind::Span),
+        ]
+        .map(|(name, kind)| ShapeColumn {
+            name: name.to_owned().into(),
+            kind,
+        })
+        .to_vec(),
+    )
+}
+/// Bind and activate the original file's syntax prefix.
+fn prefix_work(
+    input: &PrefixInput,
+    kit: ryo_replay::ComponentKit,
+) -> Result<crate::builder::Work<ryo_replay::ComponentKit>, ops::OperatorFault> {
+    use crate::{
+        builder,
+        tables::{Store, TestTable},
+    };
+    use ops::prepare::service as plan;
+    use ryo_symbols::Intern as _;
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let grammar_kinds = TestTable::vocabulary(
+        input
+            .kinds
+            .each_ref()
+            .map(|name| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))).into()),
+    );
+    let columns = [0.into(), 1.into(), 2.into(), 3.into(), 4.into()];
+    let source = ops::PlanInput::Tree(ops::TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+        form: ops::TreeForm::Elements,
+        columns: &columns,
+    });
+    let shape = prefix_shape();
+    let mut logical = plan::logical_program();
+    plan::input(&mut logical, source, shape.clone());
+    let base_input = [source];
+    let base_call = ops::OperatorCall::Base(0.into());
+    let base = plan::node(
+        &mut logical,
+        ops::LogicalNode {
+            call: &base_call,
+            inputs: ops::PlanInputList(&base_input),
+            scope: ops::StepScope::PerFile,
+        },
+    );
+    let selection = prefix_call(input);
+    let sources = [ops::PlanInput::Node(base)];
+    let node = plan::node(
+        &mut logical,
+        ops::LogicalNode {
+            call: &selection,
+            inputs: ops::PlanInputList(&sources),
+            scope: ops::StepScope::PerFile,
+        },
+    );
+    plan::emit(&mut logical, 0.into(), node, 0.into());
+    let kernels = builder::kernels(kit.clone());
+    let plan = ops::PrepareService::new(kernels.clone(), kit.clone()).prepare(
+        &logical,
+        grammar_kinds.vocabulary_words(),
+        &mut dictionary,
+    )?;
+    let tree = prefix_tree(input);
+    let mut worker =
+        ops::run::service::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
+    let text_policy = vec![
+        ops::TextCarriage::Omitted,
+        ops::TextCarriage::Carries,
+        ops::TextCarriage::Carries,
+        ops::TextCarriage::Carries,
+    ];
+    ops::prefix::run_prefix_pass(
+        &plan,
+        &[node],
+        &ops::PrefixPassInput {
+            tree: &tree,
+            source: input.source.as_bytes().into(),
+            kind_words: grammar_kinds.vocabulary_words(),
+            field_words: &[],
+            text_kinds: &text_policy,
+        },
+        |_| ops::NativeExtent::Own,
+        &mut worker,
+    );
+    Ok(builder::Work {
+        driver: ops::RunService::new(kernels, ops::StopsService::new(kit.clone()), kit),
+        plan,
+        worker,
+        input: builder::Inputs {
+            tables: vec![TestTable::from_rows(&shape, &[])],
+            hosted: Vec::new(),
+            closed: false,
+            file: 7.into(),
+            fail_next_fill: false,
+            tree,
+            grammar_kinds,
+            grammar_fields: TestTable::vocabulary([]),
+            text_policy,
+            extent: ops::NativeExtent::Own,
+        },
+        context: builder::Context {
+            dictionary,
+            bytes: input.source.as_bytes().to_vec(),
+            rendered: std::collections::BTreeMap::new(),
+        },
+        node,
+    })
+}
+
+/// Price compilation while verifying all resulting prefix hits.
+pub(crate) struct PrefixReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
+    const OPERATION: OperationId = OperationId::new("prepare.compile-prefix");
+    type Prepared = (PrefixInput, ryo_replay::ComponentKit);
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use crate::suites::err;
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(err("expected a single prefix program"));
+        }
+        let input = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected = crate::suites::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
+        )?;
+        Ok(Preparation {
+            prepared: (
+                input,
+                kit.at_point("ryo_operators::prepare::concepts::prefix::service::compile_program"),
+            ),
+            expected,
+        })
+    }
+    fn run((input, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        crate::builder::execute(&mut prefix_work(input, kit.clone())?)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}
