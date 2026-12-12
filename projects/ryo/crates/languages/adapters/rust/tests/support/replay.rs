@@ -48,6 +48,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "rust.walk.syntax" => ("walk.syntax", "comment", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_rust::domain::file_view::service::FileViewService.fill_relation" => ("file_view.fill_relation", "comment", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.rs"),
         Annotates => ("fill.annotates", "annotates", "input.rs"),
         Assigns => ("fill.assigns", "assigns", "input.rs"),

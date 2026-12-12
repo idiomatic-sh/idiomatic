@@ -258,6 +258,7 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         "rust.walk.syntax",
         "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
         "ryo_rust::inbound::use_cases::walk::service::function",
+        "ryo_rust::domain::file_view::service::FileViewService.fill_relation",
         "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill",
     ] {
         let kit = CountingKit {
