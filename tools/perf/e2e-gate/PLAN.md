@@ -15,9 +15,16 @@ The stack stays open. Add a ready PR per independent change and check it against
 | Benchmark correctness | The benchmark includes all 418 Ruff queries. FastAPI matched 3,726 findings. Differences remain on Django, pandas, Dagster, TypeScript and VS Code. | Reduce each mismatch into a focused benchmark test. Require exact finding identities and spans against pinned tools on the same inputs. |
 | Performance | Paused. Historical timings used different workloads and machine loads. | Complete enforcement and parity first. Then use the experiment sequence below. |
 
+## Integration after the checkpoint
+
+- [x] Start remote CI for each PR in the active chain. GitHub confirmed runs for #197 through #344. Auto-merge is off.
+- [x] Pin the replay and timing commands in the repository workflow tests. All 462 CI tests and seven subtests passed locally at `c428da769`.
+- [ ] Verify each remote verdict and link failures to fixes. A successful local run does not close this task.
+- [ ] Reconcile the explicit trait and implementation census with the shared behavior suites. Count uncovered implementations separately from uncovered replay placements.
+
 ## Shared behavior tests
 
-Track each family separately. The source census found 419 explicit production traits in 24 crates. Of those, 403 declare methods. These numbers count declarations, not missing tests. Include macro-generated implementations in the discovery audit.
+Track each family separately. At commit `3c80879f4` the source census found 415 explicit production traits in 24 crates. Of those, 399 declare methods. These numbers count declarations, not missing tests. Include macro-generated implementations in the discovery audit.
 
 - [x] Provider relation collection items have a typed shared test requirement in the provider spec.
 - [ ] Check workflow ports and 17 adapters, language ports and 31 adapters, plus four CLI render adapters. Test all methods and failure paths through their actual contracts.
