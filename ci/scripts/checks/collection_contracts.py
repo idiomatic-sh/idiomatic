@@ -11,9 +11,11 @@ import tomllib
 
 if __package__:
     from .component_replays import packages
+    from .component_timings import base_revision
     from .port_contracts import binaries
 else:
     from component_replays import packages
+    from component_timings import base_revision
     from port_contracts import binaries
 
 
@@ -25,13 +27,32 @@ class Contract:
     module: str
 
 
-def placements(root, directories, specs):
+def base_specs(root, revision):
+    """Read the base manifest without checking out or executing code from it."""
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=root,
+        text=True,
+    ).strip()
+    manifest = subprocess.check_output(
+        ["git", "show", f"{commit}:./tastemaker.toml"], cwd=root
+    )
+    return tomllib.loads(manifest.decode("utf-8"))["specs"]
+
+
+def contract_specs(specs):
+    """Select both pinned and unversioned collection specifications."""
+    for spec in specs:
+        if spec["spec"].split("@")[0] == "idiomatic.ryo/collection-contracts":
+            yield spec
+
+
+def placements(root, directories, specs, previous=()):
     """Discover the denominator from production paths, independently of Rust tests."""
     owners = {directory / "src": directory for directory in directories}
     required = {}
-    for spec in specs:
-        if spec["spec"].split("@")[0] != "idiomatic.ryo/collection-contracts":
-            continue
+    covered = set()
+    for spec in contract_specs(specs):
         checker = spec["params"]["checker"]
         entry = spec["params"]["entry"]
         if not re.fullmatch(r"crate(?:::\w+)+", checker) or not re.fullmatch(
@@ -52,6 +73,7 @@ def placements(root, directories, specs):
                 if not members:
                     raise ValueError(f"empty collection {collection}")
                 tests = required.setdefault(owners[source], {})
+                covered.update(members)
                 for path in members:
                     module = "::".join(path.parent.relative_to(source).parts)
                     test = f"{module}::item_test::{entry}"
@@ -60,6 +82,19 @@ def placements(root, directories, specs):
                     tests[test] = Contract(
                         checker.removeprefix("crate::"), f"{module}::item"
                     )
+    # Apply the old patterns to the current sources. A deleted item owes no test.
+    dropped = {
+        path.relative_to(root)
+        for spec in contract_specs(previous)
+        for pattern in spec["include"]
+        for collection in root.glob(pattern)
+        for path in collection.glob("*/item.rs")
+        if path not in covered
+    }
+    if dropped:
+        raise ValueError(
+            f"removed collection contracts for {sorted(map(str, dropped))}"
+        )
     return required
 
 
@@ -91,13 +126,15 @@ def verify(library, expected, stdout, stderr):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--package", help="Only check this exact Cargo package")
+    parser.add_argument("--base", help="Git revision for detecting dropped collections")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3] / "projects/ryo"
     specs = tomllib.loads((root / "tastemaker.toml").read_text())["specs"]
+    previous = base_specs(root, args.base or base_revision())
     crates = {directory: package for package, directory in packages(root, None)}
     selected = [
         (crates[directory], directory, expected)
-        for directory, expected in placements(root, crates, specs).items()
+        for directory, expected in placements(root, crates, specs, previous).items()
         if args.package is None or crates[directory]["name"] == args.package
     ]
     if not selected:

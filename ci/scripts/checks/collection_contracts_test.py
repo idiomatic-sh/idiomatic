@@ -82,3 +82,22 @@ def test_missing_swapped_duplicate_and_untyped_evidence_fails(evidence):
 def test_the_owner_must_pass(status):
     with pytest.raises(ValueError, match="passing"):
         verify("demo", EXPECTED, PASSED.replace("ok", status), receipt())
+
+
+def test_surviving_collection_cannot_lose_its_spec(tmp_path):
+    directory = tmp_path / "crates/demo"
+    first = SPEC["include"][0]
+    second = first.replace("operators", "functions")
+    both = dict(SPEC, include=[first, second])
+    for path in (first, second):
+        root = tmp_path / path / "group_min"
+        root.mkdir(parents=True)
+        (root / "item.rs").touch()
+    with pytest.raises(ValueError, match="functions"):
+        placements(tmp_path, [directory], [SPEC], [both])
+    wildcard = dict(SPEC, include=[first.replace("operators", "*")])
+    assert len(placements(tmp_path, [directory], [wildcard], [both])[directory]) == 2
+    with pytest.raises(ValueError, match="functions"):
+        placements(tmp_path, [directory], [SPEC], [wildcard])
+    (tmp_path / second / "group_min/item.rs").unlink()
+    assert placements(tmp_path, [directory], [SPEC], [both]) == {directory: EXPECTED}
