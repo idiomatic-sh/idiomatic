@@ -94,8 +94,10 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
     )?;
     suite.run::<suites::program_text::SyntaxPathReplay<ryo_replay::RecordingKit>>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/program_text/syntax_path/case.toml"),
+        ryo_replay::Capture::manifest(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/program_text/syntax_path"),
+        ),
     )?;
     suite.run_corpus_matrix::<suites::remapping::RemappingReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
