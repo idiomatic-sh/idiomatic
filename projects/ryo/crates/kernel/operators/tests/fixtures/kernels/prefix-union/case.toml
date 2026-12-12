@@ -1,0 +1,32 @@
+corpus_revision = "d384b3abf7ca2ef53d0da27777efeedf9f7559f4"
+engine_revision = "d384b3abf7ca2ef53d0da27777efeedf9f7559f4"
+operator = "prefix-union"
+producer = "Transcribed from wave_c3d_union_single_bag_branch_deduplicates in projects/ryo/crates/kernel/operators/src/run/service_test/differential/prefix/multihop/test.rs."
+workload = "Union two projected syntax kinds when only the first branch is populated and contains a duplicate."
+schema = "The grammar lists original symbol and field names. Two tokens occur inside a call. The sole expected symbol is ident, the fourth unique spelling in dictionary order."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "7959dc93bd279ff5da90360e90e79b51897ebd71210cadd65d5ac3b67caca93f"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "6022b140e12b8ec63ecaef6101e094589f2bff8df6b8cffd50953c7610b995e9"
+
+[components]
+"run.prefix-union" = "src/run/concepts/prefix_union/service.rs"
+
+[operations]
+"run.prefix-union" = 1
+
+[[points]]
+operation = "run.prefix-union"
+point = "ryo_operators::run::concepts::prefix_union::service::materialize_union"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[expected_outputs]
+"run.prefix-union" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

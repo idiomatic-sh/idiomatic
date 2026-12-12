@@ -80,3 +80,87 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
     prescreen_union_matchers(&program, &mut scratch);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
 }
+
+#[test]
+fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
+    use super::interface::PrefixUnion as _;
+    use super::types::UnionMaterialize;
+    use crate::prepare::concepts::prefix::types::{PrefixOutCol, PrefixPhysicalCol, PrefixReg};
+    use crate::{NativeExtent, NodeTable, OperatorFault};
+    let mut work = crate::test_worker::restore_graph(
+        &[(
+            &crate::OperatorCall::Base(0.into()),
+            &[crate::PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        instrumentation::Off,
+    )
+    .unwrap();
+    work.plan.as_mut().prefix.matchers = Box::from([PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: None,
+        plan: MatcherPlan::SingleNode {
+            required_kinds: Box::default(),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+        },
+    }]);
+    let scratch = work.worker.as_mut().prefix_mut();
+    scratch.hit_positions.push(1.into());
+    scratch.states.push(MatcherFileState {
+        epoch: scratch.file_epoch,
+        status: MatcherEvalStatus::EmptyOwn,
+        hit_end: PrefixHitOffset(1),
+        ..Default::default()
+    });
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::test_worker::kernels(kit.clone());
+    let run = |worker: &mut crate::FileBuffers<crate::test_tables::Store>,
+               context: &mut crate::test_worker::Context,
+               register| {
+        let branches = [UnionBranch {
+            matcher: PrefixMatcherId(0),
+            output: Box::from([PrefixOutCol::Tree(
+                PrefixReg(register),
+                PrefixPhysicalCol::Id,
+            )]),
+            dedup: PrefixDedup::None,
+        }];
+        owner.materialize_union(
+            &UnionMaterialize {
+                program: &work.plan,
+                node: work.node,
+                branches: &branches,
+                extent: NativeExtent::Own,
+                file: 0.into(),
+            },
+            worker,
+            &work.input,
+            context,
+        )
+    };
+    assert!(matches!(
+        run(&mut work.worker, &mut work.context, 0),
+        Ok(Some(NodeTable::Empty))
+    ));
+    work.worker.as_mut().prefix_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    assert!(matches!(
+        run(&mut work.worker, &mut work.context, 1),
+        Err(OperatorFault::ShapeMismatch)
+    ));
+    assert_eq!(work.worker.as_mut().prefix_mut().hit_positions, [1.into()]);
+    let Ok(Some(NodeTable::Materialized(crate::run::types::TableHandle::Owned(table)))) =
+        run(&mut work.worker, &mut work.context, 0)
+    else {
+        panic!("expected original hit after retry")
+    };
+    assert_eq!(table.rows_as_words(), [vec![1]]);
+    let snapshot = kit.snapshot().expect("both union writes completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_union::service::materialize_union"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Failed"], 1);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+}

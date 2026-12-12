@@ -134,3 +134,178 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         crate::suites::verify_shape(expected, actual, checks);
     }
 }
+
+/// Syntax tree, grammar and query captured together.
+#[derive(serde::Deserialize)]
+pub(crate) struct PrefixInput {
+    /// Names indexed by grammar code.
+    pub kinds: Vec<String>,
+    /// Original file contents.
+    pub source: String,
+    /// Token kinds and half-open byte ranges.
+    pub tokens: Vec<(u16, u32, u32)>,
+    /// Which original syntax graph was captured.
+    #[serde(flatten)]
+    pub query: SyntaxQuery,
+}
+
+/// Predicates on a single tree or on two union branches.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum SyntaxQuery {
+    /// Match all aliases of a kind and its token spelling.
+    Single {
+        /// Kind spelling.
+        kind: String,
+        /// Token spelling.
+        text: String,
+    },
+    /// Project a kind from each branch and combine distinct rows.
+    Union {
+        /// Kind spellings per branch.
+        branches: [String; 2],
+        /// Grammar fields in dictionary order.
+        fields: [String; 5],
+    },
+}
+
+/// Rebuild the captured syntax query using the original source and output columns.
+fn prefix_call(kind: &str, text: Option<&str>) -> ops::OperatorCall {
+    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    let equal = |column: &str, value: &str| {
+        cmp_expr(
+            ops::Comparator::Equal,
+            col_expr(ops::SourceAlias::Unwritten, column),
+            ops::PlanExpression::Literal(ops::PlanConstant::Text(value.to_owned().into())),
+        )
+    };
+    let kind_test = equal("kind", kind);
+    let (columns, condition) = if let Some(spelling) = text {
+        (
+            ops::SelectedColumns::Items(
+                vec![select_item(ops::SourceAlias::Unwritten, "id", "id")].into(),
+            ),
+            and_expr(kind_test, equal("text", spelling)),
+        )
+    } else {
+        (ops::SelectedColumns::All, kind_test)
+    };
+    ops::OperatorCall::Select(ops::SelectArguments {
+        sources: vec![ops::SelectSource {
+            step: 0.into(),
+            alias: ops::SourceAlias::Unwritten,
+        }],
+        columns,
+        condition: ops::RowCondition::Tested(condition.into()),
+        count: ops::CountMark::Unmarked,
+        probe: ops::ProbeMark::Unmarked,
+    })
+}
+
+/// Recreate the captured graph in original node order.
+pub(crate) fn prefix_steps<'a>(
+    query: &SyntaxQuery,
+    source: ops::PlanInput<'a>,
+    edges: ops::PlanInput<'a>,
+) -> Vec<(ops::OperatorCall, Vec<ops::PlanInput<'a>>)> {
+    use ops::PlanInput::Node;
+    let mut steps = vec![(ops::OperatorCall::Base(0.into()), vec![source])];
+    match query {
+        SyntaxQuery::Single { kind, text } => {
+            steps.push((prefix_call(kind, Some(text)), vec![Node(0.into())]));
+        }
+        SyntaxQuery::Union { branches, .. } => {
+            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            for (kind, filtered) in branches.iter().zip([2_u32, 4]) {
+                steps.push((prefix_call(kind, None), vec![Node(0.into())]));
+                steps.push((
+                    ops::OperatorCall::Project(ops::ProjectArguments {
+                        from: 0.into(),
+                        columns: vec!["kind".to_owned().into()],
+                    }),
+                    vec![Node(filtered.into())],
+                ));
+            }
+            steps.push((
+                ops::OperatorCall::Union(ops::UnionArguments {
+                    left: 0.into(),
+                    right: 1.into(),
+                    extra: Vec::new(),
+                }),
+                vec![Node(3.into()), Node(5.into())],
+            ));
+        }
+    }
+    steps
+}
+
+impl PrefixInput {
+    /// Rebuild the original root and optional nested call with its argument fields.
+    pub(crate) fn tree(&self) -> ryo_tree::FileTree {
+        use ryo_tree::TreeWrite as _;
+        let mut tree = ryo_tree::FileTree::default();
+        {
+            let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 8.into());
+            match self.query {
+                SyntaxQuery::Single { .. } => {
+                    writer.enter_node(0.into(), 0.into(), 0.into());
+                    for &(kind, start, end) in &self.tokens {
+                        writer.token(kind.into(), 0.into(), start.into(), end.into());
+                    }
+                    writer.leave_node(4.into());
+                }
+                SyntaxQuery::Union { .. } => {
+                    writer.enter_node(0.into(), u16::MAX.into(), 0.into());
+                    writer.enter_node(2.into(), 0.into(), 0.into());
+                    for (&(kind, start, end), field) in self.tokens.iter().zip([0_u16, 1]) {
+                        writer.token(kind.into(), field.into(), start.into(), end.into());
+                    }
+                    writer.leave_node(7.into());
+                    writer.leave_node(7.into());
+                }
+            }
+            let _root = ryo_tree::tree_write::service::finished(&mut writer);
+        }
+        tree
+    }
+    /// Grammar codes with source-carried text.
+    pub(crate) fn text_policy(&self) -> Vec<ops::TextCarriage> {
+        self.kinds
+            .iter()
+            .map(|kind| match kind.as_str() {
+                "ident" | "literal" => ops::TextCarriage::Carries,
+                _ => ops::TextCarriage::Omitted,
+            })
+            .collect()
+    }
+}
+
+/// Physical columns for element or edge relations.
+pub(crate) fn prefix_shape(form: ops::TreeForm) -> ryo_table::Shape {
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    let columns = if matches!(form, ops::TreeForm::Elements) {
+        [
+            ("id", CellKind::Node),
+            ("kind", CellKind::Symbol),
+            ("text", CellKind::Symbol),
+            ("file", CellKind::File),
+            ("span", CellKind::Span),
+        ]
+    } else {
+        [
+            ("parent", CellKind::Node),
+            ("child", CellKind::Node),
+            ("ordinal", CellKind::Number),
+            ("field", CellKind::Symbol),
+            ("file", CellKind::File),
+        ]
+    };
+    Shape::from(
+        columns
+            .map(|(name, kind)| ShapeColumn {
+                name: name.to_owned().into(),
+                kind,
+            })
+            .to_vec(),
+    )
+}
