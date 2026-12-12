@@ -28,7 +28,7 @@ impl RustFill for ParameterItem {
     type Relation = Parameter;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ParameterRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let wanted = [
             kind_bits(Kind::Node(Node::Fn)),
             kind_bits(Kind::Node(Node::ClosureExpr)),

@@ -20,7 +20,7 @@ use crate::domain::model::types::KeyTable;
 
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
-use ryo_language::{KeyWordPush, Keys as _, KeysService, NameText, Position};
+use ryo_language::{Count, KeyWordPush, Keys as _, KeysService, NameText, Position};
 use std::fmt::Write as _;
 
 /// The class of an operand, when it has a key.
@@ -241,6 +241,9 @@ fn key_words(build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KeyFactsService;
 
+/// Soft capacity threshold above which `KeyTable::index` is released immediately after `keyed`.
+const SOFT_CAP_KEY_INDEX: usize = 16_384;
+
 impl KeyFacts for KeyFactsService {
     fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) {
         KeysService.clear_keys(&mut build.index.index);
@@ -270,5 +273,6 @@ impl KeyFacts for KeyFactsService {
                 });
             }
         }
+        ModelService.release_key_index(build.index, Count::from(SOFT_CAP_KEY_INDEX));
     }
 }

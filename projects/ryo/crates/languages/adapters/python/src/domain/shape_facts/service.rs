@@ -10,6 +10,8 @@ use crate::domain::expression_shapes::interface::ExpressionShapes as _;
 use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
@@ -29,8 +31,8 @@ use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,
 };
 use ryo_language::{
-    Keys as _, KeysService, NameText, Position, PropertyId, ShapeWord, TokenText, TreeRead as _,
-    TreeText as _,
+    Count, Keys as _, KeysService, NameText, Position, PropertyId, ShapeWord, TokenText,
+    TreeRead as _, TreeText as _,
 };
 use std::fmt::Write as _;
 
@@ -303,6 +305,9 @@ fn children(file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>, id: Position, kin
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ShapeFactsService;
 
+/// Soft capacity threshold above which `ShapeTable::index` is released immediately after `shapes`.
+const SOFT_CAP_SHAPE_INDEX: usize = 16_384;
+
 impl ShapeFacts for ShapeFactsService {
     fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
         KeysService.clear_keys(&mut build.index.index);
@@ -334,5 +339,6 @@ impl ShapeFacts for ShapeFactsService {
                 *slot = Some(class);
             }
         }
+        ModelService.release_key_index(build.index, Count::from(SOFT_CAP_SHAPE_INDEX));
     }
 }

@@ -6,37 +6,89 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
-/// Table mapping syntax node kinds with fixed field roles to their `Field`.
-const KIND_ROLES: &[(Node, Field)] = &[
-    (Node::Name, Field::Name),
-    (Node::NameRef, Field::NameRef),
-    (Node::Path, Field::Path),
-    (Node::PathSegment, Field::Segment),
-    (Node::Visibility, Field::Visibility),
-    (Node::Attr, Field::Attrs),
-    (Node::Lifetime, Field::Lifetime),
-    (Node::Label, Field::Label),
-    (Node::Abi, Field::Abi),
-    (Node::Rename, Field::Rename),
-    (Node::GenericParamList, Field::GenericParamList),
-    (Node::GenericArgList, Field::GenericArgList),
-    (Node::WhereClause, Field::WhereClause),
-    (Node::ParamList, Field::ParamList),
-    (Node::RetType, Field::RetType),
-    (Node::ArgList, Field::ArgList),
-    (Node::ItemList, Field::ItemList),
-    (Node::AssocItemList, Field::AssocItemList),
-    (Node::RecordFieldList, Field::RecordFieldList),
-    (Node::TupleFieldList, Field::TupleFieldList),
-    (Node::VariantList, Field::VariantList),
-    (Node::MatchArmList, Field::MatchArmList),
-    (Node::StmtList, Field::StmtList),
-    (Node::UseTreeList, Field::UseTreeList),
-    (Node::RecordExprFieldList, Field::RecordExprFieldList),
-    (Node::RecordPatFieldList, Field::RecordPatFieldList),
-    (Node::UseTree, Field::UseTree),
-    (Node::LetElse, Field::LetElse),
-];
+/// Maps naming, path, and metadata nodes to their fixed `Field` role.
+const fn fixed_role_naming(node: Node) -> Option<Field> {
+    if matches!(node, Node::Name) {
+        Some(Field::Name)
+    } else if matches!(node, Node::NameRef) {
+        Some(Field::NameRef)
+    } else if matches!(node, Node::Path) {
+        Some(Field::Path)
+    } else if matches!(node, Node::PathSegment) {
+        Some(Field::Segment)
+    } else if matches!(node, Node::Visibility) {
+        Some(Field::Visibility)
+    } else if matches!(node, Node::Attr) {
+        Some(Field::Attrs)
+    } else if matches!(node, Node::Lifetime) {
+        Some(Field::Lifetime)
+    } else {
+        None
+    }
+}
+
+/// Maps header, generic, and signature nodes to their fixed `Field` role.
+const fn fixed_role_header(node: Node) -> Option<Field> {
+    if matches!(node, Node::Label) {
+        Some(Field::Label)
+    } else if matches!(node, Node::Abi) {
+        Some(Field::Abi)
+    } else if matches!(node, Node::Rename) {
+        Some(Field::Rename)
+    } else if matches!(node, Node::GenericParamList) {
+        Some(Field::GenericParamList)
+    } else if matches!(node, Node::GenericArgList) {
+        Some(Field::GenericArgList)
+    } else if matches!(node, Node::WhereClause) {
+        Some(Field::WhereClause)
+    } else if matches!(node, Node::ParamList) {
+        Some(Field::ParamList)
+    } else {
+        None
+    }
+}
+
+/// Maps call, return, item, and field-list nodes to their fixed `Field` role.
+const fn fixed_role_items(node: Node) -> Option<Field> {
+    if matches!(node, Node::RetType) {
+        Some(Field::RetType)
+    } else if matches!(node, Node::ArgList) {
+        Some(Field::ArgList)
+    } else if matches!(node, Node::ItemList) {
+        Some(Field::ItemList)
+    } else if matches!(node, Node::AssocItemList) {
+        Some(Field::AssocItemList)
+    } else if matches!(node, Node::RecordFieldList) {
+        Some(Field::RecordFieldList)
+    } else if matches!(node, Node::TupleFieldList) {
+        Some(Field::TupleFieldList)
+    } else if matches!(node, Node::VariantList) {
+        Some(Field::VariantList)
+    } else {
+        None
+    }
+}
+
+/// Maps match, statement, record-pattern, and use-tree nodes to their fixed `Field` role.
+const fn fixed_role_records(node: Node) -> Option<Field> {
+    if matches!(node, Node::MatchArmList) {
+        Some(Field::MatchArmList)
+    } else if matches!(node, Node::StmtList) {
+        Some(Field::StmtList)
+    } else if matches!(node, Node::UseTreeList) {
+        Some(Field::UseTreeList)
+    } else if matches!(node, Node::RecordExprFieldList) {
+        Some(Field::RecordExprFieldList)
+    } else if matches!(node, Node::RecordPatFieldList) {
+        Some(Field::RecordPatFieldList)
+    } else if matches!(node, Node::UseTree) {
+        Some(Field::UseTree)
+    } else if matches!(node, Node::LetElse) {
+        Some(Field::LetElse)
+    } else {
+        None
+    }
+}
 
 /// Classifies `node` if it is an expression syntax kind.
 const fn as_expression(node: Node) -> Option<Category> {
@@ -244,9 +296,10 @@ impl Labels for LabelsService {
         let Kind::Node(node) = element else {
             return Field::None;
         };
-        KIND_ROLES
-            .iter()
-            .find_map(|(kind, field)| (*kind == node).then_some(*field))
+        fixed_role_naming(node)
+            .or_else(|| fixed_role_header(node))
+            .or_else(|| fixed_role_items(node))
+            .or_else(|| fixed_role_records(node))
             .unwrap_or(Field::None)
     }
 }

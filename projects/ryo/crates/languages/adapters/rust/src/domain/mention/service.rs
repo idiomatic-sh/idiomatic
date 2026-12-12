@@ -35,7 +35,6 @@ impl Mention for MentionService {
         let FileParts {
             tree: owned,
             symbols,
-            ..
         } = FileViewService.split(file);
         let tree = &owned;
         let ident_kind = kind_bits(Kind::Token(Token::Ident));

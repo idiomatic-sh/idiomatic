@@ -10,7 +10,6 @@ pub(crate) mod call_argument;
 pub(crate) mod comment;
 pub(crate) mod decorates;
 pub(crate) mod defines;
-pub(crate) mod expression_shape;
 pub(crate) mod function;
 pub(crate) mod inherits;
 pub(crate) mod numeric_literal;

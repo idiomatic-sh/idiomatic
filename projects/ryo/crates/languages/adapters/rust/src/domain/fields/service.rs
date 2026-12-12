@@ -129,13 +129,55 @@ impl Fields for FieldsService {
     }
 
     fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field {
-        if tree.parent(at) == at {
+        let parent_pos = tree.parent(at);
+        if parent_pos == at {
             return Field::None;
         }
-        let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
+        let element = tree.kind(at);
         if tree.leaf(at) == Leaf::Token {
-            return LabelsService.token_role(parent_kind, element);
+            if !matches!(
+                element,
+                Kind::Token(
+                    Token::Plus
+                        | Token::Minus
+                        | Token::Star
+                        | Token::Slash
+                        | Token::Percent
+                        | Token::Shl
+                        | Token::Shr
+                        | Token::Caret
+                        | Token::Pipe
+                        | Token::Amp
+                        | Token::Pipe2
+                        | Token::Amp2
+                        | Token::Eq2
+                        | Token::Neq
+                        | Token::Lteq
+                        | Token::Gteq
+                        | Token::LAngle
+                        | Token::RAngle
+                        | Token::Eq
+                        | Token::Pluseq
+                        | Token::Minuseq
+                        | Token::Stareq
+                        | Token::Slasheq
+                        | Token::Percenteq
+                        | Token::Shleq
+                        | Token::Shreq
+                        | Token::Careteq
+                        | Token::Pipeeq
+                        | Token::Ampeq
+                        | Token::Bang
+                        | Token::Dot2
+                        | Token::Dot2eq
+                        | Token::Ident
+                )
+            ) {
+                return Field::None;
+            }
+            return LabelsService.token_role(tree.kind(parent_pos), element);
         }
+        let parent_kind = tree.kind(parent_pos);
         let role = positional_role(tree, at, parent_kind, element);
         if matches!(role, Field::None) {
             LabelsService.kind_role(element)
@@ -174,29 +216,27 @@ fn closing(tree: &impl FieldTree, at: Position) -> Closing {
 
 /// Whether a node other than an attribute stands before `at` under its parent.
 fn nodes_before(tree: &impl FieldTree, at: Position) -> Precedence {
-    let before = tree
+    let preceded = tree
         .children(tree.parent(at))
         .take_while(|each| *each != at)
-        .filter(|each| tree.leaf(*each) == Leaf::Node && tree.kind(*each) != Kind::Node(Node::Attr))
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
+        .any(|each| tree.leaf(each) == Leaf::Node && tree.kind(each) != Kind::Node(Node::Attr));
+    if preceded {
         Precedence::Preceded
+    } else {
+        Precedence::Alone
     }
 }
 
 /// Whether a node of kind `wanted` stands before `at` under its parent.
 fn nodes_before_of_kind(tree: &impl FieldTree, at: Position, wanted: Kind) -> Precedence {
-    let before = tree
+    let preceded = tree
         .children(tree.parent(at))
         .take_while(|each| *each != at)
-        .filter(|each| tree.kind(*each) == wanted)
-        .count();
-    if before == 0 {
-        Precedence::Alone
-    } else {
+        .any(|each| tree.kind(each) == wanted);
+    if preceded {
         Precedence::Preceded
+    } else {
+        Precedence::Alone
     }
 }
 
@@ -210,13 +250,10 @@ fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, eleme
         parent_node,
         Node::SourceFile | Node::ItemList | Node::AssocItemList | Node::ExternItemList
     ) {
-        return match what {
-            Category::Item => Field::Items,
-            Category::Expression
-            | Category::Pattern
-            | Category::Type
-            | Category::Statement
-            | Category::Other => Field::None,
+        return if what == Category::Item {
+            Field::Items
+        } else {
+            Field::None
         };
     }
     if parent_node == Node::StmtList {
@@ -274,20 +311,13 @@ fn branch_role(
     element: Kind,
     what: Category,
 ) -> Field {
-    if parent_node == Node::IfExpr {
-        return match what {
-            Category::Expression
-                if after(tree, at, Kind::Token(Token::ElseKw)) == Following::After =>
-            {
-                Field::ElseBranch
-            }
-            Category::Expression if nodes_before(tree, at) == Precedence::Alone => Field::Condition,
-            Category::Expression => Field::ThenBranch,
-            Category::Pattern
-            | Category::Type
-            | Category::Item
-            | Category::Statement
-            | Category::Other => Field::None,
+    if parent_node == Node::IfExpr && what == Category::Expression {
+        return if after(tree, at, Kind::Token(Token::ElseKw)) == Following::After {
+            Field::ElseBranch
+        } else if nodes_before(tree, at) == Precedence::Alone {
+            Field::Condition
+        } else {
+            Field::ThenBranch
         };
     }
     if parent_node == Node::WhileExpr && what == Category::Expression {
@@ -342,10 +372,9 @@ fn member_role(
     what: Category,
 ) -> Field {
     if parent_node == Node::RecordExprFieldList {
-        if element == Kind::Node(Node::RecordExprField) {
-            return Field::Fields;
-        }
-        return if what == Category::Expression {
+        return if element == Kind::Node(Node::RecordExprField) {
+            Field::Fields
+        } else if what == Category::Expression {
             Field::Spread
         } else {
             Field::None
@@ -451,10 +480,9 @@ fn declaration_role(
         return Field::DefaultType;
     }
     if parent_node == Node::ConstParam {
-        if element == Kind::Node(Node::ConstArg) {
-            return Field::DefaultVal;
-        }
-        return if what == Category::Type {
+        return if element == Kind::Node(Node::ConstArg) {
+            Field::DefaultVal
+        } else if what == Category::Type {
             Field::Ty
         } else {
             Field::None

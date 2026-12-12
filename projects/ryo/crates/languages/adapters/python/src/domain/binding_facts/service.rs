@@ -209,6 +209,25 @@ fn seed_declared_events(flow: &FlowModel, order: &mut ScheduleOrder) {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BindingFactsService;
 
+/// Releases oversized `ScheduleOrder` scratch buffers after `binding_resolution_rows` completes.
+fn release_schedule_order(order: &mut ScheduleOrder) {
+    const SOFT_CAP_ORDER_ROWS: usize = 16_384;
+    const SOFT_CAP_ORDER_AUX: usize = 2_048;
+    order.rows.clear();
+    if order.rows.capacity() > SOFT_CAP_ORDER_ROWS {
+        order.rows.shrink_to(SOFT_CAP_ORDER_ROWS);
+    }
+    order.lazy.clear();
+    if order.lazy.capacity() > SOFT_CAP_ORDER_AUX {
+        order.lazy.shrink_to(SOFT_CAP_ORDER_AUX);
+    }
+    if order.latest.capacity() > SOFT_CAP_ORDER_AUX {
+        order.latest = std::collections::HashMap::default();
+    } else {
+        order.latest.clear();
+    }
+}
+
 impl BindingFacts for BindingFactsService {
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static> {
         NameText::from(match kind {
@@ -548,5 +567,6 @@ impl BindingFacts for BindingFactsService {
         for entry in &order.rows {
             rows.write(entry.row);
         }
+        release_schedule_order(&mut order);
     }
 }

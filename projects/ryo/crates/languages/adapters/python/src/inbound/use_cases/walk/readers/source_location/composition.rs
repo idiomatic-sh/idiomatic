@@ -39,5 +39,10 @@ ryo_language::fills! {
                 end_column: end.column,
             });
         }
+        const SOFT_CAP_LINE_STARTS: usize = 16_384;
+        lines.0.clear();
+        if lines.0.capacity() > SOFT_CAP_LINE_STARTS {
+            lines.0.shrink_to(SOFT_CAP_LINE_STARTS);
+        }
     }
 }

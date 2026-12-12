@@ -19,7 +19,7 @@ impl RustFill for CommentItem {
     type Relation = Comment;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<CommentRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let comment_kind = kind_bits(Kind::Token(Token::Comment));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != comment_kind {

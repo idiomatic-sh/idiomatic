@@ -2,7 +2,7 @@
 //! Rust fills it from a walked file, or why it is absent; the language's named `mention` relation;
 //! and the vocabulary Rust states for the whole run.
 
-use super::readers::source_location::composition::SourceLocationItem;
+use super::readers::source_location::composition::{SourceLocationInput, fill_source_location};
 use super::use_case::{WalkFile, WalkPorts, ensure_elements};
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
@@ -18,13 +18,16 @@ use crate::domain::relations::collections::relations::{
     annotates::item::AnnotatesItem, assigns::item::AssignsItem,
     attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
     comment::item::CommentItem, decorates::item::DecoratesItem, defines::item::DefinesItem,
-    expression_shape::item::ExpressionShapeItem, function::item::FunctionItem,
-    inherits::item::InheritsItem, numeric_literal::item::NumericLiteralItem,
-    parameter::item::ParameterItem, reference::item::ReferenceItem, resolves::item::ResolvesItem,
-    scope::item::ScopeItem, static_call::item::StaticCallItem,
-    static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
-    syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
+    function::item::FunctionItem, inherits::item::InheritsItem,
+    numeric_literal::item::NumericLiteralItem, parameter::item::ParameterItem,
+    reference::item::ReferenceItem, resolves::item::ResolvesItem, scope::item::ScopeItem,
+    static_call::item::StaticCallItem, static_import::item::StaticImportItem,
+    string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
+    visibility::item::VisibilityItem,
 };
+use crate::domain::rust_shapes::interface::RustShapes as _;
+use crate::domain::rust_shapes::service::RustShapesService;
+use crate::domain::rust_shapes::types::TreeShapeInput;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -94,7 +97,6 @@ where
         comment: Comment => CommentItem;
         decorates: Decorates => DecoratesItem;
         defines: Defines => DefinesItem;
-        expression_shape: ExpressionShape => ExpressionShapeItem;
         function: Function => FunctionItem;
         inherits: Inherits => InheritsItem;
         numeric_literal: NumericLiteral => NumericLiteralItem;
@@ -102,12 +104,55 @@ where
         reference: Reference => ReferenceItem;
         resolves: Resolves => ResolvesItem;
         scope: Scope => ScopeItem;
-        source_location: SourceLocation => SourceLocationItem;
         static_call: StaticCall => StaticCallItem;
         static_import: StaticImport => StaticImportItem;
         string_literal: StringLiteral => StringLiteralItem;
         syntax_error: SyntaxError => SyntaxErrorItem;
         visibility: Visibility => VisibilityItem;
+    }
+
+    fn expression_shape(
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<<ryo_language::ExpressionShape as RelationsItem>::Row>,
+    ) -> Fill {
+        RustShapesService.fill_tree(
+            TreeShapeInput {
+                tree: file.tree,
+                token_bits: file.token_bits,
+                source: file.view.source,
+                file: file.view.file,
+            },
+            &mut file.view.model.shapes,
+            words,
+            rows,
+        );
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
+    }
+
+    fn source_location(
+        file: &mut Self::File<'_>,
+        _words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<<ryo_language::SourceLocation as RelationsItem>::Row>,
+    ) -> Fill {
+        fill_source_location(
+            SourceLocationInput {
+                tree: file.tree,
+                source: file.view.source,
+                file: file.view.file,
+            },
+            &mut file.view.model.line_starts,
+            rows,
+        );
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
     }
 
     absent! {

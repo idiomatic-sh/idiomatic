@@ -16,8 +16,8 @@ use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::numeric_literals::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::service::{is_token_bit, kind_bits, kind_of};
+use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
@@ -37,10 +37,6 @@ use ryo_language::{
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
-
-/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TokenBitWord(pub(crate) u64);
 
 /// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,9 +73,6 @@ pub(crate) struct RustScratch {
     pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
 }
 
-/// Maximum line-start offset capacity retained in `RustScratch` across files.
-const SOFT_CAP_LINE_STARTS: usize = 8_192;
-
 /// Maximum scratch text byte capacity retained in `RustScratch` across files (`32 KiB`).
 const SOFT_CAP_SCRATCH_TEXT_BYTES: usize = 32 * 1024;
 
@@ -94,9 +87,6 @@ impl WalkScratch for RustScratch {
         BuildersService.clear_elements(&mut self.elements);
         SymbolTableService.clear_symbols(&mut self.symbols);
         ModelService.clear(&mut self.model);
-        if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
-            self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
-        }
         self.scratch_text.0.clear();
         if self.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
             self.scratch_text.0.shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
@@ -128,15 +118,6 @@ pub(crate) struct WalkFile<'f, N> {
     pub(crate) view: RustFile<'f>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
-}
-
-/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
-fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
-    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
-    let set = token_bits
-        .get(idx / 64_usize)
-        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
-    if set { Leaf::Token } else { Leaf::Node }
 }
 
 /// Adapter exposing a written `FileTree` plus `token_bits` as a `FieldTree` for in-place role
@@ -289,6 +270,7 @@ fn hydrate_segment(
     expansion: Option<ExpansionOrigin>,
 ) {
     open.clear();
+    let string_kind = kind_bits(Kind::Token(Token::String));
     for raw in u32::from(start)..u32::from(end) {
         let pos = Position::from(raw);
         while open.last().is_some_and(|frame| frame.subtree_end <= pos) {
@@ -302,19 +284,13 @@ fn hydrate_segment(
         let kind = tree.kind_of(pos);
         let span = tree.span_of(pos);
         if is_token_bit(token_bits, pos) == Leaf::Token {
-            match tree.property_of(pos, PropertyId::from(0_u16)) {
-                PropertyText::Recorded(decoded) => {
-                    BuildersService.decoded_token(
-                        table_builder,
-                        kind,
-                        span.start,
-                        span.end,
-                        decoded,
-                    );
-                }
-                PropertyText::Unrecorded => {
-                    BuildersService.token(table_builder, kind, span.start, span.end);
-                }
+            if kind == string_kind
+                && let PropertyText::Recorded(decoded) =
+                    tree.property_of(pos, PropertyId::from(0_u16))
+            {
+                BuildersService.decoded_token(table_builder, kind, span.start, span.end, decoded);
+            } else {
+                BuildersService.token(table_builder, kind, span.start, span.end);
             }
         } else {
             BuildersService.enter_node(table_builder, kind, span.start);

@@ -6,13 +6,13 @@ use crate::domain::attribute_paths::service::AttributePathsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{end, kind_bits, start};
+use crate::domain::syntax::service::{end, kind_bits, last_descendant, start};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AttributePath, AttributePathRow, ByteSpan, Cells as _, CellsService, Dictionary,
-    ElementReads as _, ElementReadsService, Rows,
+    ElementReads as _, ElementReadsService, Position, Rows,
 };
 
 /// The reader implementing the `attribute_path` relation's rows.
@@ -26,27 +26,41 @@ impl RustFill for AttributePathItem {
         words: &mut Dictionary,
         rows: &mut impl Rows<AttributePathRow>,
     ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::Path)),
-            kind_bits(Kind::Node(Node::TokenTree)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+        let FileParts { tree, symbols } = FileViewService.split(file);
+        let attr_kind = kind_bits(Kind::Node(Node::Attr));
+        let path_kind = kind_bits(Kind::Node(Node::Path));
+        let token_tree_kind = kind_bits(Kind::Node(Node::TokenTree));
+        let own_end =
+            u32::try_from(ElementReadsService.positions(tree.elements).count()).unwrap_or(u32::MAX);
+        let mut cursor = 0_u32;
+        while cursor < own_end {
+            let attr = Position::from(cursor);
+            if ElementReadsService.kind_at(tree.elements, attr) != attr_kind {
+                cursor = cursor.saturating_add(1_u32);
                 continue;
             }
-            for path in AttributePathsService.written_paths(&tree, at) {
-                let name = AttributePathsService.path_name(&tree, symbols, path);
-                rows.write(AttributePathRow {
-                    id: CellsService.node_id(tree.file, path.first),
-                    name: FileViewService.cell(name, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, path.first),
-                        end: end(&tree, path.last),
-                    },
-                });
+            let subtree_last =
+                u32::from(last_descendant(&tree, attr)).min(own_end.saturating_sub(1_u32));
+            for inner in cursor.saturating_add(1_u32)..=subtree_last {
+                let at = Position::from(inner);
+                let bits = ElementReadsService.kind_at(tree.elements, at);
+                if bits != path_kind && bits != token_tree_kind {
+                    continue;
+                }
+                for path in AttributePathsService.written_paths(&tree, at) {
+                    let name = AttributePathsService.path_name(&tree, symbols, path);
+                    rows.write(AttributePathRow {
+                        id: CellsService.node_id(tree.file, path.first),
+                        name: FileViewService.cell(name, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, path.first),
+                            end: end(&tree, path.last),
+                        },
+                    });
+                }
             }
+            cursor = subtree_last.saturating_add(1_u32);
         }
     }
 }

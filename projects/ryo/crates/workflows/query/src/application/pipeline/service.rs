@@ -15,8 +15,8 @@ use super::types::{
     AdmittedGiantFile, AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest,
     CachedProgramGroup, CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DigestRecording,
     DiskAccess, DiskObservationLog, ExecutedSlotOutputs, ExecutedSlotReport, ExtractedInventory,
-    FinishedObservations, GiantFileGate, GiantFilePermit, GiantGateState, HeldBytes, HeldFile,
-    HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
+    FileScanNeed, FinishedObservations, GiantFileGate, GiantFilePermit, GiantGateState, HeldBytes,
+    HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
     PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport,
     ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, StampMatch,
     UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure,
@@ -553,6 +553,36 @@ fn project_notes_for_file(
     }
 }
 
+/// Derived project-note/manifest needs and digest-recording mode for active closed rules.
+struct ActiveClosedNeeds {
+    /// Selective per-language project note and manifest demand.
+    needs: ClosedProjectNeeds,
+    /// Whether worker reads should compute content digests for cross-file verification.
+    digest_recording: DigestRecording,
+}
+
+/// Computes active closed-rule project needs and digest recording mode from non-empty cross-file groups.
+fn active_closed_needs(
+    cf_groups: &[CrossFileGroup],
+    programs: &Programs,
+    connections: &[LanguageConnection],
+) -> ActiveClosedNeeds {
+    let active: Vec<ryo_engine::ClosedRule> = cf_groups
+        .iter()
+        .flat_map(|group| group.rules.iter().copied())
+        .collect();
+    let needs = compute_closed_project_needs(&active, programs, connections);
+    let digest_recording = if active.is_empty() {
+        DigestRecording::Skip
+    } else {
+        DigestRecording::Record
+    };
+    ActiveClosedNeeds {
+        needs,
+        digest_recording,
+    }
+}
+
 /// Borrowed inputs passed into parallel scan shard execution.
 struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Admitted slot under execution.
@@ -577,6 +607,8 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     project_tables: &'a [<E::Scan as ScanWorkers>::Project],
     /// Selective per-language project note and manifest demand for active closed rules.
     closed_project_needs: &'a ClosedProjectNeeds,
+    /// Whether worker reads should compute content digests for active cross-file lazy verification.
+    digest_recording: DigestRecording,
 }
 
 /// Canonical sorted file-index set identifying a shared cross-file request group.
@@ -2451,8 +2483,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 plan.scan_bindings.as_slice(),
                 &rule_requests,
             );
-            let closed_project_needs =
-                compute_closed_project_needs(&plan.closed_rules, &loaded.programs, connections);
+            let active_closed = active_closed_needs(&cf_groups, &loaded.programs, connections);
             let project_tables = [population];
             let scan_ctx = ScanRunContext {
                 slot,
@@ -2465,7 +2496,8 @@ impl<E: PipelineEnv> PipelineService<E> {
                 selection_per_file: &routed.selection_per_file,
                 overlay_project: &overlay_project,
                 project_tables: &project_tables,
-                closed_project_needs: &closed_project_needs,
+                closed_project_needs: &active_closed.needs,
+                digest_recording: active_closed.digest_recording,
             };
             self.run_scan_shards(&scan_ctx, routed.shards, counters)?
         };
@@ -2687,14 +2719,61 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
+    /// Decides whether a routed shard entry requires disk reading and worker scanning under `ctx`.
+    fn file_scan_need(ctx: &ScanRunContext<'_, E>, file_index: FileIndex) -> FileScanNeed {
+        let file_idx = usize::from(file_index);
+        let Some(held) = ctx.slot.files.get(file_idx) else {
+            return FileScanNeed::Skip;
+        };
+        let selection = ctx
+            .selection_per_file
+            .get(file_idx)
+            .copied()
+            .unwrap_or_else(|| SelectionNumber::from(0_u32));
+        let enabled = ctx
+            .selections
+            .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
+            .map_or(&[][..], Vec::as_slice);
+        if !enabled.is_empty() {
+            return FileScanNeed::Scan;
+        }
+        let file_lang = ctx
+            .file_languages
+            .get(file_idx)
+            .copied()
+            .unwrap_or(FileLanguage::Unclaimed);
+        if project_notes_for_file(
+            file_lang,
+            &held.path,
+            ctx.closed_project_needs,
+            ctx.connections,
+        ) == ProjectNotes::Unwanted
+        {
+            FileScanNeed::Skip
+        } else {
+            FileScanNeed::Scan
+        }
+    }
+
+    /// Drops unselected files that require neither enabled rules nor project notes/manifests, and removes empty shards.
+    fn prune_unneeded_shard_files(ctx: &ScanRunContext<'_, E>, shards: &mut Vec<Shard>) {
+        for shard in shards.iter_mut() {
+            shard
+                .files
+                .retain(|&file_index| Self::file_scan_need(ctx, file_index) == FileScanNeed::Scan);
+        }
+        shards.retain(|shard| !shard.files.is_empty());
+    }
+
     /// Shares immutable scan inputs, fans shards across `SchedulerPort::spread`, and collects
     /// ordered file outcomes and worker handovers.
     fn run_scan_shards(
         &self,
         ctx: &ScanRunContext<'_, E>,
-        shards: Vec<Shard>,
+        mut shards: Vec<Shard>,
         counters: &mut BatchCounters,
     ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
+        Self::prune_unneeded_shard_files(ctx, &mut shards);
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
         let scan_languages: Vec<ScanLanguage<'_>> = ctx
             .connections
@@ -2990,12 +3069,11 @@ impl<E: PipelineEnv> PipelineService<E> {
             ctx.closed_project_needs,
             ctx.connections,
         );
-        let record_digest = if ctx.plan.closed_rules.is_empty() {
-            DigestRecording::Skip
-        } else {
-            DigestRecording::Record
-        };
-        let on_disk_result = self.read_shard_file_on_disk(held, file_index, record_digest, state);
+        if enabled.is_empty() && project_notes == ProjectNotes::Unwanted {
+            return None;
+        }
+        let on_disk_result =
+            self.read_shard_file_on_disk(held, file_index, ctx.digest_recording, state);
         let (file_read, effective_exec) = match &on_disk_result {
             OnDiskReadOutcome::Read(version) => {
                 let exec = to_engine_executable(version.stamp.executable);

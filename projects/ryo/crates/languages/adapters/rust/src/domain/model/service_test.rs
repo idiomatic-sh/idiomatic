@@ -2,7 +2,7 @@
 
 use super::interface::Model as _;
 use super::service::ModelService;
-use super::types::ReadIndexes;
+use super::types::{ReadIndexes, ShapeTable};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// Scenarios exercising `ModelService`.
@@ -33,7 +33,7 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::Clear => {
             let mut indexes = ReadIndexes::default();
             ModelService.clear(&mut indexes);
-            let _: &ryo_language::ShapeIndex = std::hint::black_box(&indexes.shapes);
+            let _: &ShapeTable = std::hint::black_box(&indexes.shapes);
             "empty"
         }
     }

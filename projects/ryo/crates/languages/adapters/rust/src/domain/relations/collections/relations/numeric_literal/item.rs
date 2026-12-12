@@ -29,7 +29,7 @@ impl RustFill for NumericLiteralItem {
         words: &mut Dictionary,
         rows: &mut impl Rows<NumericLiteralRow>,
     ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let literal_kind = kind_bits(Kind::Node(Node::Literal));
         for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
             if ElementReadsService.kind_at(tree.elements, at) != literal_kind {

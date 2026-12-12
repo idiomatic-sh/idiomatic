@@ -400,6 +400,15 @@ pub(super) enum DigestRecording {
     Skip,
 }
 
+/// Whether a routed shard entry requires on-disk reading and worker scanning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileScanNeed {
+    /// At least one rule is enabled on the file, or an active closed rule needs its project notes or manifest text.
+    Scan,
+    /// No rules are enabled on the file and no active closed rule needs its project notes or manifest text.
+    Skip,
+}
+
 /// Content digest computed in parallel by a worker when reading a deferred disk file.
 pub(super) struct WorkerFileDigest {
     /// Canonical file index within the slot.

@@ -1,15 +1,17 @@
-//! Contract for preparing per-file expression-shape equivalence classes.
+//! Contract for filling structural expression-shape equivalence classes directly from `FileTree`.
 
-use crate::domain::model::types::ReadIndexes;
-use ryo_language::{ShapeClasses, Symbols, Tree};
+use super::types::TreeShapeInput;
+use crate::domain::model::types::ShapeTable;
+use ryo_language::{Dictionary, ExpressionShapeRow, Rows};
 
-/// Builds structural shape classes over a Rust file's syntax tree.
+/// Computes bottom-up expression-shape equivalence classes for a walked Rust `FileTree`.
 pub(crate) trait RustShapes {
-    /// Lazily builds and borrows structural shape classes for `tree`.
-    fn prepare<'a>(
+    /// Fills `expression-shape` rows directly from `input.tree`, reusing and releasing `shapes`.
+    fn fill_tree(
         &self,
-        tree: &Tree<'_>,
-        indexes: &'a ReadIndexes,
-        symbols: &mut Symbols,
-    ) -> Option<ShapeClasses<'a>>;
+        input: TreeShapeInput<'_>,
+        shapes: &mut ShapeTable,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ExpressionShapeRow>,
+    );
 }

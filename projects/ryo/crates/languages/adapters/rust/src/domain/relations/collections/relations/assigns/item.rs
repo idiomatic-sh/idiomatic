@@ -23,7 +23,7 @@ impl RustFill for AssignsItem {
     type Relation = Assigns;
 
     fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AssignsRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
+        let FileParts { tree, symbols } = FileViewService.split(file);
         let let_kind = kind_bits(Kind::Node(Node::LetStmt));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ElementReadsService.kind_at(tree.elements, at) != let_kind {
