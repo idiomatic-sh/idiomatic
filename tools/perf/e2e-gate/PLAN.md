@@ -14,42 +14,45 @@ At each integrated batch the coordinator records the revision for each result, v
 
 | Workstream | Evidence | Next action and exit condition |
 |---|---|---|
-| Replay and profiling | Published #373 has 402 of 770 placements declared. The unpublished integration at `2490d72b1` has 440. Its counts remain separate from published progress. Both censuses agree with TM. The combined run detected three newly observed snapshot points on a query cache miss. | Integrate the exact counts with their respective changes and repeat the entire run. Verify independent selection, production entry, clocks and expected outputs. Declarations alone cannot close this row. |
+| Replay and profiling | #378–414 raised declared placements from 402 to 460 of 770. At #414 the independent census agreed with the full TM scan on all 310 missing paths. The integrated candidate `ebbce05c6` passed 542 separate component operations and 62 workflows. After splitting the TypeScript flow clocks, all 72 TypeScript selectors passed on #414. | Continue with the table, store, plan and provider owners. Recheck independent selection, clocks, source identity and expected answers in the combined run. |
 | Shared behavior tests | #240 enforces shared tests for 143 provider relation items. At #370, 51 concrete adapters across 37 outbound ports passed the compiled checker gate. Other families remain open. | Complete the family audit below. Require the same behavior suite on each discovered implementation. Show that omitting one implementation or changing its answer fails. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
-| Architecture and DI | The #373 scan found 368 missing replays, 156 ignored port parameter findings and 81 default fallback findings. The last two rules arrived with the upstream lock. | Compare raw findings to the ratchet separately. Fix the causes without hiding findings. Keep instrument choice at composition roots and languages, rules and benchmarks behind their respective boundaries. |
+| Architecture and DI | #414 validated 333 spec versions. The raw TM scan still reports 310 missing replays, 156 ignored port parameters and 81 default fallbacks. | Fix every finding at its owner. Keep the raw counts separate from ratchet results. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
 | Performance | Paused. Historical timings used different workloads and machine loads. | Complete enforcement and parity first. Then use the experiment sequence below. |
 
 ## Local benchmark and replay matrix
 
-Run `python3 tools/perf/e2e-gate/e2e-gate.py --full --build` from the root for each proposed win. Record the revision, worker counts, answers, wall time, CPU and peak RSS. Run the fast and incremental gates separately. The #373 full run started under load for correctness only. A quiet baseline is still due.
+Run `python3 tools/perf/e2e-gate/e2e-gate.py --full --build` from the root for each proposed win. Record the revision, worker counts, answers, wall time, CPU and peak RSS. Run the fast and incremental gates separately. The #373 run completed under load. All seven targets returned the same answers at one and ten workers. Four reference comparisons failed. Worker agreement cannot establish correctness. A quiet baseline and fresh fast and incremental checks are still due.
 
 | Workload | Local full runs | Fast case | Evidence and outstanding checks |
 |---|---|---|---|
-| Python · Ruff 418 | Django, Dagster | FastAPI | FastAPI matched all 3,726 findings. Investigate Django, Dagster and the additional pandas case. The current Dagster gate permits two extras. |
-| TypeScript · Oxlint 96 | VS Code, TypeScript | Vite | Resolve both large native comparison differences. |
-| Rust · Clippy 70 | Ruff, Polars | ripgrep | The quick case has a saved reference. Neither large target currently compares against Clippy. Verify comparable inputs and add independent checks before claiming parity. |
-| Tastemaker on Ryo · 366 | Saved nine-language Ryo workspace | Same workspace | The placed reference has 121 findings. Include the one-file edit. Track warm time below 0.25 s and peak RSS below 50 MB separately from the current regression ceilings. |
+| Python · Ruff 418 | Django, Dagster | FastAPI | Django missed 178 and added 100 ERA001 findings. Dagster missed 183 ERA001 findings and added 98 ERA001, one F821 and one RUF100. Its warm peak was 105.4 MB against 100. FastAPI previously matched 3,726. The two-extra allowance on Dagster cannot establish parity. |
+| TypeScript · Oxlint 96 | VS Code, TypeScript | Vite | VS Code missed 55 and added 97. Start with unused variables and unused expressions. TypeScript missed one and added three. Compare exact spans. |
+| Rust · Clippy 70 | Ruff, Polars | ripgrep | Ruff returned 227 rows and Polars 19. Both still lack a comparable native oracle. Polars cold ten-worker time was 2.235 s against 1.95 s. |
+| Tastemaker on Ryo · 366 | Saved nine-language Ryo workspace | Same workspace | Matched 121 of 121. Warm ten-worker time was 0.278 s with 90.4 MB peak RSS. Targets remain below 0.25 s and 50 MB. Include the one-file edit. |
 
 The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dagster, VS Code and Ruff. Grouping the tracked `projects/ryo/crates/**/<corpus>/case.toml` files by parent fixture directory gives 13 families with all four. The two Python captures originate from 413-rule runs. Regenerate and verify the affected captures for 418 before claiming the same coverage. Preserve the provenance of historical data. Provider fixtures and the local full gate have separate inventories.
 
 ## Replay ownership
 
-| Area | Published #373 gaps | Local gaps at `2490d72b1` | Next verification |
+| Area | #373 gaps | #414 gaps | Next verification |
 |---|---:|---:|---|
-| Operators | 7 | 0 | Run all selected operations together with query cache tests. |
-| Language providers | 188 | 174 | Integrate provider batches and verify exact rows and negative controls. |
-| Engine and query | 15 | 5 | Fold in the five engine owners. A forced incorrect screen decision must fail even if a second guard yields the correct final answer. |
-| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 151 | Integrate program snapshots, then close remaining services, collections and entries. |
-| Total | 368 | 330 | Recount from spec paths and verify runtime evidence separately after every integration. |
+| Operators | 7 | 0 | Keep cache hit and rebuild paths distinguishable. |
+| Language providers | 188 | 165 | Verify the remaining nested operations and their exact rows. |
+| Engine and query | 15 | 0 | Retain the early decision checks even where downstream guards mask errors. |
+| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 145 | Start with store, tables and plan. Programs have no missing placements. |
+| Total | 368 | 310 | The open roles are 288 services, nine adapters, six items, four entries, two commands and one use case. |
 
 ## Integration
 
-- [x] Confirm remote checks started. At 18:12 UTC on 2026-12-12, 152 of 177 current heads from #197 through #373 were queued, 13 running and 12 failed. Auto-merge was off.
-- [ ] Triage #201–204, #212, #214, #225–226, #234, #333 and #341–342. The old #234 runner hid the test name. #240 addressed two placement failures. The #373 formatting check still flags query session reporting and replay rows.
+- [x] Track the [linked PR index](https://github.com/idiomatic-sh/idiomatic/pull/374). Each new change gets its own ready PR after Claude Opus review. Do not merge. Keep the three Agy drafts separate until the enforcement checkpoint.
+- [x] The integrated candidate `ebbce05c6` passed a workspace all-target check, strict all-target Clippy for 13 affected packages and 1,424 library tests on a pinned CPU. After review, #414 measures the full Oxc flow pass including parsing and CFG construction separately from graph projection. The revised provider passed 61 library tests and strict Clippy.
+- [x] Wrong-answer trials failed on forced dispatch rebuilds, lost early refusals, a missing lowering error and forced predicate survival. #416 checks the exact shared-contract receipt with reporting enabled and disabled.
+- [ ] At 18:42 UTC on 2026-12-12 all 217 heads from #197 through #415 had a run. Three passed, 44 failed, 159 queued, ten ran and one was pending. Of the 44 failures, 42 reported a root CI test failure. Some runs had multiple failures. Reconcile older formatting, test and lint failures against fixes. Check earlier heads separately.
+- [ ] #343 failed while nextest tried to list CSS conformance tests. The replay parser rejected `--format terse`. Reproduced from the stack. With #417 nextest discovered and ran all nine providers locally. All nine passed, as did the 49 replay library tests. Confirm the remote job.
 - [x] Pin the replay and timing commands in the repository workflow tests. At #373 the combined PR plan selects all three component checks and the allocation check. The root CI tests passed locally using JUnit.
 - [ ] Verify each remote verdict and link failures to fixes. A successful local run does not close this task.
 - [ ] Reconcile the explicit trait and implementation census with the shared behavior suites. Count uncovered implementations separately from uncovered replay placements.
@@ -62,7 +65,7 @@ Track each family separately. At commit `3c80879f4` the source census found 415 
 - [x] At #355 the first inventory contained 17 workflow and 31 language outbound adapters. #369 raised the language count to 34 and the total to 51. The first scan found nine calls conditional on case selection plus a missing Python notes test. #353 and #354 address these. #355 requires a direct call in a test of the owning port. The initial 48 corresponding tests passed locally as part of 548 library tests. Altering the pinned Python import offset failed the adapter test. Restoring it passed.
 - [x] #367 and #368 verify the checker and concrete adapter in the passing test. Guarding away the checker, ignoring the test or substituting the memory cache for discard each failed the gate. #369 brought three Python grammar adapters into the same layout. #370 requires the port, interface and adapter files in the workflow and language specs.
 - [ ] Audit method and failure coverage in each port suite. Confirm reference independence by introducing wrong answers.
-- [ ] Stabilize the [100 to 400 rule planning growth check](../../../projects/ryo/crates/kernel/operators/src/prepare/service_test/growth/test.rs) without weakening its 8× limit. Under load the parent failed two of twelve runs and the candidate failed six. Both passed all twelve runs on an isolated CPU. Keep the wall and CPU measurements visible.
+- [ ] Verify [planning growth](../../../projects/ryo/crates/kernel/operators/src/prepare/service_test/growth/test.rs) under CI load. #415 compares four 100-rule preparations against one 400-rule preparation and retains the strict per-plan 8× bound on wall time. CPU must pass independently. A boundary regression rejects equality. Both versions passed 25 pinned and 25 unpinned local trials each. Those runs did not reproduce the earlier load failures.
 - [ ] Cover the four CLI render adapters under their own placement and contract.
 - [ ] Check the nine walk and nine project implementations against shared language behavior. Verify ordinary and keyed paths separately.
 - [ ] Check operator, scalar function, manifest reader and link collections. Keep declarative schema and vocabulary checks separate.
