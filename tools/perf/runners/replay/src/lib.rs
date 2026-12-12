@@ -26,7 +26,7 @@ mod suite;
 #[cfg(test)]
 mod suite_test;
 
-pub use arguments::selected_from_args;
+pub use arguments::{list_conformance, selected_from_args};
 pub use artifacts::CorpusManifest;
 pub use capture::{Capture, standard_corpora};
 pub use case::{Preparation, ReplayCase};

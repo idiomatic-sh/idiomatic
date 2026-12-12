@@ -60,3 +60,26 @@ fn a_native_conformance_target_preserves_its_default_and_accepts_replay_options(
     assert!(crate::selected_from_args(["--case", "leaf"]));
     assert!(crate::selected_from_args(["--bmf"]));
 }
+
+#[test]
+fn nextest_lists_conformance_once_and_never_consumes_replay_listing() {
+    let mut listing = Vec::new();
+    assert!(crate::list_conformance(["--list", "--format", "terse"], &mut listing).unwrap());
+    assert_eq!(listing, b"conformance: test\n");
+    listing.clear();
+    assert!(
+        crate::list_conformance(["--list", "--format", "terse", "--ignored"], &mut listing)
+            .unwrap()
+    );
+    for args in [
+        &["--list"][..],
+        &["--list", "--case", "leaf"],
+        &["--list", "--format", "terse", "--case", "leaf"],
+        &["--exact", "conformance"],
+    ] {
+        assert!(!crate::list_conformance(args, &mut listing).unwrap());
+    }
+    assert_eq!(listing, b"");
+    assert!(crate::selected_from_args(["--list"]));
+    assert!(!crate::selected_from_args(["--exact", "conformance"]));
+}
