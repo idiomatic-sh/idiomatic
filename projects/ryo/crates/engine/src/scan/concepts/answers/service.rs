@@ -3,27 +3,29 @@
 
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerPlace, AnswerTable, AnswerText, AnswerWord, AnswerWords,
-    AnswerWordsRead, AnswerWordsStorage, LocatedBatch, NodeOrigin, PathOrdinal, PublishAnswers,
-    RowAdmission, RowKeeping, StoredText, TypedCandidate, TypedWord,
+    AnswerWordsRead, AnswerWordsStorage, CertifiedOutputContext, CertifiedPublish, LocatedBatch,
+    NodeOrigin, PathOrdinal, PublishAnswers, RowAdmission, RowKeeping, StoredText, TypedCandidate,
+    TypedWord,
 };
 use crate::scan::constants::{
-    FINDING_NO_SOURCE_ORIGIN, LOCATION_FILE_COLUMN, LOCATION_NODE_COLUMN, LOCATION_SPAN_COLUMN,
-    NODE_NO_SOURCE_ORIGIN, NULL_WORD,
+    EMPTY_BYTES, FINDING_NO_SOURCE_ORIGIN, NODE_NO_SOURCE_ORIGIN, NULL_WORD,
 };
 use crate::scan::errors::FileRefusal;
-use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::types::LocatedNodes;
+use crate::screen::concepts::exact::types::{
+    ExactConstant, ExactFlag, ExactOutputColumn, LocationColumn,
+};
 use core::cmp::Ordering;
+use rustc_hash::FxHashSet;
 use ryo_language::{SourcePath, ToolMessage};
-use ryo_operators::{FileBuffers, NodeTable};
+use ryo_operators::{FileBuffers, NodeTable, TextCarriage};
 use ryo_relations::{FileId, Flag, Integer};
 use ryo_symbols::{Lookup, TextBytes, TextId};
 use ryo_table::{
-    AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber,
-    ColumnRead as _, Half, Offset, Position, RowCount, RowNumber, Shape, ShapeColumn,
-    StoredRead as _, TableColumns as _, Tables,
+    AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead as _,
+    Half, Offset, Position, RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _,
+    TableColumns as _, Tables,
 };
-use ryo_tree::{FileTree, Line, LineColumn, TreeRead as _};
+use ryo_tree::{Line, LineColumn, Presence, TokenText, TreeRead as _, TreeText as _};
 use std::collections::BTreeMap;
 use std::sync::PoisonError;
 
@@ -413,22 +415,194 @@ where
     Ok(writer.finish())
 }
 
-/// Context for direct publication of screen-certified [`LocatedNodes`].
-pub(crate) struct CertifiedLocationContext<'a> {
-    /// Proved tree positions and emitted location columns.
-    pub located: LocatedNodes<'a>,
-    /// Subject column ordinal in the emitted location shape.
-    pub subject: ColumnNumber,
-    /// Deduplication key column ordinals in the emitted location shape.
-    pub keys: &'a [ColumnNumber],
-    /// Row retention policy.
-    pub rows: RowKeeping,
-    /// Visited file identifier.
-    pub file: FileId,
-    /// Run-wide repository paths.
-    pub paths: &'a [SourcePath<'a>],
-    /// Lent file syntax tree.
-    pub tree: &'a FileTree,
+/// Resolves one generalized [`ExactOutputColumn`] cell into a [`TypedWord`], returning `Ok(None)`
+/// when a span, UTF-8 sequence, or kind code could fault and requires fallback to operator eval.
+fn resolve_certified_cell<L>(
+    col: &ExactOutputColumn,
+    pos: Position,
+    span: ByteSpan,
+    origin: PathOrdinal,
+    absent_is_empty: Presence,
+    ctx: &CertifiedOutputContext<'_, L>,
+    dict: &mut AnswerWordsStorage,
+) -> Result<Option<TypedWord>, FileRefusal>
+where
+    L: Lookup,
+{
+    let raw = match col {
+        ExactOutputColumn::Location(LocationColumn::File) => u64::from(u32::from(origin)),
+        ExactOutputColumn::Location(LocationColumn::Span) => {
+            (u64::from(u32::from(span.start)) << 32_u32) | u64::from(u32::from(span.end))
+        }
+        ExactOutputColumn::Location(LocationColumn::Node) => {
+            (u64::from(u32::from(origin)) << 32_u32) | u64::from(u32::from(pos))
+        }
+        ExactOutputColumn::NodeKind => {
+            let kind_code = usize::from(u16::from(ctx.tree.kind_of(pos)));
+            let Some(&word) = ctx.kind_words.get(kind_code) else {
+                return Ok(None);
+            };
+            let typed = type_cell(
+                CellKind::Symbol,
+                word,
+                NodeOrigin::File(ctx.file),
+                ctx.absent,
+                ctx.dictionary,
+                ctx.paths,
+                dict,
+            )?;
+            return Ok(Some(typed));
+        }
+        ExactOutputColumn::NodeText => {
+            let kind_code = usize::from(u16::from(ctx.tree.kind_of(pos)));
+            let bytes: &[u8] = if ctx.text_kinds.get(kind_code) == Some(&TextCarriage::Carries) {
+                match ctx.tree.decoded_of(pos) {
+                    TokenText::Decoded(text) => <&str>::from(text).as_bytes(),
+                    TokenText::AsWritten => {
+                        let Ok(start) = usize::try_from(u32::from(span.start)) else {
+                            return Ok(None);
+                        };
+                        let Ok(end) = usize::try_from(u32::from(span.end)) else {
+                            return Ok(None);
+                        };
+                        let Some(slice) = <&[u8]>::from(ctx.source_bytes).get(start..end) else {
+                            return Ok(None);
+                        };
+                        if core::str::from_utf8(slice).is_err() {
+                            return Ok(None);
+                        }
+                        slice
+                    }
+                }
+            } else {
+                EMPTY_BYTES
+            };
+            if bytes.is_empty() && absent_is_empty == Presence::Present {
+                NULL_WORD
+            } else {
+                let id = dict
+                    .intern_symbol_bytes(TextBytes::from(bytes))
+                    .map_err(FileRefusal::Answer)?;
+                u64::from(u32::from(id))
+            }
+        }
+        ExactOutputColumn::Constant(ExactConstant::Symbol(text)) => {
+            if text.0.is_empty() && absent_is_empty == Presence::Present {
+                NULL_WORD
+            } else {
+                let id = dict
+                    .intern_symbol_bytes(TextBytes::from(text.0.as_bytes()))
+                    .map_err(FileRefusal::Answer)?;
+                u64::from(u32::from(id))
+            }
+        }
+        ExactOutputColumn::Constant(ExactConstant::Number(n)) => i64::from(*n).cast_unsigned(),
+        ExactOutputColumn::Constant(ExactConstant::Flag(ExactFlag::False)) => 0_u64,
+        ExactOutputColumn::Constant(ExactConstant::Flag(ExactFlag::True)) => 1_u64,
+    };
+    Ok(Some(TypedWord::from(raw)))
+}
+
+/// Deduplicates typed candidates by full row equality in encounter order for distinct projections.
+fn dedup_distinct_rows(candidates: Vec<TypedCandidate>) -> Vec<TypedCandidate> {
+    let mut seen: FxHashSet<Box<[TypedWord]>> =
+        FxHashSet::with_capacity_and_hasher(candidates.len(), rustc_hash::FxBuildHasher);
+    let mut kept = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if seen.insert(candidate.words.clone()) {
+            kept.push(candidate);
+        }
+    }
+    kept
+}
+
+/// Publishes a generalized screen-certified `ExactCandidate` directly from proved tree positions,
+/// returning `CertifiedPublish::Fallback` if any node span, UTF-8 text, or kind code could fault.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
+pub(crate) fn publish_certified<S, L>(
+    words: &AnswerWords,
+    buffers: &mut FileBuffers<S>,
+    ctx: &CertifiedOutputContext<'_, L>,
+    mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
+) -> Result<CertifiedPublish<S::Answers>, FileRefusal>
+where
+    S: Tables,
+    L: Lookup,
+{
+    let shape_columns = ryo_table::table::service::columns(ctx.shape);
+    if ctx.certified.columns.len() != shape_columns.len() {
+        return Ok(CertifiedPublish::Fallback);
+    }
+    let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
+    let Some(&path) = ctx.paths.get(file_idx) else {
+        return Err(FileRefusal::Answer(ToolMessage::from(
+            FINDING_NO_SOURCE_ORIGIN.to_owned(),
+        )));
+    };
+    let absent_is_empty = match ctx.absent {
+        AbsentWord::Known(id) if <&[u8]>::from(ctx.dictionary.text(id)).is_empty() => {
+            Presence::Present
+        }
+        AbsentWord::Known(_) | AbsentWord::Missing => Presence::Absent,
+    };
+    let batch_opt = words.with_write(|dict| -> Result<Option<LocatedBatch>, FileRefusal> {
+        let origin = dict.intern_path(path).map_err(FileRefusal::Answer)?;
+        let mut typed_rows = Vec::new();
+        let mut row_spans = Vec::new();
+        for pos in ctx.certified.nodes.iter() {
+            let span = ctx.tree.span_of(pos);
+            let mut values = Vec::with_capacity(ctx.certified.columns.len());
+            for col in ctx.certified.columns {
+                let Some(typed) =
+                    resolve_certified_cell(col, pos, span, origin, absent_is_empty, ctx, dict)?
+                else {
+                    return Ok(None);
+                };
+                values.push(typed);
+            }
+            let row_num = RowNumber::from(u32::try_from(row_spans.len()).unwrap_or(u32::MAX));
+            row_spans.push(span);
+            typed_rows.push(TypedCandidate {
+                row: row_num,
+                words: values.into_boxed_slice(),
+            });
+        }
+        let candidates =
+            if ctx.rows == RowKeeping::EveryRow && ctx.certified.distinct == Presence::Present {
+                dedup_distinct_rows(typed_rows)
+            } else {
+                retain_candidates(
+                    typed_rows,
+                    ctx.rows,
+                    ctx.subject,
+                    ctx.keys,
+                    shape_columns,
+                    dict,
+                )
+            };
+        Ok(Some(LocatedBatch {
+            candidates,
+            spans: row_spans,
+        }))
+    })?;
+    let Some(batch) = batch_opt else {
+        return Ok(CertifiedPublish::Fallback);
+    };
+    let emitted = emit_candidates(buffers, ctx.shape, batch.candidates, |row_num| {
+        let idx = usize::try_from(u32::from(row_num)).unwrap_or(usize::MAX);
+        let place = match batch.spans.get(idx) {
+            Some(&span) => locate_span(span),
+            None => AnswerPlace {
+                line: Line::from(0_u32),
+                column: LineColumn::from(0_u32),
+            },
+        };
+        Ok(place)
+    })?;
+    Ok(CertifiedPublish::Published(emitted))
 }
 
 impl<S> AnswerTable<S>
@@ -517,101 +691,4 @@ where
         };
         emit_candidates(buffers, shape, candidates, place)
     }
-}
-
-/// Builds the answer schema for a certified [`LocatedNodes`] emit.
-fn location_shape(columns: &[LocationColumn]) -> Shape {
-    let shape_cols: Vec<ShapeColumn> = columns
-        .iter()
-        .map(|col| match col {
-            LocationColumn::File => ShapeColumn {
-                name: ColumnName::from(LOCATION_FILE_COLUMN.to_owned()),
-                kind: CellKind::File,
-            },
-            LocationColumn::Span => ShapeColumn {
-                name: ColumnName::from(LOCATION_SPAN_COLUMN.to_owned()),
-                kind: CellKind::Span,
-            },
-            LocationColumn::Node => ShapeColumn {
-                name: ColumnName::from(LOCATION_NODE_COLUMN.to_owned()),
-                kind: CellKind::Node,
-            },
-        })
-        .collect();
-    Shape::from(shape_cols)
-}
-
-/// Publishes a screen-certified `ExactCandidate` directly from proved tree positions.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
-pub(crate) fn publish_locations<S>(
-    words: &AnswerWords,
-    buffers: &mut FileBuffers<S>,
-    ctx: &CertifiedLocationContext<'_>,
-    mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
-) -> Result<S::Answers, FileRefusal>
-where
-    S: Tables,
-{
-    let shape = location_shape(ctx.located.columns);
-    let shape_columns = ryo_table::table::service::columns(&shape);
-    let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
-    let Some(&path) = ctx.paths.get(file_idx) else {
-        return Err(FileRefusal::Answer(ToolMessage::from(
-            FINDING_NO_SOURCE_ORIGIN.to_owned(),
-        )));
-    };
-    let batch = words.with_write(|dict| -> Result<LocatedBatch, FileRefusal> {
-        let origin = dict.intern_path(path).map_err(FileRefusal::Answer)?;
-        let mut typed_rows = Vec::new();
-        let mut row_spans = Vec::new();
-        for pos in ctx.located.nodes.iter() {
-            let span = ctx.tree.span_of(pos);
-            let mut values = Vec::with_capacity(ctx.located.columns.len());
-            for col in ctx.located.columns {
-                let raw = match col {
-                    LocationColumn::File => u64::from(u32::from(origin)),
-                    LocationColumn::Span => {
-                        (u64::from(u32::from(span.start)) << 32_u32)
-                            | u64::from(u32::from(span.end))
-                    }
-                    LocationColumn::Node => {
-                        (u64::from(u32::from(origin)) << 32_u32) | u64::from(u32::from(pos))
-                    }
-                };
-                values.push(TypedWord::from(raw));
-            }
-            let row_num = RowNumber::from(u32::try_from(row_spans.len()).unwrap_or(u32::MAX));
-            row_spans.push(span);
-            typed_rows.push(TypedCandidate {
-                row: row_num,
-                words: values.into_boxed_slice(),
-            });
-        }
-        let candidates = retain_candidates(
-            typed_rows,
-            ctx.rows,
-            ctx.subject,
-            ctx.keys,
-            shape_columns,
-            dict,
-        );
-        Ok(LocatedBatch {
-            candidates,
-            spans: row_spans,
-        })
-    })?;
-    emit_candidates(buffers, &shape, batch.candidates, |row_num| {
-        let idx = usize::try_from(u32::from(row_num)).unwrap_or(usize::MAX);
-        let place = match batch.spans.get(idx) {
-            Some(&span) => locate_span(span),
-            None => AnswerPlace {
-                line: Line::from(0_u32),
-                column: LineColumn::from(0_u32),
-            },
-        };
-        Ok(place)
-    })
 }

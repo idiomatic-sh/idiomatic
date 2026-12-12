@@ -11,7 +11,7 @@ use super::constants::{
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::WitnessProgram;
 use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask, WitnessEvalState};
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactOutputColumn, LocationColumn};
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
@@ -228,6 +228,17 @@ pub struct LocatedNodes<'a> {
     /// The location columns of the emit.
     pub columns: &'a [LocationColumn],
     /// The proved nodes.
+    pub nodes: NodeSet<'a>,
+}
+
+/// The proved nodes and generalized output columns of one emit of an `ExactCandidate` rule.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CertifiedNodes<'a> {
+    /// Generalized output columns (`Location`, `NodeKind`, `NodeText`, or `Constant`).
+    pub columns: &'a [ExactOutputColumn],
+    /// Whether `EveryRow` publication must deduplicate equal projected rows in encounter order.
+    pub distinct: Presence,
+    /// The proved tree positions.
     pub nodes: NodeSet<'a>,
 }
 

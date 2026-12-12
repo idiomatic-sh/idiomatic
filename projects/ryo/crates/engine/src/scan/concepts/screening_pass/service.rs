@@ -503,8 +503,19 @@ where
         fill_group_upfront(&fill_ctx, lent_file, worker_group);
         self.instruments.leave(fill_start, &[]);
 
+        let has_partials = if worker_group.fact_cache.partials_len() == Count::from(0_usize) {
+            Presence::Absent
+        } else {
+            Presence::Present
+        };
         if ctx.lend_state.parse == ParseRecovery::Whole
-            && let Some(needed_mode) = surviving_word_demand(group, entries, &verdicts)
+            && let Some(needed_mode) = surviving_word_demand(
+                group,
+                entries,
+                &verdicts,
+                &worker_group.screen_scratch,
+                has_partials,
+            )
             && matches!(
                 (word_state, needed_mode),
                 (WordProjectionState::NotProjected, _)

@@ -96,8 +96,11 @@ pub(crate) enum InsertionState {
 pub(crate) struct DerivedBindingRequirements {
     /// Admitted binding number.
     pub binding: BindingNumber,
-    /// Cached unbound prerequisites for the binding's owning rule.
+    /// Cached unbound prerequisites for the binding's owning rule (used for `FileLocal` bindings).
     pub requirements: Arc<RuleRequirements>,
+    /// Per-crossing prerequisites for `RuleCut::Split` bindings when every crossing has file-local
+    /// clauses; empty when any crossing is unconstrained or the binding is not split.
+    pub crossing_requirements: Box<[RuleRequirements]>,
 }
 
 /// Output of deriving and caching unbound prerequisite clauses before atom interning.
@@ -129,13 +132,26 @@ pub(crate) enum EarlyRetireEligibility {
     Deferred,
 }
 
-/// Whether a binding is split across files by a cut.
+/// Whether a binding is file-local, split across files, or project-only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CutStatus {
     /// Runs solely within one file.
     FileLocal,
-    /// Split across files or project-only; contents pass never skips it.
-    Cut,
+    /// Split across files with per-crossing local clauses; contents pass defers exclusion to checks.
+    Split,
+    /// Project-only; contents pass never excludes it.
+    ProjectOnly,
+}
+
+/// Bound content-screen clauses for one crossing of a `RuleCut::Split` binding.
+#[derive(Clone, Debug)]
+pub(crate) struct CrossingClausePlan {
+    /// Unconditional negative flag for this crossing.
+    pub unsatisfiable: UnsatisfiableFlag,
+    /// Shape clauses that must all hold for this crossing.
+    pub shape_clauses: Box<[ClauseId]>,
+    /// Word clauses tested when all shape clauses for this crossing survive.
+    pub word_clauses: Box<[ClauseId]>,
 }
 
 /// Bound disjunctive shape clause combining kind bitmap and field-code alternatives.
@@ -184,6 +200,9 @@ pub(crate) struct BindingClausePlan {
     pub shape_clauses: Box<[ClauseId]>,
     /// Word clauses tested only when all shape clauses survive.
     pub word_clauses: Box<[ClauseId]>,
+    /// Per-crossing bound clauses for `CutStatus::Split` bindings (non-empty only when every
+    /// crossing of the split binding carries at least one file-local clause).
+    pub crossings: Box<[CrossingClausePlan]>,
     /// Whether this binding can retire directly to `Skip` during contents.
     pub early_retire: EarlyRetireEligibility,
     /// Whether this binding is cut across files.
@@ -250,4 +269,49 @@ pub(crate) struct FileClauseState {
     pub present_fields: FxHashSet<FieldWordKey>,
     /// Bindings proved excluded in `contents` that were deferred to `checks` until after fill.
     pub deferred_excluded: FxHashSet<BindingNumber>,
+}
+
+/// Mutable accumulator used when interning shape and word clauses into a [`ClauseTable`].
+pub(super) struct ClauseInternCtx<'a, W> {
+    /// Language grammar kind spellings.
+    pub kinds_vocab: &'a [ryo_table::NameText<'static>],
+    /// Language child-field spellings.
+    pub fields_vocab: &'a [ryo_table::NameText<'static>],
+    /// Output clause table being populated.
+    pub table: &'a mut ClauseTable,
+    /// Deduplication map for shape clauses.
+    pub shape_dedup: &'a mut FxHashMap<RawClause, ClauseId>,
+    /// Deduplication map for word clauses.
+    pub word_dedup: &'a mut FxHashMap<WordClauseKey, ClauseId>,
+    /// Owner word interner.
+    pub words: &'a mut W,
+}
+
+/// Interned shape/word clause IDs for one requirement record alongside field demand.
+pub(super) struct InternedClauseLists {
+    /// Interned shape clause IDs.
+    pub shape_ids: Box<[ClauseId]>,
+    /// Interned word clause IDs.
+    pub word_ids: Box<[ClauseId]>,
+    /// Present when any interned shape clause references field codes.
+    pub needs_fields: Presence,
+}
+
+/// Output of interning one binding's clause plan alongside any extra tree needs.
+pub(super) struct InternedBindingPlan {
+    /// Prepared content-screen clause plan for the binding.
+    pub plan: BindingClausePlan,
+    /// Additional tree projection needs introduced by bound clauses.
+    pub extra: Vec<TreeNeed>,
+}
+
+/// Result of evaluating a clause set or binding plan before lazy field projection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExclusionCheck {
+    /// Proved absent on this file.
+    Excluded,
+    /// Not proved absent on this file.
+    Survived,
+    /// A shape clause with field alternatives needs `project_present_fields` first.
+    NeedsFields,
 }

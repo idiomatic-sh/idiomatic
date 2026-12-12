@@ -286,6 +286,7 @@ fn prepare_chain(
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
     let analyzer = ExactAnalyzer::new(
+        CompareService::new(Off),
         CatalogService,
         ryo_operators::OperatorCatalogService::new(Off),
     );
@@ -542,6 +543,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
             unsatisfiable: UnsatisfiableFlag::Satisfiable,
             shape_clauses: vec![missing_shape].into_boxed_slice(),
             word_clauses: vec![word_clause].into_boxed_slice(),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
@@ -615,6 +617,7 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
             unsatisfiable: UnsatisfiableFlag::Satisfiable,
             shape_clauses: vec![alt_clause].into_boxed_slice(),
             word_clauses: Box::new([]),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Eligible,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
@@ -692,8 +695,9 @@ fn cut_bindings_are_never_skipped_by_contents() {
             unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
             shape_clauses: Box::new([]),
             word_clauses: Box::new([]),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Eligible,
-            cut: CutStatus::Cut,
+            cut: CutStatus::ProjectOnly,
             filled_reads: rel.into_iter().collect(),
             has_late_reads: Presence::Absent,
         },
@@ -779,6 +783,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
                 words: ClauseList::default(),
                 word_origin: super::types::WordClauseOrigin::SourceText,
             }),
+            crossing_requirements: Box::new([]),
         }],
         insertions: Count::from(0_usize),
     };
@@ -874,6 +879,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
                 words: ClauseList::default(),
                 word_origin: super::types::WordClauseOrigin::SourceText,
             }),
+            crossing_requirements: Box::new([]),
         }],
         insertions: Count::from(0_usize),
     };
@@ -988,6 +994,7 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
             has_late_reads: Presence::Absent,
             shape_clauses: Box::new([]),
             word_clauses: Box::new([fact_clause_id]),
+            crossings: Box::new([]),
             filled_reads: Box::new([]),
         },
     );
@@ -1037,4 +1044,95 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
         &mut non_ascii_verdicts,
     );
     assert_eq!(non_ascii_verdicts, [Verdict::Run]);
+}
+
+fn split_clause_plan(crossings: Box<[super::types::CrossingClausePlan]>) -> BindingClausePlan {
+    BindingClausePlan {
+        unsatisfiable: UnsatisfiableFlag::Satisfiable,
+        shape_clauses: Box::new([]),
+        word_clauses: Box::new([]),
+        crossings,
+        early_retire: EarlyRetireEligibility::Deferred,
+        cut: CutStatus::Split,
+        filled_reads: Box::new([]),
+        has_late_reads: Presence::Absent,
+    }
+}
+
+#[test]
+fn split_binding_defers_exclusion_only_when_every_crossing_is_proved_empty() {
+    use super::types::CrossingClausePlan;
+
+    let mut table = ClauseTable::default();
+    let mut shape_dedup = FxHashMap::default();
+    let kinds_vocab = [
+        NameText::from("present"),
+        NameText::from("missing_a"),
+        NameText::from("missing_b"),
+    ];
+    let mut intern_kind = |name: &str| {
+        intern_shape_clause(
+            &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(name))]))),
+            &kinds_vocab,
+            &[],
+            &mut table.shape_clauses,
+            &mut shape_dedup,
+        )
+    };
+    let present_shape = intern_kind("k:present");
+    let missing_a = intern_kind("k:missing_a");
+    let missing_b = intern_kind("k:missing_b");
+    let crossing_of = |shape| CrossingClausePlan {
+        unsatisfiable: UnsatisfiableFlag::Satisfiable,
+        shape_clauses: Box::new([shape]),
+        word_clauses: Box::new([]),
+    };
+
+    let b_all_empty = BindingNumber(Count::from(0_usize));
+    let b_one_alive = BindingNumber(Count::from(1_usize));
+    let b_unconstrained = BindingNumber(Count::from(2_usize));
+    let _old_empty = table.by_binding.insert(
+        b_all_empty,
+        split_clause_plan(Box::new([crossing_of(missing_a), crossing_of(missing_b)])),
+    );
+    let _old_alive = table.by_binding.insert(
+        b_one_alive,
+        split_clause_plan(Box::new([
+            crossing_of(missing_a),
+            crossing_of(present_shape),
+        ])),
+    );
+    let _old_unc = table
+        .by_binding
+        .insert(b_unconstrained, split_clause_plan(Box::new([])));
+
+    let screens = Screens {
+        program: WitnessProgram::empty(),
+        clauses: table,
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let file = counting_file(
+        build_tree(&[0_u16], &[0_u16]),
+        Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        &[],
+    );
+    let service = ClausesService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let bindings = [b_all_empty, b_one_alive, b_unconstrained];
+    let mut verdicts = [Verdict::Run; 3_usize];
+    service.contents(&screens, &bindings, &file, &mut scratch, &mut verdicts);
+    assert_eq!(verdicts, [Verdict::Run; 3_usize]);
+    assert_eq!(scratch.is_deferred_excluded(b_all_empty), Presence::Present);
+    assert_eq!(scratch.is_deferred_excluded(b_one_alive), Presence::Absent);
+    assert_eq!(
+        scratch.is_deferred_excluded(b_unconstrained),
+        Presence::Absent
+    );
 }

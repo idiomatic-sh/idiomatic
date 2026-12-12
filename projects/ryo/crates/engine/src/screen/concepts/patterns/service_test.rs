@@ -165,3 +165,40 @@ fn refused_bind_preserves_unknown_polarity_and_marks_refused() {
         "refused pattern must return Unknown so either polarity remains possible"
     );
 }
+
+#[test]
+fn expand_plain_glob_bytes_handles_literals_braces_and_rejects_wildcards() {
+    use super::service::push_plain_glob_bytes;
+
+    let expand = |raw: &[u8]| {
+        let mut out = Vec::new();
+        (push_plain_glob_bytes(TextBytes::from(raw), &mut out) == ryo_tree::Presence::Present).then(
+            || {
+                out.into_iter()
+                    .map(|item| String::from(item.0))
+                    .collect::<Vec<_>>()
+            },
+        )
+    };
+    assert_eq!(expand(b"plain_ident"), Some(vec!["plain_ident".to_owned()]));
+    assert_eq!(
+        expand(b"{Mutex,RwLock,RefCell}"),
+        Some(vec![
+            "Mutex".to_owned(),
+            "RwLock".to_owned(),
+            "RefCell".to_owned(),
+        ])
+    );
+    assert_eq!(
+        expand(b"pre_{a,b}_suf"),
+        Some(vec!["pre_a_suf".to_owned(), "pre_b_suf".to_owned()])
+    );
+    assert_eq!(expand(b"{a,}"), Some(vec!["a".to_owned(), String::new()]));
+    assert!(expand(b"foo*bar").is_none());
+    assert!(expand(b"foo?bar").is_none());
+    assert!(expand(b"foo[ab]").is_none());
+    assert!(expand(b"{a,{b,c}}").is_none());
+    assert!(expand(b"{a,b}{c,d}").is_none());
+    assert!(expand(b"{unclosed").is_none());
+    assert!(expand("{\u{03b1},\u{03b2}}".as_bytes()).is_none());
+}

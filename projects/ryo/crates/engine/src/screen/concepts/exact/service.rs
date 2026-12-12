@@ -2,34 +2,46 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::types::{
-    ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField, LocationColumn,
-    RowDerivation, TreeDepth,
+    ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactConstant, ExactField, ExactFlag,
+    ExactOutputColumn, LocationColumn, NodeColumnAnchor, RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
-use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
     WordClauseOrigin,
 };
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactEligibility, ExactRowState, FactSlot, NEED_EMPTY, NeedId,
-    RootCertificate, RootIndex, TargetOffer, WitnessProgram,
+    DOMAIN_ANY, DomainId, ExactEligibility, ExactRowState, FactAvailability, FactSlot, NEED_EMPTY,
+    NeedId, RootCertificate, RootIndex, TargetOffer, WitnessProgram,
 };
+use crate::screen::concepts::patterns::service::{
+    MAX_VOCAB_PATTERN_MATCHES, PatternCompiler, build_pattern_key, pattern_validity,
+    push_plain_glob_bytes, test_pattern,
+};
+use crate::screen::concepts::patterns::types::{
+    CompiledPattern, PatternKey, PatternMatch, PatternText, PatternValidity,
+};
+use crate::screen::constants::{EMPTY_BYTES, FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{
-    ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
+    Availability, ProgramRequirementSlot, ScreenLanguage, ScreenRequirements, ScreenTarget,
+    TargetCacheKey,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{SourceWords, Spelling, WordForm};
+use ryo_operators::prepare::service::select_arguments;
+use ryo_operators::prepare::types::SelectCall;
 use ryo_operators::{
-    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCatalog, OperatorName,
-    PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, TreeForm,
+    BoundSource, ColumnOrigin, Compare, Function, Gate, InputNumber, OperatorCall, OperatorCatalog,
+    OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber, PreparedProgram,
+    RowFailure, RuleOrdinal, SelectedColumns, TreeForm,
 };
+use ryo_plan::RuleCut;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
     Catalog, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_symbols::{FrozenDictionary, Lookup as _};
+use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
@@ -82,6 +94,10 @@ pub(crate) struct ClauseCollectionInput<'a> {
     pub offers: &'a FxHashMap<Relation, TargetOffer>,
     /// Language-declared source-word columns.
     pub source_words: SourceWords,
+    /// Closed language grammar kind vocabulary.
+    pub kinds: &'a [NameText<'static>],
+    /// Closed language child-field vocabulary.
+    pub fields: &'a [NameText<'static>],
 }
 
 /// Shape clause prefix family distinguishing grammar kinds from child fields.
@@ -159,10 +175,10 @@ impl ExactColumnsBuf {
     /// Creates an empty column buffer.
     fn new() -> Self {
         Self {
-            inline: [ExactColumn {
+            inline: core::array::from_fn(|_| ExactColumn {
                 depth: TreeDepth(0_u8),
                 field: ExactField::Other,
-            }; INLINE_EXACT_COLUMNS],
+            }),
             inline_len: Count::from(0_usize),
             overflow: Vec::new(),
         }
@@ -187,15 +203,89 @@ impl ExactColumnsBuf {
     /// Finalizes the accumulated columns into a single shared `Arc<[ExactColumn]>`.
     fn into_arc(self) -> Arc<[ExactColumn]> {
         if self.overflow.is_empty() {
-            let slice = self
-                .inline
-                .get(..usize::from(self.inline_len))
-                .unwrap_or(&[]);
-            Arc::from(slice)
+            let len = usize::from(self.inline_len);
+            let collected: Vec<ExactColumn> = self.inline.into_iter().take(len).collect();
+            Arc::from(collected)
         } else {
             Arc::from(self.overflow)
         }
     }
+}
+
+/// Converts a `PlanConstant` into an [`ExactConstant`] matching `expected_kind`, returning `None`
+/// for non-scalar or faulting constants (`Fraction`, `List`, `Map`, `Absent`).
+fn exact_constant_from_plan_constant(
+    constant: &PlanConstant,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    match (constant, expected_kind) {
+        (PlanConstant::Number(PlanNumber::Whole(n)), CellKind::Number) => {
+            Some(ExactConstant::Number(*n))
+        }
+        (PlanConstant::Text(text), CellKind::Flag) => {
+            let bytes = text.as_ref().as_bytes();
+            if bytes == FLAG_TRUE_BYTES {
+                Some(ExactConstant::Flag(ExactFlag::True))
+            } else if bytes == FLAG_FALSE_BYTES {
+                Some(ExactConstant::Flag(ExactFlag::False))
+            } else {
+                None
+            }
+        }
+        (PlanConstant::Text(text), CellKind::Symbol) => {
+            Some(ExactConstant::Symbol(PatternText(Box::from(text.as_ref()))))
+        }
+        (
+            PlanConstant::Number(_)
+            | PlanConstant::Text(_)
+            | PlanConstant::List(_)
+            | PlanConstant::Map(_)
+            | PlanConstant::Absent,
+            _,
+        ) => None,
+    }
+}
+
+/// Converts a constant `Select` item expression into an [`ExactConstant`] matching `expected_kind`.
+fn exact_constant_from_expr(
+    expr: &PlanExpression,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    match expr {
+        PlanExpression::Number(PlanNumber::Whole(n)) if expected_kind == CellKind::Number => {
+            Some(ExactConstant::Number(*n))
+        }
+        PlanExpression::Literal(constant) => {
+            exact_constant_from_plan_constant(constant, expected_kind)
+        }
+        PlanExpression::And(_)
+        | PlanExpression::Call(_)
+        | PlanExpression::Column(_)
+        | PlanExpression::Compare(_)
+        | PlanExpression::In(_)
+        | PlanExpression::List(_)
+        | PlanExpression::Not(_)
+        | PlanExpression::NotIn(_)
+        | PlanExpression::Number(_)
+        | PlanExpression::Or(_) => None,
+    }
+}
+
+/// Resolves a `Select` item's constant value at `col_idx` when `node` is a listed `Select`.
+fn select_made_constant(
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+    col_idx: Count,
+    expected_kind: CellKind,
+) -> Option<ExactConstant> {
+    let SelectCall::Select(select) = select_arguments(plan, node) else {
+        return None;
+    };
+    let SelectedColumns::Items(shared) = &select.columns else {
+        return None;
+    };
+    let item = ryo_operators::operator_catalog::service::items(shared).get(usize::from(col_idx))?;
+    exact_constant_from_expr(&item.value, expected_kind)
 }
 
 /// Parameters for projecting an input's [`ExactRowState`] across a `Select` or guarded `Antijoin`.
@@ -216,30 +306,148 @@ pub(crate) struct ExactProjectionSpec<'a> {
     pub require_node_id: ryo_tree::Presence,
 }
 
-/// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
+/// Sub-service owning the injected `Compare`, `Catalog`, and `OperatorCatalog` collaborators.
 #[derive(Debug)]
-pub(crate) struct ExactAnalyzer<Cat, Op> {
+pub(crate) struct ExactAnalyzer<C, Cat, Op> {
+    /// Owned pattern compiler and shared pattern memo.
+    patterns: PatternCompiler<C>,
     /// Injected catalog lookup collaborator.
     catalog: Cat,
     /// Injected operator catalog resolving operator names.
     operators: Op,
 }
 
-impl<Cat, Op> ExactAnalyzer<Cat, Op>
+impl<C, Cat, Op> ExactAnalyzer<C, Cat, Op>
 where
+    C: Compare,
     Cat: Catalog,
     Op: OperatorCatalog,
 {
-    /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
+    /// Constructs an exact analyzer owning its `Compare`, `Catalog`, and `OperatorCatalog` collaborators.
     #[must_use = "Store ExactAnalyzer inside WitnessCompiler to query catalog provenance."]
-    pub(crate) const fn new(catalog: Cat, operators: Op) -> Self {
-        Self { catalog, operators }
+    pub(crate) fn new(compare: C, catalog: Cat, operators: Op) -> Self {
+        Self {
+            patterns: PatternCompiler::new(compare),
+            catalog,
+            operators,
+        }
+    }
+
+    /// Compiles and memoizes `key` through the owned [`PatternCompiler`].
+    #[must_use = "Use the compiled pattern to evaluate witnesses or invalidate certificates."]
+    pub(crate) fn compile_pattern(&self, key: &PatternKey) -> CompiledPattern {
+        self.patterns.compile(key)
     }
 
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
     #[must_use = "Inspect the resolved OperatorName to dispatch exact-row or guard logic."]
-    pub(crate) fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName {
+    pub(crate) fn operator_name(&self, call: &OperatorCall) -> OperatorName {
         self.operators.name(call)
+    }
+
+    /// Derives an initial [`ExactRowState`] for a direct `BoundSource::Tree` leaf.
+    fn source_tree_exact_row(
+        &self,
+        relation: Relation,
+        form: TreeForm,
+        columns: &[ColumnNumber],
+        node_domain: DomainId,
+    ) -> Option<ExactRowState> {
+        let kinds = self.catalog.kinds(relation);
+        let col_count = if columns.is_empty() {
+            kinds.len()
+        } else {
+            columns.len()
+        };
+        let mut cols = ExactColumnsBuf::new();
+        let mut derivation = RowDerivation::Pure;
+        for logical_idx in 0_usize..col_count {
+            let phys = physical_column(columns, col_num_from_index(Count::from(logical_idx))?)?;
+            let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
+                return None;
+            };
+            let kind = *kinds.get(phys_idx)?;
+            let (depth, field) = match form {
+                TreeForm::Elements if u32::from(phys) == TREE_ID_COLUMN => {
+                    (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
+                }
+                TreeForm::Elements if u32::from(phys) == TREE_KIND_COLUMN => {
+                    (TreeDepth(0_u8), ExactField::NodeKind)
+                }
+                TreeForm::Elements if u32::from(phys) == TREE_TEXT_COLUMN => {
+                    (TreeDepth(0_u8), ExactField::NodeText)
+                }
+                TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
+                    (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
+                }
+                TreeForm::Edges if u32::from(phys) == EDGE_CHILD_COLUMN => {
+                    (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
+                }
+                TreeForm::Elements | TreeForm::Places | TreeForm::Edges => {
+                    (TreeDepth(0_u8), field_from_kind(kind))
+                }
+                TreeForm::TokenLinks => return None,
+            };
+            if field == ExactField::Other {
+                derivation = RowDerivation::HasDerived;
+            }
+            cols.push(ExactColumn { depth, field });
+        }
+        Some(ExactRowState {
+            nodes: node_domain,
+            guard: NEED_EMPTY,
+            extra_facts: Box::new([]),
+            columns: cols.into_arc(),
+            derivation,
+            distinct: ryo_tree::Presence::Absent,
+        })
+    }
+
+    /// Derives an initial [`ExactRowState`] for a unique-key `BoundSource::Catalog` leaf.
+    fn source_catalog_exact_row(
+        &self,
+        relation: Relation,
+        node_domain: DomainId,
+        program: &WitnessProgram,
+    ) -> Option<ExactRowState> {
+        let fact = program
+            .facts
+            .iter()
+            .find(|entry| entry.relation == relation)?;
+        if fact.exact != ExactEligibility::Eligible {
+            return None;
+        }
+        let key_col = fact.key_column?;
+        let kinds = self.catalog.kinds(relation);
+        let mut cols = ExactColumnsBuf::new();
+        let mut derivation = RowDerivation::Pure;
+        for (idx, &kind) in kinds.iter().enumerate() {
+            let col_num = col_num_from_index(Count::from(idx))?;
+            let field = match kind {
+                CellKind::Node if col_num == key_col => ExactField::Location(LocationColumn::Node),
+                CellKind::Node => ExactField::Other,
+                other @ (CellKind::Symbol
+                | CellKind::File
+                | CellKind::Span
+                | CellKind::Number
+                | CellKind::Flag) => field_from_kind(other),
+            };
+            if field == ExactField::Other {
+                derivation = RowDerivation::HasDerived;
+            }
+            cols.push(ExactColumn {
+                depth: TreeDepth(0_u8),
+                field,
+            });
+        }
+        Some(ExactRowState {
+            nodes: node_domain,
+            guard: NEED_EMPTY,
+            extra_facts: Box::new([]),
+            columns: cols.into_arc(),
+            derivation,
+            distinct: ryo_tree::Presence::Absent,
+        })
     }
 
     /// Derives an initial [`ExactRowState`] for a direct `BoundSource::Tree` or unique-key
@@ -257,91 +465,9 @@ where
                 form: form @ (TreeForm::Elements | TreeForm::Places | TreeForm::Edges),
                 columns,
                 ..
-            } => {
-                let kinds = self.catalog.kinds(*relation);
-                let col_count = if columns.is_empty() {
-                    kinds.len()
-                } else {
-                    columns.len()
-                };
-                let mut cols = ExactColumnsBuf::new();
-                let mut derivation = RowDerivation::Pure;
-                for logical_idx in 0_usize..col_count {
-                    let phys =
-                        physical_column(columns, col_num_from_index(Count::from(logical_idx))?)?;
-                    let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
-                        return None;
-                    };
-                    let kind = *kinds.get(phys_idx)?;
-                    let (depth, field) = match form {
-                        TreeForm::Elements if u32::from(phys) == TREE_ID_COLUMN => {
-                            (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Elements | TreeForm::Places => {
-                            (TreeDepth(0_u8), field_from_kind(kind))
-                        }
-                        TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
-                            (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Edges if u32::from(phys) == EDGE_CHILD_COLUMN => {
-                            (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Edges => (TreeDepth(0_u8), field_from_kind(kind)),
-                        TreeForm::TokenLinks => return None,
-                    };
-                    if field == ExactField::Other {
-                        derivation = RowDerivation::HasDerived;
-                    }
-                    cols.push(ExactColumn { depth, field });
-                }
-                Some(ExactRowState {
-                    nodes: node_domain,
-                    guard: NEED_EMPTY,
-                    extra_facts: Box::new([]),
-                    columns: cols.into_arc(),
-                    derivation,
-                })
-            }
+            } => self.source_tree_exact_row(*relation, *form, columns, node_domain),
             BoundSource::Catalog { relation, .. } => {
-                let fact = program
-                    .facts
-                    .iter()
-                    .find(|entry| entry.relation == *relation)?;
-                if fact.exact != ExactEligibility::Eligible {
-                    return None;
-                }
-                let key_col = fact.key_column?;
-                let kinds = self.catalog.kinds(*relation);
-                let mut cols = ExactColumnsBuf::new();
-                let mut derivation = RowDerivation::Pure;
-                for (idx, &kind) in kinds.iter().enumerate() {
-                    let col_num = col_num_from_index(Count::from(idx))?;
-                    let field = match kind {
-                        CellKind::Node if col_num == key_col => {
-                            ExactField::Location(LocationColumn::Node)
-                        }
-                        CellKind::Node => ExactField::Other,
-                        other @ (CellKind::Symbol
-                        | CellKind::File
-                        | CellKind::Span
-                        | CellKind::Number
-                        | CellKind::Flag) => field_from_kind(other),
-                    };
-                    if field == ExactField::Other {
-                        derivation = RowDerivation::HasDerived;
-                    }
-                    cols.push(ExactColumn {
-                        depth: TreeDepth(0_u8),
-                        field,
-                    });
-                }
-                Some(ExactRowState {
-                    nodes: node_domain,
-                    guard: NEED_EMPTY,
-                    extra_facts: Box::new([]),
-                    columns: cols.into_arc(),
-                    derivation,
-                })
+                self.source_catalog_exact_row(*relation, node_domain, program)
             }
             BoundSource::Tree {
                 form: TreeForm::TokenLinks,
@@ -674,8 +800,8 @@ where
         None
     }
 
-    /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
-    /// same upstream branch path to the same own-tree node or edge row.
+    /// Checks whether `test_column` and `domain_column` (or own-tree `Elements` `anchor_column`) on
+    /// `(node, input)` trace along the exact same upstream branch path to the same own-tree row.
     #[must_use = "Verify DomainColumnAlignment before intersecting a tree StepTest domain into gate.domain."]
     pub(crate) fn domain_column_alignment(
         &self,
@@ -683,37 +809,55 @@ where
         node: PlanNodeId,
         input: InputNumber,
         test_column: ColumnNumber,
-        domain_column: Option<ColumnNumber>,
+        anchor: NodeColumnAnchor,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment {
-        let Some(dom_col) = domain_column else {
-            return DomainColumnAlignment::Different;
-        };
         let Some(test_origin) =
             self.trace_tree_column_origin(plan, node, input, test_column, offers)
         else {
             return DomainColumnAlignment::Different;
         };
-        let Some(dom_origin) = self.trace_tree_column_origin(plan, node, input, dom_col, offers)
+        if let Some(dom_col) = anchor.domain {
+            let Some(dom_origin) =
+                self.trace_tree_column_origin(plan, node, input, dom_col, offers)
+            else {
+                return DomainColumnAlignment::Different;
+            };
+            if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
+                return DomainColumnAlignment::Different;
+            }
+            return match test_origin.form {
+                TreeForm::Elements if dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN) => {
+                    DomainColumnAlignment::SameNode
+                }
+                TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_CHILD_COLUMN) => {
+                    DomainColumnAlignment::SameNode
+                }
+                TreeForm::Edges
+                    if dom_origin.physical == ColumnNumber::from(EDGE_PARENT_COLUMN) =>
+                {
+                    DomainColumnAlignment::EdgeParent
+                }
+                TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
+                    DomainColumnAlignment::Different
+                }
+            };
+        }
+        let Some(anchor_col) = anchor.anchor else {
+            return DomainColumnAlignment::Different;
+        };
+        let Some(anchor_origin) =
+            self.trace_tree_column_origin(plan, node, input, anchor_col, offers)
         else {
             return DomainColumnAlignment::Different;
         };
-        if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
-            return DomainColumnAlignment::Different;
-        }
-        match test_origin.form {
-            TreeForm::Elements if dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN) => {
-                DomainColumnAlignment::SameNode
-            }
-            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_CHILD_COLUMN) => {
-                DomainColumnAlignment::SameNode
-            }
-            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_PARENT_COLUMN) => {
-                DomainColumnAlignment::EdgeParent
-            }
-            TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
-                DomainColumnAlignment::Different
-            }
+        if test_origin.form == TreeForm::Elements
+            && anchor_origin.form == TreeForm::Elements
+            && test_origin.path == anchor_origin.path
+        {
+            DomainColumnAlignment::SameNode
+        } else {
+            DomainColumnAlignment::Different
         }
     }
 
@@ -804,46 +948,75 @@ where
                 symbols,
                 offers: &offers,
                 source_words: language.words,
+                kinds: language.kinds,
+                fields: language.fields,
             },
             root_node,
             &mut FxHashMap::default(),
             &mut FxHashSet::default(),
         );
-        if collected.shape.items.is_empty() && collected.words.items.is_empty() {
-            return RuleRequirements::default();
+        finalize_rule_requirements(collected, language.words)
+    }
+
+    /// Evaluates a compiled glob/regex/prefix/suffix predicate against the closed kind or field
+    /// vocabulary, returning a prefixed [`RawClause`] when a bounded non-empty proper subset matches.
+    fn vocab_pattern_prefixed_clause(
+        &self,
+        test: &ryo_operators::StepTest,
+        ctx: ClauseCollectionInput<'_>,
+        tag: ShapePrefix,
+    ) -> Option<RawClause> {
+        if test.function != Function::GlobAny && test.literals.len() != 1_usize {
+            return None;
         }
-        let mut kept_words = ClauseList::default();
-        if !collected.words.items.is_empty()
-            && let SourceWords::Declared { identifier, .. } = language.words
+        let vocab = match tag {
+            ShapePrefix::Kind => ctx.kinds,
+            ShapePrefix::Field => ctx.fields,
+        };
+        if vocab.is_empty() {
+            return None;
+        }
+        let key = build_pattern_key(test, ctx.symbols)?;
+        let compiled = self.patterns.compile(&key);
+        if pattern_validity(&compiled) != PatternValidity::Valid {
+            return None;
+        }
+        if tag == ShapePrefix::Field
+            && test_pattern(&compiled, TextBytes::from(EMPTY_BYTES)) != PatternMatch::Misses
         {
-            let all_spellings: Vec<ClauseSpelling> = collected
-                .words
-                .items
-                .iter()
-                .flat_map(|clause| clause.0.iter().cloned())
-                .collect();
-            let candidates: Vec<NameText<'_>> = all_spellings
-                .iter()
-                .map(|word| NameText::from(word.0.as_ref()))
-                .collect();
-            let mut forms = vec![WordForm::NotIdentifier; candidates.len()];
-            identifier.classify(&candidates, &mut forms);
-            let allowed: FxHashSet<ClauseSpelling> = all_spellings
-                .into_iter()
-                .zip(forms)
-                .filter_map(|(word, form)| (form == WordForm::Identifier).then_some(word))
-                .collect();
-            for clause in collected.words.items {
-                if clause.0.iter().all(|word| allowed.contains(word)) {
-                    kept_words.push_clause(clause);
+            return None;
+        }
+        let prefix = match tag {
+            ShapePrefix::Kind => KIND_PREFIX,
+            ShapePrefix::Field => FIELD_PREFIX,
+        };
+        let mut alts = BTreeSet::new();
+        let mut non_empty_vocab = 0_usize;
+        for &entry in vocab {
+            let spelling: &str = entry.into();
+            if spelling.is_empty() {
+                continue;
+            }
+            non_empty_vocab = non_empty_vocab.saturating_add(1_usize);
+            match test_pattern(&compiled, TextBytes::from(spelling.as_bytes())) {
+                PatternMatch::Matches => {
+                    if alts.len() >= MAX_VOCAB_PATTERN_MATCHES {
+                        return None;
+                    }
+                    let mut tagged =
+                        String::with_capacity(prefix.len().saturating_add(spelling.len()));
+                    tagged.push_str(prefix);
+                    tagged.push_str(spelling);
+                    let _inserted = alts.insert(ClauseSpelling(tagged.into_boxed_str()));
                 }
+                PatternMatch::Misses => {}
+                PatternMatch::Unknown => return None,
             }
         }
-        RuleRequirements {
-            unsatisfiable: UnsatisfiableFlag::Satisfiable,
-            shape: collected.shape,
-            words: kept_words,
-            word_origin: collected.word_origin,
+        if alts.is_empty() || (tag == ShapePrefix::Kind && alts.len() >= non_empty_vocab) {
+            None
+        } else {
+            Some(RawClause(Arc::new(alts)))
         }
     }
 
@@ -859,53 +1032,59 @@ where
             if test.literals.is_empty() {
                 continue;
             }
-            if test.function == Function::EndsWith {
-                let provenance = self.trace_column_provenance(
-                    ctx.plan,
-                    node,
-                    test.input,
-                    test.column,
-                    ctx.offers,
-                );
-                if let ColumnProvenance::FactColumn { relation, column } = provenance
-                    && let Some(Spelling::LastSegment(sep)) =
-                        self.declared_word_spelling(relation, column, ctx.source_words)
-                    && let Some(clause) =
-                        ends_with_last_segment_clause(&test.literals, ctx.symbols, sep)
-                {
-                    out.words.include(&ClauseList::singleton(clause));
-                    out.word_origin = WordClauseOrigin::FactColumn;
-                }
-                continue;
-            }
-            if test.function != Function::GlobAny {
+            if !matches!(
+                test.function,
+                Function::GlobAny | Function::Matches | Function::StartsWith | Function::EndsWith
+            ) {
                 continue;
             }
             let provenance =
                 self.trace_column_provenance(ctx.plan, node, test.input, test.column, ctx.offers);
             match provenance {
                 ColumnProvenance::SyntaxKind => {
-                    if let Some(clause) =
+                    let clause = if test.function == Function::GlobAny {
                         plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Kind)
-                    {
+                    } else {
+                        None
+                    }
+                    .or_else(|| self.vocab_pattern_prefixed_clause(test, ctx, ShapePrefix::Kind));
+                    if let Some(clause) = clause {
                         out.shape.include(&ClauseList::singleton(clause));
                     }
                 }
                 ColumnProvenance::ChildField => {
-                    if let Some(clause) =
+                    let clause = if test.function == Function::GlobAny {
                         plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Field)
-                    {
+                    } else {
+                        None
+                    }
+                    .or_else(|| self.vocab_pattern_prefixed_clause(test, ctx, ShapePrefix::Field));
+                    if let Some(clause) = clause {
                         out.shape.include(&ClauseList::singleton(clause));
                     }
                 }
-                ColumnProvenance::SourceText => {
+                ColumnProvenance::SourceText if test.function == Function::GlobAny => {
                     if let Some(clause) =
                         plain_spelled_clause(&test.literals, ctx.symbols, Spelling::Whole)
                     {
                         out.words.include(&ClauseList::singleton(clause));
                     }
                 }
-                ColumnProvenance::FactColumn { relation, column } => {
+                ColumnProvenance::FactColumn { relation, column }
+                    if test.function == Function::EndsWith =>
+                {
+                    if let Some(Spelling::LastSegment(sep)) =
+                        self.declared_word_spelling(relation, column, ctx.source_words)
+                        && let Some(clause) =
+                            ends_with_last_segment_clause(&test.literals, ctx.symbols, sep)
+                    {
+                        out.words.include(&ClauseList::singleton(clause));
+                        out.word_origin = WordClauseOrigin::FactColumn;
+                    }
+                }
+                ColumnProvenance::FactColumn { relation, column }
+                    if test.function == Function::GlobAny =>
+                {
                     if let Some(spelling) =
                         self.declared_word_spelling(relation, column, ctx.source_words)
                         && let Some(clause) =
@@ -915,7 +1094,9 @@ where
                         out.word_origin = WordClauseOrigin::FactColumn;
                     }
                 }
-                ColumnProvenance::Other => {}
+                ColumnProvenance::SourceText
+                | ColumnProvenance::FactColumn { .. }
+                | ColumnProvenance::Other => {}
             }
         }
     }
@@ -1015,6 +1196,8 @@ where
                 symbols,
                 offers,
                 source_words: SourceWords::Undeclared,
+                kinds: &[],
+                fields: &[],
             },
             node,
             &mut combined_memo,
@@ -1022,6 +1205,53 @@ where
         );
         let _old = memo.insert(node, collected.words.clone());
         collected.words
+    }
+
+    /// Derives per-crossing unbound prerequisites for one `RuleCut::Split` binding.
+    ///
+    /// Returns an empty slice unless `split.crossing` is non-empty AND every single crossing has
+    /// at least one file-local shape or word clause (or is unsatisfiable).
+    fn derive_split_crossing_requirements(
+        &self,
+        programs: &Programs,
+        bound: &BoundPrograms,
+        binding: ryo_plan::BindingNumber,
+        split: &ryo_plan::Cut,
+        target: ScreenTarget<'_>,
+    ) -> Box<[RuleRequirements]> {
+        let ScreenTarget::Claimed(language) = target else {
+            return Box::new([]);
+        };
+        if split.crossing.is_empty() {
+            return Box::new([]);
+        }
+        let plan = ryo_programs::bound_plan(bound);
+        let symbols = ryo_programs::symbols(programs);
+        let offers = language_offers(language);
+        let ctx = ClauseCollectionInput {
+            plan,
+            symbols,
+            offers: &offers,
+            source_words: language.words,
+            kinds: language.kinds,
+            fields: language.fields,
+        };
+        let mut memo = FxHashMap::default();
+        let mut active = FxHashSet::default();
+        let mut out = Vec::with_capacity(split.crossing.len());
+        for crossing in &split.crossing {
+            let cross_node = ryo_programs::node(bound, binding, crossing.step);
+            let collected = self.collect_rule_clauses(ctx, cross_node, &mut memo, &mut active);
+            let req = finalize_rule_requirements(collected, language.words);
+            if req.unsatisfiable == UnsatisfiableFlag::Satisfiable
+                && req.shape.items.is_empty()
+                && req.words.items.is_empty()
+            {
+                return Box::new([]);
+            }
+            out.push(req);
+        }
+        out.into_boxed_slice()
     }
 
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
@@ -1044,9 +1274,20 @@ where
             if lookup.inserted == InsertionState::Inserted {
                 insertions = insertions.saturating_add(1_usize);
             }
+            let crossing_requirements = match ryo_programs::bound_cut(bound, entry.binding) {
+                RuleCut::Split(split) => self.derive_split_crossing_requirements(
+                    programs,
+                    bound,
+                    entry.binding,
+                    split,
+                    target,
+                ),
+                RuleCut::FileLocal | RuleCut::ProjectOnly => Box::new([]),
+            };
             entries.push(DerivedBindingRequirements {
                 binding: entry.binding,
                 requirements: lookup.requirements,
+                crossing_requirements,
             });
         }
         DerivedRequirements {
@@ -1124,41 +1365,59 @@ where
             Gate::AllOf(_) | Gate::AnyOf(_) | Gate::Always => None,
         }?;
         let parent_row = (*input_rows.get(usize::from(single_input))?)?;
+        let call = ryo_operators::prepare::service::call(plan, node);
+        let op_name = self.operators.name(call);
         let shape_cols =
             ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
-        for col_idx in 0_usize..shape_cols.len() {
+        let mut has_depth0_node = false;
+        for (col_idx, _) in shape_cols.iter().enumerate() {
             let origin = summary.columns.get(col_idx)?;
             let exact_col = match *origin {
                 ColumnOrigin::Input { input, column } if input == single_input => {
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return None;
                     };
-                    *parent_row.columns.get(idx)?
+                    parent_row.columns.get(idx)?.clone()
                 }
-                ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
+                ColumnOrigin::Made | ColumnOrigin::Input { .. } => ExactColumn {
                     depth: TreeDepth(0_u8),
                     field: ExactField::Other,
                 },
             };
+            if exact_col.depth == TreeDepth(0_u8)
+                && exact_col.field == ExactField::Location(LocationColumn::Node)
+            {
+                has_depth0_node = true;
+            }
             if exact_col.field == ExactField::Other {
                 derivation = RowDerivation::HasDerived;
             }
             cols.push(exact_col);
         }
+        let is_project = op_name == OperatorName::Project;
+        if is_project && !has_depth0_node && parent_row.guard != NEED_EMPTY {
+            return None;
+        }
+        let distinct = if is_project && !has_depth0_node {
+            ryo_tree::Presence::Present
+        } else {
+            parent_row.distinct
+        };
         Some(ExactRowState {
             nodes: node_domain,
             guard: parent_row.guard,
             extra_facts: parent_row.extra_facts.clone(),
             columns: cols.into_arc(),
             derivation,
+            distinct,
         })
     }
 
     /// Projects exact row columns from a single surviving input side (`kept_input`) through
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
-    /// or if a strict subset projection omits a depth-0 node identity column.
+    /// or if a strict subset projection omits a depth-0 node identity column when required.
     #[must_use = "Store the projected ExactRowState when Select or Antijoin preserves exact node identity."]
     pub(crate) fn project_exact_from_input(
         plan: &PreparedProgram,
@@ -1179,6 +1438,7 @@ where
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
+        let mut all_direct_cols = true;
         for (col_idx, shape_col) in shape_cols.iter().enumerate() {
             let origin = summary.columns.get(col_idx)?;
             let exact_col = match *origin {
@@ -1186,9 +1446,10 @@ where
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return None;
                     };
-                    *parent_row.columns.get(idx)?
+                    parent_row.columns.get(idx)?.clone()
                 }
                 ColumnOrigin::Input { .. } => {
+                    all_direct_cols = false;
                     // Reject if a Location column (File/Node/Span) is taken from a non-kept side.
                     if field_from_kind(shape_col.kind) != ExactField::Other {
                         return None;
@@ -1198,10 +1459,22 @@ where
                         field: ExactField::Other,
                     }
                 }
-                ColumnOrigin::Made => ExactColumn {
-                    depth: TreeDepth(0_u8),
-                    field: ExactField::Other,
-                },
+                ColumnOrigin::Made => {
+                    all_direct_cols = false;
+                    if let Some(constant) =
+                        select_made_constant(plan, node, Count::from(col_idx), shape_col.kind)
+                    {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Constant(constant),
+                        }
+                    } else {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Other,
+                        }
+                    }
+                }
             };
             if exact_col.depth == TreeDepth(0_u8)
                 && exact_col.field == ExactField::Location(LocationColumn::Node)
@@ -1216,12 +1489,22 @@ where
         if require_node_id == ryo_tree::Presence::Present && !has_depth0_node {
             return None;
         }
+        let is_distinct_select = !has_depth0_node
+            && all_direct_cols
+            && shape_cols.len() < parent_row.columns.len()
+            && matches!(select_arguments(plan, node), SelectCall::Select(_));
+        let distinct = if is_distinct_select {
+            ryo_tree::Presence::Present
+        } else {
+            parent_row.distinct
+        };
         Some(ExactRowState {
             nodes: out_domain,
             guard,
             extra_facts,
             columns: cols.into_arc(),
             derivation,
+            distinct,
         })
     }
 
@@ -1237,13 +1520,18 @@ where
         guard: NeedId,
         extra_facts: Box<[FactSlot]>,
     ) -> Option<ExactRowState> {
+        if inputs[0].distinct == ryo_tree::Presence::Present
+            || inputs[1].distinct == ryo_tree::Presence::Present
+        {
+            return None;
+        }
         let summary = ryo_operators::prepare::service::summary(plan, node);
         let shape_cols =
             ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
-        for col_idx in 0_usize..shape_cols.len() {
+        for (col_idx, shape_col) in shape_cols.iter().enumerate() {
             let origin = summary.columns.get(col_idx)?;
             let exact_col = match *origin {
                 ColumnOrigin::Input { input, column } => {
@@ -1251,12 +1539,23 @@ where
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
                         return None;
                     };
-                    *parent.columns.get(idx)?
+                    parent.columns.get(idx)?.clone()
                 }
-                ColumnOrigin::Made => ExactColumn {
-                    depth: TreeDepth(0_u8),
-                    field: ExactField::Other,
-                },
+                ColumnOrigin::Made => {
+                    if let Some(constant) =
+                        select_made_constant(plan, node, Count::from(col_idx), shape_col.kind)
+                    {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Constant(constant),
+                        }
+                    } else {
+                        ExactColumn {
+                            depth: TreeDepth(0_u8),
+                            field: ExactField::Other,
+                        }
+                    }
+                }
             };
             if exact_col.depth == TreeDepth(0_u8)
                 && exact_col.field == ExactField::Location(LocationColumn::Node)
@@ -1277,11 +1576,79 @@ where
             extra_facts,
             columns: cols.into_arc(),
             derivation,
+            distinct: ryo_tree::Presence::Absent,
         })
     }
 }
 
-/// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
+/// Builds an offer map from `language.relations` for provenance checks.
+fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
+    language
+        .relations
+        .iter()
+        .map(|entry| {
+            let available = match entry.offered.available {
+                Availability::Available => FactAvailability::Available,
+                Availability::Unavailable => FactAvailability::Unavailable,
+            };
+            (
+                entry.relation,
+                TargetOffer {
+                    available,
+                    expands: entry.offered.expands,
+                    absent: entry.offered.absent,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Filters candidate word clauses through the language identifier classifier and packages them
+/// into a [`RuleRequirements`] record.
+fn finalize_rule_requirements(
+    collected: CollectedClauses,
+    source_words: SourceWords,
+) -> RuleRequirements {
+    if collected.shape.items.is_empty() && collected.words.items.is_empty() {
+        return RuleRequirements::default();
+    }
+    let mut kept_words = ClauseList::default();
+    if !collected.words.items.is_empty()
+        && let SourceWords::Declared { identifier, .. } = source_words
+    {
+        let all_spellings: Vec<ClauseSpelling> = collected
+            .words
+            .items
+            .iter()
+            .flat_map(|clause| clause.0.iter().cloned())
+            .collect();
+        let candidates: Vec<NameText<'_>> = all_spellings
+            .iter()
+            .map(|word| NameText::from(word.0.as_ref()))
+            .collect();
+        let mut forms = vec![WordForm::NotIdentifier; candidates.len()];
+        identifier.classify(&candidates, &mut forms);
+        let allowed: FxHashSet<ClauseSpelling> = all_spellings
+            .into_iter()
+            .zip(forms)
+            .filter_map(|(word, form)| (form == WordForm::Identifier).then_some(word))
+            .collect();
+        for clause in collected.words.items {
+            if clause.0.iter().all(|word| allowed.contains(word)) {
+                kept_words.push_clause(clause);
+            }
+        }
+    }
+    RuleRequirements {
+        unsatisfiable: UnsatisfiableFlag::Satisfiable,
+        shape: collected.shape,
+        words: kept_words,
+        word_origin: collected.word_origin,
+    }
+}
+
+/// Builds one prefixed shape clause (`k:<kind>` or `f:<field>`) from plain or brace-alternated
+/// `GlobAny` `literals`.
 fn plain_prefixed_clause(
     literals: &[ryo_symbols::TextId],
     symbols: &FrozenDictionary,
@@ -1292,19 +1659,22 @@ fn plain_prefixed_clause(
         ShapePrefix::Field => FIELD_PREFIX,
     };
     let mut alts = BTreeSet::new();
+    let mut expanded = Vec::with_capacity(literals.len());
     for &word_id in literals {
-        let text = symbols.text(word_id);
-        let bytes: &[u8] = text.into();
-        let Ok(spelling) = core::str::from_utf8(bytes) else {
-            return None;
-        };
-        if spelling.is_empty() || is_wildcard_free(text) != ryo_tree::Presence::Present {
+        expanded.clear();
+        if push_plain_glob_bytes(symbols.text(word_id), &mut expanded) == ryo_tree::Presence::Absent
+        {
             return None;
         }
-        let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.len()));
-        tagged.push_str(prefix);
-        tagged.push_str(spelling);
-        let _inserted = alts.insert(ClauseSpelling(tagged.into_boxed_str()));
+        for spelling in &expanded {
+            if spelling.0.is_empty() {
+                return None;
+            }
+            let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.0.len()));
+            tagged.push_str(prefix);
+            tagged.push_str(spelling.0.as_ref());
+            let _inserted = alts.insert(ClauseSpelling(tagged.into_boxed_str()));
+        }
     }
     if alts.is_empty() {
         None
@@ -1313,52 +1683,66 @@ fn plain_prefixed_clause(
     }
 }
 
-/// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
-/// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
+/// Builds one word clause from `GlobAny` `literals` using `spelling`, expanding single brace
+/// alternations `{a,b}` and allowing prefix `*`/`?` wildcards ahead of the final separator for
+/// `Spelling::LastSegment` when the last segment expands to exact non-empty words.
 pub(super) fn plain_spelled_clause(
     literals: &[ryo_symbols::TextId],
     symbols: &FrozenDictionary,
     spelling: Spelling,
 ) -> Option<RawClause> {
     let mut alts = BTreeSet::new();
+    let mut expanded = Vec::with_capacity(literals.len());
     for &word_id in literals {
         let text = symbols.text(word_id);
+        expanded.clear();
+        if push_plain_glob_bytes(text, &mut expanded) == ryo_tree::Presence::Present {
+            for item in &expanded {
+                if item.0.is_empty() {
+                    return None;
+                }
+                let word = match spelling {
+                    Spelling::Whole => item.0.as_ref(),
+                    Spelling::LastSegment(sep) => {
+                        let sep_char = char::from(sep);
+                        item.0.rsplit(sep_char).next().unwrap_or(item.0.as_ref())
+                    }
+                };
+                if word.is_empty() {
+                    return None;
+                }
+                let _inserted = alts.insert(ClauseSpelling(Box::from(word)));
+            }
+            continue;
+        }
+        let Spelling::LastSegment(sep) = spelling else {
+            return None;
+        };
+        let sep_char = char::from(sep);
         let bytes: &[u8] = text.into();
         let Ok(raw) = core::str::from_utf8(bytes) else {
             return None;
         };
-        if raw.is_empty() {
+        let (prefix, last) = raw.rsplit_once(sep_char)?;
+        if last.is_empty()
+            || prefix
+                .bytes()
+                .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
+        {
             return None;
         }
-        let word = match spelling {
-            Spelling::Whole => {
-                if is_wildcard_free(text) != ryo_tree::Presence::Present {
-                    return None;
-                }
-                raw
-            }
-            Spelling::LastSegment(sep) => {
-                let sep_char = char::from(sep);
-                if is_wildcard_free(text) == ryo_tree::Presence::Present {
-                    raw.rsplit(sep_char).next().unwrap_or(raw)
-                } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
-                    && !last.is_empty()
-                    && is_wildcard_free(ryo_symbols::TextBytes::from(last.as_bytes()))
-                        == ryo_tree::Presence::Present
-                    && !prefix
-                        .bytes()
-                        .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
-                {
-                    last
-                } else {
-                    return None;
-                }
-            }
-        };
-        if word.is_empty() {
+        expanded.clear();
+        if push_plain_glob_bytes(TextBytes::from(last.as_bytes()), &mut expanded)
+            == ryo_tree::Presence::Absent
+        {
             return None;
         }
-        let _inserted = alts.insert(ClauseSpelling(Box::from(word)));
+        for item in expanded.drain(..) {
+            if item.0.is_empty() || item.0.contains(sep_char) {
+                return None;
+            }
+            let _inserted = alts.insert(ClauseSpelling(item.0));
+        }
     }
     if alts.is_empty() {
         None
@@ -1421,7 +1805,7 @@ pub(crate) fn field_from_kind(kind: CellKind) -> ExactField {
     }
 }
 
-/// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
+/// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero output columns.
 #[must_use = "Attach the RootCertificate to WitnessProgram::exact when proved."]
 pub(crate) fn build_certificate(
     program: &WitnessProgram,
@@ -1432,22 +1816,37 @@ pub(crate) fn build_certificate(
         return None;
     }
     let mut columns = Vec::with_capacity(row.columns.len());
+    let mut locs = Vec::with_capacity(row.columns.len());
+    let mut all_locations = true;
     let mut has_file = false;
     let mut has_span = false;
     for col in row.columns.iter() {
         if col.depth != TreeDepth(0_u8) {
             return None;
         }
-        match col.field {
+        match &col.field {
             ExactField::Location(loc) => {
-                if loc == LocationColumn::File {
+                if *loc == LocationColumn::File {
                     has_file = true;
-                } else if loc == LocationColumn::Span {
+                } else if *loc == LocationColumn::Span {
                     has_span = true;
                 } else {
                     // Node column requires no extra flag.
                 }
-                columns.push(loc);
+                locs.push(*loc);
+                columns.push(ExactOutputColumn::Location(*loc));
+            }
+            ExactField::NodeKind => {
+                all_locations = false;
+                columns.push(ExactOutputColumn::NodeKind);
+            }
+            ExactField::NodeText => {
+                all_locations = false;
+                columns.push(ExactOutputColumn::NodeText);
+            }
+            ExactField::Constant(constant) => {
+                all_locations = false;
+                columns.push(ExactOutputColumn::Constant(constant.clone()));
             }
             ExactField::Other => return None,
         }
@@ -1467,5 +1866,7 @@ pub(crate) fn build_certificate(
         guard: row.guard,
         facts: facts.into_boxed_slice(),
         columns: columns.into_boxed_slice(),
+        location_columns: all_locations.then(|| locs.into_boxed_slice()),
+        distinct: row.distinct,
     })
 }

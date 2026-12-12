@@ -3,17 +3,18 @@
 use super::constants::{CLAUSE_CAP, FIELD_PREFIX, KIND_PREFIX};
 use super::interface::Clauses;
 use super::types::{
-    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseList,
-    ClauseSpelling, ClauseTable, CutStatus, DerivedRequirements, EarlyRetireEligibility,
-    FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, PreparedClauses, RawClause,
-    UnsatisfiableFlag, WordClauseKey, WordClauseOrigin,
+    BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseInternCtx,
+    ClauseList, ClauseSpelling, ClauseTable, CrossingClausePlan, CutStatus,
+    DerivedBindingRequirements, DerivedRequirements, EarlyRetireEligibility, ExclusionCheck,
+    FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, InternedBindingPlan,
+    InternedClauseLists, PreparedClauses, RawClause, RuleRequirements, UnsatisfiableFlag,
+    WordClauseKey, WordClauseOrigin,
 };
-use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
 use crate::screen::concepts::evaluate::types::BitHit;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
-    Availability, ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenLanguage,
-    ScreenOutcome, ScreenPoint, ScreenScratch, ScreenTarget, Screens, Verdict,
+    ParseRecovery, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,
+    ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -22,7 +23,7 @@ use ryo_programs::{BoundPrograms, TreeNeed};
 use ryo_relations::Relation;
 use ryo_symbols::{Intern, TextBytes, TextId};
 use ryo_table::{Count, NameText};
-use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};
+use ryo_tree::{FieldCode, KindBits, Presence, TreeRead as _};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -123,39 +124,13 @@ impl FileClauseState {
     }
 }
 
-/// Builds an offer map from `language.relations` for provenance checks.
-pub(crate) fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
-    language
-        .relations
+/// Resolves `name` to its `Count` ordinal inside `vocab`.
+fn vocab_index(vocab: &[NameText<'static>], name: NameText<'_>) -> Option<Count> {
+    let target: &str = name.into();
+    let pos = vocab
         .iter()
-        .map(|entry| {
-            let available = match entry.offered.available {
-                Availability::Available => FactAvailability::Available,
-                Availability::Unavailable => FactAvailability::Unavailable,
-            };
-            (
-                entry.relation,
-                TargetOffer {
-                    available,
-                    expands: entry.offered.expands,
-                    absent: entry.offered.absent,
-                },
-            )
-        })
-        .collect()
-}
-
-/// Reports `Presence::Present` when `text` contains no glob metacharacters.
-pub(crate) fn is_wildcard_free(text: TextBytes<'_>) -> Presence {
-    let bytes: &[u8] = text.into();
-    if bytes
-        .iter()
-        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
-    {
-        Presence::Absent
-    } else {
-        Presence::Present
-    }
+        .position(|&candidate| <&str>::from(candidate) == target)?;
+    Some(Count::from(pos))
 }
 
 /// Deduplicates and packs one unbound shape clause into a `KindsPresent` bitmap and field list.
@@ -169,34 +144,23 @@ pub(crate) fn intern_shape_clause(
     if let Some(&existing) = dedup.get(raw) {
         return existing;
     }
-    let mut kind_codes = Vec::new();
-    let mut field_codes = Vec::new();
-    let mut has_unknown = Presence::Absent;
+    let (mut kind_codes, mut field_codes, mut has_unknown) =
+        (Vec::new(), Vec::new(), Presence::Absent);
     for spelling in raw.0.iter() {
         let raw_text = spelling.0.as_ref();
-        if let Some(kind_name) = raw_text.strip_prefix(KIND_PREFIX) {
-            if let Some(code) = kinds_vocab
-                .iter()
-                .position(|&candidate| <&str>::from(candidate) == kind_name)
-                .and_then(|pos| match u16::try_from(pos) {
-                    Ok(val) => Some(KindBits::from(val)),
-                    Err(_) => None,
-                })
+        if let Some(name) = raw_text.strip_prefix(KIND_PREFIX) {
+            if let Some(pos) = vocab_index(kinds_vocab, NameText::from(name))
+                && let Ok(code) = u16::try_from(usize::from(pos))
             {
-                kind_codes.push(code);
+                kind_codes.push(KindBits::from(code));
             } else {
                 has_unknown = Presence::Present;
             }
-        } else if let Some(field_name) = raw_text.strip_prefix(FIELD_PREFIX) {
-            if let Some(code) = fields_vocab
-                .iter()
-                .position(|&candidate| <&str>::from(candidate) == field_name)
-                .and_then(|pos| match u16::try_from(pos) {
-                    Ok(val) => Some(FieldCode::from(val)),
-                    Err(_) => None,
-                })
+        } else if let Some(name) = raw_text.strip_prefix(FIELD_PREFIX) {
+            if let Some(pos) = vocab_index(fields_vocab, NameText::from(name))
+                && let Ok(code) = u16::try_from(usize::from(pos))
             {
-                field_codes.push(code);
+                field_codes.push(FieldCode::from(code));
             } else {
                 has_unknown = Presence::Present;
             }
@@ -209,11 +173,10 @@ pub(crate) fn intern_shape_clause(
     } else {
         Presence::Present
     };
-    let kinds: KindsPresent = kind_codes.into_iter().collect();
     let id = ClauseId(out.len());
     out.push(BoundShapeClause {
         id,
-        kinds,
+        kinds: kind_codes.into_iter().collect(),
         has_kinds,
         fields: field_codes.into_boxed_slice(),
         has_unknown,
@@ -253,6 +216,121 @@ pub(crate) fn intern_word_clause(
     id
 }
 
+/// Interns one [`RuleRequirements`] record's shape and word clauses into `ctx.table`.
+fn intern_requirement_clauses<W>(
+    req: &RuleRequirements,
+    ctx: &mut ClauseInternCtx<'_, W>,
+) -> InternedClauseLists
+where
+    W: Intern,
+{
+    let mut shape_ids = Vec::with_capacity(req.shape.items.len());
+    let mut needs_fields = Presence::Absent;
+    for raw_shape in &req.shape.items {
+        let cid = intern_shape_clause(
+            raw_shape,
+            ctx.kinds_vocab,
+            ctx.fields_vocab,
+            &mut ctx.table.shape_clauses,
+            ctx.shape_dedup,
+        );
+        if ctx
+            .table
+            .shape_clauses
+            .get(cid.0)
+            .is_some_and(|clause| !clause.fields.is_empty())
+        {
+            needs_fields = Presence::Present;
+        }
+        shape_ids.push(cid);
+    }
+    let mut word_ids = Vec::with_capacity(req.words.items.len());
+    for raw_word in &req.words.items {
+        word_ids.push(intern_word_clause(
+            raw_word,
+            req.word_origin,
+            ctx.words,
+            &mut ctx.table.word_clauses,
+            ctx.word_dedup,
+        ));
+    }
+    InternedClauseLists {
+        shape_ids: shape_ids.into_boxed_slice(),
+        word_ids: word_ids.into_boxed_slice(),
+        needs_fields,
+    }
+}
+
+/// Builds a [`BindingClausePlan`] and optional extra `TreeNeed`s for one admitted binding.
+fn intern_binding_plan<W>(
+    entry: &DerivedBindingRequirements,
+    cut: CutStatus,
+    reads: &ryo_programs::RuleReads,
+    ctx: &mut ClauseInternCtx<'_, W>,
+) -> InternedBindingPlan
+where
+    W: Intern,
+{
+    let mut unsatisfiable = UnsatisfiableFlag::Satisfiable;
+    let mut shape_clauses: Box<[ClauseId]> = Box::default();
+    let mut word_clauses: Box<[ClauseId]> = Box::default();
+    let mut crossings: Box<[CrossingClausePlan]> = Box::default();
+    let (mut needs_fields, mut needs_words) = (false, false);
+    match cut {
+        CutStatus::FileLocal => {
+            let lists = intern_requirement_clauses(&entry.requirements, ctx);
+            unsatisfiable = entry.requirements.unsatisfiable;
+            needs_fields = lists.needs_fields == Presence::Present;
+            needs_words = !lists.word_ids.is_empty();
+            shape_clauses = lists.shape_ids;
+            word_clauses = lists.word_ids;
+        }
+        CutStatus::Split => {
+            let mut bound_crossings = Vec::with_capacity(entry.crossing_requirements.len());
+            for crossing_req in &entry.crossing_requirements {
+                let lists = intern_requirement_clauses(crossing_req, ctx);
+                needs_fields |= lists.needs_fields == Presence::Present;
+                needs_words |= !lists.word_ids.is_empty();
+                bound_crossings.push(CrossingClausePlan {
+                    unsatisfiable: crossing_req.unsatisfiable,
+                    shape_clauses: lists.shape_ids,
+                    word_clauses: lists.word_ids,
+                });
+            }
+            crossings = bound_crossings.into_boxed_slice();
+        }
+        CutStatus::ProjectOnly => {}
+    }
+    let mut extra = Vec::new();
+    if needs_fields {
+        extra.push(TreeNeed::Fields);
+    }
+    if needs_words {
+        extra.push(TreeNeed::Words);
+    }
+    let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
+        Presence::Present
+    } else {
+        Presence::Absent
+    };
+    let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
+        EarlyRetireEligibility::Eligible
+    } else {
+        EarlyRetireEligibility::Deferred
+    };
+    let plan = BindingClausePlan {
+        unsatisfiable,
+        shape_clauses,
+        word_clauses,
+        crossings,
+        early_retire,
+        cut,
+        filled_reads: reads.filled.iter().map(|item| item.relation).collect(),
+        has_late_reads,
+    };
+    InternedBindingPlan { plan, extra }
+}
+
 /// Interns derived shape and word clause atoms into a shared [`ClauseTable`] before dictionary freeze.
 #[must_use = "Store the bound ClauseTable and merge extra_tree_needs into Screens."]
 pub(crate) fn bind_clause_atoms(
@@ -268,76 +346,31 @@ pub(crate) fn bind_clause_atoms(
         ScreenTarget::Claimed(lang) => (lang.kinds, lang.fields),
         ScreenTarget::Unclaimed => (&[][..], &[][..]),
     };
+    let mut intern_ctx = ClauseInternCtx {
+        kinds_vocab,
+        fields_vocab,
+        table: &mut table,
+        shape_dedup: &mut shape_dedup,
+        word_dedup: &mut word_dedup,
+        words,
+    };
     for entry in &derived.entries {
         let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
             continue;
         };
-        let mut shape_ids = Vec::with_capacity(entry.requirements.shape.items.len());
-        let mut needs_fields = false;
-        for raw_shape in &entry.requirements.shape.items {
-            let cid = intern_shape_clause(
-                raw_shape,
-                kinds_vocab,
-                fields_vocab,
-                &mut table.shape_clauses,
-                &mut shape_dedup,
-            );
-            if table
-                .shape_clauses
-                .get(cid.0)
-                .is_some_and(|clause| !clause.fields.is_empty())
-            {
-                needs_fields = true;
-            }
-            shape_ids.push(cid);
-        }
-        let mut word_ids = Vec::with_capacity(entry.requirements.words.items.len());
-        for raw_word in &entry.requirements.words.items {
-            word_ids.push(intern_word_clause(
-                raw_word,
-                entry.requirements.word_origin,
-                words,
-                &mut table.word_clauses,
-                &mut word_dedup,
-            ));
-        }
-        let mut extra = Vec::new();
-        if needs_fields {
-            extra.push(TreeNeed::Fields);
-        }
-        if !word_ids.is_empty() {
-            extra.push(TreeNeed::Words);
-        }
-        if !extra.is_empty() {
-            let _old = extra_tree_needs.insert(entry.binding, extra);
-        }
         let cut = match ryo_programs::bound_cut(bound, entry.binding) {
             RuleCut::FileLocal => CutStatus::FileLocal,
-            RuleCut::ProjectOnly | RuleCut::Split(_) => CutStatus::Cut,
+            RuleCut::Split(_) => CutStatus::Split,
+            RuleCut::ProjectOnly => CutStatus::ProjectOnly,
         };
-        let has_late_reads = if !reads.declared.is_empty() || !reads.hosted.is_empty() {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
-            EarlyRetireEligibility::Eligible
-        } else {
-            EarlyRetireEligibility::Deferred
-        };
-        let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
-        let _old = table.by_binding.insert(
-            entry.binding,
-            BindingClausePlan {
-                unsatisfiable: entry.requirements.unsatisfiable,
-                shape_clauses: shape_ids.into_boxed_slice(),
-                word_clauses: word_ids.into_boxed_slice(),
-                early_retire,
-                cut,
-                filled_reads,
-                has_late_reads,
-            },
-        );
+        let interned = intern_binding_plan(entry, cut, reads, &mut intern_ctx);
+        if !interned.extra.is_empty() {
+            let _old = extra_tree_needs.insert(entry.binding, interned.extra);
+        }
+        let _old = intern_ctx
+            .table
+            .by_binding
+            .insert(entry.binding, interned.plan);
     }
     PreparedClauses {
         table,
@@ -528,6 +561,84 @@ fn record_binding_verdict(
     }
 }
 
+/// Evaluates one clause set against `file`, requesting field projection lazily only when needed.
+fn check_clause_set<F>(
+    table: &ClauseTable,
+    unsat: UnsatisfiableFlag,
+    shapes: &[ClauseId],
+    words: &[ClauseId],
+    file: &F,
+    scratch: &mut ScreenScratch,
+) -> ExclusionCheck
+where
+    F: ScreenFile,
+{
+    if unsat == UnsatisfiableFlag::Unsatisfiable {
+        return ExclusionCheck::Excluded;
+    }
+    for &cid in shapes {
+        if let Some(clause) = table.shape_clauses.get(cid.0) {
+            if clause_needs_field_load(clause, file, scratch) == Presence::Present {
+                return ExclusionCheck::NeedsFields;
+            }
+            if eval_shape_clause_loaded(clause, file, scratch) == ClauseAnswer::Missing {
+                return ExclusionCheck::Excluded;
+            }
+        }
+    }
+    if words.iter().any(|&cid| {
+        table.word_clauses.get(cid.0).is_some_and(|clause| {
+            word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
+        })
+    }) {
+        ExclusionCheck::Excluded
+    } else {
+        ExclusionCheck::Survived
+    }
+}
+
+/// Evaluates whether `plan` is proved excluded on `file`, or requests lazy field projection.
+fn check_binding_plan<F>(
+    table: &ClauseTable,
+    plan: &BindingClausePlan,
+    file: &F,
+    scratch: &mut ScreenScratch,
+) -> ExclusionCheck
+where
+    F: ScreenFile,
+{
+    match plan.cut {
+        CutStatus::ProjectOnly => ExclusionCheck::Survived,
+        CutStatus::FileLocal => check_clause_set(
+            table,
+            plan.unsatisfiable,
+            &plan.shape_clauses,
+            &plan.word_clauses,
+            file,
+            scratch,
+        ),
+        CutStatus::Split if plan.crossings.is_empty() => ExclusionCheck::Survived,
+        CutStatus::Split => {
+            for crossing in &plan.crossings {
+                match check_clause_set(
+                    table,
+                    crossing.unsatisfiable,
+                    &crossing.shape_clauses,
+                    &crossing.word_clauses,
+                    file,
+                    scratch,
+                ) {
+                    ExclusionCheck::Excluded => {}
+                    other @ (ExclusionCheck::Survived | ExclusionCheck::NeedsFields) => {
+                        return other;
+                    }
+                }
+            }
+            ExclusionCheck::Excluded
+        }
+    }
+}
+
 /// Executes the pure unmeasured pre-fill contents pass for direct `Screens::contents` delegation.
 pub(crate) fn run_contents_pass_unmeasured<F>(
     screens: &Screens,
@@ -538,48 +649,34 @@ pub(crate) fn run_contents_pass_unmeasured<F>(
 ) where
     F: ScreenFile,
 {
-    let clause_table = &screens.clauses;
-    reset_contents_scratch(clause_table, scratch);
-    let partials = file.read_in_part();
-
+    let table = &screens.clauses;
+    reset_contents_scratch(table, scratch);
+    let (partials, parse) = (file.read_in_part(), file.parse());
     for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
-        let Some(plan) = clause_table.by_binding.get(&binding) else {
+        let Some(plan) = table.by_binding.get(&binding) else {
             *verdict = Verdict::Run;
             continue;
         };
-        if plan.cut == CutStatus::Cut || plan.filled_reads.iter().any(|rel| partials.contains(rel))
+        if plan.cut == CutStatus::ProjectOnly
+            || plan.filled_reads.iter().any(|rel| partials.contains(rel))
         {
             *verdict = Verdict::Run;
             continue;
         }
-        let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
-            || plan.shape_clauses.iter().any(|&cid| {
-                clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                    if clause_needs_field_load(clause, file, scratch) == Presence::Present {
-                        project_present_fields(file, scratch);
-                    }
-                    eval_shape_clause_loaded(clause, file, scratch) == ClauseAnswer::Missing
-                })
-            });
-        let excluded = if shape_excluded
-            || plan.word_clauses.iter().any(|&cid| {
-                clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
-                    word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
-                })
-            }) {
+        let outcome = match check_binding_plan(table, plan, file, scratch) {
+            ExclusionCheck::NeedsFields => {
+                project_present_fields(file, scratch);
+                check_binding_plan(table, plan, file, scratch)
+            }
+            other @ (ExclusionCheck::Excluded | ExclusionCheck::Survived) => other,
+        };
+        let excluded = if outcome == ExclusionCheck::Excluded {
             Presence::Present
         } else {
             Presence::Absent
         };
-        let _survived = record_binding_verdict(
-            binding,
-            plan,
-            excluded,
-            file.parse(),
-            &partials,
-            scratch,
-            verdict,
-        );
+        let _survived =
+            record_binding_verdict(binding, plan, excluded, parse, &partials, scratch, verdict);
     }
 }
 
@@ -600,24 +697,6 @@ where
         Self { instruments }
     }
 
-    /// Evaluates one shape clause, entering `screen.contents.populate` if field projection runs.
-    fn shape_clause_missing<F>(
-        &self,
-        clause: &BoundShapeClause,
-        file: &F,
-        scratch: &mut ScreenScratch,
-    ) -> ClauseAnswer
-    where
-        F: ScreenFile,
-    {
-        if clause_needs_field_load(clause, file, scratch) == Presence::Present {
-            let pop_start = self.instruments.enter(ScreenPoint::ContentsPopulate.into());
-            project_present_fields(file, scratch);
-            self.instruments.leave(pop_start, &[]);
-        }
-        eval_shape_clause_loaded(clause, file, scratch)
-    }
-
     /// Executes the instrumented contents pass over `bindings`, returning the count left `Run`.
     fn run_contents_pass<F>(
         &self,
@@ -630,49 +709,40 @@ where
     where
         F: ScreenFile,
     {
-        let clause_table = &screens.clauses;
-        reset_contents_scratch(clause_table, scratch);
-        let partials = file.read_in_part();
+        let table = &screens.clauses;
+        reset_contents_scratch(table, scratch);
+        let (partials, parse) = (file.read_in_part(), file.parse());
         let mut survivors = 0_usize;
 
         for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
-            let Some(plan) = clause_table.by_binding.get(&binding) else {
+            let Some(plan) = table.by_binding.get(&binding) else {
                 *verdict = Verdict::Run;
                 survivors = survivors.saturating_add(1_usize);
                 continue;
             };
-            if plan.cut == CutStatus::Cut
+            if plan.cut == CutStatus::ProjectOnly
                 || plan.filled_reads.iter().any(|rel| partials.contains(rel))
             {
                 *verdict = Verdict::Run;
                 survivors = survivors.saturating_add(1_usize);
                 continue;
             }
-            let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
-                || plan.shape_clauses.iter().any(|&cid| {
-                    clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                        self.shape_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
-                    })
-                });
-            let excluded = if shape_excluded
-                || plan.word_clauses.iter().any(|&cid| {
-                    clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
-                        word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
-                    })
-                }) {
+            let outcome = match check_binding_plan(table, plan, file, scratch) {
+                ExclusionCheck::NeedsFields => {
+                    let pop_start = self.instruments.enter(ScreenPoint::ContentsPopulate.into());
+                    project_present_fields(file, scratch);
+                    self.instruments.leave(pop_start, &[]);
+                    check_binding_plan(table, plan, file, scratch)
+                }
+                other @ (ExclusionCheck::Excluded | ExclusionCheck::Survived) => other,
+            };
+            let excluded = if outcome == ExclusionCheck::Excluded {
                 Presence::Present
             } else {
                 Presence::Absent
             };
-            if record_binding_verdict(
-                binding,
-                plan,
-                excluded,
-                file.parse(),
-                &partials,
-                scratch,
-                verdict,
-            ) == Presence::Present
+            if record_binding_verdict(binding, plan, excluded, parse, &partials, scratch, verdict)
+                == Presence::Present
             {
                 survivors = survivors.saturating_add(1_usize);
             }

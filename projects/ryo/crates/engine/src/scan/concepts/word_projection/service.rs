@@ -10,7 +10,7 @@ use crate::scan::concepts::screening_pass::types::{
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::types::ScanFile;
 use crate::screen::types::{
-    Completeness, NonAsciiBareWord, ParseRecovery, ProjectionCoverage, Verdict,
+    Completeness, NonAsciiBareWord, ParseRecovery, ProjectionCoverage, ScreenScratch, Verdict,
 };
 use ryo_language::{NameText, SyntaxCompleteness};
 use ryo_programs::TreeNeed;
@@ -151,11 +151,16 @@ pub(crate) fn surviving_word_demand(
     group: &PreparedGroup,
     entries: &[GroupRuleEntry],
     verdicts: &[Verdict],
+    scratch: &ScreenScratch,
+    has_partials: Presence,
 ) -> Option<WordProjectionMode> {
     let mut needs_words = false;
     let mut needs_intern = can_find_only(group) == Presence::Absent;
     for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
-        if verdict == Verdict::Skip {
+        if verdict == Verdict::Skip
+            || (has_partials == Presence::Absent
+                && scratch.is_deferred_excluded(entry.binding) == Presence::Present)
+        {
             continue;
         }
         let gate_needs_words = ryo_programs::gate_reads(&group.bound, entry.binding)

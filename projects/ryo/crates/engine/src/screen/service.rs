@@ -18,8 +18,8 @@ use super::concepts::roots::service::{
 };
 use super::interface::{Screen, ScreenFile};
 use super::types::{
-    Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
-    ScreenScratch, ScreenTarget, Screens, Verdict,
+    Availability, CertifiedNodes, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint,
+    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -355,11 +355,12 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
 /// Converts a public [`ScreenTarget`] into the compiler's internal [`CompileTarget`].
 fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
+    use std::collections::BTreeMap;
     match target {
         ScreenTarget::Unclaimed => CompileTarget {
             offers: FxHashMap::default(),
-            kinds: FxHashMap::default(),
-            fields: FxHashMap::default(),
+            kinds: BTreeMap::new(),
+            fields: BTreeMap::new(),
         },
         ScreenTarget::Claimed(lang) => {
             let mut offers = FxHashMap::default();
@@ -377,14 +378,14 @@ fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
                     },
                 );
             }
-            let mut kinds = FxHashMap::default();
+            let mut kinds = BTreeMap::new();
             for (idx, &name) in lang.kinds.iter().enumerate() {
                 if let Ok(code) = u16::try_from(idx) {
                     let spelling: &str = name.into();
                     let _old = kinds.insert(PatternText(Box::from(spelling)), KindBits::from(code));
                 }
             }
-            let mut fields = FxHashMap::default();
+            let mut fields = BTreeMap::new();
             for (idx, &name) in lang.fields.iter().enumerate() {
                 if let Ok(code) = u16::try_from(idx) {
                     let spelling: &str = name.into();
@@ -461,7 +462,7 @@ impl ScreenScratch {
         self.absent.get(&binding).map_or(&[], Vec::as_slice)
     }
 
-    /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
+    /// For an `ExactCandidate` rule: the proved nodes, one item per emit (location-only certificates).
     pub fn located<'a>(
         &'a self,
         screens: &'a Screens,
@@ -484,8 +485,40 @@ impl ScreenScratch {
                     return None;
                 };
                 let cert = prog_state.exact.get(cert_pos)?;
+                let columns = cert.location_columns.as_deref()?;
                 Some(LocatedNodes {
+                    columns,
+                    nodes: NodeSet::from_words(&mask.words),
+                })
+            })
+    }
+
+    /// For an `ExactCandidate` rule: the proved nodes and generalized output columns per emit.
+    pub(crate) fn certified<'a>(
+        &'a self,
+        screens: &'a Screens,
+        binding: BindingNumber,
+    ) -> impl Iterator<Item = CertifiedNodes<'a>> {
+        let masks = self.exact.get(&binding).map_or(&[][..], Vec::as_slice);
+        let prog_state = &screens.program;
+        let roots = prog_state
+            .by_binding
+            .get(&binding)
+            .map_or(&[][..], |plan| plan.roots.as_ref());
+        roots
+            .iter()
+            .zip(masks.iter())
+            .filter_map(|(root_idx, mask)| {
+                let Ok(cert_pos) = prog_state
+                    .exact
+                    .binary_search_by_key(root_idx, |cert| cert.root)
+                else {
+                    return None;
+                };
+                let cert = prog_state.exact.get(cert_pos)?;
+                Some(CertifiedNodes {
                     columns: &cert.columns,
+                    distinct: cert.distinct,
                     nodes: NodeSet::from_words(&mask.words),
                 })
             })
@@ -511,6 +544,16 @@ impl ScreenScratch {
             if u64::from(u32::from(slot.subject)) >= limit {
                 *slot = super::concepts::evaluate::types::TaggedSlot::default();
             }
+        }
+    }
+
+    /// Reports whether `binding` was proved excluded during `contents` and deferred to `checks`.
+    #[must_use = "Inspect presence to avoid projecting words for deferred-excluded bindings."]
+    pub(crate) fn is_deferred_excluded(&self, binding: BindingNumber) -> Presence {
+        if self.clauses.deferred_excluded.contains(&binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
         }
     }
 
@@ -563,15 +606,16 @@ impl Screens {
         }
     }
 
-    /// Reports whether `binding` has any pre-fill content word clauses.
+    /// Reports whether `binding` has any pre-fill content word clauses (including split crossings).
     #[must_use = "Inspect presence to decide whether contents pass needs projected position words."]
     pub(crate) fn has_word_clauses(&self, binding: BindingNumber) -> Presence {
-        if self
-            .clauses
-            .by_binding
-            .get(&binding)
-            .is_some_and(|plan| !plan.word_clauses.is_empty())
-        {
+        if self.clauses.by_binding.get(&binding).is_some_and(|plan| {
+            !plan.word_clauses.is_empty()
+                || plan
+                    .crossings
+                    .iter()
+                    .any(|crossing| !crossing.word_clauses.is_empty())
+        }) {
             Presence::Present
         } else {
             Presence::Absent

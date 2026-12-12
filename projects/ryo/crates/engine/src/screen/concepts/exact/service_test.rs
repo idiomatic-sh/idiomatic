@@ -1,7 +1,9 @@
 //! Tests for exact-certificate derivation.
 
 use super::service::{ExactAnalyzer, build_certificate, field_from_kind};
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::types::{
+    ExactColumn, ExactField, ExactOutputColumn, LocationColumn, RowDerivation, TreeDepth,
+};
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
@@ -65,6 +67,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         ]
         .into(),
         derivation: RowDerivation::Pure,
+        distinct: ryo_tree::Presence::Absent,
     };
     assert!(
         build_certificate(&program, RootIndex(0_usize), &uncertified_any).is_none(),
@@ -91,6 +94,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         ]
         .into(),
         derivation: RowDerivation::Pure,
+        distinct: ryo_tree::Presence::Absent,
     };
     let cert = build_certificate(&program, RootIndex(0_usize), &certified);
     assert!(
@@ -101,11 +105,11 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         assert_eq!(
             proof.columns.as_ref(),
             &[
-                LocationColumn::File,
-                LocationColumn::Node,
-                LocationColumn::Span
+                ExactOutputColumn::Location(LocationColumn::File),
+                ExactOutputColumn::Location(LocationColumn::Node),
+                ExactOutputColumn::Location(LocationColumn::Span)
             ],
-            "certificate must preserve exact LocationColumn order"
+            "certificate must preserve exact column order"
         );
     }
 }
@@ -276,9 +280,14 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         ]
         .into(),
         derivation: RowDerivation::HasDerived,
+        distinct: ryo_tree::Presence::Absent,
     };
 
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let analyzer = ExactAnalyzer::new(
+        CompareService::new(Off),
+        CatalogService,
+        OperatorCatalogService::new(Off),
+    );
     let propagated =
         analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
     assert!(
@@ -466,13 +475,19 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let analyzer = ExactAnalyzer::new(
+        CompareService::new(Off),
+        CatalogService,
+        OperatorCatalogService::new(Off),
+    );
     let offers = FxHashMap::default();
     let ctx = super::service::ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
         source_words: SourceWords::Undeclared,
+        kinds: &[],
+        fields: &[],
     };
     let kt_clauses = analyzer.collect_rule_clauses(
         ctx,
@@ -523,6 +538,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let pat_ends_colon = dict.reserve(ryo_symbols::TextBytes::from(b"::expect".as_slice()));
     let pat_wildcard_last = dict.reserve(ryo_symbols::TextBytes::from(b"os.*".as_slice()));
     let pat_braces = dict.reserve(ryo_symbols::TextBytes::from(b"{a.b,c}".as_slice()));
+    let pat_wildcard_braces = dict.reserve(ryo_symbols::TextBytes::from(b"*{a,b}.c".as_slice()));
     let frozen = ryo_symbols::intern::service::freeze(dict);
 
     let dot = SegmentSeparator::DOT;
@@ -563,10 +579,26 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         .is_none(),
         "wildcard in final segment must not produce a word clause"
     );
-    assert!(
+    assert_eq!(
         super::service::plain_spelled_clause(&[pat_braces], &frozen, Spelling::LastSegment(dot))
-            .is_none(),
-        "brace alternation in prefix must not produce a word clause"
+            .map(|clause| {
+                clause
+                    .0
+                    .iter()
+                    .map(|word| word.0.to_string())
+                    .collect::<Vec<_>>()
+            }),
+        Some(vec!["b".to_owned(), "c".to_owned()]),
+        "plain brace alternation expands to each alternative's last segment"
+    );
+    assert!(
+        super::service::plain_spelled_clause(
+            &[pat_wildcard_braces],
+            &frozen,
+            Spelling::LastSegment(dot)
+        )
+        .is_none(),
+        "wildcard plus brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
         super::service::ends_with_last_segment_clause(&[pat_ends_dot], &frozen, dot).map(
