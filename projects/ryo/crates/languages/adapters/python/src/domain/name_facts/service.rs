@@ -1,7 +1,6 @@
 //! The `name_facts` service: free functions over the names the parser's nodes write. The dotted name of an expression, what an import binds and names, what a decorator and a class base name, the name an argument hands on, and
 //! how a parameter takes its argument.
 
-use super::constants::EVERYTHING;
 use super::interface::NameFacts;
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
@@ -11,6 +10,7 @@ use crate::domain::name_facts::constants::{
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 

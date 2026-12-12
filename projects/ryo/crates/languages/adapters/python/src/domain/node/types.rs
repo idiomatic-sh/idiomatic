@@ -176,3 +176,10 @@ pub(super) struct NodeCollector<'t, 'v> {
     /// Destination vector of pre-order typed nodes.
     pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
 }
+
+/// Writes one batch with the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct IdentifierWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}

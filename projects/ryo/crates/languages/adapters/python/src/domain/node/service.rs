@@ -2,11 +2,14 @@
 
 use super::interface::Node;
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
+use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::nodes::types::Category;
+use crate::domain::nodes::types::Node as TypedNode;
+use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
 use crate::domain::syntax::service::{category_of, kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -48,6 +51,15 @@ const fn operator_field(named: Token, field: Field) -> Field {
 pub(crate) struct NodeService;
 
 impl Node for NodeService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::IdentifierWriter { instruments }
+    }
+
     fn index_of(&self, position: Position) -> Count {
         Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
     }
@@ -351,4 +363,85 @@ where
         }
     }
     visitor.leave_node(node);
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteNode
+    for super::types::IdentifierWriter<'_, I>
+{
+    fn identifier_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
+    ) {
+        /// One row of the relation.
+        type Row = <ryo_language::Identifier as ryo_language::RelationsItem>::Row;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(IdentifierWriter.identifier_rows)
+            )));
+        if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
+            rows.partial(
+                ryo_language::ReportText::from(IDENTIFIERS_INCOMPLETE),
+                ryo_language::Missing::Any,
+            );
+        } else {
+            for kind in [
+                Kind::Node(TypedNode::Name),
+                Kind::Extra(TypedExtra::Identifier),
+            ] {
+                for Numbered { id, node } in NodeService.nodes_of_kind(syntax, kind) {
+                    // An identifier with no name is the parser's stand-in for a missing one, and `*` is no name.
+                    let name = if let AnyNodeRef::ExprName(name) = node {
+                        name.id.as_str()
+                    } else if let AnyNodeRef::Identifier(identifier) = node {
+                        identifier.id.as_str()
+                    } else {
+                        continue;
+                    };
+                    if name.is_empty() || name == EVERYTHING {
+                        continue;
+                    }
+                    rows.write(Row {
+                        id: NodeService.node_cell(syntax, id),
+                        name: NodeService.word(words, NameText::from(name)),
+                        file: syntax.file,
+                        span: NodeService.span_at(syntax, id),
+                    });
+                }
+            }
+            // Names in embedded segments (the expression of a string read as a type), which the
+            // table's list by kind does not hold: each by its place after the file's own nodes.
+            let tree = syntax.tree;
+            let first = tree.segments.first().map_or(tree.nodes.len(), |segment| {
+                usize::from(NodeService.index_of(segment.first))
+            });
+            for (place, node) in tree.nodes.iter().enumerate().skip(first) {
+                let name = if let AnyNodeRef::ExprName(name) = node {
+                    name.id.as_str()
+                } else if let AnyNodeRef::Identifier(identifier) = node {
+                    identifier.id.as_str()
+                } else {
+                    continue;
+                };
+                if name.is_empty() || name == EVERYTHING {
+                    continue;
+                }
+                let id = NodeService.table_id(
+                    tree.segments,
+                    Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
+                );
+                rows.write(Row {
+                    id: NodeService.node_cell(syntax, id),
+                    name: NodeService.word(words, NameText::from(name)),
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, id),
+                });
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
 }

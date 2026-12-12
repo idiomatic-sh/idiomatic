@@ -139,3 +139,6 @@ pub(crate) const TRIVIA: &str =
 #[cfg(test)]
 pub(crate) const UNREAD_TEXT: &str =
     "text the lexer could not read as any token: `syntax_error` reads what the library said of it";
+
+/// What an import of every name of a module writes in place of a name.
+pub(crate) const EVERYTHING: &str = "*";

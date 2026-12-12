@@ -16,6 +16,14 @@ use ryo_language::{
 
 /// The `node` concept interface.
 pub(crate) trait Node {
+    /// Batch writer bound to the requesting worker.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNode;
+
+    /// Borrow the kit once for a complete file request.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Converts a 32-bit element position into a slice index without narrowing or casting.
     #[must_use = "returns a value that should be used by the caller"]
     fn index_of(&self, position: Position) -> Count;
@@ -137,4 +145,15 @@ pub(crate) trait Node {
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]
     fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t>;
+}
+
+/// Stream the requested facts in syntax order.
+pub(crate) trait WriteNode {
+    /// Emit the complete result of one file request.
+    fn identifier_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
+    );
 }

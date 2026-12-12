@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "436f534cf9ad48dfcf20974880d134a63e01bb271c175d6d2e15c43c6258071b"
 
 [components]
+"rows.identifier" = "src/domain/node/service.rs"
 "fill.identifier" = "src/domain/relations/collections/relations/identifier/item.rs"
 
 [operations]
+"rows.identifier" = 1
 "fill.identifier" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.identifier" = ["decoded-rows"]
 "fill.identifier" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.identifier" = "ryo_python::domain::node::service::IdentifierWriter.identifier_rows"
+
+[[points]]
+operation = "rows.identifier"
+point = "ryo_python::domain::node::service::IdentifierWriter.identifier_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.identifier"
+point = "ryo_python::domain::node::service::IdentifierWriter.identifier_rows"
+calls = 1
+counts = {}

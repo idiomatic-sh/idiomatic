@@ -1059,6 +1059,15 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
             ("pass\n", [0, 0, 0, 0]),
         ],
     );
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::Identifier,
+            "ryo_python::domain::node::service::IdentifierWriter.identifier_rows",
+        )],
+        [("foo = bar + baz\n", [3]), ("pass\n", [0])],
+    );
     let names = [
         (
             Relation::CallArgument,

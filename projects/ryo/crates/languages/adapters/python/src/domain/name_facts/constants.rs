@@ -1,8 +1,5 @@
 //! The names of the `name_facts` concept.
 
-/// What an import of every name of a module writes in place of a name.
-pub(crate) const EVERYTHING: &str = "*";
-
 /// A function defined outside a class.
 pub(crate) const FUNCTION: &str = "function";
 /// A coroutine function defined outside a class.
