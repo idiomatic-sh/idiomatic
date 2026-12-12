@@ -20,7 +20,7 @@ use crate::linking::errors::LinkingError;
 use crate::linking::service::{located, source_id, trace_site};
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::service::LocalInputs;
-use crate::operation_shapes::service::{is_input, record_unique_relation, shape_for};
+use crate::operation_shapes::service::{OperatorUses, is_input, record_unique_relation, shape_for};
 use crate::operation_shapes::types::{ArgumentRole, OperationShape};
 use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
 use crate::program::service::{identified, identity_of, shared_trace, spelling};
@@ -49,7 +49,7 @@ use crate::validation::service::{
 };
 use crate::validation::types::Known;
 use instrumentation::{Instruments, PointName};
-use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorName};
+use ryo_operators::{OperatorCatalog, OperatorLookup};
 use ryo_relations::{Catalog, HostedRelation, RelationLookup, RelationName};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -163,29 +163,6 @@ impl<E: CheckEnv> CheckService<E> {
             }
         }
         relations
-    }
-
-    /// Collect all operators used by `program` in first-use order.
-    fn operators_used(&self, program: &WrittenProgram) -> Vec<OperatorName> {
-        let mut used = Vec::new();
-        for step in &program.steps {
-            let operator = match &step.expression {
-                Expression::Select(select) if matches!(select.join, Joining::Joined(_)) => {
-                    Some(OperatorName::Join)
-                }
-                Expression::Select(_) => Some(OperatorName::Select),
-                Expression::Call(call) => match self.operators.find(spelling(&call.name).into()) {
-                    OperatorLookup::Named(name) => Some(name),
-                    OperatorLookup::Unknown => None,
-                },
-            };
-            if let Some(operator) = operator
-                && !used.contains(&operator)
-            {
-                used.push(operator);
-            }
-        }
-        used
     }
 
     /// Validate bound observation inputs against local duplicates, hosted/named names, and `&self.catalog`.
@@ -753,7 +730,8 @@ impl<E: CheckEnv> Check for CheckService<E> {
             .enter(PointName::from(RyoqlPoint::CheckSummary));
         let result = QuerySummary {
             relations: self.relations_read(&query.named, &query.linked),
-            operators: self.operators_used(&query.linked),
+            operators: OperatorUses::new(&self.operators, &self.instruments)
+                .operators_used(&query.linked),
         };
         self.instruments.leave(start, &[]);
         result

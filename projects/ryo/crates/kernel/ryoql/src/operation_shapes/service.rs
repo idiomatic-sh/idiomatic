@@ -1,9 +1,57 @@
 //! Argument positions and ordered names actually read by a program.
 use super::types::{ArgumentRole, ArgumentSlot, OperationShape};
 use crate::program::service::spelling;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::{Expression, Joining};
 use crate::query_tokens::types::ArgumentName;
-use ryo_operators::OperatorName;
+use instrumentation::Instruments;
+use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorName};
 use ryo_relations::RelationName;
+
+/// Resolve distinct written operators in first-use order.
+#[derive(Debug)]
+pub(crate) struct OperatorUses<'a, O, I> {
+    /// Shared operator vocabulary.
+    operators: &'a O,
+    /// Instruments selected for the checker.
+    instruments: &'a I,
+}
+impl<'a, O: OperatorCatalog, I: Instruments> OperatorUses<'a, O, I> {
+    /// Borrow the same collaborators as the enclosing summary.
+    pub(crate) const fn new(operators: &'a O, instruments: &'a I) -> Self {
+        Self {
+            operators,
+            instruments,
+        }
+    }
+    /// Collect all operators used by `program` in first-use order.
+    pub(crate) fn operators_used(&self, program: &WrittenProgram) -> Vec<OperatorName> {
+        let point = concat!(module_path!(), stringify!(::operators_used)).into();
+        self.instruments.measure(point, || {
+            let mut used = Vec::new();
+            for step in &program.steps {
+                let operator = match &step.expression {
+                    Expression::Select(select) if matches!(select.join, Joining::Joined(_)) => {
+                        Some(OperatorName::Join)
+                    }
+                    Expression::Select(_) => Some(OperatorName::Select),
+                    Expression::Call(call) => {
+                        match self.operators.find(spelling(&call.name).into()) {
+                            OperatorLookup::Named(name) => Some(name),
+                            OperatorLookup::Unknown => None,
+                        }
+                    }
+                };
+                if let Some(operator) = operator
+                    && !used.contains(&operator)
+                {
+                    used.push(operator);
+                }
+            }
+            used
+        })
+    }
+}
 
 /// Keep the first occurrence of each resolved spelling in source order.
 pub(crate) fn record_unique_relation(relations: &mut Vec<RelationName>, resolved: RelationName) {

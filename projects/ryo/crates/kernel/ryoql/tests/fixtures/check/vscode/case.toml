@@ -12,6 +12,7 @@ request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
 [components]
+"ryoql.first-use" = "src/operation_shapes/service.rs"
 "ryoql.missing-emit" = "src/validation/service.rs"
 "ryoql.root-link" = "src/expanding/service.rs"
 "ryoql.root-sites" = "src/rooting/service.rs"
@@ -23,6 +24,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.first-use" = 1
 "ryoql.missing-emit" = 1
 "ryoql.root-link" = 1
 "ryoql.root-sites" = 1
@@ -1302,7 +1304,26 @@ point = "ryo_ryoql::validation::service::check_program_outputs"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "ryoql.first-use"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::operation_shapes::service::operators_used"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"ryoql.first-use" = ["first-use-operator-roles"]
 "ryoql.missing-emit" = ["missing-emit-location"]
 "ryoql.root-link" = ["ordered-expanded-step-names", "linked-origin-and-trace-depth"]
 "ryoql.root-sites" = ["root-emit-attribution", "linked-origin-and-trace-depth"]

@@ -26,7 +26,15 @@ fn a_program_reads_each_relation_once() {
 
 #[test]
 fn a_program_uses_select_and_project() {
-    let summary = checker(Off).summary(&checked_program());
+    let kit = instrumentation::recording::Recorder::default();
+    let summary = checker(kit.clone()).summary(&checked_program());
+    let snapshot = kit.snapshot().expect("balanced summary");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryoql.check.summary"].calls, 1);
+    assert_eq!(
+        points["ryo_ryoql::operation_shapes::service::operators_used"].calls,
+        1
+    );
     assert_eq!(
         summary.operators,
         [OperatorName::Select, OperatorName::Project]

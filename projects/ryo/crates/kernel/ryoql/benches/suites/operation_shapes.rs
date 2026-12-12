@@ -56,3 +56,31 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
         super::check::matches_rows(checks, "first-use-operator-roles", expected, &found);
     }
 }
+
+/// Time the first-use walk over one complete linked program.
+pub(crate) struct FirstUseReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for FirstUseReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.first-use");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::check::primary(
+            capture,
+            kit.at_point("ryo_ryoql::operation_shapes::service::operators_used"),
+            "operation_shapes",
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        OperationShapesReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        OperationShapesReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+    }
+}
