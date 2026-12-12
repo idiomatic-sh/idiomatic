@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #560. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #588. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -17,7 +17,11 @@ This is the enforcement review for the open stack through #560. The [plan](PLAN.
 
 ## What the later replay checks proved
 
-The local scan of #559 and an independent source inventory agreed on 588 of 770 executable placements with declarations, up from 402 at #373. One placement can own several operations. At `333e49706` the local replay runner verified 676 component selectors and 60 workflows.
+The local scan of #588 and an independent source inventory agreed on 618 of 770 executable placements with declarations, up from 588 at #560 and 402 at #373. One placement can own several operations. At `333e49706` the local replay runner verified 676 component selectors and 60 workflows.
+
+At #562 a constructor can borrow its instrument kit. TM verifies the generic bound on that implementation. A bound on a neighboring implementation or another generic cannot satisfy the rule. The typing service keeps its constant constructor and borrows the selected instruments when it runs.
+
+The next two batches added checks for exact source locations, duplicate signatures, identity allocation, file order, token mapping and keyed Python reads. A changed error location can now fail even if the number of errors stays the same. These checks measure individual operations. Shared behavior checks for all implementations of a trait remain a separate obligation.
 
 The planner now has coverage at all 47 discovered placements. The CLI checks four renderers and two commands through the caller’s instruments. Each incorrect expected answer failed after its digest was updated. The styled terminal regression checks both immediate and streamed output. Capturing a redirected answer exercises the pager decision. It does not launch an interactive pager.
 

@@ -14,11 +14,11 @@ At each integrated batch the coordinator records the revision for each result, v
 
 | Workstream | Evidence | Next action and exit condition |
 |---|---|---|
-| Replay and profiling | At #559 the inventory found 588 declarations across 770 placements, up from 402 at #373. The integrated replay run verified 676 component selectors and 60 workflows. | Continue with providers, relations, RyoQL and the language interface. Independently verify production entry, dispatch count, clocks and expected answers for each operation. |
+| Replay and profiling | At #588, 618 of 770 discovered placements have replay declarations. That is 30 more than #560. The last complete run at #559 verified 676 component selectors and 60 workflows. Later batches ran selected packages. | Continue with providers, relations, RyoQL and the language interface. Independently verify production entry, dispatch count, clocks and expected answers for each operation. |
 | Shared behavior tests | #240 enforces shared tests for 143 provider relation items. At #370, 51 concrete adapters across 37 outbound ports passed the compiled checker gate. Other families remain open. | Complete the family audit below. Require the same behavior suite on each discovered implementation. Show that omitting one implementation or changing its answer fails. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
-| Architecture and DI | The full local scan of #559 found 182 missing replays, 141 ignored port parameters, 13 default fallbacks and a missing relation input. The source inventory agrees on every missing replay path. The fixture move in #560 clears the separate input finding. #437 and #438 fixed suite and collection placement. #465 cleared the store file length finding. | Reconcile the complete scan with the placement inventory after each change. Keep the raw counts separate from ratchet results. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
+| Architecture and DI | The full local scan at #588 found 152 missing replays, 141 ignored port parameters and 12 default fallbacks. The source inventory agrees on every missing replay path. #562 checks borrowed instruments against the owning implementation. | Reconcile the complete scan with the placement inventory after each change. Keep the raw counts separate from ratchet results. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
 | Performance | Paused. Historical timings used different workloads and machine loads. | Complete enforcement and parity first. Then use the experiment sequence below. |
@@ -38,13 +38,21 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 
 ## Replay ownership
 
-| Area | #373 gaps | #559 gaps | Next verification |
-|---|---:|---:|---|
-| Operators | 7 | 0 | Keep cache hit and rebuild paths distinguishable. |
-| Language providers | 188 | 130 | Verify remaining nested operations and their exact rows. |
-| Engine and query | 15 | 0 | Retain early decision checks where later guards mask errors. |
-| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 52 | Relations has one gap, RyoQL 18 and the language interface 33. Check production roles separately from compile-time declarations. |
-| Total | 368 | 182 | The open roles are 179 services and three adapters. |
+| Area | #373 gaps | #560 gaps | #577 gaps | #588 gaps | Next verification |
+|---|---:|---:|---:|---:|---|
+| Operators | 7 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
+| Language providers | 188 | 130 | 130 | 121 | Python 43, Rust 24, TypeScript 19, Go 16, CSS 5, Markdown 5, TOML 5, HTML 2 and JSON 2. |
+| Engine and query | 15 | 0 | 0 | 0 | Retain early decision checks where later guards mask errors. |
+| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 52 | 37 | 31 | Relations has one gap, RyoQL seven and the language interface 23. |
+| Total | 368 | 182 | 167 | 152 | The open roles are 149 services and three adapters. |
+
+## Latest verification
+
+| Published changes | Local evidence | Remaining limit |
+|---|---|---|
+| #562 checks borrowed instruments in three crate specs. #563–568 and #570–577 cover parsing, attribution, rule admission, typing and language registration. | At `657cac046`, the three affected packages passed strict all-target Clippy. The runner verified 66 individually selected component operations and 28 workflows. #564 adds owner tests distinguishing an omitted filter from an incomplete or malformed `where` clause. | Borrowing still relies on the composition root choosing the correct instruments. The check recognizes the bound on the same implementation. |
+| #579–588 add seven Python, six RyoQL and two Go replay placements. | At `9d7e49887`, formatting, strict all-target Clippy and 269 tests passed across those three packages. The runner verified 191 individually selected component operations and 19 workflows. | Counts overlap earlier runs. Repeat the workspace run before treating local coverage as verified end to end. |
+| [Asymptote #578](https://github.com/idiomatic-sh/idiomatic/pull/578) targets main separately. | The original GitHub annotation contained only Cargo progress. The new regression checks both streams, escaping and the combined limit. | Ryo still runs Asymptote 0.2.3. #549 provides the timing summary on stderr there. |
 
 ## Store, plan and provider checkpoints
 
@@ -76,8 +84,8 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 - [x] Track the [linked PR index](https://github.com/idiomatic-sh/idiomatic/pull/374). Each new change gets its own ready PR after Claude Opus review. Do not merge. Keep the three Agy drafts separate until the enforcement checkpoint.
 - [x] The integrated candidate `ebbce05c6` passed a workspace all-target check, strict all-target Clippy for 13 affected packages and 1,424 library tests on a pinned CPU. After review, #414 measures the full Oxc flow pass including parsing and CFG construction separately from graph projection. The revised provider passed 61 library tests and strict Clippy.
 - [x] Wrong-answer trials failed on forced dispatch rebuilds, lost early refusals, a missing lowering error and forced predicate survival. #416 checks the exact shared-contract receipt with reporting enabled and disabled.
-- [ ] At 20:25 UTC on 2026-12-12 all 394 ready heads through #560 had matching GitHub runs. 36 passed, 157 failed, 184 queued, 16 were running and one was pending. The [index](https://github.com/idiomatic-sh/idiomatic/pull/374) follows four linked segments. Each of the 94 changes in the fourth segment received Opus review at its published revision.
-- [ ] Of the 157 failures, 137 reported `ci-tests` with the stale assertion present. 107 reported `cargo-fmt`, six Taplo, one YAML lint, 12 `test-affected` and 11 `component-timings`. Counts overlap. Investigate the timing exits on #345–352, #354, #357 and #363. An exit status alone cannot distinguish a setup failure from a measured regression.
+- [ ] At 20:54 UTC on 2026-12-12, all 420 ready Ryo heads through #588 had matching GitHub runs. 36 passed, 159 failed, 208 queued, 16 were running and one was pending. The [index](https://github.com/idiomatic-sh/idiomatic/pull/374) follows five linked segments. Claude Opus reviewed each new Ryo change at its published revision. The standalone Asymptote fix and the three Agy drafts are outside these counts.
+- [ ] Of the 159 failures, 137 reported `ci-tests` with the stale assertion present. 109 reported `cargo-fmt`, six Taplo, one YAML lint, 14 `test-affected` and 13 `component-timings`. Counts overlap. Investigate timing exits on #345–352, #354, #357, #359, #361 and #363. An exit status alone cannot distinguish a setup failure from a measured regression.
 - [ ] The root workflow test at #234 still expected only `test-main` after replay and timing checks joined the group. The local reproduction failed that assertion with 446 tests passing. The same test passed locally at #343. Earlier remote failures remain recorded. Check each failed job for additional causes, including formatting.
 - [ ] #343 failed while nextest tried to list CSS conformance tests. The replay parser rejected `--format terse`. Reproduced from the stack. With #417 nextest discovered and ran all nine providers locally. All nine passed, as did the 49 replay library tests. Confirm the remote job.
 - [x] Pin the replay and timing commands in the repository workflow tests. At #373 the combined PR plan selects all three component checks and the allocation check. The root CI tests passed locally using JUnit.
@@ -95,7 +103,8 @@ Track each family separately. At commit `3c80879f4` the source census found 415 
 - [ ] Verify [planning growth](../../../projects/ryo/crates/kernel/operators/src/prepare/service_test/growth/test.rs) under CI load. #415 compares four 100-rule preparations against one 400-rule preparation and retains the strict per-plan 8× bound on wall time. CPU must pass independently. A boundary regression rejects equality. Both versions passed 25 pinned and 25 unpinned local trials each. Those runs did not reproduce the earlier load failures.
 - [ ] Cover the four CLI render adapters under their own placement and contract.
 - [ ] Check the nine walk and nine project implementations against shared language behavior. Verify ordinary and keyed paths separately.
-- [ ] Check operator, scalar function, manifest reader and link collections. Keep declarative schema and vocabulary checks separate.
+- [ ] All 34 operator items and 14 scalar function items have local tests at #577. Require proof that the matching shared checker ran on each concrete member. Test wrong dispatch, skipped checks and substituted types. Audit manifest readers and link collections separately.
+- [ ] Check native, CLI and SDK implementations of `Syntax`, `Check`, `Lower` and `Screen` for exact forwarding, errors, order and single dispatch. Exercise paired file and cross-file implementations of `PlanInputs`, `Resources` and `RenderRows`. A source audit across the engine, plan, RyoQL and operators found 24 repeated families and 102 candidate implementations. Resolve generic and macro identities before using these as a denominator.
 - [ ] Check table capabilities and store implementations, services and nested concepts, workflow use cases, SDK entries and CLI commands.
 - [ ] Check instrumentation, replay and benchmark harnesses. Exercise missing, duplicate, misrouted and incorrect results.
 - [ ] For each family, compare the production members discovered by the spec with the members that ran the suite. Record uncovered members and close the gap without a manual enrollment list.
