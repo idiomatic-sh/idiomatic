@@ -208,7 +208,15 @@ fn pair(tree: &TomlSyntax<'_>, model: &mut TomlModel, owner: Position, pair: Pos
         );
         return;
     };
-    record_entry(model, part, found, within, value, Readability::Readable);
+    // Refused strings retain their token and spelling. Only a successful
+    // decode records a slice, including the zero-length slice for "".
+    let readability = match (found, value) {
+        (ValueKind::String, Some(at)) if FileViewService.decoded(tree, at).is_none() => {
+            Readability::Unreadable
+        }
+        _ => Readability::Readable,
+    };
+    record_entry(model, part, found, within, value, readability);
     match (found, value) {
         (ValueKind::InlineMapping, Some(table_pos)) => {
             record_mapping(
