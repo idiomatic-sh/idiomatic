@@ -122,6 +122,22 @@ const OWNERS: &[(&str, &str)] = &[
         "query.pack.selection",
         "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection",
     ),
+    (
+        "query.pack.prepared-calls",
+        "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls",
+    ),
+    (
+        "query.pack.prepared-select",
+        "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select",
+    ),
+    (
+        "query.pack.catalog-calls",
+        "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls",
+    ),
+    (
+        "query.pack.catalog-select",
+        "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select",
+    ),
 ];
 
 /// Measure `query.pack.key`.
@@ -140,6 +156,14 @@ type NodeFilter = Selected<5>;
 type ShapePool = Selected<6>;
 /// Measure `query.pack.selection`.
 type BoundSelection = Selected<7>;
+/// Measure `query.pack.prepared-calls`.
+type PreparedCalls = Selected<8>;
+/// Measure `query.pack.prepared-select`.
+type PreparedSelect = Selected<9>;
+/// Measure `query.pack.catalog-calls`.
+type CatalogCalls = Selected<10>;
+/// Measure `query.pack.catalog-select`.
+type CatalogSelect = Selected<11>;
 
 /// Count real compilations independently of reported cache outcomes.
 struct Counted<L> {
@@ -371,5 +395,9 @@ pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<
     suite.run::<PackReplay<NodeFilter>>(&persisted)?;
     suite.run::<PackReplay<ShapePool>>(&persisted)?;
     suite.run::<PackReplay<BoundSelection>>(&persisted)?;
+    suite.run::<PackReplay<PreparedCalls>>(&persisted)?;
+    suite.run::<PackReplay<PreparedSelect>>(&persisted)?;
+    suite.run::<PackReplay<CatalogCalls>>(&persisted)?;
+    suite.run::<PackReplay<CatalogSelect>>(&persisted)?;
     Ok(())
 }

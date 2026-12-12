@@ -1,7 +1,8 @@
 //! Direct binary wire encoding and decoding for [`PreparedSnapshot`].
 
+use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
-use super::super::call_codec::service::{dec_call, enc_call};
+use super::super::call_codec::service::{CallEncoder, dec_call};
 use super::super::operator_codec::service::ShapeEncoder;
 use super::super::operator_codec::service::{
     dec_count, dec_fault, dec_function, dec_relation, dec_shape, enc_count, enc_fault,
@@ -402,6 +403,8 @@ pub(crate) struct PreparedEncoder<I> {
     shapes: ShapeEncoder<I>,
     /// Encoder for prefixes.
     prefixes: PrefixEncoder<I>,
+    /// Encoder for calls.
+    calls: CallEncoder<I>,
 }
 
 impl<I: instrumentation::Instruments> PreparedEncoder<I> {
@@ -411,6 +414,7 @@ impl<I: instrumentation::Instruments> PreparedEncoder<I> {
             steps: StepEncoder::new(instruments.clone()),
             shapes: ShapeEncoder::new(instruments.clone()),
             prefixes: PrefixEncoder::new(instruments.clone()),
+            calls: CallEncoder::new(instruments.clone()),
             instruments,
         }
     }
@@ -525,7 +529,8 @@ impl<I: instrumentation::Instruments> PreparedEncoder<I> {
                         write_u32(inner, WireU32(item.required_end.0));
                     });
                 });
-                write_slice(writer, &snap.calls, enc_call);
+                self.calls
+                    .enc_calls(writer, CallPool::Prepared, &snap.calls);
                 write_slice(writer, &snap.symbol_sets, |buf, words| {
                     write_slice(buf, &words.0, |inner, word| {
                         write_u64(inner, WireU64(word.0));
