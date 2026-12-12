@@ -460,3 +460,43 @@ pub(crate) trait IntersectionKernel {
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Pair each left row with its nearest eligible peers.
+pub(crate) trait AsOfKernel {
+    /// Authored operands of this ordered pair.
+    type Arguments;
+    /// Pair each left row with its nearest eligible peers.
+    fn write_as_of<T>(
+        &self,
+        arguments: &Self::Arguments,
+        left: (&T, &Shape),
+        right: (&T, &Shape),
+        excluded: Option<&[ryo_table::CellWord]>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        T: TableColumns;
+}
+
+/// Consume later rows once per key in order.
+pub(crate) trait OrderedMatchKernel {
+    /// Authored operands of this ordered pair.
+    type Arguments;
+    /// Consume later rows once per key in order.
+    fn write_ordered_match<T>(
+        &self,
+        arguments: &Self::Arguments,
+        left: (&T, &Shape),
+        right: (&T, &Shape),
+        dictionary: &ryo_symbols::Dictionary,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        T: TableColumns;
+}
+
+/// Write a bound table of symbol literals.
+pub(crate) trait RowsKernel {
+    /// Write a bound table of symbol literals.
+    fn write_rows(&self, rows: &[Box<[ryo_symbols::TextId]>], out: &mut impl RowWrite);
+}

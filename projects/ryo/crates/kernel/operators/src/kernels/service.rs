@@ -2608,7 +2608,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 }
                 let [left, right] =
                     select_order::order_pair_readers(second, first_reader, second_reader);
-                execute::run_paired(run, node, &left, &right)?;
+                self.run_paired(run, node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Select(args) => self.step_select(run, node, step, args, state),

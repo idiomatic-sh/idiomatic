@@ -78,3 +78,39 @@ impl OperatorsItem for Rows {
         Ok(BoundOperation::Rows(rows.into()))
     }
 }
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::RowsKernel for Owner
+{
+    /// Write a bound table of symbol literals.
+    fn write_rows(
+        &self,
+        rows: &[Box<[ryo_symbols::TextId]>],
+        out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                for row in rows {
+                    crate::operator_catalog::concepts::columns::service::append_row(
+                        out,
+                        row.len().into(),
+                        |_| CellKind::Symbol,
+                        |column| {
+                            usize::try_from(u32::from(column)).map_or_else(
+                                |_| 0.into(),
+                                |index| {
+                                    row.get(index).map_or_else(
+                                        || 0.into(),
+                                        |id| u64::from(u32::from(*id)).into(),
+                                    )
+                                },
+                            )
+                        },
+                    );
+                }
+            },
+        );
+    }
+}

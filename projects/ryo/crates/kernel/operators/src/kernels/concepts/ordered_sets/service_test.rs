@@ -1,5 +1,4 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::service::{as_of, ordered_match, rows};
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
@@ -19,22 +18,6 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         crate::test_worker::Inputs,
         crate::test_worker::Context,
     >;
-    assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args, left, right| {
-            as_of(run, node, args, left, right)
-        }),
-        ""
-    );
-    assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, node, args, left, right| {
-            ordered_match(run, node, args, left, right)
-        }),
-        ""
-    );
-    assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, step| rows(run, step)),
-        ""
-    );
     assert_ne!(
         std::any::type_name_of_val(&|run: &mut Eval<'_>, node, step, sources| {
             crate::kernels::service::KernelsService::new(
@@ -95,5 +78,34 @@ fn membership_partitions_the_left_rows() {
             table.rows_as_words(),
             expected.map(|index: usize| left[index].clone())
         );
+    }
+}
+
+/// Literal rows and two pairing strategies publish distinct field lists and values.
+#[test]
+fn rows_and_ordered_pairs_publish_their_written_columns() {
+    for (name, columns, expected) in [
+        (
+            OperatorName::AsOf,
+            vec!["origin", "peer"],
+            vec![vec![0, 0], vec![2, 2], vec![1, 1], vec![3, 3]],
+        ),
+        (
+            OperatorName::OrderedMatch,
+            vec!["origin", "peer"],
+            vec![vec![0, 1], vec![2, 3]],
+        ),
+        (
+            OperatorName::Rows,
+            vec!["text"],
+            vec![vec![1], vec![2], vec![3], vec![4]],
+        ),
+    ] {
+        let mut work = workload(name, 4, Off).expect("workload binds");
+        let NodeTable::Materialized(table) = execute(&mut work).expect("worker succeeds") else {
+            panic!("missing {name:?} rows")
+        };
+        assert!(table.names().eq(columns));
+        assert_eq!(table.rows_as_words(), expected, "{name:?}");
     }
 }

@@ -9,128 +9,16 @@ use crate::operator_catalog::collections::operators::interface::UnionKernel as _
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
-use operators::interface::{DifferenceKernel as _, IntersectionKernel as _};
+use operators::interface::{
+    AsOfKernel as _, DifferenceKernel as _, IntersectionKernel as _, OrderedMatchKernel as _,
+    RowsKernel as _,
+};
 use ryo_table::{TableRead, TableWrite as _, Tables};
-
-/// Pair rows at their nearest eligible positions.
-pub(crate) fn as_of<'a, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &AsOfArguments,
-    left: &S::Reader<'a>,
-    right: &S::Reader<'a>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let result = {
-        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let outcome = operators::ordered_match::item::run(
-            &operators::ordered_match::types::Input {
-                rows: left,
-                shape: left_shape,
-                keys: &arguments.left_on,
-                order: &arguments.left_order,
-            },
-            &operators::ordered_match::types::Input {
-                rows: right,
-                shape: right_shape,
-                keys: &arguments.right_on,
-                order: &arguments.right_order,
-            },
-            &arguments.output,
-            operators::ordered_match::item::Pairing::Nearest(arguments.bound),
-            run.excluded,
-            &mut out,
-        );
-        finish_lazy(out, outcome)?
-    };
-    publish_optional(run, result);
-    Ok(())
-}
-
-/// Publish consumed pairs of ordered input rows.
-pub(crate) fn ordered_match<'a, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &OrderedMatchArguments,
-    left: &S::Reader<'a>,
-    right: &S::Reader<'a>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Resources,
-{
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let result = {
-        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let outcome = operators::ordered_match::item::run(
-            &operators::ordered_match::types::Input {
-                rows: left,
-                shape: left_shape,
-                keys: &arguments.left_on,
-                order: &arguments.left_order,
-            },
-            &operators::ordered_match::types::Input {
-                rows: right,
-                shape: right_shape,
-                keys: &arguments.right_on,
-                order: &arguments.right_order,
-            },
-            &arguments.output,
-            operators::ordered_match::item::Pairing::Consume(run.resources.symbols()),
-            None,
-            &mut out,
-        );
-        finish_lazy(out, outcome)?
-    };
-    publish_optional(run, result);
-    Ok(())
-}
-
-/// Write the rows encoded in the shared literal recipe.
-pub(crate) fn rows<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    step: &StepRecipe,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let result = {
-        let BoundOperation::Rows(rows) = &step.data else {
-            return Err(OperatorFault::Unbound);
-        };
-        let mut out = writer(run.buffers, run.node, rows.len().into())?;
-        for row in rows {
-            crate::operator_catalog::concepts::columns::service::append_row(
-                &mut out,
-                row.len().into(),
-                |_| ryo_table::CellKind::Symbol,
-                |column| {
-                    usize::try_from(u32::from(column)).map_or_else(
-                        |_| 0.into(),
-                        |index| {
-                            row.get(index)
-                                .map_or_else(|| 0.into(), |id| u64::from(u32::from(*id)).into())
-                        },
-                    )
-                },
-            );
-        }
-        out.finish()
-    };
-    publish(run, result);
-    Ok(())
-}
 
 /// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
 pub(crate) fn finish_base<D, S, P, R>(
@@ -159,6 +47,138 @@ where
 }
 
 impl<Owner: OperationInstruments> SetKernels for Owner {
+    /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
+    fn run_paired<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources,
+    {
+        match &node.call {
+            Call::AsOf(args) => self.as_of(run, node, args, left, right),
+            Call::OrderedMatch(args) => self.ordered_match(run, node, args, left, right),
+            Call::Base(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::Antijoin(_)
+            | Call::Union(_)
+            | Call::Intersection(_)
+            | Call::Difference(_)
+            | Call::SubtreeClass(_)
+            | Call::OrderedDfs(_)
+            | Call::Worklist(_)
+            | Call::Axis(_)
+            | Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Extend(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Order(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::RenderSyntax(_)
+            | Call::Replace(_)
+            | Call::SourceMatches(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::Words(_) => Err(OperatorFault::WrongOperation),
+        }
+    }
+
+    /// Pair rows at their nearest eligible positions.
+    fn as_of<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &AsOfArguments,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let result = {
+            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+            let outcome = self.write_as_of(
+                arguments,
+                (left, left_shape),
+                (right, right_shape),
+                run.excluded,
+                &mut out,
+            );
+            finish_lazy(out, outcome)?
+        };
+        publish_optional(run, result);
+        Ok(())
+    }
+
+    /// Publish consumed pairs of ordered input rows.
+    fn ordered_match<'a, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &OrderedMatchArguments,
+        left: &S::Reader<'a>,
+        right: &S::Reader<'a>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources,
+    {
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let result = {
+            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+            let outcome = self.write_ordered_match(
+                arguments,
+                (left, left_shape),
+                (right, right_shape),
+                run.resources.symbols(),
+                &mut out,
+            );
+            finish_lazy(out, outcome)?
+        };
+        publish_optional(run, result);
+        Ok(())
+    }
+
+    /// Write the rows encoded in the shared literal recipe.
+    fn rows<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        step: &StepRecipe,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let result = {
+            let BoundOperation::Rows(rows) = &step.data else {
+                return Err(OperatorFault::Unbound);
+            };
+            let mut out = writer(run.buffers, run.node, rows.len().into())?;
+            self.write_rows(rows, &mut out);
+            out.finish()
+        };
+        publish(run, result);
+        Ok(())
+    }
+
     /// Test left rows for whole-row membership on the right.
     fn membership<D, S, P, R>(
         &self,
