@@ -208,3 +208,44 @@ pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[Fixture
         }
     }
 }
+
+/// Dictionary order and lookup behavior observed when a worker opens a captured file.
+#[derive(Default)]
+pub(crate) struct LayerObservation {
+    /// Ordinary spellings in the fact layer in ID order.
+    pub(crate) fact: Option<Vec<Vec<u8>>>,
+    /// Ordinary spellings in the named layer in ID order.
+    pub(crate) named: Option<Vec<Vec<u8>>>,
+    /// Whether a write to one layer remained private.
+    pub(crate) independent: bool,
+}
+
+/// Capture all ordinary slots only when both forward and reverse lookups agree.
+fn ordinary_slots(words: &Dictionary) -> Option<Vec<Vec<u8>>> {
+    use ryo_symbols::{Lookup as _, TextId, TextLookup};
+    (0..u64::from(words.count()))
+        .map(|slot| {
+            let id = TextId::from(u32::try_from(slot).ok()?);
+            let text = words.text(id);
+            (words.find(text) == TextLookup::Found(id)).then(|| <&[u8]>::from(text).to_vec())
+        })
+        .collect()
+}
+
+impl ryo_language::NumberedConsumer for LayerObservation {
+    fn consume<F>(
+        &mut self,
+        file: ryo_language::NumberedFile<'_, F>,
+        _symbols: &mut ryo_language::Symbols,
+    ) where
+        F: ryo_language::FactSource,
+    {
+        use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
+        self.fact = ordinary_slots(file.fact_words);
+        self.named = ordinary_slots(file.named_words);
+        let path = TextBytes::from(<&[u8]>::from(file.notes.as_slice()));
+        let inserted = file.fact_words.intern(path);
+        self.independent = file.fact_words.find(path) == TextLookup::Found(inserted)
+            && file.named_words.find(path) == TextLookup::Missing;
+    }
+}

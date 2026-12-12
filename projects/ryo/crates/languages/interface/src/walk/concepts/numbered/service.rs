@@ -1,12 +1,13 @@
 //! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_spelling`.
 
 use super::constants::{
-    EMPTY_BYTES, PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
+    PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
+use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
@@ -38,7 +39,7 @@ use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
     OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
 };
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
@@ -61,15 +62,7 @@ where
 
         let checked = CheckedNames::try_from(fixed.0.as_slice())?;
 
-        let freeze_start = instruments.enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut base_words = Dictionary::new(&FrozenDictionary::default(), instruments.clone());
-        let _empty = base_words.intern(TextBytes::from(EMPTY_BYTES));
-        for &name in checked.as_slice() {
-            let text: &str = name.into();
-            let _id = base_words.intern(TextBytes::from(text.as_bytes()));
-        }
-        let base = base_words.freeze();
-        instruments.leave(freeze_start, &[]);
+        let base = FixedVocabulary::new(&instruments).freeze(checked);
 
         Ok(Self {
             walk,

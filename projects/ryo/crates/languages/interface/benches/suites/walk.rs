@@ -693,3 +693,97 @@ impl ReplayCase<RecordingKit> for TokenWordsReplay {
         NumberedReplay::verify(expected, actual, checks);
     }
 }
+
+/// Freeze a linked grammar's base and observe the exact slots exposed to a real file visit.
+pub(crate) struct VocabularyReplay;
+impl ReplayCase<RecordingKit> for VocabularyReplay {
+    const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
+    type Prepared = (HashMap<u32, FixtureFile>, ComponentKit, String, Vec<u8>);
+    type Expected = Vec<Vec<u8>>;
+    type Output<'a> = Result<crate::numbered_fake::LayerObservation, ReplayError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let record = decode_capture(capture)?
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing vocabulary input"))?;
+        let path = record.path.clone();
+        let source = record.source.clone();
+        let kit = kit.at_point("language.vocabulary.freeze");
+        let expected = str::from_utf8(capture.file("base-words.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines()
+            .map(|line| line.as_bytes().to_vec())
+            .collect();
+        Ok(Preparation {
+            prepared: (HashMap::from([(0, record)]), kit, path, source),
+            expected,
+        })
+    }
+    fn run((files, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
+        let walk = NumberedWalk::new(
+            BatchWalk {
+                files: std::mem::take(files),
+                instruments: kit.clone(),
+            },
+            kit.clone(),
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let request = WalkRequest {
+            path: SourcePath::from(path.as_str()),
+            file: FileId::from(0),
+            source: ByteSlice::from(source.as_slice()),
+            fields: FieldRequest::Unwanted,
+        };
+        let visit = VisitRequest {
+            request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
+            words: WordRequest::Unwanted,
+        };
+        let mut observed = crate::numbered_fake::LayerObservation::default();
+        walk.open_typed()
+            .visit(
+                visit,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut observed,
+            )
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        Ok(observed)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        for (name, matches) in [
+            (
+                "fact-slots",
+                actual
+                    .as_ref()
+                    .is_ok_and(|layers| layers.fact.as_ref() == Some(expected)),
+            ),
+            (
+                "named-slots",
+                actual
+                    .as_ref()
+                    .is_ok_and(|layers| layers.named.as_ref() == Some(expected)),
+            ),
+            (
+                "private-file-spelling",
+                actual.as_ref().is_ok_and(|layers| layers.independent),
+            ),
+        ] {
+            checks.check(
+                name,
+                matches.then_some(()).ok_or_else(|| {
+                    ReplayError::new(format!("{name} differs from frozen vocabulary reference"))
+                }),
+            );
+        }
+    }
+}

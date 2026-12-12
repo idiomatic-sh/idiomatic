@@ -1,12 +1,9 @@
-//! Projection and empty-word constants for `NumberedWalk`.
+//! Projection and buffer size constants for `NumberedWalk`.
 
 use ryo_relations::Relation;
 
 /// Native tree relations projected directly from a file's `FileTree`.
 pub(super) const PROJECTIONS: &[Relation] = &[Relation::SemanticSyntax, Relation::SemanticChild];
-
-/// Empty UTF-8 bytes interned at slot 0 of every frozen fixed-name dictionary.
-pub(super) const EMPTY_BYTES: &[u8] = b"";
 
 /// Token-word vector capacity above which `TypedWalkReader::words` shrinks back to `RETAIN_WORDS`.
 pub(super) const TRIGGER_WORDS: usize = 65_536;

@@ -20,6 +20,9 @@ use super::types::{
     ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
     ObservedEntries, Why,
 };
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
 use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
 use std::sync::Arc;
@@ -363,5 +366,40 @@ impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
             let _prev = seen.insert(text, place);
         }
         Ok(Self::new(names))
+    }
+}
+
+/// Creates the immutable base shared by fact and named-relation dictionaries at link time.
+pub(crate) struct FixedVocabulary<'i, I: Instruments> {
+    /// Instrument selection of the linking worker.
+    instruments: &'i I,
+}
+
+impl<'i, I: Instruments> FixedVocabulary<'i, I> {
+    /// Borrows the instruments used by the linked language.
+    pub(crate) fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Assigns the empty spelling to slot zero, then interns the validated names in order.
+    pub(crate) fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary {
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::VocabularyFreeze));
+        let mut words = Dictionary::new(&FrozenDictionary::default(), self.instruments.clone());
+        let _empty = words.intern(TextBytes::from(EMPTY_STR.as_bytes()));
+        for &name in names.as_slice() {
+            let text: &str = name.into();
+            let _id = words.intern(TextBytes::from(text.as_bytes()));
+        }
+        let base = words.freeze();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: CountAmount::from(u64::from(base.count())),
+            }],
+        );
+        base
     }
 }

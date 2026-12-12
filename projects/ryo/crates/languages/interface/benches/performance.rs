@@ -56,6 +56,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<connection::FillReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<connection::ColumnReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::WalkReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<walk::VocabularyReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::TokenWordsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
