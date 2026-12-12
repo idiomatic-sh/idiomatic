@@ -36,7 +36,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "ba3d703a34e89a2d0afa3b4565c6850b254998373738e153fcce1349efdb1c38"
+sha256 = "3aaf7bafb640520d6020753fa13cf310d50f855e4c3e8c3a37040494d8279a70"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -112,7 +112,7 @@ counts = { rows_in = 2, rows_out = 202 }
 operation = "plan.lower"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 215, rows_out = 0 }
+counts = { rows_in = 210, rows_out = 0 }
 
 [[points]]
 operation = "plan.lower"
@@ -142,7 +142,7 @@ counts = {}
 operation = "plan.logical"
 point = "plan.logical"
 calls = 1
-counts = { rows_in = 2, rows_out = 202 }
+counts = { rows_in = 2, rows_out = 197 }
 
 [[points]]
 operation = "plan.judge"
@@ -154,7 +154,7 @@ counts = { rows_in = 2, rows_out = 215 }
 operation = "plan.judge"
 point = "plan.judge"
 calls = 2
-counts = { rows_in = 258, rows_out = 215 }
+counts = { rows_in = 258, rows_out = 210 }
 outcomes = { accepted = 2 }
 
 [[points]]
@@ -221,7 +221,7 @@ counts = {}
 operation = "plan.partition"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 215, rows_out = 0 }
+counts = { rows_in = 210, rows_out = 0 }
 
 [[points]]
 operation = "plan.expansion"
@@ -252,7 +252,7 @@ counts = { rows_in = 2, rows_out = 202 }
 operation = "plan.expansion"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 215, rows_out = 0 }
+counts = { rows_in = 210, rows_out = 0 }
 
 [[points]]
 operation = "plan.expansion"
@@ -307,7 +307,7 @@ counts = { rows_in = 4, rows_out = 404 }
 operation = "plan.kind_check"
 point = "plan.partition"
 calls = 2
-counts = { rows_in = 215, rows_out = 0 }
+counts = { rows_in = 210, rows_out = 0 }
 
 [[points]]
 operation = "plan.kind_check"
@@ -343,7 +343,7 @@ counts = { rows_in = 2, rows_out = 215 }
 operation = "plan.typing"
 point = "plan.judge"
 calls = 3
-counts = { rows_in = 259, rows_out = 215 }
+counts = { rows_in = 259, rows_out = 210 }
 outcomes = { accepted = 2, refused = 1 }
 
 [[points]]

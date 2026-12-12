@@ -1,6 +1,6 @@
-VALIDATE	LOG015	steps=241	relations=semantic-syntax,semantic-child,qualified-name,source-location,comment,syntax-tree,indent-region	operators=Select,Join,Project,SourceMatches,SpanBounds,Extend,Union,Rows,Antijoin,Closure,GroupMax,GroupMin,AsOf,Capture,Replace,GroupCount,OrderedMatch
+VALIDATE	LOG015	steps=235	relations=semantic-syntax,semantic-child,qualified-name,source-location,comment,syntax-tree,indent-region	operators=Select,Join,Project,SourceMatches,SpanBounds,Extend,Union,Rows,Antijoin,Closure,GroupMax,GroupMin,AsOf,Capture,Replace,GroupCount,OrderedMatch
 VALIDATE	RUF200	steps=2	relations=manifest-diagnostic	operators=Select
 CHECK	LOG015	relations=semantic-syntax,semantic-child,qualified-name,source-location,comment,syntax-tree,indent-region	operators=Select,Join,Project,SourceMatches,SpanBounds,Extend,Union,Rows,Antijoin,Closure,GroupMax,GroupMin,AsOf,Capture,Replace,GroupCount,OrderedMatch	located=located
 CHECK	RUF200	relations=manifest-diagnostic	operators=Select	located=unlocated
-JUDGE	LOG015	steps=241	headings=id,file,span
+JUDGE	LOG015	steps=235	headings=id,file,span
 JUDGE	RUF200	steps=2	headings=file,span

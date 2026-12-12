@@ -31,7 +31,7 @@ sha256 = "46e1132bb80e60ffc9f4a2bbc4582c64826e3dc0b3a8b64add8b551db695b79c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "1ad9c9b6f841c74d05ba506b08672bcd0414a2d45a0c6eb84371254ed4917893"
+sha256 = "19b8b2ba4066f3a3480f0a7800a096170855410885a743cf99443fe04de64971"
 
 [[files]]
 path = "fragments.list"

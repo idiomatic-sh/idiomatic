@@ -1,5 +1,5 @@
 SUMMARY	planned=2	unplanned=0	relations=8
-RULE	0	LOG015	steps=241	emit=240	cut=file-local	slice=unsliced
+RULE	0	LOG015	steps=235	emit=234	cut=file-local	slice=unsliced
 RULE	1	RUF200	steps=2	emit=1	cut=project-only	slice=unsliced
 RELATION	0	semantic-syntax	catalog
 RELATION	1	semantic-child	catalog
@@ -9,12 +9,12 @@ RELATION	4	comment	catalog
 RELATION	5	syntax-tree	catalog
 RELATION	6	indent-region	declared
 RELATION	7	manifest-diagnostic	catalog
-LOGICAL	rules=2	nodes=243	mapped_steps=243
-JUDGE	LOG015	steps=241	headings=id,file,span
+LOGICAL	rules=2	nodes=237	mapped_steps=237
+JUDGE	LOG015	steps=235	headings=id,file,span
 JUDGE	RUF200	steps=2	headings=file,span
 PASSES	steps=245	probed=18	filtered=0	counted=0	exists=0
-PARTITION	0	LOG015	cut=file-local	slice=unsliced	scopes=238:3
+PARTITION	0	LOG015	cut=file-local	slice=unsliced	scopes=232:3
 PARTITION	1	RUF200	cut=project-only	slice=unsliced	scopes=0:2
-EXPANSION	rules=2	unplanned=0	relations=8	total_rule_steps=243
+EXPANSION	rules=2	unplanned=0	relations=8	total_rule_steps=237
 KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=1	empty_unknown_kind=1
 TYPING	accepted=2	refused=1
