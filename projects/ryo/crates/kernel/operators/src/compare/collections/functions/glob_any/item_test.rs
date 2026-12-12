@@ -244,3 +244,25 @@ fn function_contract() {
         },
     );
 }
+
+#[test]
+fn bound_glob_reuses_unicode_classes_across_subjects() {
+    let compare = CompareService::new(Off);
+    let bound = compare
+        .bind(GlobAnyItem::NAME, "*a[è-ê][!😀-😂]".as_bytes().into())
+        .expect("Unicode class pattern binds");
+    for (subject, expected) in [
+        ("aé中", PredicateOutcome::Holds),
+        ("aé😁", PredicateOutcome::Fails),
+        ("a中aaê😃", PredicateOutcome::Holds),
+        ("aë中", PredicateOutcome::Fails),
+        ("aé", PredicateOutcome::Fails),
+        ("aé\0", PredicateOutcome::Holds),
+    ] {
+        assert_eq!(
+            holds(&bound, subject.as_bytes().into()),
+            expected,
+            "{subject:?}"
+        );
+    }
+}

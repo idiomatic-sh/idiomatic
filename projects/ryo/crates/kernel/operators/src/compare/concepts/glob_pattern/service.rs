@@ -70,6 +70,19 @@ pub(super) fn class_close(pattern: Alternated<'_>, open: GlobIndex) -> Option<Cl
         })
 }
 
+/// Each piece is a complete UTF-8 string. Locate the byte offset in at most three pieces,
+/// then decode just the scalar there, without walking the prefix or joining the pieces.
+fn letter_at(pattern: Alternated<'_>, at: GlobIndex) -> Option<Letter> {
+    let mut index = at.0;
+    for piece in [pattern.before, pattern.alternative, pattern.after] {
+        if index < piece.0.len() {
+            return piece.0.get(index..)?.chars().next().map(Letter);
+        }
+        index -= piece.0.len();
+    }
+    None
+}
+
 /// Whether `found` is a member of the class between `open` and `close`: its single characters and its ranges `a-z`.
 fn in_class(pattern: Alternated<'_>, bounds: ClassBounds, found: Letter) -> ClassMembership {
     let ClassBounds {
@@ -82,14 +95,21 @@ fn in_class(pattern: Alternated<'_>, bounds: ClassBounds, found: Letter) -> Clas
     let mut index = open + 1 + usize::from(negated);
     let mut member = false;
     while index < close {
-        let low = char::from(byte_at(pattern, GlobIndex(index)).0);
-        if index + 2 < close && byte_at(pattern, GlobIndex(index + 1)) == Byte(b'-') {
-            let high = char::from(byte_at(pattern, GlobIndex(index + 2)).0);
-            member |= (low..=high).contains(&found);
-            index += 3;
+        let Some(Letter(low)) = letter_at(pattern, GlobIndex(index)) else {
+            return ClassMembership::Out;
+        };
+        index += low.len_utf8();
+        if index + 1 < close && byte_at(pattern, GlobIndex(index)) == Byte(b'-') {
+            let Some(Letter(high)) = letter_at(pattern, GlobIndex(index + 1)) else {
+                return ClassMembership::Out;
+            };
+            member = (low..=high).contains(&found);
+            index += 1 + high.len_utf8();
         } else {
-            member |= low == found;
-            index += 1;
+            member = low == found;
+        }
+        if member {
+            break;
         }
     }
     if member == negated {
@@ -145,12 +165,14 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
         .flatten();
         // The character of the text at `here`, none when `here` is past its end or inside a character.
         let character = text.get(here..).and_then(|rest| rest.chars().next());
-        match class {
-            Some(ClassClose {
-                close: GlobIndex(close),
-                negation,
-            }) => {
-                let found = character.unwrap_or_default();
+        match (class, character) {
+            (
+                Some(ClassClose {
+                    close: GlobIndex(close),
+                    negation,
+                }),
+                Some(found),
+            ) => {
                 let bounds = ClassBounds {
                     open: GlobIndex(at),
                     close: GlobIndex(close),
@@ -162,23 +184,24 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
                     continue;
                 }
             }
-            None if at < joined_len(pattern).0
-                && byte_at(pattern, GlobIndex(at)) != Byte(b'\\')
-                && bytes.get(here).is_some_and(|byte| {
-                    byte_at(pattern, GlobIndex(at)) == Byte(*byte)
-                        || byte_at(pattern, GlobIndex(at)) == Byte(b'?')
-                }) =>
-            {
-                let step = if byte_at(pattern, GlobIndex(at)) == Byte(b'?') {
-                    character.map_or(1, char::len_utf8)
-                } else {
-                    1
-                };
+            (None, Some(found)) if byte_at(pattern, GlobIndex(at)) == Byte(b'?') => {
                 at += 1;
-                here += step;
+                here += found.len_utf8();
                 continue;
             }
-            None => {}
+            (None, _)
+                if at < joined_len(pattern).0
+                    && byte_at(pattern, GlobIndex(at)) != Byte(b'\\')
+                    && bytes
+                        .get(here)
+                        .is_some_and(|byte| byte_at(pattern, GlobIndex(at)) == Byte(*byte)) =>
+            {
+                at += 1;
+                here += 1;
+                continue;
+            }
+            // A missing scalar cannot satisfy a class or wildcard. A preceding star may retry.
+            _ => {}
         }
         let Some((after, reach, directories)) = star else {
             return GlobMatch::Differs;
@@ -186,14 +209,11 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
         // Retry the star over one more character; a directory star may end only after a `/`.
         let mut next = reach;
         loop {
-            if next >= bytes.len() {
+            let Some(letter) = text.get(next..).and_then(|rest| rest.chars().next()) else {
                 return GlobMatch::Differs;
-            }
-            next += text
-                .get(next..)
-                .and_then(|rest| rest.chars().next())
-                .map_or(1, char::len_utf8);
-            if !directories || next.checked_sub(1).and_then(|last| bytes.get(last)) == Some(&b'/') {
+            };
+            next += letter.len_utf8();
+            if !directories || letter == '/' {
                 break;
             }
         }

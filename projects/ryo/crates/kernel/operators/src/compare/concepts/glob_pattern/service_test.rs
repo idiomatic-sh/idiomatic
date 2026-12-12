@@ -75,3 +75,58 @@ fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
     assert_eq!(point.outcomes["RequiredLiteral"], 2);
     assert_eq!(point.outcomes["Unfiltered"], 5);
 }
+
+#[test]
+fn classes_match_unicode_scalars_in_literals_and_ranges() {
+    use GlobMatch::{Differs, Matches};
+    for (pattern, subject, expected) in [
+        ("[é]", "é", Matches),
+        ("[é]", "Ã", Differs),
+        ("[é]", "©", Differs),
+        ("[!é]", "é", Differs),
+        ("[^é]", "©", Matches),
+        ("[aé中]", "中", Matches),
+        ("[è-ê]", "é", Matches),
+        ("[è-ê]", "ë", Differs),
+        ("[a-λ]", "é", Matches),
+        ("[😀-😂]", "😁", Matches),
+        ("[!😀-😂]", "😁", Differs),
+        ("[😀-😂]", "😃", Differs),
+        ("{x,[é]}[中]", "é中", Matches),
+        ("[é]{x,[中]}", "é中", Matches),
+        ("[é-]", "-", Matches),
+        ("[]é]", "]", Matches),
+        ("[\0]", "\0", Matches),
+        ("[!é]", "", Differs),
+    ] {
+        assert_eq!(
+            matches(GlobText(pattern), Subject(subject)),
+            expected,
+            "{pattern:?} against {subject:?}"
+        );
+    }
+}
+
+#[test]
+fn star_retries_only_at_character_boundaries_and_respects_escapes() {
+    use GlobMatch::{Differs, Matches};
+    for (pattern, subject, expected) in [
+        ("*a[é]", "a中aaé", Matches),
+        ("*a[!é]", "aé", Differs),
+        ("*a[!é]", "a", Differs),
+        ("*[é]?", "é", Differs),
+        ("*[é]?", "éé中", Matches),
+        ("**/[é]", "中/é", Matches),
+        ("**/[é]", "中é", Differs),
+        (r"\é[中]", "é中", Matches),
+        (r"\[é]", "[é]", Matches),
+        (r"*\?[é]", "中?é", Matches),
+        (r"*\?[é]", "中xé", Differs),
+    ] {
+        assert_eq!(
+            matches(GlobText(pattern), Subject(subject)),
+            expected,
+            "{pattern:?} against {subject:?}"
+        );
+    }
+}
