@@ -12,6 +12,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.partition-rule" = "src/partition/service.rs"
 "plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
 "plan.query-pack" = "src/lower/concepts/judge/service.rs"
@@ -21,6 +22,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.partition-rule" = 1
 "plan.expand-pack" = 1
 "plan.query-pack" = 1
 "plan.reachable-steps" = 1
@@ -449,7 +451,14 @@ point = "plan.expansion"
 calls = 1
 counts = { rows_in = 2, rows_out = 202 }
 
+[[points]]
+operation = "plan.partition-rule"
+point = "plan.partition"
+calls = 1
+counts = { rows_in = 161, rows_out = 0 }
+
 [expected_outputs]
+"plan.partition-rule" = ["primary-rule", "primary-partition"]
 "plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]
 "plan.reachable-steps" = ["judge-steps-and-headings"]

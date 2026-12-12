@@ -413,3 +413,75 @@ pub(crate) fn judge(
     });
     Ok(())
 }
+
+/// Price one stage from the main query, with no control query in the timed call.
+pub(crate) trait RuleTarget {
+    /// Name registered in the corpus manifest.
+    const OPERATION: OperationId;
+    /// Stage entered once when lowering the primary query.
+    const POINT: &'static str;
+}
+
+/// Cut the primary rule into per-file and cross-file work.
+pub(crate) struct PartitionRule;
+impl RuleTarget for PartitionRule {
+    const OPERATION: OperationId = OperationId::new("plan.partition-rule");
+    const POINT: &'static str = "plan.partition";
+}
+
+/// The archive contains both the emitted rule and its partition decision.
+pub(crate) struct PrimaryExpected {
+    /// Root identities in pack order.
+    rule_ids: Vec<String>,
+    /// Archived steps and dense emit position.
+    rule: Vec<String>,
+    /// Archived cut, slice and scope counts.
+    partition: Vec<String>,
+}
+
+/// Verify the primary rule's logical shape and physical partition independently.
+pub(crate) struct PrimaryRuleReplay<T>(PhantomData<T>);
+
+impl<T: RuleTarget> ReplayCase<ryo_replay::RecordingKit> for PrimaryRuleReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut inputs = load_inputs(capture)?;
+        inputs.pack.rules.truncate(1);
+        inputs.rule_ids.truncate(1);
+        Ok(Preparation {
+            expected: PrimaryExpected {
+                rule: expected_lines(capture, "RULE\t0\t")?,
+                partition: expected_lines(capture, "PARTITION\t0\t")?,
+                rule_ids: inputs.rule_ids.clone(),
+            },
+            prepared: LowerInput {
+                service: service(kit.at_point(T::POINT)),
+                inputs,
+            },
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let partition = crate::suites::partition::partition_rows(&actual, &expected.rule_ids);
+        let rules: Vec<_> = lower_rows(&actual, &expected.rule_ids)
+            .into_iter()
+            .filter(|row| row.starts_with("RULE\t"))
+            .collect();
+        matches_rows(checks, "primary-rule", &expected.rule, &rules);
+        matches_rows(checks, "primary-partition", &expected.partition, &partition);
+    }
+}
