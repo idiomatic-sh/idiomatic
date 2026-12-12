@@ -12,10 +12,17 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "d7a85ba34a1f667eeb061a24a1a1a4f5fc7710220b054e3cdfb74657227abaf8"
 
+[[files]]
+path = "key.occurrence.txt"
+roles = ["input"]
+sha256 = "f14b4987904bcb5814e4459a057ed4d20f58a633152288a761214dcd28780b56"
+
 [components]
+"fill.inherits.key" = "src/domain/relations/collections/relations/inherits/item.rs"
 "fill.inherits" = "src/domain/relations/collections/relations/inherits/item.rs"
 
 [operations]
+"fill.inherits.key" = 1
 "fill.inherits" = 1
 
 [[points]]
@@ -23,3 +30,15 @@ operation = "fill.inherits"
 point = "ryo_python::domain::relations::collections::relations::inherits::item::InheritsItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.inherits.key"
+point = "ryo_python::domain::relations::collections::relations::inherits::item::InheritsItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits.key"
+point = "ryo_python::domain::relations::collections::relations::inherits::item::InheritsItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

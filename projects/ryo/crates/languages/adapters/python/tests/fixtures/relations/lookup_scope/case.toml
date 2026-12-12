@@ -37,7 +37,13 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "7fdf954b52c939b47051b29797f2daf4bfbbf7c4a85da308037bd03a856f9217"
 
+[[files]]
+path = "key.reference.txt"
+roles = ["input"]
+sha256 = "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
+
 [components]
+"fill.lookup_scope.key" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 "fill.lookup_scope.class.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 "fill.lookup_scope.comprehension.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 "fill.lookup_scope.global.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
@@ -46,6 +52,7 @@ sha256 = "7fdf954b52c939b47051b29797f2daf4bfbbf7c4a85da308037bd03a856f9217"
 "fill.lookup_scope.type-parameter.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 
 [operations]
+"fill.lookup_scope.key" = 1
 "fill.lookup_scope.class.py" = 1
 "fill.lookup_scope.comprehension.py" = 1
 "fill.lookup_scope.global.py" = 1
@@ -88,3 +95,15 @@ operation = "fill.lookup_scope.type-parameter.py"
 point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

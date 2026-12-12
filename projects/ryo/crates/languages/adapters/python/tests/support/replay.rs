@@ -1,100 +1,106 @@
-//! Ordinary and keyed captures for the same private Python reference item.
+//! Verified whole and keyed Python fills against the provider conformance row fixtures.
 use super::{
     contract::{Cell, decode_columns, dfs_order_map, remap_nodes},
     relations::catalog_fixtures,
     table_fill::ColumnSink,
 };
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellWord, Cells as _, CellsService, ColumnNumber,
-    Demand, FactAnswer, FieldRequest, FileId, FileTree, FillExtent, LanguageConnection,
-    LanguageNaming, NoteRequest, Position, Relation, SourcePath, Symbols, VisitRequest,
-    WalkRequest, WordRequest,
+    ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
+    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, FileTree, FillExtent, Intern as _,
+    LanguageConnection, LanguageNaming, NoteRequest, Position, Relation, SourcePath, Symbols,
+    TextBytes, VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError, Suite, rows::RowProvider,
 };
-use std::path::Path;
+use std::{marker::PhantomData, path::Path};
 
-/// Restored source and optional DFS occurrence requested by the keyed fixture.
-struct Input {
-    /// Production provider composed with the scoped recorder.
-    linked: LanguageConnection,
-    /// Digest-checked provider source.
-    bytes: Vec<u8>,
-    /// Recorded DFS occurrence supplied to a keyed demand.
-    occurrence: Option<u32>,
+/// Exact key column and its independently recorded view of the value.
+struct Key {
+    /// Typed catalog ordinal verified against the selected relation.
+    column: ColumnNumber,
+    /// Expected DFS node or symbol text.
+    value: Cell,
 }
 
-/// The regular and keyed demands enter distinct production functions.
-struct Reference<const KEYED: bool>;
+/// One recorded demand backed by a separate conformance row oracle.
+trait KeyFixture {
+    /// Independent runtime selector.
+    const OPERATION: OperationId;
+    /// Relation and one of its declared keys.
+    const RELATION: Relation;
+    /// Catalog column supplied in the key demand.
+    const COLUMN: Column;
+    /// Digest-checked source file and file name decoded into expected rows.
+    const INPUT: &'static str;
+    /// Logical file path.
+    const SHOWN: &'static str;
+    /// Independently recorded key in the capture.
+    const KEY_FILE: &'static str;
+    /// Compiled typed oracle whose source must match this capture.
+    const EXPECTED_SOURCE: &'static [u8];
+}
 
-impl<const KEYED: bool> ReplayCase<RecordingKit> for Reference<KEYED> {
-    const OPERATION: OperationId = if KEYED {
-        OperationId::new("fill.reference.key")
-    } else {
-        OperationId::new("fill.reference")
-    };
-    type Prepared = Input;
+/// Replay a provider's independently selected keyed implementation.
+struct KeyFill<K>(PhantomData<K>);
+
+impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
+    const OPERATION: OperationId = K::OPERATION;
+    type Prepared = (LanguageConnection, Vec<u8>, Key);
     type Expected = Vec<Vec<Cell>>;
     type Output<'a> = Result<Vec<Vec<Cell>>, ReplayError>;
 
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
-    ) -> Result<Preparation<Input, Self::Expected>, ReplayError> {
-        if capture.file("expected.rs")?
-            != include_bytes!("../fixtures/relations/reference/expected.rs")
-        {
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.file("expected.rs")? != K::EXPECTED_SOURCE {
             return Err(ReplayError::new(
-                "compiled Python row oracle differs from the captured expected.rs",
+                "compiled Python row oracle differs from captured expected.rs",
             ));
         }
-        let occurrence = if KEYED {
-            let text = std::str::from_utf8(capture.file("occurrence.txt")?)
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            Some(
-                text.trim()
-                    .parse::<u32>()
+        let ordinal = CatalogService
+            .columns(K::RELATION)
+            .iter()
+            .position(|column| *column == K::COLUMN)
+            .ok_or_else(|| ReplayError::new("recorded key is outside this relation"))?;
+        let text = std::str::from_utf8(capture.file(K::KEY_FILE)?)
+            .map_err(|err| ReplayError::new(err.to_string()))?
+            .trim_end();
+        let value = match CatalogService.kinds(K::RELATION).get(ordinal) {
+            Some(CellKind::Node) => Cell::Node(
+                text.parse::<u32>()
                     .map_err(|err| ReplayError::new(err.to_string()))?,
-            )
-        } else {
-            None
+            ),
+            Some(CellKind::Symbol) => Cell::Name(text.to_owned()),
+            _ => return Err(ReplayError::new("unsupported recorded key type")),
         };
-        let mut expected = catalog_fixtures()
-            .into_iter()
-            .find(|fixture| fixture.relation == Relation::Reference)
-            .ok_or_else(|| ReplayError::new("missing reference fixture"))?
-            .expected
-            .rows;
-        if let Some(occurrence) = occurrence {
-            expected.retain(|row| row.first() == Some(&Cell::Node(occurrence)));
-            if expected.is_empty() {
-                return Err(ReplayError::new(
-                    "the recorded key must select a known occurrence",
-                ));
-            }
+        let mut expected = Provider::expected(K::RELATION, Some(K::SHOWN))?;
+        expected.retain(|row| row.get(ordinal) == Some(&value));
+        if expected.is_empty() {
+            return Err(ReplayError::new(
+                "this recorded key must select an independently authored row",
+            ));
         }
-        let linked =
-            ryo_python::linked(kit.component()).map_err(|err| ReplayError::new(err.to_string()))?;
+        let key = Key {
+            column: ColumnNumber::from(
+                u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?,
+            ),
+            value,
+        };
         Ok(Preparation {
-            prepared: Input {
-                linked,
-                bytes: capture.file("input.py")?.to_vec(),
-                occurrence,
-            },
+            prepared: (
+                Provider::open(kit.component())?,
+                capture.file(K::INPUT)?.to_vec(),
+                key,
+            ),
             expected,
         })
     }
 
-    fn run(state: &mut Input) -> Self::Output<'_> {
-        read_fill(
-            &state.linked,
-            Relation::Reference,
-            "reference/input.py",
-            &state.bytes,
-            state.occurrence,
-        )
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        read_fill(&state.0, K::RELATION, K::SHOWN, &state.1, Some(&state.2))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -116,13 +122,32 @@ impl<const KEYED: bool> ReplayCase<RecordingKit> for Reference<KEYED> {
     }
 }
 
+/// Register the typed key, its independent value, its source and the actual coded oracle.
+macro_rules! keyed {
+    ($suite:ident, $root:ident; $( $case:ident => ($op:literal, $rel:ident, $col:ident::$field:ident, $folder:literal, $input:literal, $shown:literal, $key_file:literal) ),+ $(,)?) => {
+        $(
+            struct $case;
+            impl KeyFixture for $case {
+                const OPERATION: OperationId = OperationId::new($op);
+                const RELATION: Relation = Relation::$rel;
+                const COLUMN: Column = Column::$rel(ryo_language::$col::$field);
+                const INPUT: &'static str = $input;
+                const SHOWN: &'static str = $shown;
+                const KEY_FILE: &'static str = $key_file;
+                const EXPECTED_SOURCE: &'static [u8] = include_bytes!(concat!("../fixtures/relations/", $folder, "/expected.rs"));
+            }
+            $suite.run::<KeyFill<$case>>($root.join($folder).join("case.toml"))?;
+        )+
+    };
+}
+
 /// Invoke one public fill port with a regular demand or a specific reference occurrence.
 fn read_fill(
     linked: &LanguageConnection,
     relation: Relation,
     shown: &str,
     bytes: &[u8],
-    occurrence: Option<u32>,
+    key: Option<&Key>,
 ) -> Result<Vec<Vec<Cell>>, ReplayError> {
     let walk = linked.walk();
     let mut reader = walk.open();
@@ -146,19 +171,37 @@ fn read_fill(
     reader
         .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
             let dfs = dfs_order_map(file.tree);
-            let demand = if let Some(key) = occurrence {
-                let Some(position) = dfs
-                    .iter()
-                    .position(|&node| node == key)
-                    .and_then(|position| u32::try_from(position).ok())
-                else {
-                    return;
+            let demand = if let Some(key) = key {
+                let value = match &key.value {
+                    Cell::Node(node) => {
+                        let Some(position) = dfs
+                            .iter()
+                            .position(|place| place == node)
+                            .and_then(|position| u32::try_from(position).ok())
+                        else {
+                            output = Err(ReplayError::new(
+                                "recorded key lies outside the restored syntax tree",
+                            ));
+                            return;
+                        };
+                        u64::from(CellsService.node_id(file_id, Position::from(position)))
+                    }
+                    Cell::Name(text) => u64::from(u32::from(
+                        file.fact_words.intern(TextBytes::from(text.as_bytes())),
+                    )),
+                    Cell::Unlocated
+                    | Cell::Unknown(_)
+                    | Cell::File(_)
+                    | Cell::Span(..)
+                    | Cell::Number(_)
+                    | Cell::Flag(_) => {
+                        output = Err(ReplayError::new("unsupported decoded key"));
+                        return;
+                    }
                 };
                 Demand::Key {
-                    column: ColumnNumber::from(0_u32),
-                    key: CellWord::from(u64::from(
-                        CellsService.node_id(file_id, Position::from(position)),
-                    )),
+                    column: key.column,
+                    key: CellWord::from(value),
                 }
             } else {
                 super::conformance::all_columns_demand(relation)
@@ -234,11 +277,11 @@ impl RowProvider for Provider {
 /// Run one selected demand at the actual Python production entry.
 pub(super) fn run(root: &str) -> Result<(), ReplayError> {
     let root = Path::new(root).join("tests/fixtures/relations");
-    let manifest = root.join("reference/case.toml");
     let mut suite = Suite::from_env(std::io::stdout())?;
-    suite.run::<Reference<false>>(&manifest)?;
-    suite.run::<Reference<true>>(&manifest)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SourceLocation => ("fill.source_location", "source_location", "input.py"),
+        TokenLink => ("fill.token_link", "token_link", "input.py"),
+        Reference => ("fill.reference", "reference", "input.py"),
         Annotates => ("fill.annotates", "annotates", "input.py"),
         AnnotationEvaluation => ("fill.annotation_evaluation", "annotation_evaluation", "input.py"),
         Assigns => ("fill.assigns", "assigns", "input.py"),
@@ -295,6 +338,21 @@ pub(super) fn run(root: &str) -> Result<(), ReplayError> {
         StaticImport => ("fill.static_import", "static_import", "input.py"),
         StringLiteral => ("fill.string_literal", "string_literal", "input.py"),
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.py"),
+    );
+    keyed!(suite, root;
+        BindingReadName => ("fill.binding_read.key", BindingRead, BindingReadColumn::Name, "binding_read", "input.py", "binding_read/input.py", "key.name.txt"),
+        BindingShadowBinding => ("fill.binding_shadow.key", BindingShadow, BindingShadowColumn::Binding, "binding_shadow", "input.py", "binding_shadow/input.py", "key.binding.txt"),
+        ConstantKeyId => ("fill.constant_key.key", ConstantKey, ConstantKeyColumn::Id, "constant_key", "input.py", "constant_key/input.py", "key.id.txt"),
+        ExpressionShapeId => ("fill.expression_shape.key", ExpressionShape, ExpressionShapeColumn::Id, "expression_shape", "input.py", "expression_shape/input.py", "key.id.txt"),
+        ExpressionTypeId => ("fill.expression_type.key", ExpressionType, ExpressionTypeColumn::Id, "expression_type", "input.py", "expression_type/input.py", "key.id.txt"),
+        FunctionId => ("fill.function.key", Function, FunctionColumn::Id, "function", "input.py", "function/input.py", "key.id.txt"),
+        InheritsOccurrence => ("fill.inherits.key", Inherits, InheritsColumn::Occurrence, "inherits", "input.py", "inherits/input.py", "key.occurrence.txt"),
+        LookupScopeReference => ("fill.lookup_scope.key", LookupScope, LookupScopeColumn::Reference, "lookup_scope", "input.comprehension.py", "lookup_scope/comprehension.py", "key.reference.txt"),
+        ReferenceOccurrence => ("fill.reference.key", Reference, ReferenceColumn::Occurrence, "reference", "input.py", "reference/input.py", "occurrence.txt"),
+        ResolvesOccurrence => ("fill.resolves.key", Resolves, ResolvesColumn::Occurrence, "resolves", "input.py", "resolves/input.py", "key.occurrence.txt"),
+        ScopeChild => ("fill.scope.key", Scope, ScopeColumn::Child, "scope", "input.py", "scope/input.py", "key.child.txt"),
+        TokenLinkSource => ("fill.token_link.key.source", TokenLink, TokenLinkColumn::Source, "token_link", "input.py", "token_link/input.py", "key.source.txt"),
+        TokenLinkTarget => ("fill.token_link.key.target", TokenLink, TokenLinkColumn::Target, "token_link", "input.py", "token_link/input.py", "key.target.txt"),
     );
     suite.finish()
 }

@@ -12,10 +12,17 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "aa425dd957b8d3a2745d2981dceb6b349f99b57e774925a274001d19c32175ff"
 
+[[files]]
+path = "key.child.txt"
+roles = ["input"]
+sha256 = "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+
 [components]
+"fill.scope.key" = "src/domain/relations/collections/relations/scope/item.rs"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
+"fill.scope.key" = 1
 "fill.scope" = 1
 
 [[points]]
@@ -23,3 +30,15 @@ operation = "fill.scope"
 point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.scope.key"
+point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope.key"
+point = "ryo_python::domain::relations::collections::relations::scope::item::ScopeItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

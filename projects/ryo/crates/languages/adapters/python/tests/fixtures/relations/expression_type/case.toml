@@ -12,10 +12,17 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "15b3da4c3ca702091f6025eaec7d392ed826213f1fe717ef28de4a4b35d82821"
 
+[[files]]
+path = "key.id.txt"
+roles = ["input"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+
 [components]
+"fill.expression_type.key" = "src/domain/relations/collections/relations/expression_type/item.rs"
 "fill.expression_type" = "src/domain/relations/collections/relations/expression_type/item.rs"
 
 [operations]
+"fill.expression_type.key" = 1
 "fill.expression_type" = 1
 
 [[points]]
@@ -23,3 +30,15 @@ operation = "fill.expression_type"
 point = "ryo_python::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "ryo_python::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "ryo_python::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }

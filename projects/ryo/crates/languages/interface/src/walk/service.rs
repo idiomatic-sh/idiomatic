@@ -96,7 +96,41 @@ macro_rules! fills {
                 $(
                     if column == $column {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        return $crate::fills!(@measure instruments, $item.fill_key, { $($body)* });
+                        return $crate::fills!(@measure instruments, $item.fill_key, {
+                            // Resolve the typed key inventory at compile time. The actual
+                            // matching production arm contributes its own one-based slot.
+                            const ACTIVE: $crate::Column = $column;
+                            const INVENTORY: (u64, u64) = {
+                                let mut keys = <$item as $crate::KeyedFillItem>::KEYS;
+                                let mut count = 0_u64;
+                                let mut ordinal = 0_u64;
+                                while let [head, tail @ ..] = keys {
+                                    count += 1;
+                                    if let ACTIVE = *head {
+                                        ordinal = count;
+                                    }
+                                    keys = tail;
+                                }
+                                (count, ordinal)
+                            };
+                            let dispatch = instruments.enter(
+                                ::core::concat!(
+                                    ::core::module_path!(), ::core::stringify!(::),
+                                    ::core::stringify!($item.key_dispatch)
+                                ).into(),
+                            );
+                            instruments.leave(dispatch, &[
+                                $crate::MeasurementCount {
+                                    name: ::core::stringify!(key_count).into(),
+                                    value: INVENTORY.0.into(),
+                                },
+                                $crate::MeasurementCount {
+                                    name: ::core::stringify!(key_ordinal).into(),
+                                    value: INVENTORY.1.into(),
+                                },
+                            ]);
+                            $($body)*
+                        });
                     }
                 )+
             }

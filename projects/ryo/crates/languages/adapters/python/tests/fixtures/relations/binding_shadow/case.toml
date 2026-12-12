@@ -17,11 +17,18 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "d5cf5a706ac1c6979612c2dccbd6a177f4da3c7564cfa6ccdba2cf102db7d0d5"
 
+[[files]]
+path = "key.binding.txt"
+roles = ["input"]
+sha256 = "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
+
 [components]
+"fill.binding_shadow.key" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 "fill.binding_shadow.distinct.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 "fill.binding_shadow.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 
 [operations]
+"fill.binding_shadow.key" = 1
 "fill.binding_shadow.distinct.py" = 1
 "fill.binding_shadow.py" = 1
 
@@ -36,3 +43,15 @@ operation = "fill.binding_shadow.py"
 point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.key_dispatch"
+calls = 1
+counts = { key_count = 1, key_ordinal = 1 }
