@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.3](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.2...idiomatic-sh-asymptote-v0.2.3) - 2026-12-12
+
+### Features
+
+- *(asymptote)* add deterministic dhat BMF memory-allocation gate ([#164](https://github.com/idiomatic-sh/idiomatic/pull/164))
+
+### Bug fixes
+
+- *(asymptote)* polish --root hints, --plan summary footer, and perf-only output ([#166](https://github.com/idiomatic-sh/idiomatic/pull/166))
+- *(asymptote)* harden matching cache, manifest members containment, and git hooks (M8) ([#172](https://github.com/idiomatic-sh/idiomatic/pull/172))
+- *(asymptote)* unify sources root containment, single target query, tools contract, and capped pipe drain ([#171](https://github.com/idiomatic-sh/idiomatic/pull/171))
+
 ## [0.2.2](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.1...idiomatic-sh-asymptote-v0.2.2) - 2026-12-11
 
 ### Features

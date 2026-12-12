@@ -864,7 +864,7 @@ checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 
 [[package]]
 name = "idiomatic-sh-asymptote"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anstream 1.0.0",
  "clap",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-asymptote-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "cargo_metadata",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-asymptote-distribution"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "snapbox",
  "tempfile",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-asymptote-values"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "thiserror",
 ]
