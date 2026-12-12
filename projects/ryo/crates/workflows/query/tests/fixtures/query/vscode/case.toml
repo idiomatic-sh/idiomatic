@@ -1,14 +1,20 @@
 format = 1
 corpus_matrix = true
 corpus = "microsoft/vscode"
-corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a0f098c"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
 engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 image = "vec_ts"
 image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "Replay vscode glob-filtered and cross-file query execution across all 25 query workflow components."
 
+[entry_clocks]
+"query.session_report.node_counters_event" = "session_report.round"
+"query.session_report.off" = "session_report.round"
+
 [components]
+"query.session_report.node_counters_event" = "src/outbound/session_report/adapters/node_counters_event/adapter.rs"
+"query.session_report.off" = "src/outbound/session_report/adapters/off/adapter.rs"
 "query.budget.fits" = "src/application/budget/service.rs"
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
@@ -40,6 +46,13 @@ workload = "Replay vscode glob-filtered and cross-file query execution across al
 "query.session_report.node_counters_event" = 1
 "query.session_report.off" = 1
 
+# Session counters from #193 (e4488232b), one cold worker and the selected source file.
+# Source file SHA-256 2165097d099dae5f395a31d7802a461480cae5a0d4adbd0633cc06505502641c.
+[[files]]
+path = "session-counters.capture"
+roles = ["input"]
+sha256 = "9aa4b07390fd08b12149cc69197ffda730705a70a0b2635f3eee6dcfc510a60f"
+
 [[files]]
 path = "corpus.txt"
 roles = ["input"]
@@ -48,7 +61,7 @@ sha256 = "6975e957fe43cf676cd95cc6b095af8f2f180da0916a546faac37265fe469303"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "de9d4626ef58dfed63a4fed86f8df109273be1c5ba0b7422b1d142667e2870fc"
+sha256 = "26c72da2baccbd57d4c03befc3c1de6a8bf52b8435208ce0b3e7e4134e34a70f"
 
 [[points]]
 operation = "query.budget"

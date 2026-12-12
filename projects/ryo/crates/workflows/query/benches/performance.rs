@@ -6,6 +6,14 @@
     reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
 )]
 
+/// Input counters shared by the two event replay cases.
+#[path = "../tests/support/session_report/captured_round.rs"]
+pub(crate) mod captured_round;
+
+/// Caller-side structured tracing recorder shared with the session-report unit tests.
+#[path = "../tests/support/session_report/events.rs"]
+pub(crate) mod report_events;
+
 /// Shared fake `Tables` / `StoreFactory` double for replay benches.
 #[path = "../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;

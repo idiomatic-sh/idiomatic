@@ -1,18 +1,19 @@
 //! Replay the `session_report/node_counters_event` outbound adapter across all four corpora.
 
-use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
+use crate::captured_round;
+use crate::outbound::corpus::memory::{expected_lines, matches_rows};
+use crate::report_events::Events;
 use instrumentation::Instruments;
 use ryo_query::outbound::session_report::factory::node_counters_event;
 use ryo_query::outbound::session_report::interface::SessionReportPort as _;
 use ryo_query::outbound::session_report::types::RoundTally;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::Count;
 use std::marker::PhantomData;
 
 /// Prepared state for [`NodeCountersEventReplay`].
 pub(crate) struct NodeCountersEventState<I> {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
+    /// Counter values captured at the reporting port.
+    tally: RoundTally,
     /// Recording measurement kit.
     kit: I,
 }
@@ -28,7 +29,7 @@ where
     type Prepared = NodeCountersEventState<I>;
     type Expected = Vec<String>;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = Vec<String>
     where
         Self::Prepared: 'a;
 
@@ -36,42 +37,34 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = load_corpus(capture)?;
+        let tally = captured_round::load(capture)?;
         let expected = expected_lines(capture, "query.session_report.node_counters_event\t")?;
         Ok(Preparation {
-            prepared: NodeCountersEventState { fixture, kit },
+            prepared: NodeCountersEventState { tally, kit },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let adapter = node_counters_event(state.kit.clone());
-        let tally = RoundTally {
-            calls: Count::from(1_usize),
-            requests: Count::from(state.fixture.rules.len()),
-            files: Count::from(state.fixture.files.len()),
-            ..RoundTally::default()
-        };
-        adapter.round(&tally);
-        Ok(vec![format!(
-            "query.session_report.node_counters_event\trequests={}\tfiles={}",
-            usize::from(tally.requests),
-            usize::from(tally.files)
-        )])
+        let events = Events::default();
+        events.observe(|| adapter.round(&state.tally));
+        events
+            .take()
+            .into_iter()
+            .map(|event| format!("query.session_report.node_counters_event\t{event}"))
+            .collect()
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => matches_rows(
-                checks,
-                "query.session_report.node_counters_event summary",
-                expected,
-                &rows,
-            ),
-            Err(err) => checks.check("query.session_report.node_counters_event summary", Err(err)),
-        }
+        matches_rows(
+            checks,
+            "query.session_report.node_counters_event events",
+            expected,
+            &actual,
+        );
     }
 }

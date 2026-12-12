@@ -23,5 +23,5 @@ query.corpus.memory	root_usable=true	files=3	bytes=270	stats=3	exec=0	present=3	
 query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=126,96,48
 query.scheduler.sequential	owner_jobs=3	outputs=3	values=126,96,48
 query.session_report.check_session_line	lines=2	has_live=true
-query.session_report.node_counters_event	requests=1	files=3
-query.session_report.off	requests=1	files=3
+query.session_report.node_counters_event	INFO	ryo::node_counters	message="run"	nodes=4484	runs=4484
+query.session_report.off	events=0
