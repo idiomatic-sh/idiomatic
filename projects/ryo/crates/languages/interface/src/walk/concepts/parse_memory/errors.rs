@@ -2,8 +2,9 @@
 
 use super::types::{HeapBytes, ParseMemoryMultiplier};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::connection::errors::WalkError;
-use crate::connection::types::FillCompleteness;
+use crate::connection::concepts::manifest::types::PerFileSupport;
+use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::types::{FillCompleteness, RenderSupport};
 use ryo_table::Count;
 
 /// Why a language adapter failed the uniform parse-memory multiplier contract.
@@ -121,4 +122,60 @@ pub enum NamingContractError {
     /// Walk produced an empty `FileTree`.
     #[error("naming contract walk produced zero FileTree elements")]
     EmptyTree,
+}
+
+/// Why a language adapter failed the uniform H1/H2 project contract (`wanted` gate + `per_file_support`).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectContractError {
+    /// Declared `per_file_support()` did not match expected capability.
+    #[error("expected per_file_support() == {expected:?}, got {actual:?}")]
+    PerFileSupportMismatch {
+        /// Expected per-file project capability.
+        expected: PerFileSupport,
+        /// Actual per-file project capability reported by the adapter.
+        actual: PerFileSupport,
+    },
+    /// Non-per-file language did not return `ProjectError::Unsupported` from `file_rows`.
+    #[error("expected ProjectError::Unsupported from file_rows on unsupported language")]
+    UnsupportedFileRowsDidNotRefuse,
+    /// Calling `project` with unrelated `wanted` relations failed instead of short-circuiting.
+    #[error("project with unrelated wanted relations failed: {0}")]
+    UnrelatedProjectFailed(ProjectError),
+    /// Calling `project` with unrelated `wanted` relations refused a malformed manifest (parser ran!).
+    #[error(
+        "project with unrelated wanted relations parsed/refused {} manifest(s)",
+        usize::from(*.refused_count)
+    )]
+    UnrelatedProjectParsedManifest {
+        /// Number of refused manifests reported despite unrelated `wanted`.
+        refused_count: Count,
+    },
+    /// Calling `project` with unrelated `wanted` relations emitted rows or partials.
+    #[error("project with unrelated wanted relations emitted rows or partials")]
+    UnrelatedProjectEmittedOutput,
+}
+
+/// Why a language adapter failed the uniform H3 syntax-rendering capability contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RenderContractError {
+    /// Declared `render_support()` did not match expected capability.
+    #[error("expected render_support() == {expected:?}, got {actual:?}")]
+    RenderSupportMismatch {
+        /// Expected syntax-rendering capability.
+        expected: RenderSupport,
+        /// Actual syntax-rendering capability reported by the adapter.
+        actual: RenderSupport,
+    },
+    /// Walking the recognized sample file failed.
+    #[error("render contract walk failed: {0}")]
+    WalkFailed(#[from] WalkError),
+    /// Non-rendering language returned an outcome other than canonical `RenderOutcome::Unsupported(24)`.
+    #[error("non-rendering language did not return canonical RenderOutcome::Unsupported(24)")]
+    NonCanonicalUnsupportedOutcome,
+    /// Rendering language returned an unexpected `WalkError` on an unknown probe context.
+    #[error("rendering language errored on unknown probe context: {0}")]
+    RenderProbeFailed(WalkError),
+    /// Walk callback was never invoked.
+    #[error("render contract walk never invoked visit callback")]
+    NoVisit,
 }

@@ -17,11 +17,11 @@ use ryo_language::{
     FileCompleteness, FileFacts, FileId, FileRelation, FileRows, FileTree, FileTreeWriter,
     FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits, LanguageNaming,
     NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Offset, OptionalCapability, Position, ProjectUse, Recognition, Relation,
-    RenderOutcome, RenderRequest, Rows, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact,
-    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkEngine as _,
-    WalkError, WalkRequest, WalkVocabulary, WordRequest,
+    NumberedWalk, Offset, OptionalCapability, Position, ProjectUse, Recognition, Relation, Rows,
+    SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
+    TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _, TypedReader as _,
+    UnknownName, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WalkVocabulary,
+    WordRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::Dictionary;
@@ -95,6 +95,7 @@ struct BatchWalk<I> {
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
     type File<'f> = WalkFileState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_relations::each_relation!(walk_no_fillers_except_token_link);
 
@@ -144,14 +145,6 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         vec.extend_from_slice(file.note_bytes);
         owned = Bytes::from(vec);
         *out = owned;
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

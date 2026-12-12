@@ -33,8 +33,8 @@ use ryo_relations::{
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, Position, RowCount, StoreFactory as _,
-    StoredRead as _, TableFill, Tables as _, WorkerShare,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowCount, RowNumber,
+    StoreFactory as _, StoredRead as _, TableColumns as _, TableFill, Tables as _, WorkerShare,
 };
 use ryo_tree::{FileTree, TreeWrite as _};
 use std::cell::RefCell;
@@ -1015,4 +1015,306 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     .expect("missing claimed provider returns Ok with PartialRead");
     assert_eq!(missing_cache.coverage(rel), RelationCoverage::Partial);
     assert_eq!(usize::from(missing_cache.partials_len()), 1_usize);
+}
+
+/// Fake `FactSource` that records the `Demand` it receives and populates only demanded columns
+/// with real sentinel values (leaving unrequested non-node columns zeroed), proving that shared
+/// tables are never under-filled when multiple rules read different column subsets.
+struct ColumnAwareFacts {
+    /// Demands observed across `fill` calls.
+    seen_demands: Vec<Demand>,
+}
+
+impl FactSource for ColumnAwareFacts {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn fill(
+        &mut self,
+        relation: Relation,
+        demand: &Demand,
+        words: &mut Dictionary,
+        out: &mut dyn TableFill,
+    ) -> FactAnswer {
+        self.seen_demands.push(demand.clone());
+        let is_demanded = |idx: usize| match demand {
+            Demand::Columns(cols) => cols
+                .0
+                .iter()
+                .any(|col| usize::try_from(u32::from(*col)).ok() == Some(idx)),
+            Demand::Exists | Demand::Key { .. } => false,
+        };
+        for (idx, kind) in CatalogService.kinds(relation).iter().enumerate() {
+            let mut col = out.take();
+            let val = if is_demanded(idx) {
+                match kind {
+                    CellKind::Symbol => {
+                        let _sentinel = words.intern(TextBytes::from(&b"sentinel"[..]));
+                        let id = words.intern(TextBytes::from(&b"fn_real"[..]));
+                        CellWord::from(u64::from(u32::from(id)))
+                    }
+                    CellKind::Node => CellWord::from((7_u64 << 32_u32) | 1_u64),
+                    CellKind::Span | CellKind::Number | CellKind::Flag => CellWord::from(1_u64),
+                    CellKind::File => CellWord::from(7_u64),
+                }
+            } else {
+                CellWord::from(0_u64)
+            };
+            col.push(val);
+            out.column(col);
+        }
+        FactAnswer::Answered(FillExtent::Asked)
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named(
+        &mut self,
+        _request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+
+    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+
+    fn render(
+        &mut self,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+}
+
+fn build_two_rule_column_bound(
+    snapshot: &CatalogSnapshot,
+    rel: Relation,
+    cols_rule_a: &[ColumnNumber],
+    cols_rule_b: &[ColumnNumber],
+) -> ryo_programs::BoundPrograms {
+    let fn_shape = snapshot.shape(rel).expect("Function shape").clone();
+    let calls = [
+        OperatorCall::Base(RelationInput::from(0_u32)),
+        OperatorCall::Base(RelationInput::from(1_u32)),
+    ];
+    let input_arrays = [
+        [PlanInput::Tree(TreeInput {
+            relation: RelationInput::from(0_u32),
+            catalog: rel,
+            slot: CatalogService.number_of(rel),
+            form: TreeForm::Elements,
+            columns: cols_rule_a,
+        })],
+        [PlanInput::Tree(TreeInput {
+            relation: RelationInput::from(1_u32),
+            catalog: rel,
+            slot: CatalogService.number_of(rel),
+            form: TreeForm::Elements,
+            columns: cols_rule_b,
+        })],
+    ];
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    for (idx, (call, inputs)) in calls.iter().zip(input_arrays.iter()).enumerate() {
+        ryo_operators::prepare::service::input(&mut logical, inputs[0], fn_shape.clone());
+        let node = ryo_operators::prepare::service::node(
+            &mut logical,
+            LogicalNode {
+                call,
+                inputs: PlanInputList(inputs),
+                scope: StepScope::PerFile,
+            },
+        );
+        ryo_operators::prepare::service::emit(
+            &mut logical,
+            ryo_operators::RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            node,
+            ColumnNumber::from(0_u32),
+        );
+    }
+    let mut prep_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let plan = prepare
+        .prepare(&logical, &[], &mut prep_dict)
+        .expect("prepare");
+    ryo_programs::bound_programs(
+        plan,
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Filled(rel), InputSource::Filled(rel)],
+        Vec::new(),
+    )
+}
+
+fn fill_two_rules_with_incoming(
+    snapshot: &CatalogSnapshot,
+    bound: &ryo_programs::BoundPrograms,
+    incoming: &Demand,
+    cols_rule_b: &[ColumnNumber],
+) -> ([u64; 16], usize, Vec<Demand>) {
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut run_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _reserved_zero = run_words.intern(TextBytes::from(&b"reserved_zero"[..]));
+    let mut file_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut facts = ColumnAwareFacts {
+        seen_demands: Vec::new(),
+    };
+    let facts_cell = RefCell::new(&mut facts);
+    let file_words_cell = RefCell::new(&mut file_words);
+    let word_cache_cell = RefCell::new(WordTranslationCache::default());
+    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let (lang, tree, hosted, walk) = (
+        LanguageName::from("test-lang".to_owned()),
+        FileTree::default(),
+        BTreeMap::new(),
+        LanguageWalkSnapshot::default(),
+    );
+    let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut inputs = FileInputs {
+        file: FileId::from(7_u32),
+        path: SourcePath::from("a.src"),
+        source: FileBytes::from(&b"abc"[..]),
+        tree: &tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: None,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound,
+        catalog: snapshot,
+        reader_store: &reader_store,
+        cache: &cache,
+        provider: Some(LentProvider {
+            facts: &facts_cell,
+            file_words: &file_words_cell,
+            language: &lang,
+            bounds: ExtentBounds {
+                home: FileId::from(7_u32),
+                elements: Count::from(4_usize),
+                bytes: Count::from(3_usize),
+            },
+            reserved: &reserved,
+            word_cache: &word_cache_cell,
+        }),
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        run_words_view: RunWordsView::Borrowed(&view_dict),
+        lazy_buffers: None,
+        refusal_out: None,
+        walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
+    };
+    PlanInputs::fill(
+        &mut inputs,
+        0_u32.into(),
+        incoming,
+        &mut buffers,
+        &mut run_words,
+    )
+    .expect("rule A fill");
+    let rule_b = Demand::Columns(ryo_operators::ColumnSet(
+        cols_rule_b.to_vec().into_boxed_slice(),
+    ));
+    PlanInputs::fill(
+        &mut inputs,
+        1_u32.into(),
+        &rule_b,
+        &mut buffers,
+        &mut run_words,
+    )
+    .expect("rule B reuses cached fill");
+    let FactRows::Lent(table) = PlanInputs::facts(&inputs, 1_u32.into()) else {
+        panic!("expected cached table");
+    };
+    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let r0 = RowNumber::from(0_u32);
+    let width = usize::from(reader.width());
+    let mut row0 = [0_u64; 16];
+    for (idx, slot) in row0.iter_mut().take(width).enumerate() {
+        let col = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        *slot = u64::from(reader.column(col).at(r0));
+    }
+    (row0, width, facts_cell.borrow().seen_demands.clone())
+}
+
+#[test]
+fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let rel = Relation::Function;
+    let width = CatalogService.kinds(rel).len();
+    assert!(
+        (3_usize..=16_usize).contains(&width),
+        "Function relation must have between 3 and 16 columns for partial-vs-full demand test"
+    );
+    let mid = width / 2_usize;
+    let cols_rule_a: Vec<ColumnNumber> = (0_usize..=mid)
+        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .collect();
+    let cols_rule_b: Vec<ColumnNumber> = (mid..width)
+        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .collect();
+    let bound = build_two_rule_column_bound(&snapshot, rel, &cols_rule_a, &cols_rule_b);
+
+    let partial = Demand::Columns(ryo_operators::ColumnSet(
+        cols_rule_a.clone().into_boxed_slice(),
+    ));
+    let full_cols: Box<[ColumnNumber]> = (0..width)
+        .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(u32::MAX)))
+        .collect();
+    let full = Demand::Columns(ryo_operators::ColumnSet(full_cols.clone()));
+
+    let (partial_row, partial_width, partial_demands) =
+        fill_two_rules_with_incoming(&snapshot, &bound, &partial, &cols_rule_b);
+    let (full_row, full_width, full_demands) =
+        fill_two_rules_with_incoming(&snapshot, &bound, &full, &cols_rule_b);
+
+    assert_eq!(partial_width, width);
+    assert_eq!(full_width, width);
+    assert_eq!(
+        partial_demands.len(),
+        1_usize,
+        "shared OnceCell slot must fill only once"
+    );
+    assert_eq!(
+        full_demands.len(),
+        1_usize,
+        "full-demand run must also fill once"
+    );
+    let Demand::Columns(forwarded) = &partial_demands[0] else {
+        panic!("PlanInputs::fill must forward Demand::Columns, not hardcoded Demand::Exists");
+    };
+    assert_eq!(
+        forwarded.0.as_ref(),
+        full_cols.as_ref(),
+        "PlanInputs::fill must union column demands across rules in the group"
+    );
+    assert_eq!(
+        &partial_row[..width],
+        &full_row[..width],
+        "partial unioned demand and full demand must produce 100% identical cells across all columns"
+    );
+    assert!(
+        partial_row[..width].iter().all(|&cell| cell != 0_u64),
+        "every column including FileId and Symbol must be non-zero (proving no column was silently under-filled)"
+    );
 }

@@ -15,7 +15,7 @@ pub(crate) struct FilePackageItem;
 // A manifest the tool refused declares nothing, so the files it would have held are missing.
 ryo_language::reads! {
     FilePackageItem => FilePackage, manifests(Linked) |input, symbols|
-    model wired: Wired<FilePlacement> = (Some(ModulesService.placed_in(&input.request.files, LinksService.modules_in(input)))) {
+    model wired: Wired<FilePlacement> = (Some(ModulesService.placed_in(input.request.files, LinksService.modules_in(input)))) {
         each (&wired.refused) as refused {
             partial refused.0 => Missing::Any;
         }

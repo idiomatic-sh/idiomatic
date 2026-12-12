@@ -61,9 +61,11 @@ fn shown(present: bool) -> Result<Value, NotesError> {
 /// Puts `probe` to `adapter` and says what it answered.
 fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
     match probe {
-        Probe::NoNote => adapter.note_in(&Bytes::default()).map(|_| SOMETHING),
+        Probe::NoNote => adapter
+            .note_in(ryo_language::ByteSlice::from(&[][..]))
+            .map(|_| SOMETHING),
         Probe::NotANote => adapter
-            .note_in(&Bytes::from(vec![2, 0, 0]))
+            .note_in(ryo_language::ByteSlice::from(&[2, 0, 0][..]))
             .map(|_| SOMETHING),
         Probe::Replaces => {
             let mut room = Bytes::from(vec![9, 9, 9, 9, 9, 9, 9, 9]);

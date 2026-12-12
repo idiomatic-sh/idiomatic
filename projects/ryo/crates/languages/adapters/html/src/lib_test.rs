@@ -97,16 +97,19 @@ fn probe_project_behavior() -> &'static str {
         path: FilePath::from("docs/index.html".to_owned()),
         state: ObservedEntryState::File,
     }]);
+    let root = RootPath::from(String::new());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
     let req = ProjectRequest {
-        root: RootPath::from(String::new()),
+        root: &root,
         repository: Repository::Disk,
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: observed.clone(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let done = reader
         .resolve(&req)

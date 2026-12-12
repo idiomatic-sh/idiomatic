@@ -1,19 +1,21 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 
 use super::types::LinkedProject;
+use crate::author::concepts::project_context::interface::ProjectContext as _;
+use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
-    ManifestInput, ProjectRequest, Resolved, SupportAnswer,
+    ManifestInput, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::ProjectUseCase;
+use crate::project::interface::{PerFileHandle, PerFileProject as _, ProjectUseCase};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -63,6 +65,46 @@ macro_rules! manifest_readings {
 
 ryo_relations::each_relation!(manifest_readings);
 
+/// Whether a project request's `wanted` relations intersect this language's supported relations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WantedMatch {
+    /// At least one wanted relation is answered by this language.
+    Matched,
+    /// No wanted relation is answered by this language.
+    Unmatched,
+}
+
+/// Reports whether `wanted` intersects the relations this language resolves per-file.
+fn wants_per_file<P>(wanted: &[Relation]) -> WantedMatch
+where
+    P: ProjectUseCase + ?Sized,
+{
+    if P::PerFile::SUPPORT == PerFileSupport::Supported
+        && wanted
+            .iter()
+            .any(|relation| P::PerFile::RELATIONS.contains(relation))
+    {
+        WantedMatch::Matched
+    } else {
+        WantedMatch::Unmatched
+    }
+}
+
+/// Reports whether `wanted` intersects the manifest relations declared as supported by `language`.
+fn wants_any_supported<P>(language: &P, wanted: &[Relation]) -> WantedMatch
+where
+    P: ProjectUseCase + ?Sized,
+{
+    if wanted
+        .iter()
+        .any(|&relation| manifest_coverage(language, relation) == Coverage::Answers)
+    {
+        WantedMatch::Matched
+    } else {
+        WantedMatch::Unmatched
+    }
+}
+
 impl<P, I> LinkedProject<P, I>
 where
     P: ProjectUseCase,
@@ -87,17 +129,31 @@ where
         manifest_coverage(&self.project, relation)
     }
 
+    fn per_file_support(&self) -> PerFileSupport {
+        P::PerFile::SUPPORT
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        P::PerFile::RELATIONS
+    }
+
     fn file_entries(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         entries: &mut ProjectEntries,
     ) {
+        if wants_per_file::<P>(request.wanted) == WantedMatch::Unmatched {
+            return;
+        }
+        let PerFileHandle::Supported(per_file) = self.project.per_file() else {
+            return;
+        };
         let instruments = &self.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
-        self.project.file_entries(request, file, bytes, entries);
+        per_file.file_entries(request, file, bytes, entries);
         let added = u64::try_from(entries.0.len().saturating_sub(before)).unwrap_or(u64::MAX);
         instruments.leave(
             start,
@@ -110,7 +166,7 @@ where
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
@@ -120,9 +176,24 @@ where
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
-        let outcome = self
-            .project
-            .file_rows(request, file, bytes, observed, symbols, rows);
+        let outcome = if P::PerFile::SUPPORT == PerFileSupport::Unsupported {
+            Err(ProjectError::Unsupported)
+        } else if wants_per_file::<P>(request.wanted) == WantedMatch::Unmatched {
+            Ok(Resolved {
+                refused: Vec::new(),
+                unlisted: Vec::new(),
+                consulted: Vec::new(),
+                observed_entries: ProjectContextService.receipt(observed),
+                derived: (),
+            })
+        } else {
+            match self.project.per_file() {
+                PerFileHandle::Unsupported => Err(ProjectError::Unsupported),
+                PerFileHandle::Supported(per_file) => {
+                    per_file.file_rows(request, file, bytes, observed, symbols, rows)
+                }
+            }
+        };
         let verdict = match &outcome {
             Ok(_) => OutcomeName::from(LanguageOutcome::Resolved),
             Err(ProjectError::Context { .. }) => OutcomeName::from(LanguageOutcome::Context),
@@ -144,7 +215,7 @@ where
 
     fn project(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         symbols: &mut Symbols,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn RowWriter,
@@ -152,6 +223,23 @@ where
         let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
+        if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {
+            instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
+            instruments.leave(
+                start,
+                &[MeasurementCount {
+                    name: CountName::from(LanguageCount::Refused),
+                    value: CountAmount::from(0_u64),
+                }],
+            );
+            return Ok(Resolved {
+                refused: Vec::new(),
+                unlisted: Vec::new(),
+                consulted: Vec::new(),
+                observed_entries: ProjectContextService.receipt(request.observed_entries),
+                derived: (),
+            });
+        }
         let resolved = self.project.resolve(request);
         match resolved {
             Ok(resolved) => {
@@ -190,7 +278,10 @@ where
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries) {
+    fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+        if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {
+            return;
+        }
         self.project.project_entries(request, entries);
     }
 }

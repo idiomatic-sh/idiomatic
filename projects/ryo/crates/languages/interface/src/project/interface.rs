@@ -5,10 +5,10 @@ use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
+    ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
-use ryo_relations::{FileId, RowWriter};
+use ryo_relations::{FileId, Relation, RowWriter};
 
 /// Generates one required manifest relation method per manifest catalog relation.
 macro_rules! manifest_methods {
@@ -24,15 +24,19 @@ macro_rules! manifest_methods {
     };
 }
 
-/// Repository manifest and cross-file project contract implemented by a language crate.
-pub trait ProjectUseCase: Send + Sync {
-    /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
-    type Derived: Send + Sync + 'static;
+/// Optional per-file project reader implemented only by languages that can resolve
+/// project relations for one file alone during a file visit.
+pub trait PerFileProject: Send + Sync {
+    /// Static per-file resolution support declared by this reader.
+    const SUPPORT: PerFileSupport;
+
+    /// Static project relations resolved per-file by this reader (`&[]` when unsupported).
+    const RELATIONS: &'static [Relation];
 
     /// Appends candidate entry paths needed for one file's project relations.
     fn file_entries(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         out: &mut ProjectEntries,
@@ -42,17 +46,47 @@ pub trait ProjectUseCase: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns `ProjectError::Unsupported` when the language only resolves project relations
-    /// across all files together, or `ProjectError::{Context, Manifest}` on failure.
+    /// Returns `ProjectError::{Context, Manifest}` on failure.
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
         symbols: &mut Symbols,
         rows: &mut impl RowWriter,
     ) -> Result<Resolved, ProjectError>;
+}
+
+/// Uninhabited [`PerFileProject`] marker for languages that only resolve project relations
+/// across the whole repository.
+///
+/// Setting `type PerFile = NoPerFileProject` makes returning [`PerFileHandle::Supported`] from
+/// [`ProjectUseCase::per_file`] statically impossible at compile time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoPerFileProject {}
+
+/// Static per-file project resolution capability returned by [`ProjectUseCase::per_file`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerFileHandle<'a, P: ?Sized> {
+    /// Language resolves single-file project rows through the borrowed `PerFileProject` handler.
+    Supported(&'a P),
+    /// Language does not resolve single-file project rows.
+    Unsupported,
+}
+
+/// Repository manifest and cross-file project contract implemented by a language crate.
+pub trait ProjectUseCase: Send + Sync {
+    /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
+    type Derived: Send + Sync + 'static;
+
+    /// Per-file project reader, or [`NoPerFileProject`] when this language only resolves
+    /// project relations across all files together.
+    type PerFile: PerFileProject;
+
+    /// Returns this language's per-file project reader when supported, or
+    /// [`PerFileHandle::Unsupported`] otherwise.
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile>;
 
     /// Manifest basenames recognized by this language.
     fn manifests(&self) -> &'static [ManifestName];
@@ -61,14 +95,17 @@ pub trait ProjectUseCase: Send + Sync {
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
 
     /// Appends candidate entry paths needed for the repository-wide project read.
-    fn project_entries(&self, request: &ProjectRequest, out: &mut ProjectEntries);
+    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries);
 
     /// Resolves repository manifests once per project request.
     ///
     /// # Errors
     ///
     /// Returns `ProjectError::Manifest` or `ProjectError::Context` if tools cannot run.
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError>;
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError>;
 
     ryo_relations::each_relation!(manifest_methods);
 }

@@ -240,28 +240,37 @@ where
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
     sorted.sort_unstable();
     let paths: Vec<&str> = sorted.iter().map(|(path, _)| *path).collect();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        .map(|(path, text)| ManifestFile {
+            path: FilePath::from((*path).to_owned()),
+            text: ManifestText::from((*text).to_owned()),
+        })
+        .collect();
+    let file_paths: Vec<FilePath> = paths
+        .iter()
+        .map(|path| FilePath::from((*path).to_owned()))
+        .collect();
+    let owned_notes: Vec<Bytes> = sorted
+        .iter()
+        .map(|(path, text)| notes_of(path, text))
+        .collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
+    let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: files
-            .iter()
-            .map(|(path, text)| ManifestFile {
-                path: FilePath::from((*path).to_owned()),
-                text: ManifestText::from((*text).to_owned()),
-            })
-            .collect(),
-        files: paths
-            .iter()
-            .map(|path| FilePath::from((*path).to_owned()))
-            .collect(),
-        notes: sorted
-            .iter()
-            .map(|(path, text)| notes_of(path, text))
-            .collect(),
-        wanted: vec![Relation::SourceDependency, Relation::AnalyzedSource],
+        root: &root,
+        manifests: &manifests,
+        files: &file_paths,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let contract = project();
     let resolved_result = contract.resolve(&request);

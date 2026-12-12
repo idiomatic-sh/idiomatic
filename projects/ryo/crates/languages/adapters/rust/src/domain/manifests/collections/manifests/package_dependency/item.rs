@@ -19,7 +19,7 @@ pub(crate) struct PackageDependencyItem;
 // not read, so what it declares is missing too: that is said of its own manifest, whose rows they are.
 ryo_language::reads! {
     PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
-    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService.located_of(&input.request.files, packages))) {
+    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService.located_of(input.request.files, packages))) {
         each (&located.packages.refused) as refused {
             partial PackagesService.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
         }

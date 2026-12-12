@@ -6,11 +6,11 @@
 use crate::domain::language::constants::MANIFESTS;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, Bytes, FileId, FilePackage, Files as _, FilesService,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, ObservedEntries,
-    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, RowWriter,
-    SourceDependency, SourcePath, Support, Symbols, WorkspaceMember, absent,
+    AbsenceCause, AnalyzedSource, FilePackage, Files as _, FilesService, ManifestDiagnostic,
+    ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency,
+    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency, SourcePath, Support,
+    WorkspaceMember, absent,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -27,26 +27,10 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -57,10 +41,10 @@ impl ProjectUseCase for ProjectContract {
         FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
-        let receipt = ProjectContextService.receipt(&request.observed_entries);
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        let receipt = ProjectContextService.receipt(request.observed_entries);
         Ok(Resolved {
             observed_entries: receipt,
             refused: Vec::new(),

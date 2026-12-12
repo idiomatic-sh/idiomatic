@@ -148,28 +148,36 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     }
 
     let manifest_text = r#"{"name":"demo"}"#;
+    let root = RootPath::from(String::new());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let manifests = [ManifestFile {
+        path: FilePath::from("package.json".to_owned()),
+        text: ManifestText::from(manifest_text.to_owned()),
+    }];
+    let files = [
+        FilePath::from("package.json".to_owned()),
+        FilePath::from("src/index.ts".to_owned()),
+        FilePath::from("src/helper.ts".to_owned()),
+        FilePath::from("src/App.vue".to_owned()),
+    ];
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
+    let wanted = [
+        Relation::SourceDependency,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ];
     let req = ProjectRequest {
-        root: RootPath::from(String::new()),
+        root: &root,
         repository: Repository::Disk,
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: vec![ManifestFile {
-            path: FilePath::from("package.json".to_owned()),
-            text: ManifestText::from(manifest_text.to_owned()),
-        }],
-        files: vec![
-            FilePath::from("package.json".to_owned()),
-            FilePath::from("src/index.ts".to_owned()),
-            FilePath::from("src/helper.ts".to_owned()),
-            FilePath::from("src/App.vue".to_owned()),
-        ],
-        notes,
-        wanted: vec![
-            Relation::SourceDependency,
-            Relation::FilePackage,
-            Relation::AnalyzedSource,
-        ],
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &manifests,
+        files: &files,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let mut proj_symbols = Symbols::default();
     let mut out = Collect::default();

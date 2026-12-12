@@ -11,9 +11,8 @@ use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Decoded as _, DecodedService, DecodedText,
-    ElementReads as _, ElementReadsService, Elements, ExpansionId, ExpansionMarks as _,
-    ExpansionMarksService, KindBits, NameText, Offset, Position, PropertyId, ReportText, Symbols,
-    TableBuilder,
+    ElementReads as _, ElementReadsService, Elements, ExpansionMarks as _, ExpansionMarksService,
+    KindBits, NameText, Offset, Position, PropertyId, ReportText, Symbols, TableBuilder,
 };
 use std::collections::BTreeMap;
 
@@ -21,20 +20,27 @@ use std::collections::BTreeMap;
 struct TableOutput<'a, 'b> {
     /// Element table builder under test.
     elements: &'a mut TableBuilder<'b>,
+    /// Active adopted macro host while replaying expansion arguments.
+    host: Option<Position>,
+    /// Next preorder element position to be written.
+    next: Position,
     /// Recorded macro expansion call sites by element position.
     origins: BTreeMap<Position, Position>,
 }
 
+impl TableOutput<'_, '_> {
+    /// Records expansion origin for the next element and advances `self.next`.
+    fn advance(&mut self) {
+        if let Some(host) = self.host {
+            let _prev: Option<Position> = self.origins.insert(self.next, host);
+        }
+        self.next = Position::from(u32::from(self.next).saturating_add(1_u32));
+    }
+}
+
 impl Output for TableOutput<'_, '_> {
-    fn string_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
-    fn numeric_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
     fn enter(&mut self, kind: KindBits, start: Offset) {
+        self.advance();
         BuildersService.enter_node(self.elements, kind, start);
     }
 
@@ -43,6 +49,7 @@ impl Output for TableOutput<'_, '_> {
     }
 
     fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
+        self.advance();
         match decoded {
             Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
             None => BuildersService.token(self.elements, kind, start, end),
@@ -76,15 +83,12 @@ impl Output for TableOutput<'_, '_> {
     }
 
     fn adopt(&mut self, host: Position) {
+        self.host = Some(host);
         ExpansionMarksService.adopt(self.elements, host);
     }
 
-    fn origin(&mut self, at: Position, host: Position, expansion: ExpansionId) {
-        let _prev: Option<Position> = self.origins.insert(at, host);
-        ExpansionMarksService.mark_expansion(self.elements, at, host, expansion);
-    }
-
     fn release(&mut self) {
+        self.host = None;
         ExpansionMarksService.release(self.elements);
     }
 }
@@ -248,6 +252,8 @@ pub(crate) fn made_by(adapter: &impl SyntaxPort, source: &str) -> Vec<Made> {
         let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, bytes);
         let mut out = TableOutput {
             elements: &mut builder,
+            host: None,
+            next: Position::from(0_u32),
             origins: BTreeMap::new(),
         };
         let result = adapter.read(SyntaxSource(source.as_bytes()), &mut out);

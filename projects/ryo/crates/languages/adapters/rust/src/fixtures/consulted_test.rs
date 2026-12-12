@@ -131,24 +131,31 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
         );
     }
     let contract = ryo_language::LinkedProject::new(project(), crate::fixtures::contract::QuietKit);
+    let search_scope = ryo_language::ProjectSearchScope::default();
+    let given_inventory = ryo_language::GivenProjectInventory::default();
+    let observed_entries = ryo_language::ObservedEntries::default();
+    let root = RootPath::from(
+        above
+            .path()
+            .join("repository")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let manifests = [manifest("Cargo.toml", workspace)];
+    let files = [ryo_language::FilePath::from("Cargo.toml".to_owned())];
+    let wanted = [ryo_language::Relation::WorkspaceMember];
     let resolved = read_project(
         &contract,
         &ryo_language::ProjectRequest {
-            search_scope: ryo_language::ProjectSearchScope::default(),
-            given_inventory: ryo_language::GivenProjectInventory::default(),
-            observed_entries: ryo_language::ObservedEntries::default(),
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
             repository: ryo_language::Repository::Disk,
-            root: RootPath::from(
-                above
-                    .path()
-                    .join("repository")
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-            manifests: vec![manifest("Cargo.toml", workspace)],
-            notes: Vec::new(),
-            files: vec![ryo_language::FilePath::from("Cargo.toml".to_owned())],
-            wanted: vec![ryo_language::Relation::WorkspaceMember],
+            root: &root,
+            manifests: &manifests,
+            notes: &[],
+            files: &files,
+            wanted: &wanted,
         },
         &mut ryo_language::Symbols::default(),
         &mut Collect::default(),
@@ -203,21 +210,28 @@ where
     let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
     let manifest_text = std::fs::read_to_string(root.join("Cargo.toml"))
         .unwrap_or_else(|err| panic!("read Cargo.toml failed: {err}"));
+    let search_scope = ryo_language::ProjectSearchScope::default();
+    let given_inventory = ryo_language::GivenProjectInventory::default();
+    let observed_entries = ryo_language::ObservedEntries::default();
+    let root_path = RootPath::from(root.to_string_lossy().into_owned());
+    let manifests = [manifest("Cargo.toml", &manifest_text)];
+    let files = [
+        ryo_language::FilePath::from("Cargo.toml".to_owned()),
+        ryo_language::FilePath::from(format!("{member}/Cargo.toml")),
+    ];
+    let wanted = [ryo_language::Relation::WorkspaceMember];
     let resolved = read_project(
         contract,
         &ryo_language::ProjectRequest {
-            search_scope: ryo_language::ProjectSearchScope::default(),
-            given_inventory: ryo_language::GivenProjectInventory::default(),
-            observed_entries: ryo_language::ObservedEntries::default(),
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
             repository: ryo_language::Repository::Disk,
-            root: RootPath::from(root.to_string_lossy().into_owned()),
-            manifests: vec![manifest("Cargo.toml", &manifest_text)],
-            notes: Vec::new(),
-            files: vec![
-                ryo_language::FilePath::from("Cargo.toml".to_owned()),
-                ryo_language::FilePath::from(format!("{member}/Cargo.toml")),
-            ],
-            wanted: vec![ryo_language::Relation::WorkspaceMember],
+            root: &root_path,
+            manifests: &manifests,
+            notes: &[],
+            files: &files,
+            wanted: &wanted,
         },
         &mut symbols,
         &mut out,

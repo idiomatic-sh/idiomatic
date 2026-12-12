@@ -12,21 +12,34 @@ use ryo_language::{
 pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applicability() -> String {
     let mut seen: Vec<String> = Vec::new();
     let contract = pep_contract();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let files = [FilePath::from("pyproject.toml".to_owned())];
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from(
+            "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n".to_owned(),
+        ),
+    }];
+    let wanted_meta = [Relation::ManifestDiagnostic, Relation::SyntaxError];
+    let wanted_both = [
+        Relation::ManifestDiagnostic,
+        Relation::SyntaxError,
+        Relation::PackageDependency,
+    ];
+    let wanted_unrelated = [Relation::SyntaxError];
     let mut request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        files: vec![FilePath::from("pyproject.toml".to_owned())],
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from(
-                "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n".to_owned(),
-            ),
-        }],
-        notes: vec![],
-        wanted: vec![Relation::ManifestDiagnostic, Relation::SyntaxError],
+        root: &root,
+        files: &files,
+        manifests: &manifests,
+        notes: &[],
+        wanted: &wanted_meta,
     };
     match contract.resolve(&request) {
         Ok(metadata) => {
@@ -49,7 +62,7 @@ pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applica
         }
         Err(error) => seen.push(format!("{error:?}")),
     }
-    request.wanted.push(Relation::PackageDependency);
+    request.wanted = &wanted_both;
     match contract.resolve(&request) {
         Ok(both) => {
             seen.push(format!("{:?}", both.refused.len()));
@@ -77,7 +90,7 @@ pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applica
         }
         Err(error) => seen.push(format!("{error:?}")),
     }
-    request.wanted = vec![Relation::SyntaxError];
+    request.wanted = &wanted_unrelated;
     match contract.resolve(&request) {
         Ok(unrelated) => {
             seen.push(format!("{:?}", unrelated.refused.is_empty()));

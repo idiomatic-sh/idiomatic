@@ -38,16 +38,19 @@ fn subject((): Input) -> Result<Value, Failure> {
         path: FilePath::from("index.html".to_owned()),
         state: ObservedEntryState::File,
     }]);
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let root = RootPath::from(String::new());
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: observed.clone(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let mut entries = ProjectEntries::default();
     language.project_entries(&request, &mut entries);

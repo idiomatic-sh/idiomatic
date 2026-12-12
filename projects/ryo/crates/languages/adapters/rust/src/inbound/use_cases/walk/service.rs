@@ -32,13 +32,9 @@ use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Coverage, Demand, Dictionary, FieldNames, FileCompleteness,
     FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, KindBits,
-    NameText, NamedRequest, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest,
-    Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
-    WalkVocabulary,
+    NameText, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness,
+    TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds, WalkVocabulary,
 };
-
-/// Unprovable render reason code preserved from build 139.
-const UNRENDERED_REASON: u8 = 24;
 
 /// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
 macro_rules! written {
@@ -87,6 +83,8 @@ where
         = WalkFile<'f, N>
     where
         Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
 
     written! {
         annotates: Annotates => AnnotatesItem;
@@ -311,16 +309,6 @@ where
         let notes = file.notes;
         let FileParts { tree, .. } = FileViewService.split(&mut file.view);
         notes.write(&FactExtractionService.note_of(&tree), out);
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::Unsupported(RenderReason::from(
-            UNRENDERED_REASON,
-        )))
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

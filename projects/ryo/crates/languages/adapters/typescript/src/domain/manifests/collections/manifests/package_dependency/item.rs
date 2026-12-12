@@ -15,7 +15,7 @@ pub(crate) struct PackageDependencyItem;
 
 ryo_language::reads! {
     PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
-    model projection: PackageProjection<Dependency> = (Some(PackagesService.dependencies(&input.request.files, LinksService.packages_in(input)))) {
+    model projection: PackageProjection<Dependency> = (Some(PackagesService.dependencies(input.request.files, LinksService.packages_in(input)))) {
         each (&projection.refused) as refused {
             partial refused.reason.as_ref() => ryo_language::Missing::Any;
         }

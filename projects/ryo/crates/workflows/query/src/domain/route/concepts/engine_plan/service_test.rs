@@ -26,10 +26,10 @@ use ryo_language::{
     LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest, NumberedWalk,
     ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
     PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectToRead, ProjectUse, Recognition, RenderOutcome, RenderRequest, Resolved,
-    RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService,
-    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
-    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService, SyntaxCompleteness,
+    TableFill, TextBytes, TextCarriage, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName,
+    UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -289,6 +289,7 @@ macro_rules! all_but_function {
 
 impl Fillers for ExtWalk {
     type File<'f> = ExtFileState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
     fn function(
@@ -341,14 +342,6 @@ impl Fillers for ExtWalk {
         _source: ByteSlice<'_>,
         _out: &mut Bytes,
     ) {
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -477,9 +470,17 @@ impl ProjectEngine for NoopProjectEngine {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -488,14 +489,14 @@ impl ProjectEngine for NoopProjectEngine {
 
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut ryo_language::Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Err(ProjectError::Unsupported)
     }
 
     fn manifest_names(&self) -> &'static [ManifestName] {
@@ -508,14 +509,14 @@ impl ProjectEngine for NoopProjectEngine {
 
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
         _out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 pub(crate) struct ExtLanguagePort {

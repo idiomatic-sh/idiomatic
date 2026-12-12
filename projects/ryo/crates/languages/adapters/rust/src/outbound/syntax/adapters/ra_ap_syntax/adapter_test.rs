@@ -11,8 +11,8 @@ use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
-    ExpansionId, ExpansionMarks as _, ExpansionMarksService, KindBits, NameText, Offset, Position,
-    PropertyId, ReportText, Symbols, TOKEN, TableBuilder,
+    ExpansionMarks as _, ExpansionMarksService, KindBits, NameText, Offset, Position, PropertyId,
+    ReportText, Symbols, TOKEN, TableBuilder,
 };
 use std::path::{Path, PathBuf};
 
@@ -23,14 +23,6 @@ struct TableOutput<'a, 'b> {
 }
 
 impl Output for TableOutput<'_, '_> {
-    fn string_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
-    fn numeric_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
     fn enter(&mut self, kind: KindBits, start: Offset) {
         BuildersService.enter_node(self.elements, kind, start);
     }
@@ -74,10 +66,6 @@ impl Output for TableOutput<'_, '_> {
 
     fn adopt(&mut self, host: Position) {
         ExpansionMarksService.adopt(self.elements, host);
-    }
-
-    fn origin(&mut self, at: Position, host: Position, expansion: ExpansionId) {
-        ExpansionMarksService.mark_expansion(self.elements, at, host, expansion);
     }
 
     fn release(&mut self) {

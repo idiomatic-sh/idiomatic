@@ -11,11 +11,11 @@ use crate::subject::{
     FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
     LanguageNaming, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest,
     NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation, RenderOutcome,
-    RenderRequest, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    Symbols, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
-    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
-    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
+    ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation, ReportText, RowNumber,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
+    TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
+    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary, WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
@@ -131,6 +131,7 @@ macro_rules! compact_methods {
 
 impl Fillers for PooledFillWalk {
     type File<'f> = PooledFillState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_pooled);
 
     compact_methods! {
@@ -153,9 +154,6 @@ impl Fillers for PooledFillWalk {
             request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
         }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
-            Ok(RenderOutcome::NotApplicable)
-        }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_FUNC) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }

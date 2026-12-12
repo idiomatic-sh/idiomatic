@@ -3,10 +3,12 @@
 
 use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    Bytes, FileId, GivenProjectInventory, ObservedEntries, PrimaryFileRole, ProjectEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
+    Bytes, FileId, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
+    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
 };
 
 /// Scenarios exercising `ProjectContract`.
@@ -16,7 +18,7 @@ enum Scenario {
     EmptyResolve,
     /// Markdown declares no manifests, so a README path is a source file rather than a manifest.
     PrimaryRole,
-    /// Calling `file_rows` returns `ProjectError::Unsupported`.
+    /// Calling `file_rows` through `LinkedProject` returns `ProjectError::Unsupported`.
     PerFileUnsupported,
 }
 
@@ -26,41 +28,6 @@ type Input = Scenario;
 type Value = &'static str;
 /// Project error type.
 type Failure = ProjectError;
-
-/// Minimal no-op `RowWriter` for testing `file_rows` refusal.
-struct EmptyRowWriter;
-
-/// Implements `Rows<Row>` as a no-op for every catalog relation on `EmptyRowWriter`.
-macro_rules! noop_rows {
-    (
-        $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )*
-    ) => {
-        $(
-            $(
-                impl ryo_language::Rows<ryo_language::$row> for EmptyRowWriter {
-                    fn write(&mut self, _row: ryo_language::$row) {}
-
-                    fn partial(
-                        &mut self,
-                        _cause: ryo_language::ReportText<'_>,
-                        _missing: ryo_language::Missing,
-                    ) {
-                    }
-
-                    fn partial_at(
-                        &mut self,
-                        _file: FileId,
-                        _cause: ryo_language::ReportText<'_>,
-                        _missing: ryo_language::Missing,
-                    ) {
-                    }
-                }
-            )*
-        )*
-    };
-}
-
-ryo_language::each_relation!(noop_rows);
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -87,27 +54,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `ProjectContract` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let contract = ProjectContract::new();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     match scenario {
         Scenario::EmptyResolve => {
             let mut entries = ProjectEntries::default();
             contract.project_entries(&request, &mut entries);
-            contract.file_entries(
-                &request,
-                FileId::from(0_u32),
-                &Bytes::default(),
-                &mut entries,
-            );
             let resolved = contract.resolve(&request)?;
             if contract.manifests().is_empty() && resolved.refused.is_empty() {
                 Ok("0,0")
@@ -123,9 +88,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             })
         }
         Scenario::PerFileUnsupported => {
+            let linked = LinkedProject::new(contract, QuietKit);
+            assert_eq!(linked.per_file_support(), PerFileSupport::Unsupported);
             let mut symbols = Symbols::default();
-            let mut out = EmptyRowWriter;
-            drop(contract.file_rows(
+            let mut out = ProjectFileRows::new();
+            drop(linked.file_rows(
                 &request,
                 FileId::from(0_u32),
                 &Bytes::default(),

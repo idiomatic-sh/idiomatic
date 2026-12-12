@@ -3,11 +3,11 @@
 use super::support::{empty_contract, fake_contract};
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
 use crate::fixtures::projects::notes_of;
-use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
 use ryo_language::{
-    EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile, ManifestText,
-    ObservedEntries, ObservedEntryState, ProjectEntries, ProjectRequest, ProjectSearchScope,
-    Relation, Repository, RootPath,
+    ByteSlice, EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile,
+    ManifestText, ObservedEntries, ObservedEntryState, ProjectEntries, ProjectRequest,
+    ProjectSearchScope, Relation, Repository, RootPath,
 };
 
 /// Captures `ProjectNamespaceMembershipRow` records from `file_rows`.
@@ -90,11 +90,7 @@ fn shown_namespace_rows(
 ) -> Vec<String> {
     use ryo_language::SymbolTable as _;
     let text = |sym: ryo_language::Symbol| -> &str {
-        match ryo_language::SymbolTableService.text_of(
-            symbols,
-            ryo_language::ByteSlice::from(&b""[..]),
-            sym,
-        ) {
+        match ryo_language::SymbolTableService.text_of(symbols, ByteSlice::from(&b""[..]), sym) {
             ryo_language::SymbolText::Text(name) => <&str>::from(name),
             ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => "",
         }
@@ -118,22 +114,31 @@ fn shown_namespace_rows(
 /// Verifies Python files are examined when a link relation is requested.
 pub(in super::super) fn python_files_examined_for_links() -> String {
     let contract = fake_contract();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from("[project]\nname = \"demo\"\n".to_owned()),
+    }];
+    let files = [
+        FilePath::from("a.py".to_owned()),
+        FilePath::from("b.py".to_owned()),
+    ];
+    let owned_notes = [notes_of("a.py", "import b\n"), notes_of("b.py", "x = 1\n")];
+    let notes = [owned_notes[0].as_slice(), owned_notes[1].as_slice()];
+    let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from("[project]\nname = \"demo\"\n".to_owned()),
-        }],
-        files: vec![
-            FilePath::from("a.py".to_owned()),
-            FilePath::from("b.py".to_owned()),
-        ],
-        notes: vec![notes_of("a.py", "import b\n"), notes_of("b.py", "x = 1\n")],
-        wanted: vec![Relation::SourceDependency, Relation::AnalyzedSource],
+        root: &root,
+        manifests: &manifests,
+        files: &files,
+        notes: &notes,
+        wanted: &wanted,
     };
     let resolved = match contract.resolve(&request) {
         Ok(resolved) => resolved,
@@ -154,36 +159,37 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         FilePath::from("pkg/__init__.py".to_owned()),
         FilePath::from("pkg/mod.py".to_owned()),
     ];
-    let notes = vec![
+    let notes = [
         notes_of("app.py", "import pkg.mod\n"),
         notes_of("pkg/__init__.py", ""),
         notes_of("pkg/mod.py", ""),
     ];
+    let search_scope = ProjectSearchScope::Declared(vec![FilePath::from(String::new())]);
+    let given_inventory = GivenProjectInventory::default();
+    let empty_observed = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    let wanted = [Relation::ProjectNamespaceMembership];
     let mut request = ProjectRequest {
-        search_scope: ProjectSearchScope::Declared(vec![FilePath::from(String::new())]),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &empty_observed,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: files.clone(),
-        notes,
-        wanted: vec![Relation::ProjectNamespaceMembership],
+        root: &root,
+        manifests: &[],
+        files: &files,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
     contract.project_entries(&request, &mut entries);
     let mut file_entries = ProjectEntries::default();
-    contract.file_entries(
-        &request,
-        FileId::from(0_u32),
-        &request.notes[0],
-        &mut file_entries,
-    );
+    contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
     let has_candidates = !entries.0.is_empty();
     let observed = observed_for_files(&entries, &files);
     let observations = observed.as_slice().to_vec();
-    request.observed_entries = observed;
+    request.observed_entries = &observed;
     let resolved = match contract.resolve(&request) {
         Ok(resolved) => resolved,
         Err(error) => return format!("err:{error:?}"),
@@ -216,24 +222,32 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             FilePath::from("packages/lib_one/src".to_owned()),
         ],
     ] {
+        let search_scope = ProjectSearchScope::Declared(search);
+        let given_inventory = GivenProjectInventory::default();
+        let empty_observed = ObservedEntries::default();
+        let root = RootPath::from(String::new());
+        let note_slices: Vec<ByteSlice<'_>> =
+            notes.iter().map(ryo_language::Bytes::as_slice).collect();
+        let wanted_relations = [Relation::ProjectNamespaceMembership];
         let skeleton = ProjectRequest {
-            search_scope: ProjectSearchScope::Declared(search),
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &empty_observed,
             repository: Repository::Given,
-            root: RootPath::from(String::new()),
-            manifests: Vec::new(),
-            files: files.clone(),
-            notes: Vec::new(),
-            wanted: vec![Relation::ProjectNamespaceMembership],
+            root: &root,
+            manifests: &[],
+            files: &files,
+            notes: &[],
+            wanted: &wanted_relations,
         };
         let mut whole = ProjectRequest {
-            notes: notes.clone(),
-            ..skeleton.clone()
+            notes: &note_slices,
+            ..skeleton
         };
         let mut candidates = ProjectEntries::default();
         contract.project_entries(&whole, &mut candidates);
-        whole.observed_entries = observed_for_files(&candidates, &files);
+        let whole_observed = observed_for_files(&candidates, &files);
+        whole.observed_entries = &whole_observed;
         let resolved = match contract.resolve(&whole) {
             Ok(resolved) => resolved,
             Err(error) => return format!("whole-err:{error:?}"),
@@ -298,32 +312,39 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         FilePath::from("root_absent".to_owned()),
         FilePath::from("root_present".to_owned()),
     ];
+    let search_scope = ProjectSearchScope::Declared(search);
+    let given_inventory = GivenProjectInventory {
+        entries: vec![
+            EntryObservation {
+                path: FilePath::from("root_present/pkg".to_owned()),
+                state: ObservedEntryState::Directory,
+            },
+            EntryObservation {
+                path: FilePath::from("root_present/pkg/__init__.py".to_owned()),
+                state: ObservedEntryState::File,
+            },
+            EntryObservation {
+                path: FilePath::from("root_present/pkg/sub.py".to_owned()),
+                state: ObservedEntryState::File,
+            },
+        ],
+        completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let empty_observed = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let files = [FilePath::from("app.py".to_owned())];
+    let note_slices = [note.as_slice()];
+    let wanted = [Relation::ProjectNamespaceMembership];
     let mut given_req = ProjectRequest {
-        search_scope: ProjectSearchScope::Declared(search),
-        given_inventory: GivenProjectInventory {
-            entries: vec![
-                EntryObservation {
-                    path: FilePath::from("root_present/pkg".to_owned()),
-                    state: ObservedEntryState::Directory,
-                },
-                EntryObservation {
-                    path: FilePath::from("root_present/pkg/__init__.py".to_owned()),
-                    state: ObservedEntryState::File,
-                },
-                EntryObservation {
-                    path: FilePath::from("root_present/pkg/sub.py".to_owned()),
-                    state: ObservedEntryState::File,
-                },
-            ],
-            completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        },
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &empty_observed,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: vec![FilePath::from("app.py".to_owned())],
-        notes: vec![note.clone()],
-        wanted: vec![Relation::ProjectNamespaceMembership],
+        root: &root,
+        manifests: &[],
+        files: &files,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
     contract.project_entries(&given_req, &mut project_entries);
@@ -357,7 +378,7 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
             FilePath::from("root_present/pkg/sub.py".to_owned()),
         ],
     );
-    given_req.observed_entries = observed;
+    given_req.observed_entries = &observed;
     let resolved = match contract.resolve(&given_req) {
         Ok(resolved) => resolved,
         Err(err) => return format!("resolve:{err:?}"),

@@ -16,13 +16,10 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
     Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NamedRequest, Relation, RelationsItem, RenderOutcome, RenderReason,
-    RenderRequest, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError,
-    WalkKinds, WalkVocabulary,
+    FixedNames, KindBits, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
+    WalkVocabulary,
 };
-
-/// Unprovable render reason code preserved from build 139.
-const UNRENDERED_REASON: u8 = 24;
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
 macro_rules! written {
@@ -64,6 +61,8 @@ where
         = MarkdownFile<'f>
     where
         Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
 
     written! {
         comment: Comment => CommentItem;
@@ -278,16 +277,6 @@ where
         _bytes: ByteSlice<'_>,
         _out: &mut Bytes,
     ) {
-    }
-
-    fn render(
-        _file: &mut MarkdownFile<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::Unsupported(RenderReason::from(
-            UNRENDERED_REASON,
-        )))
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

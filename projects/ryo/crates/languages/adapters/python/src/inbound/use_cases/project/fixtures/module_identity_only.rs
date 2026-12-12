@@ -70,19 +70,26 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         notes: postcard(),
         instruments: QuietKit,
     });
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from("project".to_owned());
+    let files = [FilePath::from("module.py".to_owned())];
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from(NOT_TOML.to_owned()),
+    }];
+    let wanted = [Relation::ModuleIdentity];
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Given,
-        root: RootPath::from("project".to_owned()),
-        files: vec![FilePath::from("module.py".to_owned())],
-        notes: vec![],
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from(NOT_TOML.to_owned()),
-        }],
-        wanted: vec![Relation::ModuleIdentity],
+        root: &root,
+        files: &files,
+        notes: &[],
+        manifests: &manifests,
+        wanted: &wanted,
     };
     let outcome = contract.resolve(&request);
     seen.push(format!("{:?}", lookups.count()));
@@ -166,7 +173,7 @@ where
 {
     fn resolve(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
     ) -> Result<crate::domain::module_context::types::ModuleContexts, ProjectError> {
         let _previous_lookups = self.seen.lookups.fetch_add(1_usize, Ordering::Relaxed);
         let _previous_manifests = self
@@ -184,7 +191,7 @@ where
 
     fn directory_presence(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         path: &FilePath,
     ) -> Option<crate::domain::project_namespace::types::EntryPresence> {
         self.inner.directory_presence(request, path)

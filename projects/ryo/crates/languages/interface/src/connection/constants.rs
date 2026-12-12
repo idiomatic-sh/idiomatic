@@ -15,6 +15,9 @@ pub(super) const IMPACT_LEXICALLY_COMPLETE: &[u8] = b"lexically-complete";
 /// Query vocabulary spelling for `TreeImpact::Incomplete`.
 pub(super) const IMPACT_INCOMPLETE: &[u8] = b"incomplete";
 
+/// Canonical `RenderReason` code returned by the wrapper when a language does not support syntax rendering.
+pub const UNRENDERED_LANGUAGE_REASON: u8 = 24;
+
 /// Expands to the calling language crate's `CARGO_PKG_VERSION`.
 #[doc(hidden)]
 #[macro_export]

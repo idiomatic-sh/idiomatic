@@ -556,7 +556,7 @@ ryo_language::each_relation!(collect_rows);
 /// Propagates any `ProjectError` returned by `project`.
 pub(crate) fn read_project<P>(
     project: &P,
-    request: &ProjectRequest,
+    request: &ProjectRequest<'_>,
     symbols: &mut Symbols,
     out: &mut Collect,
 ) -> Result<Resolved, ProjectError>

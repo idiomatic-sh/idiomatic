@@ -2259,27 +2259,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -2567,27 +2547,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -2935,27 +2895,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -3287,27 +3227,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -3614,27 +3534,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -3958,27 +3858,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -4397,27 +4277,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -5258,7 +5118,6 @@ then.findings = [
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
-  { rule = 'idiomatic.ryo/contract/contract#template', path = 'demo/src/inbound/use_cases/project/use_case.rs' },
 ]
 
 [[scenarios]]
@@ -5462,27 +5321,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -5813,27 +5652,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -6249,27 +6068,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -6682,27 +6481,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -7115,27 +6894,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -7504,27 +7263,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -7926,27 +7665,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -8397,27 +8116,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -8839,27 +8538,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -9365,27 +9044,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -9837,27 +9496,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -10261,27 +9900,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -10693,27 +10312,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -11119,27 +10718,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -11627,27 +11206,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -12063,27 +11622,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -12621,27 +12160,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -13169,27 +12688,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -13606,27 +13105,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -14083,27 +13562,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -14536,27 +13995,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -15013,27 +14452,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -15490,27 +14909,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -16111,27 +15510,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -16986,27 +16365,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -17978,27 +17337,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -18852,27 +18191,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -19726,27 +19045,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -20432,27 +19731,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -20934,27 +20213,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -21434,27 +20693,7 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ryo_language::ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = ryo_language::NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]

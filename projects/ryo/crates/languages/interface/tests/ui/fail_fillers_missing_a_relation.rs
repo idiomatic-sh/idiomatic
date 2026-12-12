@@ -1,9 +1,9 @@
 //! fillers_missing_a_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, Dictionary, FileCompleteness, FileRows,
-    FillCompleteness, Fillers, KindBits, NamedRequest, RenderOutcome, RenderRequest,
-    SyntaxCompleteness, TableFill, TextCarriage, WalkError, WalkVocabulary,
+    AbsenceCause, ByteSlice, Bytes, Coverage, FileCompleteness, FileRows, FillCompleteness,
+    Fillers, KindBits, NamedRequest, SyntaxCompleteness, TableFill, TextCarriage, WalkError,
+    WalkVocabulary,
 };
 
 macro_rules! all_but_function_entry {
@@ -23,6 +23,7 @@ struct Missing;
 
 impl Fillers for Missing {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(all_but_function);
 
@@ -50,14 +51,6 @@ impl Fillers for Missing {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

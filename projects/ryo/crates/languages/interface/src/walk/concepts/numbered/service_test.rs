@@ -14,7 +14,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{Connection as _, Fillers};
+use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 use crate::connection::service::ConnectionService;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, FillCompleteness,
@@ -24,11 +24,10 @@ use crate::connection::types::{
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch, WalkUseCase};
 use instrumentation::Off;
-use ryo_operators::{RenderOutcome, RenderRequest, TextCarriage};
+use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Expansions, FileId, NO_SYMBOL, OptionalCapability, Relation, UnknownName,
 };
-use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Offset, Position, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
@@ -42,6 +41,7 @@ macro_rules! stub_walk {
 
         impl Fillers for $name {
             type File<'f> = ();
+            type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
             fn completeness(_: &()) -> FileCompleteness {
                 FileCompleteness {
@@ -67,13 +67,6 @@ macro_rules! stub_walk {
                     .collect()
             }
             fn notes(_: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-            fn render(
-                _: &mut (),
-                _: RenderRequest<'_>,
-                _: &mut Dictionary,
-            ) -> Result<RenderOutcome, WalkError> {
-                Ok(RenderOutcome::NotApplicable)
-            }
             fn spells(kind: KindBits) -> TextCarriage {
                 if u16::from(kind) == 2_u16 {
                     TextCarriage::Carries
@@ -318,6 +311,7 @@ struct GatedWalk {
 
 impl Fillers for GatedWalk {
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
     fn completeness((): &()) -> FileCompleteness {
         FileCompleteness {
@@ -343,13 +337,6 @@ impl Fillers for GatedWalk {
             .collect()
     }
     fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-    fn render(
-        (): &mut (),
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

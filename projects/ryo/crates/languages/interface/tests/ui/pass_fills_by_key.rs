@@ -2,11 +2,11 @@
 
 use ryo_language::{
     AbsenceCause, ByteSlice, ByteSpan, Bytes, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
-    FileCompleteness, FileId, FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers,
-    FrozenDictionary, KeyedFillItem, KindBits, Missing, NamedRequest, NodeId, Offset, Position,
-    Relation, RenderOutcome, RenderRequest, ReportText, Rows, Symbol, SyntaxCompleteness,
-    TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, WalkError, WalkVocabulary,
+    ColumnNumber, Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId,
+    FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers, FrozenDictionary,
+    KeyedFillItem, KindBits, Missing, NamedRequest, NodeId, Offset, Position, Relation, ReportText,
+    Rows, Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
+    TokenLinkRow, WalkError, WalkVocabulary,
 };
 
 struct KeyedWalk;
@@ -53,6 +53,7 @@ ryo_language::fills! {
 
 impl Fillers for KeyedWalk {
     type File<'f> = KeyedFile;
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -80,14 +81,6 @@ impl Fillers for KeyedWalk {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

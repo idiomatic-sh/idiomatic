@@ -5,7 +5,7 @@ use super::schemas::{note_from, write_as};
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
-use ryo_language::Bytes;
+use ryo_language::{ByteSlice, Bytes};
 
 /// The `postcard` notes adapter.
 #[derive(Debug)]
@@ -16,7 +16,7 @@ impl NotesPort for NotesPostcardAdapter {
         write_as(note, out);
     }
 
-    fn note_in(&self, bytes: &Bytes) -> Result<Note, NotesError> {
+    fn note_in(&self, bytes: ByteSlice<'_>) -> Result<Note, NotesError> {
         note_from(bytes)
     }
 }

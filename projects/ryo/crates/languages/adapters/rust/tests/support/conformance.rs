@@ -891,23 +891,29 @@ fn check_manifest_fixtures(
         let root = manifests_root.join(case_name);
         let loaded =
             load_manifest_case(&mut *reader, &mut tree, &mut walk_symbols, case_name, &root)?;
+        let root_path = RootPath::from(root.to_string_lossy().into_owned());
+        let search_scope = ProjectSearchScope::default();
+        let given_inventory = GivenProjectInventory::default();
+        let observed_entries = ObservedEntries::default();
+        let note_slices: Vec<ByteSlice<'_>> = loaded.notes.iter().map(Bytes::as_slice).collect();
+        let wanted = [
+            Relation::PackageDependency,
+            Relation::WorkspaceMember,
+            Relation::FilePackage,
+            Relation::SourceDependency,
+            Relation::AnalyzedSource,
+            Relation::ManifestDiagnostic,
+        ];
         let req = ProjectRequest {
-            root: RootPath::from(root.to_string_lossy().into_owned()),
+            root: &root_path,
             repository: Repository::Disk,
-            search_scope: ProjectSearchScope::default(),
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
-            manifests: loaded.manifests,
-            files: loaded.files.clone(),
-            notes: loaded.notes,
-            wanted: vec![
-                Relation::PackageDependency,
-                Relation::WorkspaceMember,
-                Relation::FilePackage,
-                Relation::SourceDependency,
-                Relation::AnalyzedSource,
-                Relation::ManifestDiagnostic,
-            ],
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
+            manifests: &loaded.manifests,
+            files: &loaded.files,
+            notes: &note_slices,
+            wanted: &wanted,
         };
         let mut symbols = Symbols::default();
         let mut out = Collect::default();
@@ -1071,5 +1077,21 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     check_suite_and_corpus(&linked, &fixtures_root, &mut seen_spelled)?;
     let unreachable = load_unreachable_kinds(&fixtures_root)?;
     verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
+    ryo_language::check_project_wanted_gate(
+        &linked,
+        ryo_language::BrokenManifestProbe::Broken {
+            path: SourcePath::from("Cargo.toml"),
+            text: ByteSlice::from(b"[package\nbroken".as_slice()),
+        },
+        ryo_language::PerFileSupport::Unsupported,
+    )
+    .map_err(|err| format!("rust project wanted-gate contract failed: {err}"))?;
+    ryo_language::check_render_capability(
+        &linked,
+        SourcePath::from("probe.rs"),
+        ByteSlice::from(b"fn main() {}\n".as_slice()),
+        ryo_language::RenderSupport::Unsupported,
+    )
+    .map_err(|err| format!("rust render capability contract failed: {err}"))?;
     Ok(())
 }

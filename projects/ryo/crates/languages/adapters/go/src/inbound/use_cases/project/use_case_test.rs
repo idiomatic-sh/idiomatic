@@ -128,40 +128,52 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         Coverage::Absent(AbsenceCause::NotYetRead)
     );
     let contract = fake_project();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        // The manifests are the files the language names as its manifests, as the engine hands them over, whether or not the
+        // language also reads them as source (a `go.mod` is both).
+        .filter(|(path, _)| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            contract
+                .manifests()
+                .iter()
+                .any(|manifest| <&str>::from(*manifest) == name)
+        })
+        .map(|(path, text)| ManifestFile {
+            path: FilePath::from((*path).to_owned()),
+            text: ManifestText::from((*text).to_owned()),
+        })
+        .collect();
+    let file_paths: Vec<FilePath> = files
+        .iter()
+        .map(|(path, _)| FilePath::from((*path).to_owned()))
+        .collect();
+    let owned_notes: Vec<ryo_language::Bytes> = files
+        .iter()
+        .map(|(path, text)| notes_of(path, text))
+        .collect();
+    let note_slices: Vec<ryo_language::ByteSlice<'_>> = owned_notes
+        .iter()
+        .map(ryo_language::Bytes::as_slice)
+        .collect();
+    let wanted = match asked {
+        Asked::Links => vec![Relation::SourceDependency],
+        Asked::Nothing => Vec::new(),
+    };
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: files
-            .iter()
-            // The manifests are the files the language names as its manifests, as the engine hands them over, whether or not the
-            // language also reads them as source (a `go.mod` is both).
-            .filter(|(path, _)| {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                contract
-                    .manifests()
-                    .iter()
-                    .any(|manifest| <&str>::from(*manifest) == name)
-            })
-            .map(|(path, text)| ManifestFile {
-                path: FilePath::from((*path).to_owned()),
-                text: ManifestText::from((*text).to_owned()),
-            })
-            .collect(),
-        files: files
-            .iter()
-            .map(|(path, _)| FilePath::from((*path).to_owned()))
-            .collect(),
-        notes: files
-            .iter()
-            .map(|(path, text)| notes_of(path, text))
-            .collect(),
-        wanted: match asked {
-            Asked::Links => vec![Relation::SourceDependency],
-            Asked::Nothing => Vec::new(),
-        },
+        root: &root,
+        manifests: &manifests,
+        files: &file_paths,
+        notes: &note_slices,
+        wanted: &wanted,
     })?;
     Ok((
         contract.manifests().len(),

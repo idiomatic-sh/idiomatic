@@ -587,7 +587,7 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
 /// Probes every filesystem entry requested by `project_engine` under `workspace_dir`.
 fn observe_workspace_entries(
     project_engine: &dyn ryo_language::ProjectEngine,
-    request: &ProjectRequest,
+    request: &ProjectRequest<'_>,
     workspace_dir: &Path,
 ) -> ObservedEntries {
     let mut entries_requested = ProjectEntries::default();
@@ -858,22 +858,27 @@ fn check_workspace_manifest_fixture(
         notes.push(note);
     }
 
+    let root_path = RootPath::from(workspace_dir.to_string_lossy().into_owned());
+    let empty_observed = ObservedEntries::new(Vec::new());
+    let given_inventory = GivenProjectInventory::default();
+    let search_scope = ProjectSearchScope::Declared(vec![
+        FilePath::from(String::new()),
+        FilePath::from("packages/lib_one/src".to_owned()),
+    ]);
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let mut base_request = ProjectRequest {
-        root: RootPath::from(workspace_dir.to_string_lossy().into_owned()),
+        root: &root_path,
         repository: Repository::Disk,
-        files: files.clone(),
-        manifests,
-        notes,
-        wanted: manifest_relations.to_vec(),
-        observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory::default(),
-        search_scope: ProjectSearchScope::Declared(vec![
-            FilePath::from(String::new()),
-            FilePath::from("packages/lib_one/src".to_owned()),
-        ]),
+        files: &files,
+        manifests: &manifests,
+        notes: &note_slices,
+        wanted: manifest_relations,
+        observed_entries: &empty_observed,
+        given_inventory: &given_inventory,
+        search_scope: &search_scope,
     };
-    base_request.observed_entries =
-        observe_workspace_entries(project_engine, &base_request, &workspace_dir);
+    let observed = observe_workspace_entries(project_engine, &base_request, &workspace_dir);
+    base_request.observed_entries = &observed;
 
     let mut project_symbols = Symbols::default();
     let mut out = CapturingManifestWriter::default();
@@ -900,22 +905,29 @@ fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, f
         return;
     };
     let files = vec![FilePath::from("pyproject.toml".to_owned())];
+    let root_path = RootPath::from(invalid_dir.to_string_lossy().into_owned());
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from(invalid_text),
+    }];
+    let note_slices = [ByteSlice::from(&b""[..])];
+    let wanted = [Relation::ManifestDiagnostic];
+    let observed_entries = ObservedEntries::new(Vec::new());
+    let given_inventory = GivenProjectInventory {
+        entries: Vec::new(),
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let search_scope = ProjectSearchScope::default();
     let invalid_request = ProjectRequest {
-        root: RootPath::from(invalid_dir.to_string_lossy().into_owned()),
+        root: &root_path,
         repository: Repository::Given,
-        files: files.clone(),
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from(invalid_text),
-        }],
-        notes: vec![Bytes::default()],
-        wanted: vec![Relation::ManifestDiagnostic],
-        observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory {
-            entries: Vec::new(),
-            completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        },
-        search_scope: ProjectSearchScope::default(),
+        files: &files,
+        manifests: &manifests,
+        notes: &note_slices,
+        wanted: &wanted,
+        observed_entries: &observed_entries,
+        given_inventory: &given_inventory,
+        search_scope: &search_scope,
     };
     let mut invalid_symbols = Symbols::default();
     let mut invalid_out = CapturingManifestWriter::default();
@@ -1060,4 +1072,26 @@ pub(crate) fn conformance(language: &ryo_language::LanguageConnection, manifest_
     check_catalog_relation_fixtures(language, &relations_dir);
     check_indent_region_fixture(language, &relations_dir);
     check_manifest_fixtures(language, &fixtures);
+    let wanted_gate = ryo_language::check_project_wanted_gate(
+        language,
+        ryo_language::BrokenManifestProbe::Broken {
+            path: SourcePath::from("pyproject.toml"),
+            text: ByteSlice::from(b"[project\nbroken".as_slice()),
+        },
+        ryo_language::PerFileSupport::Supported,
+    );
+    assert!(
+        wanted_gate.is_ok(),
+        "python project wanted-gate contract failed: {wanted_gate:?}"
+    );
+    let render_cap = ryo_language::check_render_capability(
+        language,
+        SourcePath::from("probe.py"),
+        ByteSlice::from(b"x = 1\n".as_slice()),
+        ryo_language::RenderSupport::Supported,
+    );
+    assert!(
+        render_cap.is_ok(),
+        "python render capability contract failed: {render_cap:?}"
+    );
 }

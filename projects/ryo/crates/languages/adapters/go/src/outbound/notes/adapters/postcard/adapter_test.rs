@@ -43,7 +43,7 @@ fn written_bytes(note: &Note) -> Bytes {
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     NotesPostcardAdapter
-        .note_in(&bytes)
+        .note_in(bytes.as_slice())
         .map(|each| (each == note()).to_string())
 }
 
@@ -51,7 +51,7 @@ fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     let raw: &[u8] = bytes.as_slice().into();
     NotesPostcardAdapter
-        .note_in(&Bytes::from(raw[..raw.len() - 1].to_vec()))
+        .note_in(ryo_language::ByteSlice::from(&raw[..raw.len() - 1]))
         .map(|_| String::new())
 }
 
@@ -59,7 +59,7 @@ fn trailing() -> Result<String, NotesError> {
     let mut raw = <&[u8]>::from(written_bytes(&note()).as_slice()).to_vec();
     raw.push(0);
     NotesPostcardAdapter
-        .note_in(&Bytes::from(raw))
+        .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
 

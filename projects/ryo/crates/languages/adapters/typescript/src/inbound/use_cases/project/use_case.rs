@@ -12,7 +12,7 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::Manifests as _;
+use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
@@ -20,10 +20,9 @@ use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, FileId, FilePath, Files as _, FilesService, ManifestFile, ManifestName,
-    ManifestReader, ObservedEntries, PrimaryFileRole, ProjectContext as _, ProjectContextService,
-    ProjectEntries, ProjectError, ProjectRequest, Refused, Relation, Resolved, RowWriter,
-    SourcePath, Support, Symbols, absent, reads_manifests,
+    AbsenceCause, FilePath, Files as _, FilesService, ManifestFile, ManifestName, ManifestReader,
+    NoPerFileProject, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
+    ProjectError, ProjectRequest, Refused, Resolved, SourcePath, Support, absent, reads_manifests,
 };
 
 /// Static dispatch over the manifest adapters of one TypeScript project request.
@@ -75,6 +74,11 @@ where
     N: NotesPort,
 {
     type Derived = Linked;
+    type PerFile = NoPerFileProject;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         self.ports.readers.manifests()
@@ -84,49 +88,9 @@ where
         FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(observed),
-            refused: Vec::new(),
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            derived: (),
-        })
-    }
-
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
-        if !request
-            .wanted
-            .iter()
-            .any(|each| ManifestsService.relations().contains(each))
-        {
-            return Ok(Resolved {
-                observed_entries: ProjectContextService.receipt(&request.observed_entries),
-                refused: Vec::new(),
-                unlisted: Vec::new(),
-                consulted: Vec::new(),
-                derived: Linked::default(),
-            });
-        }
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let mut packages = PackageSet::default();
         let candidates: Vec<FilePath> = request
             .manifests
@@ -136,7 +100,7 @@ where
         let mut facts = Vec::new();
         self.ports.readers.read_all(
             &candidates,
-            &request.manifests,
+            request.manifests,
             &mut facts,
             &mut packages.refused,
         );
@@ -150,20 +114,16 @@ where
             .refused
             .sort_by(|left, right| left.path.as_ref().cmp(right.path.as_ref()));
         let refused = packages.refused.clone();
-        let links_wanted = request
-            .wanted
-            .iter()
-            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
-        let derived = if links_wanted {
+        let derived = if ManifestsService.links_demand(request.wanted) == LinksDemand::Needed {
             let mut notes = Vec::with_capacity(request.notes.len());
-            for bytes in &request.notes {
+            for &bytes in request.notes {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {
                     notes.push(Some(note));
                 } else {
                     notes.push(None);
                 }
             }
-            LinksService.linked(&request.files, &notes, packages)
+            LinksService.linked(request.files, &notes, packages)
         } else {
             Linked {
                 packages,
@@ -171,7 +131,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            observed_entries: ProjectContextService.receipt(request.observed_entries),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),

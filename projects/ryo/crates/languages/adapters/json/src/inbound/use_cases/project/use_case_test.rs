@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FileId, GivenProjectInventory, LinkedProject, ObservedEntries,
+    AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
     PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
 };
@@ -51,25 +51,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Builds an empty `ProjectRequest`.
-fn empty_request() -> ProjectRequest {
-    ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
-    }
-}
-
 /// Runs one `ProjectContract` test scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let language = ProjectContract::new();
-    let request = empty_request();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let request = ProjectRequest {
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        repository: Repository::Disk,
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
+    };
     match scenario {
         Scenario::EmptyResolve => {
             let resolved = language.resolve(&request)?;
@@ -106,17 +105,17 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let role = language.primary_role(SourcePath::from("package.json"));
             let mut entries = ProjectEntries::default();
             language.project_entries(&request, &mut entries);
-            language.file_entries(
-                &request,
-                FileId::from(0_u32),
-                &Bytes::default(),
-                &mut entries,
-            );
-            Ok(if role == PrimaryFileRole::Source && entries.0.is_empty() {
-                "source_empty"
-            } else {
-                "unexpected"
-            })
+            let linked = LinkedProject::new(language, QuietKit);
+            Ok(
+                if role == PrimaryFileRole::Source
+                    && entries.0.is_empty()
+                    && linked.per_file_support() == PerFileSupport::Unsupported
+                {
+                    "source_empty"
+                } else {
+                    "unexpected"
+                },
+            )
         }
     }
 }

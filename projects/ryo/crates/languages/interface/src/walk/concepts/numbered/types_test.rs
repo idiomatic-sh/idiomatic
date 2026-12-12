@@ -9,7 +9,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::Fillers;
+use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, NamedRequest, ProjectUse,
     Recognition, WalkRequest,
@@ -17,9 +17,9 @@ use crate::connection::types::{
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
 use instrumentation::Off;
-use ryo_operators::{RenderOutcome, RenderRequest, TextCarriage};
+use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits};
 
@@ -27,6 +27,7 @@ struct StubWalk;
 
 impl Fillers for StubWalk {
     type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
     fn completeness(_file: &()) -> FileCompleteness {
         FileCompleteness {
@@ -48,13 +49,6 @@ impl Fillers for StubWalk {
         Vec::new()
     }
     fn notes(_file: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-    fn render(
-        _file: &mut (),
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

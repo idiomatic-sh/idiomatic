@@ -14,7 +14,7 @@ ryo_language::reads! {
     FilePackageItem => ryo_language::FilePackage, manifests(Linked) |input, _symbols|
     model projection: PackageProjection<ryo_language::FilePackageRow> = (Some(PackagesService.projected(
         LinksService.packages_in(input),
-        PackagesService.ownership(&input.request.files, LinksService.packages_in(input)),
+        PackagesService.ownership(input.request.files, LinksService.packages_in(input)),
     ))) {
         each (&projection.refused) as refused {
             partial refused.reason.as_ref() => ryo_language::Missing::Any;

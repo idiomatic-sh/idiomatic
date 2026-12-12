@@ -18,7 +18,9 @@ use crate::connection::concepts::language_connection::interface::{NumberedReader
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
-use crate::connection::concepts::manifest::types::{ProjectRequest, Refused, Resolved};
+use crate::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Refused, Resolved,
+};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
@@ -27,7 +29,9 @@ use crate::connection::concepts::vocabulary::types::{
     WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
+use crate::connection::types::{
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
+};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
@@ -66,6 +70,7 @@ impl WalkEngine for StubWalk {
         fn open(&self) -> Box<dyn NumberedReader + '_> { Box::new(NoopReader) }
         fn projections(&self) -> &'static [Relation] { &[] }
         fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Declines }
+        fn render_support(&self) -> RenderSupport { RenderSupport::Unsupported }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
@@ -106,19 +111,27 @@ struct MockProject {
 
 impl ProjectEngine for MockProject {
     compact_methods! {
-        fn coverage(&self, _: Relation) -> Coverage { Coverage::Answers }
-        fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
-        fn file_rows(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &ObservedEntries, _: &mut Symbols, _: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
+        fn coverage(&self, relation: Relation) -> Coverage {
+            if relation == Relation::WorkspaceMember {
+                Coverage::Answers
+            } else {
+                Coverage::Elsewhere
+            }
+        }
+        fn per_file_support(&self) -> PerFileSupport { PerFileSupport::Unsupported }
+        fn per_file_relations(&self) -> &'static [Relation] { &[] }
+        fn file_entries(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+        fn file_rows(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &ObservedEntries, _: &mut Symbols, _: &mut ProjectFileRows) -> Result<Resolved, ProjectError> {
             Err(ProjectError::Unsupported)
         }
         fn manifest_names(&self) -> &'static [ManifestName] { self.manifests }
         fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
-        fn project_entries(&self, _: &ProjectRequest, entries: &mut ProjectEntries) {
+        fn project_entries(&self, _: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
             entries.0.extend(self.entries.iter().cloned());
         }
-        fn project(&self, request: &ProjectRequest, _: &mut Symbols, out: &mut dyn RowWriter) -> Result<Resolved, ProjectError> {
+        fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut dyn RowWriter) -> Result<Resolved, ProjectError> {
             if let Ok(mut log) = self.seen_notes.lock() {
-                log.push(request.notes.iter().map(|note| <&[u8]>::from(note.as_slice()).to_vec()).collect());
+                log.push(request.notes.iter().map(|note| <&[u8]>::from(*note).to_vec()).collect());
             }
             let emit_sample = |sink: &mut dyn RowWriter, partial: bool| {
                 Rows::<WorkspaceMemberRow>::write(sink, WorkspaceMemberRow { workspace: FileId::from(0_u32), package: FileId::from(1_u32) });
@@ -332,4 +345,37 @@ fn failed_second_language_leaks_zero_rows_and_partials_to_caller() {
 #[test]
 fn unlisted_manifests_agree_regardless_of_order_and_consulted_dedups_non_adjacent() {
     verify_unlisted_order_and_consulted_dedup();
+}
+
+#[test]
+fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
+    let failing = conn("alpha", ReplyMode::FailManifest("must not run"));
+    let port = LanguagePortService::new(Languages(vec![failing]), Off);
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let inventory = GivenProjectInventory::default();
+    let observed = ObservedEntries::default();
+    let wanted = [Relation::SyntaxTree];
+    let req = ProjectToRead {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &scope,
+        given_inventory: &inventory,
+        observed_entries: &observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &wanted,
+    };
+    let entries = port.project_entries(&req);
+    assert!(
+        entries.0.is_empty(),
+        "unrelated wanted relations must skip project_entries"
+    );
+    let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
+    let answer = port
+        .project(&req, &mut symbols, &mut writer)
+        .expect("unrelated wanted relations must short-circuit before failing adapter");
+    assert_eq!(answer.refused.len(), 0_usize);
+    assert_eq!(writer.workspace_rows, 0_usize);
 }

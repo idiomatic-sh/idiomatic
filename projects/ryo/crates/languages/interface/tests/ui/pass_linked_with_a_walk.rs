@@ -4,14 +4,13 @@ use instrumentation::Off;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FLOAT_TEXT_BYTES,
-    FileCompleteness, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
-    FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
-    NamedRequest, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
-    Relation, RenderOutcome, RenderRequest, Resolved, RowWriter, SkippedDirectory,
-    SourcePath, SourceWords, Support, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
-    UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FLOAT_TEXT_BYTES,
+    FileCompleteness, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
+    FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader, NamedRequest,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
+    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
+    SourceWords, Support, SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary, absent,
 };
 
 macro_rules! no_manifests {
@@ -32,6 +31,7 @@ struct WordsWalk;
 
 impl Fillers for WordsWalk {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -59,14 +59,6 @@ impl Fillers for WordsWalk {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
@@ -134,18 +126,10 @@ struct WordsProject;
 impl ProjectUseCase for WordsProject {
     type Derived = ();
 
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    type PerFile = ryo_language::NoPerFileProject;
 
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -156,9 +140,9 @@ impl ProjectUseCase for WordsProject {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 

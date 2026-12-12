@@ -1,7 +1,40 @@
 //! Project support constructors (`absent`, `reads_manifests`) and `reads!` macros.
 
-use crate::connection::concepts::manifest::types::{ManifestItem, ManifestReader, Support};
-use ryo_relations::{AbsenceCause, CatalogMembership};
+use super::interface::{NoPerFileProject, PerFileProject};
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{Bytes, ObservedEntries, ProjectEntries};
+use crate::connection::concepts::manifest::types::{
+    ManifestItem, ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
+};
+use crate::connection::errors::ProjectError;
+use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
+
+impl PerFileProject for NoPerFileProject {
+    const SUPPORT: PerFileSupport = PerFileSupport::Unsupported;
+    const RELATIONS: &'static [Relation] = &[];
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ProjectEntries,
+    ) {
+        match *self {}
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        match *self {}
+    }
+}
 
 /// Constructs an absent verdict explaining why a language does not read a manifest relation.
 #[must_use = "discarding the support value drops the absence verdict"]

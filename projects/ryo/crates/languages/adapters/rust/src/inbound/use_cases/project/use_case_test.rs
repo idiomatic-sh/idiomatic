@@ -9,7 +9,7 @@ use crate::fixtures::contract::{
 };
 use crate::fixtures::project::{
     A_ALONE, A_DEPENDS_ON_B, A_DEPENDS_ON_PATCHED_B, REFUSED, TWO_MEMBERS, Wrote, held_manifest,
-    linked, manifest, nothing, patched, request_of, use_case, workspace,
+    linked, manifest, nothing, patched, use_case, with_request, workspace,
 };
 use crate::fixtures::reading::SHOWN;
 
@@ -220,18 +220,25 @@ fn unparsable_cargo_config() -> Result<Value, Failure> {
         crate::fixtures::contract::QuietKit,
     );
     let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
+    let search_scope = ryo_language::ProjectSearchScope::default();
+    let given_inventory = ryo_language::GivenProjectInventory::default();
+    let observed_entries = ryo_language::ObservedEntries::default();
+    let root = ryo_language::RootPath::from(root_path.to_string_lossy().into_owned());
+    let manifests = [manifest("a/Cargo.toml", manifest_text)];
+    let files = [ryo_language::FilePath::from("a/Cargo.toml".to_owned())];
+    let wanted = [ryo_language::Relation::WorkspaceMember];
     let resolved = read_project(
         &contract,
         &ryo_language::ProjectRequest {
-            search_scope: ryo_language::ProjectSearchScope::default(),
-            given_inventory: ryo_language::GivenProjectInventory::default(),
-            observed_entries: ryo_language::ObservedEntries::default(),
+            search_scope: &search_scope,
+            given_inventory: &given_inventory,
+            observed_entries: &observed_entries,
             repository: ryo_language::Repository::Disk,
-            root: ryo_language::RootPath::from(root_path.to_string_lossy().into_owned()),
-            manifests: vec![manifest("a/Cargo.toml", manifest_text)],
-            notes: Vec::new(),
-            files: vec![ryo_language::FilePath::from("a/Cargo.toml".to_owned())],
-            wanted: vec![ryo_language::Relation::WorkspaceMember],
+            root: &root,
+            manifests: &manifests,
+            notes: &[],
+            files: &files,
+            wanted: &wanted,
         },
         &mut symbols,
         &mut out,
@@ -385,16 +392,12 @@ fn subject(given: Input) -> Result<Value, Failure> {
     let mut wrote = Vec::new();
     for relation in prepared.wanted {
         let (mut out, mut symbols) = (Collect::default(), ryo_language::Symbols::default());
-        let resolved = read_project(
-            &contract,
-            &request_of(
-                &prepared.manifests,
-                &prepared.notes,
-                &prepared.files,
-                relation,
-            ),
-            &mut symbols,
-            &mut out,
+        let resolved = with_request(
+            &prepared.manifests,
+            &prepared.notes,
+            &prepared.files,
+            relation,
+            |req| read_project(&contract, req, &mut symbols, &mut out),
         )?;
         if matches!(given, Given::InvalidWorkspaceGlob) {
             assert!(

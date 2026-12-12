@@ -13,19 +13,26 @@ pub(crate) fn primary_metadata_rejection_keeps_real_dependency_projection() -> S
     let mut seen: Vec<String> = Vec::new();
     let contract = pep_contract();
     let text = "[project]\nname = 'example'\nversion = '1.0'\nauthors = [{email = 1}]\ndependencies = ['requests>=2']\n";
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let files = [FilePath::from("pyproject.toml".to_owned())];
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from(text.to_owned()),
+    }];
+    let wanted = [Relation::ManifestDiagnostic, Relation::PackageDependency];
     let request = ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        files: vec![FilePath::from("pyproject.toml".to_owned())],
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from(text.to_owned()),
-        }],
-        notes: vec![],
-        wanted: vec![Relation::ManifestDiagnostic, Relation::PackageDependency],
+        root: &root,
+        files: &files,
+        manifests: &manifests,
+        notes: &[],
+        wanted: &wanted,
     };
     match contract.resolve(&request) {
         Ok(resolved) => {

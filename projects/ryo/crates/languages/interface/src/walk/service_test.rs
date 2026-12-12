@@ -7,8 +7,7 @@ use super::interface::WalkUseCase;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    ByteSlice, Bytes, FixedNames, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
-    SourcePath,
+    ByteSlice, Bytes, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
@@ -23,7 +22,7 @@ use crate::connection::concepts::vocabulary::types::{
     WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::{Connection as _, Fillers};
+use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 use crate::connection::service::ConnectionService;
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
@@ -31,14 +30,13 @@ use crate::connection::types::{
     FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
     Recognition, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::project::interface::ProjectUseCase;
+use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
+use ryo_operators::{Demand, TextCarriage};
 use ryo_relations::syntax_error::SyntaxErrorRow;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter, Rows,
-    UnknownName,
+    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, Rows, UnknownName,
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{
@@ -77,6 +75,7 @@ macro_rules! compact_methods {
 
 impl Fillers for CountingWalk {
     type File<'f> = CountingState<'f>;
+    type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
 
     fn syntax_error(
@@ -106,9 +105,6 @@ impl Fillers for CountingWalk {
         }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {
             out.as_mut_vec().extend_from_slice(b"note");
-        }
-        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
-            Ok(RenderOutcome::NotApplicable)
         }
         fn spells(kind: KindBits) -> TextCarriage {
             if u16::from(kind) == 2_u16 { TextCarriage::Carries } else { TextCarriage::Omitted }
@@ -182,15 +178,13 @@ macro_rules! absent_unit_readers {
 
 impl ProjectUseCase for StubProjectUseCase {
     type Derived = ();
+    type PerFile = NoPerFileProject;
     compact_methods! {
+        fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> { crate::PerFileHandle::Unsupported }
         fn manifests(&self) -> &'static [ManifestName] { &[] }
         fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
-        fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
-        fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
-        fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
-        fn file_rows(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &ObservedEntries, _: &mut Symbols, _: &mut impl RowWriter) -> Result<Resolved, ProjectError> {
-            Err(ProjectError::Unsupported)
-        }
+        fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+        fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
     }
     absent_unit_readers! {
         package_dependency => ryo_relations::package_dependency::PackageDependency,

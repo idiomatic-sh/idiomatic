@@ -79,7 +79,8 @@ fn leaked(lines: Vec<String>) -> Value {
 }
 
 fn subject(Given(path, text): Input) -> Result<Value, Failure> {
-    let note = postcard().note_in(&notes_of(path, text)).map_err(drop)?;
+    let raw = notes_of(path, text);
+    let note = postcard().note_in(raw.as_slice()).map_err(drop)?;
     Ok(leaked(shown(&note)))
 }
 

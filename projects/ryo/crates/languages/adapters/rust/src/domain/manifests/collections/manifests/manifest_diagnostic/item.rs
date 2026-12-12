@@ -16,7 +16,7 @@ pub(crate) struct ManifestDiagnosticItem;
 // manifest the run does not list has no file to say it of.
 ryo_language::reads! {
     ManifestDiagnosticItem => ryo_language::ManifestDiagnostic, manifests(Linked) |input, symbols|
-    model diagnosed: Vec<Diagnosed> = (input.derived.packages.as_ref().map(|packages| PackagesService.diagnoses_in(&input.request.files, packages))) {
+    model diagnosed: Vec<Diagnosed> = (input.derived.packages.as_ref().map(|packages| PackagesService.diagnoses_in(input.request.files, packages))) {
         each (diagnosed) as diagnosis {
             row {
                 file: value(diagnosis.file),

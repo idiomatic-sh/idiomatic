@@ -107,12 +107,13 @@ struct BenchProject {
     manifests: Vec<FixtureManifest>,
 }
 
-impl ProjectUseCase for BenchProject {
-    type Derived = DerivedProject;
+impl ryo_language::PerFileProject for BenchProject {
+    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
+    const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
 
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         out: &mut ProjectEntries,
@@ -125,7 +126,7 @@ impl ProjectUseCase for BenchProject {
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -153,6 +154,15 @@ impl ProjectUseCase for BenchProject {
             derived: (),
         })
     }
+}
+
+impl ProjectUseCase for BenchProject {
+    type Derived = DerivedProject;
+    type PerFile = Self;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Supported(self)
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFEST_NAMES
@@ -169,13 +179,16 @@ impl ProjectUseCase for BenchProject {
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest, out: &mut ProjectEntries) {
-        for manifest in &request.manifests {
+    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
+        for manifest in request.manifests {
             out.0.push(manifest.path.clone());
         }
     }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         let mut derived = DerivedProject::default();
         let mut refused = Vec::new();
         for manifest in &self.manifests {
@@ -320,6 +333,43 @@ pub(crate) struct ProjectObserved {
     coverage_ok: bool,
 }
 
+/// Owned backing storage for a borrowed `ProjectRequest<'_>` in benchmarks.
+struct OwnedRequest {
+    /// Repository root directory.
+    root: RootPath,
+    /// Repository source mode.
+    repository: Repository,
+    /// Declared search scope.
+    search_scope: ProjectSearchScope,
+    /// Host-supplied repository inventory.
+    given_inventory: GivenProjectInventory,
+    /// Observed candidate entries.
+    observed_entries: ObservedEntries,
+    /// Manifest files supplied to the project reader.
+    manifests: Vec<ManifestFile>,
+    /// Files listed in the run.
+    files: Vec<FilePath>,
+    /// Requested project relations.
+    wanted: Vec<Relation>,
+}
+
+impl OwnedRequest {
+    /// Borrows this owned backing storage as a zero-clone `ProjectRequest<'_>`.
+    fn as_request(&self) -> ProjectRequest<'_> {
+        ProjectRequest {
+            root: &self.root,
+            repository: self.repository,
+            search_scope: &self.search_scope,
+            given_inventory: &self.given_inventory,
+            observed_entries: &self.observed_entries,
+            manifests: &self.manifests,
+            files: &self.files,
+            notes: &[],
+            wanted: &self.wanted,
+        }
+    }
+}
+
 /// Prepared state for one `ProjectReplay` iteration.
 pub(crate) struct ProjectPrepared<I>
 where
@@ -327,15 +377,15 @@ where
 {
     /// Configured `LinkedProject` bound to the replay's measuring kit.
     engine: LinkedProject<BenchProject, I>,
-    /// Pre-built repository project request.
-    request: ProjectRequest,
+    /// Pre-built repository project request storage.
+    request: OwnedRequest,
     /// Number of manifests in the fixture.
     manifest_count: usize,
 }
 
-/// Builds a `ProjectRequest` from decoded corpus manifests and files.
-fn build_request(manifests: &[FixtureManifest], files: &[FilePath]) -> ProjectRequest {
-    ProjectRequest {
+/// Builds an `OwnedRequest` from decoded corpus manifests and files.
+fn build_request(manifests: &[FixtureManifest], files: &[FilePath]) -> OwnedRequest {
+    OwnedRequest {
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
         search_scope: ProjectSearchScope::Undeclared,
@@ -349,7 +399,6 @@ fn build_request(manifests: &[FixtureManifest], files: &[FilePath]) -> ProjectRe
             })
             .collect(),
         files: files.to_vec(),
-        notes: vec![Bytes::default(); files.len()],
         wanted: vec![Relation::WorkspaceMember, Relation::PackageDependency],
     }
 }
@@ -413,33 +462,41 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
                 == Coverage::Absent(AbsenceCause::NoManifests)
             && state.engine.coverage(Relation::Function) == Coverage::Elsewhere;
 
+        let request = state.request.as_request();
         let mut entries = ProjectEntries::default();
-        state.engine.project_entries(&state.request, &mut entries);
+        state.engine.project_entries(&request, &mut entries);
         let empty_bytes = Bytes::default();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             state
                 .engine
-                .file_entries(&state.request, file_id, &empty_bytes, &mut entries);
+                .file_entries(&request, file_id, &empty_bytes, &mut entries);
         }
 
         let mut symbols = Symbols::default();
         let mut sink = ProjectRowCounter::default();
-        let refused = match state
-            .engine
-            .project(&state.request, &mut symbols, &mut sink)
-        {
+        let refused = match state.engine.project(&request, &mut symbols, &mut sink) {
             Ok(resolved) => u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX),
             Err(_) => u64::MAX,
         };
 
         let mut file_sink = ProjectRowCounter::default();
+        assert_eq!(
+            state.engine.per_file_support(),
+            ryo_language::PerFileSupport::Supported,
+            "bench project engine declares per-file support"
+        );
+        assert_eq!(
+            state.engine.per_file_relations(),
+            &[Relation::WorkspaceMember],
+            "bench project engine declares WorkspaceMember per-file"
+        );
         let observed_entries = ObservedEntries::default();
         let mut buffer = ProjectFileRows::new();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let _outcome = state.engine.file_rows(
-                &state.request,
+                &request,
                 file_id,
                 &empty_bytes,
                 &observed_entries,
@@ -544,7 +601,8 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
             refused: false,
         });
     }
-    let request = build_request(&manifests, &files);
+    let owned_request = build_request(&manifests, &files);
+    let request = owned_request.as_request();
     let engine = LinkedProject::new(BenchProject { manifests }, Off);
     let empty_bytes = Bytes::default();
     let observed_entries = ObservedEntries::default();

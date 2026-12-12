@@ -28,16 +28,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Verifies empty project resolution and `AbsenceCause::NoManifests` across all 8 manifest relations.
 fn subject((): Input) -> Result<Value, Failure> {
     let contract = ProjectContract::new();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     })?;
     let engine = LinkedProject::new(contract, QuietKit);
     let manifest_relations = [

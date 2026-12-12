@@ -57,16 +57,20 @@ fn reads_macro_filters_rows_and_emits_partials() {
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
     let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let derived = vec![
         MemberEntry {
@@ -170,16 +174,20 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
     let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let derived = (FileId::from(4_u32), FileId::from(9_u32));
     let input = ManifestInput {

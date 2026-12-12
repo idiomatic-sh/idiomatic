@@ -215,14 +215,6 @@ impl DirectSink<'_, '_> {
 }
 
 impl Output for DirectSink<'_, '_> {
-    fn string_values(&self) -> Flag {
-        Flag::Raised
-    }
-
-    fn numeric_values(&self) -> Flag {
-        Flag::Raised
-    }
-
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
@@ -280,8 +272,6 @@ impl Output for DirectSink<'_, '_> {
     fn adopt(&mut self, host: Position) {
         self.host = Some(host);
     }
-
-    fn origin(&mut self, _at: Position, _host: Position, _expansion: ExpansionId) {}
 
     fn release(&mut self) {
         self.host = None;

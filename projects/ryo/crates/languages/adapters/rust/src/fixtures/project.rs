@@ -304,24 +304,33 @@ pub(crate) const REFUSED: &[Wrote] = &[
     },
 ];
 
-/// The request of a run over the disk that lists `files` and asks for `relation`.
-pub(crate) fn request_of(
+/// Runs `body` with a borrowed `ProjectRequest<'_>` over disk for `manifests`, `notes`, `files`, and `relation`.
+pub(crate) fn with_request<R>(
     manifests: &[ryo_language::ManifestFile],
     notes: &[ryo_language::Bytes],
     files: &[ryo_language::FilePath],
     relation: ryo_language::Relation,
-) -> ryo_language::ProjectRequest {
-    ryo_language::ProjectRequest {
-        search_scope: ryo_language::ProjectSearchScope::default(),
-        given_inventory: ryo_language::GivenProjectInventory::default(),
-        observed_entries: ryo_language::ObservedEntries::default(),
+    body: impl FnOnce(&ryo_language::ProjectRequest<'_>) -> R,
+) -> R {
+    let search_scope = ryo_language::ProjectSearchScope::default();
+    let given_inventory = ryo_language::GivenProjectInventory::default();
+    let observed_entries = ryo_language::ObservedEntries::default();
+    let root = RootPath::from(".".to_owned());
+    let note_slices: Vec<ryo_language::ByteSlice<'_>> =
+        notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    let wanted = [relation];
+    let request = ryo_language::ProjectRequest {
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: ryo_language::Repository::Disk,
-        root: RootPath::from(".".to_owned()),
-        manifests: manifests.to_vec(),
-        notes: notes.to_vec(),
-        files: files.to_vec(),
-        wanted: vec![relation],
-    }
+        root: &root,
+        manifests,
+        notes: &note_slices,
+        files,
+        wanted: &wanted,
+    };
+    body(&request)
 }
 
 /// The contract over a repository holding these files, read by the real manifest and matching adapters.

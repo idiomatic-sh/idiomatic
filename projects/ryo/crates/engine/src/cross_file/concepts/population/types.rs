@@ -11,8 +11,8 @@ use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{
     Bytes, EntryObservation, FilePath, GivenProjectInventory, LanguageConnection,
-    ProjectDependency, ProjectRequest, ProjectSearchScope, Refused, RootPath, SourcePath,
-    SymbolTable, Symbols,
+    ProjectDependency, ProjectSearchScope, Refused, Repository, RootPath, SourcePath, SymbolTable,
+    Symbols,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_relations::{FileId, Missing, NameRef, Relation};
@@ -183,11 +183,21 @@ where
     }
 }
 
-/// Shared request and linked language connections retained for per-file `in_visit` reads.
+/// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
 pub(crate) struct VisitContext {
-    /// Base project request shared across every file visit (full inventory, no notes/manifests).
-    pub request: ProjectRequest,
+    /// Repository root path.
+    pub root: RootPath,
+    /// Repository authority kind (`Given` or `Disk`).
+    pub repository: Repository,
+    /// Declared or undeclared search scope.
+    pub search_scope: ProjectSearchScope,
+    /// Host-supplied overlay inventory and completeness.
+    pub given_inventory: GivenProjectInventory,
+    /// Sorted repository inventory file paths.
+    pub files: Vec<FilePath>,
+    /// Distinct in-visit project relations requested during file visits.
+    pub wanted: Vec<Relation>,
     /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
     pub connections: Vec<LanguageConnection>,
 }

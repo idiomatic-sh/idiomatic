@@ -4,6 +4,7 @@ use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
+use crate::scan::concepts::demand::service::{demand_covers, group_whole_demand};
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::service::fill_catalog_relation;
 use crate::scan::concepts::file_inputs::types::{
@@ -25,7 +26,6 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_operators::Demand;
 use ryo_plan::BindingNumber;
 use ryo_relations::{FactForm, Relation, RelationName, RowScope};
 use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
@@ -262,6 +262,30 @@ fn fill_project_witness<S, P, O>(
     }
 }
 
+/// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
+/// without under-filling any column required by `target_key`.
+fn peer_slot_covers_target<H, T>(
+    shared: &FrozenScan<'_, H>,
+    target_key: GroupKey,
+    peer_key: GroupKey,
+    rel: Relation,
+    peer_slot: &RelationSlot<T>,
+) -> Presence {
+    if !matches!(peer_slot, RelationSlot::Table(_)) {
+        return Presence::Present;
+    }
+    let Some(target_group) = shared.state().groups.get(&target_key) else {
+        return Presence::Present;
+    };
+    let Some(peer_group) = shared.state().groups.get(&peer_key) else {
+        return Presence::Absent;
+    };
+    let catalog = &shared.state().catalog;
+    let needed = group_whole_demand(&target_group.bound, catalog, rel);
+    let filled = group_whole_demand(&peer_group.bound, catalog, rel);
+    demand_covers(&filled, &needed)
+}
+
 /// Copies any already-filled catalog or engine relations from peer groups sharing the same
 /// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
 pub(crate) fn sync_group_fact_cache<S, H>(
@@ -308,6 +332,11 @@ pub(crate) fn sync_group_fact_cache<S, H>(
             let Some(peer_slot) = peer.fact_cache.slot(ord).and_then(OnceCell::get) else {
                 continue;
             };
+            if peer_slot_covers_target(shared, target_key, peer_key, rel, peer_slot)
+                == Presence::Absent
+            {
+                continue;
+            }
             let shape = catalog.shape(rel).unwrap_or(&empty_shape);
             let src_absent = shared
                 .state()
@@ -493,10 +522,11 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
             word_cache: &word_cache_cell,
         };
         for rel in provider_fills {
+            let demand = group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
             let fill_req = CatalogFillRequest {
                 catalog: ctx.catalog,
                 relation: rel,
-                demand: &Demand::Exists,
+                demand: &demand,
                 provider: &provider,
                 facts: &worker_group.fact_cache,
                 timing: FillTiming::Eager,

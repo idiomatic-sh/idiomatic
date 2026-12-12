@@ -4,11 +4,11 @@
 
 use super::table_fill::ColumnSink;
 use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FieldRequest, FileId, FilePath, FileTree,
-    GivenProjectInventory, Instruments, LanguageNaming, ManifestFile, ManifestText,
-    MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName, ProjectError,
-    ProjectFileRows, ProjectInventoryCompleteness, ProjectRequest, ProjectSearchScope, Relation,
-    Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkError, WalkRequest, WordRequest,
+    ByteSlice, Demand, FactAnswer, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory,
+    Instruments, LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest,
+    ObservedEntries, OutcomeName, PointName, ProjectError, ProjectFileRows,
+    ProjectInventoryCompleteness, ProjectRequest, ProjectSearchScope, Relation, Repository,
+    RootPath, SourcePath, Symbols, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use ryo_python::PythonPoint;
 use std::collections::BTreeMap;
@@ -288,33 +288,41 @@ fn exercise_walk_error_points(
 /// Exercises `ProjectManifest` and `ProjectContext` across happy and error paths.
 fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &PointLog) {
     // Happy path: valid manifest + complete Given inventory recording consulted markers.
+    let root = RootPath::from(".".to_owned());
+    let files = [
+        FilePath::from("pkg/__init__.py".to_owned()),
+        FilePath::from("pkg/mod.py".to_owned()),
+        FilePath::from("pyproject.toml".to_owned()),
+    ];
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from(
+            "[project]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\"requests>=2\"]\n"
+                .to_owned(),
+        ),
+    }];
+    let notes = [ByteSlice::from(&b""[..]); 3_usize];
+    let wanted = [
+        Relation::PackageDependency,
+        Relation::ModuleIdentity,
+        Relation::ManifestDiagnostic,
+    ];
+    let observed_entries = ObservedEntries::new(Vec::new());
+    let given_inventory = GivenProjectInventory {
+        entries: Vec::new(),
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let search_scope = ProjectSearchScope::default();
     let project_request = ProjectRequest {
-        root: RootPath::from(".".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        files: vec![
-            FilePath::from("pkg/__init__.py".to_owned()),
-            FilePath::from("pkg/mod.py".to_owned()),
-            FilePath::from("pyproject.toml".to_owned()),
-        ],
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from(
-                "[project]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\"requests>=2\"]\n"
-                    .to_owned(),
-            ),
-        }],
-        notes: vec![Bytes::default(); 3_usize],
-        wanted: vec![
-            Relation::PackageDependency,
-            Relation::ModuleIdentity,
-            Relation::ManifestDiagnostic,
-        ],
-        observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory {
-            entries: Vec::new(),
-            completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        },
-        search_scope: ProjectSearchScope::default(),
+        files: &files,
+        manifests: &manifests,
+        notes: &notes,
+        wanted: &wanted,
+        observed_entries: &observed_entries,
+        given_inventory: &given_inventory,
+        search_scope: &search_scope,
     };
     let mut project_symbols = Symbols::default();
     let mut out = ProjectFileRows::new();
@@ -360,19 +368,27 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
 /// Exercises error-path span balancing for malformed manifests and invalid disk-root context.
 fn exercise_project_error_points(language: &ryo_language::LanguageConnection, log: &PointLog) {
     // Error path 3: bad manifest still balances ProjectManifest cleanly.
+    let bad_root = RootPath::from(".".to_owned());
+    let bad_files = [FilePath::from("pyproject.toml".to_owned())];
+    let bad_manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from("[project\nbroken toml".to_owned()),
+    }];
+    let empty_note = [ByteSlice::from(&b""[..])];
+    let bad_wanted = [Relation::PackageDependency, Relation::ManifestDiagnostic];
+    let empty_observed = ObservedEntries::new(Vec::new());
+    let default_inventory = GivenProjectInventory::default();
+    let default_scope = ProjectSearchScope::default();
     let bad_manifest_req = ProjectRequest {
-        root: RootPath::from(".".to_owned()),
+        root: &bad_root,
         repository: Repository::Given,
-        files: vec![FilePath::from("pyproject.toml".to_owned())],
-        manifests: vec![ManifestFile {
-            path: FilePath::from("pyproject.toml".to_owned()),
-            text: ManifestText::from("[project\nbroken toml".to_owned()),
-        }],
-        notes: vec![Bytes::default()],
-        wanted: vec![Relation::PackageDependency, Relation::ManifestDiagnostic],
-        observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory::default(),
-        search_scope: ProjectSearchScope::default(),
+        files: &bad_files,
+        manifests: &bad_manifests,
+        notes: &empty_note,
+        wanted: &bad_wanted,
+        observed_entries: &empty_observed,
+        given_inventory: &default_inventory,
+        search_scope: &default_scope,
     };
     let mut bad_syms = Symbols::default();
     let mut bad_out = ProjectFileRows::new();
@@ -396,16 +412,19 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
     log.assert_balanced_and_reset("bad manifest");
 
     // Error path 4: ProjectContext error (NUL byte in disk root) balances ProjectContext before returning Err.
+    let bad_ctx_root = RootPath::from("invalid\0disk-root".to_owned());
+    let bad_ctx_files = [FilePath::from("pkg/mod.py".to_owned())];
+    let bad_ctx_wanted = [Relation::ModuleIdentity];
     let bad_ctx_req = ProjectRequest {
-        root: RootPath::from("invalid\0disk-root".to_owned()),
+        root: &bad_ctx_root,
         repository: Repository::Disk,
-        files: vec![FilePath::from("pkg/mod.py".to_owned())],
-        manifests: Vec::new(),
-        notes: vec![Bytes::default()],
-        wanted: vec![Relation::ModuleIdentity],
-        observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory::default(),
-        search_scope: ProjectSearchScope::default(),
+        files: &bad_ctx_files,
+        manifests: &[],
+        notes: &empty_note,
+        wanted: &bad_ctx_wanted,
+        observed_entries: &empty_observed,
+        given_inventory: &default_inventory,
+        search_scope: &default_scope,
     };
     let mut ctx_syms = Symbols::default();
     let mut ctx_out = ProjectFileRows::new();

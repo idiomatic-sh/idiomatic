@@ -156,8 +156,8 @@ pub(super) fn write_as(note: &Note, out: &mut Bytes) {
 }
 
 /// The note `bytes` hold, when they hold exactly one.
-pub(super) fn note_from(bytes: &Bytes) -> Result<Note, NotesError> {
-    let (schema, rest) = postcard::take_from_bytes::<NoteSchema>(<&[u8]>::from(bytes.as_slice()))
+pub(super) fn note_from(bytes: ryo_language::ByteSlice<'_>) -> Result<Note, NotesError> {
+    let (schema, rest) = postcard::take_from_bytes::<NoteSchema>(<&[u8]>::from(bytes))
         .map_err(|_not_a_note| NotesError::NotANote)?;
     match left(ryo_language::ByteSlice::from(rest)) {
         Leftover::Nothing => Ok(Note::from(schema)),

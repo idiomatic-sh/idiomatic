@@ -3,13 +3,12 @@
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage,
-    Dictionary, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts,
-    FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers,
-    FixedNames, KindBits, NO_FIELD, NameText, NamedRequest, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation, RenderOutcome,
-    RenderRequest, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TableFill,
-    TextCarriage, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileRows,
+    FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
+    NameText, NamedRequest, Offset, OptionalCapability, ParseConfigurationIdentity, ProjectUse,
+    ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use instrumentation::Off;
@@ -39,6 +38,7 @@ pub(crate) struct SecondWalk;
 
 impl Fillers for SecondWalk {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -66,13 +66,6 @@ impl Fillers for SecondWalk {
             .collect()
     }
     fn notes(&mut (): &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-    fn render(
-        &mut (): &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

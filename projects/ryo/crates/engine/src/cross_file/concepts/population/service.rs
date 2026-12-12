@@ -34,9 +34,9 @@ use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    Bytes, FileNote, FilePath, FileProject, LanguagePort, NoteRequest, ObservedEntries,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, SourcePath,
-    SymbolTable, Symbols,
+    Coverage, FileNote, FilePath, FileProject, LanguagePort, NoteRequest, ObservedEntries,
+    PerFileSupport, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
+    SourcePath, SymbolTable, Symbols,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
@@ -48,6 +48,7 @@ use ryo_table::{
     CellKind, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape, ShapeColumn,
     StoreFactory, StoredRead, TableFill, TableWrite as _, Tables, WorkerShare,
 };
+use ryo_tree::Presence;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -146,6 +147,23 @@ where
     }
 }
 
+impl VisitContext {
+    /// Borrows this visit context as a zero-clone [`ProjectRequest`] paired with `observed`.
+    pub(crate) fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
+        ProjectRequest {
+            root: &self.root,
+            repository: self.repository,
+            search_scope: &self.search_scope,
+            given_inventory: &self.given_inventory,
+            observed_entries: observed,
+            manifests: &[],
+            files: &self.files,
+            notes: &[],
+            wanted: &self.wanted,
+        }
+    }
+}
+
 impl<K, I, Sym> ProjectPopulation<K, I, Sym>
 where
     K: StoredRead + Send + Sync + 'static,
@@ -180,7 +198,6 @@ where
         W: TableFill,
     {
         let at_idx = visit
-            .request
             .files
             .binary_search_by(|listed| listed.as_ref().cmp(req.path.as_ref()))
             .map_err(|_pos| {
@@ -204,13 +221,19 @@ where
         };
 
         let engine = conn.project();
+        if engine.per_file_support() == PerFileSupport::Unsupported {
+            fill_empty_visits(&self.catalog, req.visit_rels, req.visit_indices, fills);
+            return Ok(Count::from(0_usize));
+        }
+        let empty_observed = ObservedEntries::default();
+        let base_request = visit.request(&empty_observed);
         let mut entries = ProjectEntries::default();
-        engine.file_entries(&visit.request, at_id, req.notes, &mut entries);
+        engine.file_entries(&base_request, at_id, req.notes, &mut entries);
         let observed = observe_sorted_entries(req.observe, &mut entries);
         let mut symbols = Symbols::default();
         let mut staged = ProjectFileRows::new();
         match engine.file_rows(
-            &visit.request,
+            &base_request,
             at_id,
             req.notes,
             &observed,
@@ -451,46 +474,58 @@ where
         out
     }
 
-    /// Probes whether any linked language answers `in_visit` relations for a single file alone.
+    /// Returns `Presence::Present` iff `inventory` and `in_visit` are non-empty, at least one
+    /// linked language resolves an `in_visit` relation per-file, and every language declaring
+    /// `Coverage::Answers` for any `in_visit` relation also resolves that relation per-file.
+    pub(super) fn supports_in_visit(
+        &self,
+        inventory: &[FilePath],
+        in_visit: &[Relation],
+    ) -> Presence {
+        if inventory.is_empty() || in_visit.is_empty() {
+            return Presence::Absent;
+        }
+        let connections = self.language.connections();
+        let mut any_per_file = false;
+        for &rel in in_visit {
+            for conn in connections {
+                let engine = conn.project();
+                let serves_per_file = engine.per_file_support() == PerFileSupport::Supported
+                    && engine.per_file_relations().contains(&rel);
+                if serves_per_file {
+                    any_per_file = true;
+                } else if engine.coverage(rel) == Coverage::Answers {
+                    return Presence::Absent;
+                } else {
+                    // Language does not answer `rel`; skip it.
+                }
+            }
+        }
+        if any_per_file {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    /// Builds a [`VisitContext`] when linked languages statically support per-file resolution for
+    /// all `in_visit` relations.
     fn probe_visit_context<O>(
         &self,
         inputs: &ProjectInputs<'_, O>,
         in_visit: &[Relation],
     ) -> Option<VisitContext> {
-        if inputs.inventory.is_empty() {
+        if self.supports_in_visit(inputs.inventory, in_visit) == Presence::Absent {
             return None;
         }
-        let request = ProjectRequest {
+        Some(VisitContext {
             root: inputs.root.clone(),
             repository: repository_kind(inputs),
             search_scope: inputs.scope.clone(),
             given_inventory: inputs.given_inventory.clone(),
-            observed_entries: ObservedEntries::default(),
-            manifests: Vec::new(),
             files: inputs.inventory.to_vec(),
-            notes: Vec::new(),
             wanted: in_visit.to_vec(),
-        };
-        let connections = self.language.connections();
-        let none = Bytes::default();
-        let observed = ObservedEntries::default();
-        let supported = connections.iter().any(|conn| {
-            let mut symbols = Symbols::default();
-            let mut rows = ProjectFileRows::new();
-            conn.project()
-                .file_rows(
-                    &request,
-                    FileId::from(0_u32),
-                    &none,
-                    &observed,
-                    &mut symbols,
-                    &mut rows,
-                )
-                .is_ok()
-        });
-        supported.then(|| VisitContext {
-            request,
-            connections: connections.to_vec(),
+            connections: self.language.connections().to_vec(),
         })
     }
 
@@ -744,7 +779,9 @@ where
                 return ProjectReach::WholeProject;
             }
         }
-        if !in_visit.is_empty() && self.probe_visit_context(inputs, &in_visit).is_none() {
+        if !in_visit.is_empty()
+            && self.supports_in_visit(inputs.inventory, &in_visit) == Presence::Absent
+        {
             return ProjectReach::WholeProject;
         }
         let new_slices = if kept.is_empty() {

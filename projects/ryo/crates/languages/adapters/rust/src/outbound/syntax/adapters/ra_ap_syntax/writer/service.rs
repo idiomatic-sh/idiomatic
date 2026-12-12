@@ -1,5 +1,5 @@
-//! The adapter's writing of the parser's steps into the element table: a node entered and left, a token with the value it stands
-//! for, and what the parser could not read.
+//! The adapter's writing of the parser's steps into an [`Output`] sink: a node entered and left,
+//! a token with the value it stands for, and what the parser could not read.
 
 use super::super::constants::{CRLF, LF};
 use super::super::schemas::kind_of;
@@ -17,72 +17,9 @@ use crate::outbound::syntax::types::TapeTexts;
 use ra_ap_syntax::SyntaxKind;
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
-    Builders as _, BuildersService, Decoded as _, DecodedService, ExpansionId, ExpansionMarks as _,
-    ExpansionMarksService, Flag, FloatBuffer, KindBits, NameText, Offset, Position, PropertyId,
-    ReportText, TableBuilder,
+    Decoded as _, DecodedService, Flag, FloatBuffer, KindBits, NameText, Offset, Position,
+    ReportText,
 };
-
-impl Output for TableBuilder<'_> {
-    fn string_values(&self) -> Flag {
-        Flag::Raised
-    }
-
-    fn numeric_values(&self) -> Flag {
-        Flag::Raised
-    }
-
-    fn enter(&mut self, kind: KindBits, start: Offset) {
-        BuildersService.enter_node(self, kind, start);
-    }
-
-    fn leave(&mut self, end: Offset) {
-        BuildersService.leave_node(self, end);
-    }
-
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        match decoded {
-            Some(value) => BuildersService.decoded_token(self, kind, start, end, value),
-            None => BuildersService.token(self, kind, start, end),
-        }
-    }
-
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut TapeTexts) -> Flag,
-    ) {
-        let mut scratch = TapeTexts::default();
-        let ok = write(&mut scratch);
-        let decoded = (ok == Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
-        self.token(kind, start, end, decoded);
-    }
-
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        BuildersService.node_property(self, key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        BuildersService.node_property_fmt(self, key, value)
-    }
-
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
-        BuildersService.diagnose(self, message, start, end);
-    }
-
-    fn adopt(&mut self, host: Position) {
-        ExpansionMarksService.adopt(self, host);
-    }
-
-    fn origin(&mut self, at: Position, host: Position, expansion: ExpansionId) {
-        ExpansionMarksService.mark_expansion(self, at, host, expansion);
-    }
-
-    fn release(&mut self) {
-        ExpansionMarksService.release(self);
-    }
-}
 
 /// Emits a string literal token, borrowing directly when no escape or CRLF normalization is
 /// needed and otherwise decoding into the builder's reusable scratch buffer.
@@ -193,7 +130,6 @@ pub(in super::super) fn emit(
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
             let bits = kind_bits(kind_of(*kind));
             if *kind == SyntaxKind::STRING
-                && builder.string_values() == Flag::Raised
                 && let Some(written) = text.0.get(from..to)
             {
                 emit_string_token(builder, bits, cursor.position, end, StringLiteral(written));
@@ -202,7 +138,6 @@ pub(in super::super) fn emit(
             }
             if cursor.literal == Flag::Raised
                 && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
-                && builder.numeric_values() == Flag::Raised
                 && let Some(written) = text.0.get(from..to)
             {
                 numeric(builder, LexemeText(written));
