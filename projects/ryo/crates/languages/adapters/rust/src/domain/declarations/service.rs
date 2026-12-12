@@ -1,8 +1,14 @@
-//! The `declarations` service: free functions named by verb that read what a node declares, with
-//! no IO and no ports. The match over the kinds is the table of what declares a name.
+//! Read Rust declarations and stream their rows in syntax order.
 
+use super::constants::{NAME_LIKE_CONSTANT, VARIABLE};
+use super::interface::Declarations;
+use super::types::DeclarationWriter;
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
+use crate::domain::bindings::types::PossibleConstant;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::implementations::interface::Implementations as _;
 use crate::domain::implementations::service::ImplementationsService;
 use crate::domain::nodes::types::Node;
@@ -11,6 +17,9 @@ use crate::domain::references::service::ReferencesService;
 use crate::domain::refinements::interface::Refinements as _;
 use crate::domain::refinements::service::RefinementsService;
 use crate::domain::refinements::types::Declared;
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
 
 use super::constants::{MANY, NAMED};
@@ -21,11 +30,14 @@ use crate::domain::bindings::types::{Constness, LetPattern};
 use crate::domain::references::types::Singleness;
 
 use crate::domain::syntax::service::{
-    ancestors, child, end, is_token, kind, name_text, parent, start,
+    ancestors, child, end, has_child, is_token, kind, kind_bits, name_text, parent, start,
 };
 use crate::domain::syntax::service::{first_node, interned, is_type};
 use crate::domain::syntax::types::{Kind, Leaf, Typeness};
-use ryo_language::Tree;
+use ryo_language::{
+    Cells as _, DefinesRow, Dictionary, ElementReads as _, InheritsRow, Missing, ReportText, Rows,
+    Tree,
+};
 
 /// What a declaration is under the shared closed set of kinds every language answers in.
 #[must_use = "discarding the returned value drops computed data"]
@@ -417,7 +429,16 @@ fn implementation(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DeclarationsService;
 
-impl super::interface::Declarations for DeclarationsService {
+impl Declarations for DeclarationsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = DeclarationWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        DeclarationWriter { instruments }
+    }
+
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind {
         declaration_kind(declared)
     }
@@ -484,5 +505,144 @@ impl super::interface::Declarations for DeclarationsService {
         at: ryo_language::Position,
     ) -> Option<Implementation> {
         implementation(tree, symbols, at)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
+    for DeclarationWriter<'_, I>
+{
+    fn defines_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DefinesRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DeclarationWriter.defines_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::Struct)),
+            kind_bits(Kind::Node(Node::Enum)),
+            kind_bits(Kind::Node(Node::Variant)),
+            kind_bits(Kind::Node(Node::RecordField)),
+            kind_bits(Kind::Node(Node::Trait)),
+            kind_bits(Kind::Node(Node::Const)),
+            kind_bits(Kind::Node(Node::Static)),
+            kind_bits(Kind::Node(Node::Module)),
+            kind_bits(Kind::Node(Node::TypeAlias)),
+            kind_bits(Kind::Node(Node::Union)),
+            kind_bits(Kind::Node(Node::MacroRules)),
+            kind_bits(Kind::Node(Node::MacroDef)),
+            kind_bits(Kind::Node(Node::TypeParam)),
+            kind_bits(Kind::Node(Node::ConstParam)),
+            kind_bits(Kind::Node(Node::LetStmt)),
+            kind_bits(Kind::Node(Node::IdentPat)),
+            kind_bits(Kind::Node(Node::Fn)),
+            kind_bits(Kind::Node(Node::TupleField)),
+            kind_bits(Kind::Node(Node::LifetimeParam)),
+            kind_bits(Kind::Node(Node::UseTree)),
+            kind_bits(Kind::Node(Node::ExternCrate)),
+            kind_bits(Kind::Node(Node::Impl)),
+            kind_bits(Kind::Node(Node::Label)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            match DeclarationsService.declaration(&tree, symbols, at) {
+                Some(declared) => {
+                    let refinement = DeclarationsService.refined(&tree, symbols, &declared);
+                    let owner = ScopesService.owner(&tree, at);
+                    rows.write(DefinesRow {
+                        id: ryo_language::CellsService
+                            .node_id(tree.file, DeclarationsService.identity(&declared, at)),
+                        kind: DeclarationsService.declaration_kind(declared.declared),
+                        refinement: FileViewService.cell(refinement, symbols, tree.source, words),
+                        name: FileViewService.cell(declared.name, symbols, tree.source, words),
+                        owner: FileViewService.cell(owner, symbols, tree.source, words),
+                        file: tree.file,
+                        span: DeclarationsService.declaration_span(&declared),
+                    });
+                }
+                None => {
+                    if BindingsService.names_a_possible_constant(&tree, at)
+                        == PossibleConstant::Possible
+                    {
+                        rows.partial(
+                            ReportText::from(NAME_LIKE_CONSTANT),
+                            Missing::Kind(VARIABLE),
+                        );
+                    }
+                }
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+    fn inherits_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InheritsRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DeclarationWriter.inherits_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::Trait)),
+            kind_bits(Kind::Node(Node::Impl)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            if kind(&tree, at) == Kind::Node(Node::Trait) {
+                if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
+                    continue;
+                }
+                for raw_bound in DeclarationsService.supertrait_bounds(&tree, at) {
+                    let Some(bound) = DeclarationsService.supertrait(&tree, symbols, raw_bound)
+                    else {
+                        continue;
+                    };
+                    rows.write(InheritsRow {
+                        occurrence: ryo_language::CellsService.node_id(tree.file, bound.contract),
+                        declaration: ryo_language::CellsService.node_id(tree.file, at),
+                        target: FileViewService.cell(bound.target, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ryo_language::ByteSpan {
+                            start: start(&tree, bound.contract),
+                            end: end(&tree, bound.contract),
+                        },
+                    });
+                }
+            } else {
+                let Some(implemented) = DeclarationsService.implementation(&tree, symbols, at)
+                else {
+                    continue;
+                };
+                rows.write(InheritsRow {
+                    occurrence: ryo_language::CellsService.node_id(tree.file, implemented.contract),
+                    declaration: ryo_language::CellsService
+                        .node_id(tree.file, implemented.declaration),
+                    target: FileViewService.cell(implemented.target, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ryo_language::ByteSpan {
+                        start: start(&tree, implemented.contract),
+                        end: end(&tree, implemented.contract),
+                    },
+                });
+            }
+        }
+        self.instruments.leave(start_point, &[]);
     }
 }

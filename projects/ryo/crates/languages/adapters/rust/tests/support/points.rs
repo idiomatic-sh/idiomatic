@@ -142,11 +142,7 @@ where
 
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    check_declaration_batches()?;
-    check_literal_batches()?;
-    check_scope_batches()?;
-    check_binding_batches()?;
-    check_reference_batches()?;
+    check_relation_writers()?;
     let log = PointLog::default();
     let linked =
         ryo_rust::linked(log.clone()).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
@@ -463,4 +459,40 @@ fn check_binding_batches() -> Result<(), String> {
             ("", [0, 0, 0]),
         ],
     )
+}
+
+/// Exercise repeated definition requests with populated and empty files.
+fn check_definition_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::Defines,
+            "ryo_rust::domain::relations::collections::relations::defines::item::DefinesItem.fill",
+            "ryo_rust::domain::declarations::service::DeclarationWriter.defines_rows",
+        ),
+        (
+            Relation::Inherits,
+            "ryo_rust::domain::relations::collections::relations::inherits::item::InheritsItem.fill",
+            "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            (
+                "trait Parent {} trait Child: Parent {} struct S; impl Parent for S {}",
+                [4, 2],
+            ),
+            ("", [0, 0]),
+        ],
+    )
+}
+
+/// Exercise every measured row writer on both the cold and repeated request.
+fn check_relation_writers() -> Result<(), String> {
+    check_declaration_batches()?;
+    check_literal_batches()?;
+    check_scope_batches()?;
+    check_binding_batches()?;
+    check_definition_batches()?;
+    check_reference_batches()
 }

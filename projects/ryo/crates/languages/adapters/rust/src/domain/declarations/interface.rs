@@ -1,12 +1,21 @@
 //! Contract for the `declarations` domain concept.
 
 use super::types::{Declaration, Implementation, Supertrait};
+use crate::domain::file_view::types::FileParts;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Kind;
-use ryo_language::Tree;
+use ryo_language::{DefinesRow, Dictionary, InheritsRow, Rows, Tree};
 
 /// Operations provided by the `declarations` domain concept.
 pub(crate) trait Declarations {
+    /// File writer sharing these syntax readers.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteDeclarations;
+
+    /// Borrow the enclosing worker's kit for one requested batch.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// What a declaration is under the shared closed set of kinds every language answers in.
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind;
 
@@ -68,4 +77,22 @@ pub(crate) trait Declarations {
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Implementation>;
+}
+
+/// Stream declarations in source order, one relation per request.
+pub(crate) trait WriteDeclarations {
+    /// Declared names with refinements and lexical owners.
+    fn defines_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DefinesRow>,
+    );
+    /// Supertrait and implementation targets in syntax order.
+    fn inherits_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<InheritsRow>,
+    );
 }

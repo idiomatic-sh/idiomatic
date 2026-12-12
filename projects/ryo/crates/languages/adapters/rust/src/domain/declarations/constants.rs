@@ -25,3 +25,10 @@ pub(crate) const NAMED: [(Kind, Declared); 14] = [
 /// The note of a name that more than one `struct` or `enum` of the file declares.
 pub(crate) const MANY: ryo_language::NameNote =
     ryo_language::NameNote::from_le_bytes(u32::MAX.to_le_bytes());
+
+/// The kind of the rows `defines` writes for a name a `let` binds.
+pub(crate) const VARIABLE: ryo_language::RowKind = ryo_language::row_kind_literal(b"variable");
+
+/// Why `defines` is only partly read in a file with a name in a destructuring `let` that starts as a constant does.
+pub(crate) const NAME_LIKE_CONSTANT: &str =
+    "a name in a destructuring `let` that starts as a constant does may be one, and not a variable";

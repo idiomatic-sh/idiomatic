@@ -37,3 +37,10 @@ pub(crate) struct Implementation {
     /// What inherits it: the declaration of the type, when the file declares it once by a single name, otherwise the `impl` itself.
     pub declaration: ryo_language::Position,
 }
+
+/// Streams declarations for a file using the requesting worker's instrumentation.
+#[derive(Debug)]
+pub(crate) struct DeclarationWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}
