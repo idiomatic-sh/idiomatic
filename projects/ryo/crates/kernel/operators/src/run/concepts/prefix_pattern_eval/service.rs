@@ -8,7 +8,9 @@ use crate::prepare::concepts::prefix::types::{
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
-use crate::run::concepts::prefix_match::service::{EvalOutcome, eval_node_check};
+use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
+use crate::run::concepts::prefix_match::service::{EvalOutcome, eval_node_check, inspect_seed};
+use crate::run::concepts::prefix_match::types::{AnchorChoice, AnchorSource, SeedStatus};
 use crate::run::concepts::prefix_pattern_walk::interface::PatternDispatch as _;
 use crate::run::concepts::prefix_pattern_walk::service::{
     PatternEvalCtx, WalkOutcome, count_codes_postings, eval_existential_check, eval_guards,
@@ -27,66 +29,6 @@ pub(crate) const LAZY_STOP_ANCHOR_LIMIT: usize = 64;
 /// Step index inside [`AnchorPlan::hops`].
 #[derive(Clone, Copy)]
 struct HopStep(usize);
-
-/// Source of candidate positions for the chosen [`AnchorPlan`].
-#[derive(Clone, Copy)]
-enum AnchorSource {
-    /// Anchor is statically or dynamically proved empty (0 candidates).
-    Empty,
-    /// Pre-filtered hit slice in `scratch.hit_positions[start..end]` from a fused `SingleNode` seed.
-    SeedSlice(PrefixHitOffset, PrefixHitOffset),
-    /// Direct CSR `tree.ids_of_kind` scan over the anchor's resolved `KindBits`.
-    KindCodes,
-}
-
-/// Rarest anchor plan chosen for the open file alongside its candidate count and source.
-struct AnchorChoice<'a> {
-    /// Selected anchor plan.
-    plan: &'a AnchorPlan,
-    /// Candidate count for the selected anchor.
-    count: Count,
-    /// Where to read anchor candidate positions from.
-    source: AnchorSource,
-}
-
-/// Observed state of an optional fused `SingleNode` seed matcher for the active extent.
-#[derive(Clone, Copy)]
-enum SeedStatus {
-    /// Seed unavailable, unevaluated, mismatched extent, or fell back.
-    Unavailable,
-    /// Seed ran cleanly on the matching extent and produced zero hits.
-    Empty,
-    /// Seed ran cleanly on the matching extent with hits in `hit_positions[start..end]`.
-    Hits(PrefixHitOffset, PrefixHitOffset),
-}
-
-/// Read the per-file status of an optional `SingleNode` seed matcher for `is_own`.
-#[inline]
-fn inspect_seed(
-    seed: Option<PrefixMatcherId>,
-    states: &[MatcherFileState],
-    file_epoch: PrefixEpoch,
-    is_own: Presence,
-) -> SeedStatus {
-    let Some(seed_mid) = seed else {
-        return SeedStatus::Unavailable;
-    };
-    let Some(&st) = states.get(usize::try_from(seed_mid.0).unwrap_or(usize::MAX)) else {
-        return SeedStatus::Unavailable;
-    };
-    if st.epoch != file_epoch {
-        return SeedStatus::Unavailable;
-    }
-    match (st.status, is_own) {
-        (MatcherEvalStatus::EmptyOwn, Presence::Present)
-        | (MatcherEvalStatus::EmptyWhole, Presence::Absent) => SeedStatus::Empty,
-        (MatcherEvalStatus::HitsOwn, Presence::Present)
-        | (MatcherEvalStatus::HitsWhole, Presence::Absent) => {
-            SeedStatus::Hits(st.hit_start, st.hit_end)
-        }
-        _ => SeedStatus::Unavailable,
-    }
-}
 
 /// Mutable state threaded through recursive [`eval_hops`] traversal.
 struct HopExecState<'a> {
@@ -310,68 +252,6 @@ where
             eval_axis_hop(ctx, pattern, plan, axis_hop, next_step, regs, exec)
         }
     }
-}
-
-/// Select the rarest anchor plan for `pattern` in `ctx`, preferring fused `SingleNode` seed hits.
-fn select_rarest_anchor<'a, T>(
-    ctx: &PatternEvalCtx<'_, T>,
-    pattern: &'a TreePattern,
-    dispatch: &PatternKindDispatch,
-    mid: PrefixMatcherId,
-    states: &[MatcherFileState],
-) -> Option<AnchorChoice<'a>>
-where
-    T: TreeRead,
-{
-    let mut best: Option<AnchorChoice<'a>> = None;
-    for plan in &pattern.anchors {
-        let node = pattern.nodes.get(usize::from(plan.anchor.0))?;
-        let (count, source) = match inspect_seed(node.seed, states, ctx.file_epoch, ctx.is_own) {
-            SeedStatus::Empty => {
-                return Some(AnchorChoice {
-                    plan,
-                    count: Count::from(0_usize),
-                    source: AnchorSource::Empty,
-                });
-            }
-            SeedStatus::Hits(start, end) => {
-                let len = usize::try_from(end.0.saturating_sub(start.0)).unwrap_or(usize::MAX);
-                (Count::from(len), AnchorSource::SeedSlice(start, end))
-            }
-            SeedStatus::Unavailable => (
-                count_codes_postings(ctx, pattern_node_codes(dispatch, mid, plan.anchor)),
-                AnchorSource::KindCodes,
-            ),
-        };
-        if usize::from(count) == 0 {
-            return Some(AnchorChoice {
-                plan,
-                count: Count::from(0_usize),
-                source: AnchorSource::Empty,
-            });
-        }
-        match &best {
-            None => {
-                best = Some(AnchorChoice {
-                    plan,
-                    count,
-                    source,
-                });
-            }
-            Some(prev)
-                if (usize::from(count), plan.branch_weight)
-                    < (usize::from(prev.count), prev.plan.branch_weight) =>
-            {
-                best = Some(AnchorChoice {
-                    plan,
-                    count,
-                    source,
-                });
-            }
-            Some(_) => {}
-        }
-    }
-    best
 }
 
 /// Run the selected anchor scan (`SeedSlice` or `KindCodes`) and expand hops for each matching root.
@@ -637,10 +517,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 self.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
             let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
             let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
-            if let Some(choice) =
-                select_rarest_anchor(&ctx, pattern, pat_dispatch, mid, &scratch.states)
-                && max_anchor_count
-                    .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
+            if let Some(choice) = self.select_rarest_anchor(
+                pattern,
+                &scratch.states,
+                ctx.file_epoch,
+                ctx.is_own,
+                |reg| count_codes_postings(&ctx, pattern_node_codes(pat_dispatch, mid, reg)),
+            ) && max_anchor_count
+                .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
             {
                 if (pattern.upstream_all_spans == Presence::Present
                     || !up_codes.is_empty()
