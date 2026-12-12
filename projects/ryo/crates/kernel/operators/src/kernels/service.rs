@@ -53,6 +53,8 @@ use crate::run::concepts::inputs::interface::InputResolution as _;
 use crate::run::concepts::inputs::service::{
     count_input, fill_and_read_fact, open_node_input, read_filled_fact,
 };
+use crate::run::concepts::native_keyed::interface::BucketSelection as _;
+use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::LazyOutput as _;
 use crate::run::concepts::writers::schema::LazyWriter;
@@ -2008,7 +2010,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        use crate::run::concepts::native_keyed::service::{BucketedScan, NativePartner};
+        use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
         let owner = run.node;
         let condition = operators::select::item::condition(select);
@@ -2038,12 +2040,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             NativePartner::Declined => {}
         }
         let bucket = if state.pair_probe.is_none() {
-            crate::run::concepts::native_keyed::service::select_bucket(
-                run,
-                partner,
-                condition,
-                partner_slot,
-            )?
+            self.select_bucket(run, partner, condition, partner_slot)?
         } else {
             BucketedScan::Declined
         };
@@ -2128,22 +2125,17 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         );
         let kept_ord = select_order::kept_ordinal(partner);
         if run.primary_reader.is_none() {
-            match crate::run::concepts::native_keyed::service::select_bucket(
-                run,
-                kept_ord,
-                condition,
-                &run.frame_slots[0],
-            )? {
-                crate::run::concepts::native_keyed::service::BucketedScan::Matched(bucketed) => {
+            match self.select_bucket(run, kept_ord, condition, &run.frame_slots[0])? {
+                BucketedScan::Matched(bucketed) => {
                     run.primary_reader = Some(bucketed.reader);
                     state.primary_counted = PrimaryCount::Counted;
                     state.primary_bucket = Some(bucketed.column);
                 }
-                crate::run::concepts::native_keyed::service::BucketedScan::Empty => {
+                BucketedScan::Empty => {
                     run.output = NodeTable::Empty;
                     return Ok(KernelProgress::Done);
                 }
-                crate::run::concepts::native_keyed::service::BucketedScan::Declined => {}
+                BucketedScan::Declined => {}
             }
         }
         if let Some(done) = self.ensure_nonempty_primary(run, owner, kept_ord, state)? {
@@ -2234,27 +2226,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
-            let (source, bucket_col) =
-                match crate::run::concepts::native_keyed::service::select_bucket(
-                    run,
-                    0.into(),
-                    operators::select::item::condition(select),
-                    &slot,
-                )? {
-                    crate::run::concepts::native_keyed::service::BucketedScan::Matched(
-                        bucketed,
-                    ) => (bucketed.reader, Some(bucketed.column)),
-                    crate::run::concepts::native_keyed::service::BucketedScan::Empty => {
-                        run.output = NodeTable::Empty;
-                        return Ok(KernelProgress::Done);
+            let (source, bucket_col) = match self.select_bucket(
+                run,
+                0.into(),
+                operators::select::item::condition(select),
+                &slot,
+            )? {
+                BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
+                BucketedScan::Empty => {
+                    run.output = NodeTable::Empty;
+                    return Ok(KernelProgress::Done);
+                }
+                BucketedScan::Declined => {
+                    if let Some(id) = execute::missing_node(run, owner, 0.into())? {
+                        return Ok(KernelProgress::NeedNode(id));
                     }
-                    crate::run::concepts::native_keyed::service::BucketedScan::Declined => {
-                        if let Some(id) = execute::missing_node(run, owner, 0.into())? {
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        (self.pull_ready(run, owner, 0.into(), &slot)?, None)
-                    }
-                };
+                    (self.pull_ready(run, owner, 0.into(), &slot)?, None)
+                }
+            };
             if usize::from(source.rows()) == 0 {
                 run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);

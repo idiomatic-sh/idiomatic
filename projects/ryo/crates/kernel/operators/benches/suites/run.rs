@@ -566,3 +566,126 @@ impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
         crate::suites::verify(expected, actual, checks);
     }
 }
+
+/// The six original tree elements with their kind, field and byte boundaries.
+#[derive(serde::Deserialize)]
+struct KindInput {
+    /// Grammar spellings in dictionary order.
+    kinds: [String; 5],
+    /// Positive kind membership test.
+    selected: [String; 2],
+    /// Root, two nested nodes and three tokens in builder order.
+    elements: [(u16, u16, u32, u32); 6],
+}
+
+/// Restore the indexed kind selection in the original physical worker.
+pub(crate) struct KindReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for KindReplay {
+    const OPERATION: OperationId = OperationId::new("run.select-bucket");
+    type Prepared = builder::Work<ryo_replay::ComponentKit>;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use crate::suites::err;
+        use ryo_symbols::Intern as _;
+        use ryo_table::{CellKind, Shape, ShapeColumn};
+        use ryo_tree::TreeWrite as _;
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(err("expected one native kind scan"));
+        }
+        let input: KindInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected = crate::suites::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
+        )?;
+        let mut dictionary =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let words = input
+            .kinds
+            .map(|name| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))));
+        let shape = Shape::from(
+            [("id", CellKind::Node), ("kind", CellKind::Symbol)]
+                .map(|(name, kind)| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind,
+                })
+                .to_vec(),
+        );
+        let call = op::OperatorCall::Select(op::SelectArguments {
+            sources: vec![op::SelectSource {
+                step: 0.into(),
+                alias: op::SourceAlias::Unwritten,
+            }],
+            columns: op::SelectedColumns::All,
+            condition: op::RowCondition::Tested(
+                op::PlanExpression::In(op::ExpressionPair {
+                    left: Box::new(crate::suites::col_expr(op::SourceAlias::Unwritten, "kind")),
+                    right: Box::new(op::PlanExpression::List(
+                        input
+                            .selected
+                            .into_iter()
+                            .map(|word| {
+                                op::PlanExpression::Literal(op::PlanConstant::Text(word.into()))
+                            })
+                            .collect(),
+                    )),
+                })
+                .into(),
+            ),
+            count: op::CountMark::Unmarked,
+            probe: op::ProbeMark::Unmarked,
+        });
+        let columns = [0.into(), 1.into()];
+        let source = op::PlanInput::Tree(op::TreeInput {
+            catalog: ryo_relations::Relation::SyntaxTree,
+            form: op::TreeForm::Elements,
+            relation: 0.into(),
+            slot: 0.into(),
+            columns: &columns,
+        });
+        let mut prepared = builder::using_dictionary(
+            &[(&call, &[source])],
+            &[shape],
+            Vec::new(),
+            kit.at_point("ryo_operators::run::concepts::native_keyed::service::select_bucket"),
+            dictionary,
+        )
+        .map_err(err)?;
+        prepared.input.grammar_kinds = TestTable::vocabulary(words.map(Into::into));
+        prepared.input.extent = op::NativeExtent::Whole;
+        {
+            let [root, first, token, second, left, right] = input.elements;
+            let mut tree =
+                ryo_tree::tree_write::service::writer(&mut prepared.input.tree, 6.into());
+            tree.enter_node(root.0.into(), root.1.into(), root.2.into());
+            tree.enter_node(first.0.into(), first.1.into(), first.2.into());
+            tree.token(
+                token.0.into(),
+                token.1.into(),
+                token.2.into(),
+                token.3.into(),
+            );
+            tree.leave_node(first.3.into());
+            tree.enter_node(second.0.into(), second.1.into(), second.2.into());
+            for (kind, field, start, end) in [left, right] {
+                tree.token(kind.into(), field.into(), start.into(), end.into());
+            }
+            tree.leave_node(second.3.into());
+            tree.leave_node(root.3.into());
+            let _root = ryo_tree::tree_write::service::finished(&mut tree);
+        }
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}
