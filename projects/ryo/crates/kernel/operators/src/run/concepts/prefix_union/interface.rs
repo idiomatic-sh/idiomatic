@@ -1,17 +1,42 @@
 //! Operations that combine matching syntax alternatives.
 
-use super::types::UnionMaterialize;
+use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
+use crate::run::concepts::prefix::types::PrefixScratch;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
+use crate::run::types::PrefixPassInput;
 use crate::run::types::TableHandle;
 use ryo_table::Count;
 use ryo_table::Tables;
 use ryo_tree::Presence;
+use ryo_tree::TreeRead;
 /// Materialize bound union branches from syntax matches.
 pub(crate) trait PrefixUnion {
+    /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
+    fn resolve_union_branches<S>(
+        &self,
+        ctx: &UnionMaterialize<'_>,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Option<ResolvedUnion>
+    where
+        S: Tables;
+    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
+    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
+    fn eval_pending_union<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_, T>,
+        budget: Option<Count>,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead;
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
     fn finish_union_table<S>(
         &self,

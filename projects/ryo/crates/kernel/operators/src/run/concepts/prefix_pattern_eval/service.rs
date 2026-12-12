@@ -490,9 +490,39 @@ fn commit_pattern_outcome(
     }
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PatternEvaluation for Owner
+{
+    fn eval_pending_matcher<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_, T>,
+        max_anchor_count: Option<Count>,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
+        let start = kit.enter(point);
+        let previous = scratch.hit_positions.len();
+        evaluate_pattern(program, mid, input, max_anchor_count, scratch);
+        let added = scratch.hit_positions.len().saturating_sub(previous);
+        kit.leave(
+            start,
+            &[instrumentation::MeasurementCount {
+                name: stringify!(positions_out).into(),
+                value: u64::try_from(added).unwrap_or(u64::MAX).into(),
+            }],
+        );
+    }
+}
+
 /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
 /// when invoked speculatively from `StopsService::known`).
-pub(crate) fn eval_pending_matcher<T>(
+fn evaluate_pattern<T>(
     program: &SyntaxPrefixProgram,
     mid: PrefixMatcherId,
     input: &PrefixPassInput<'_, T>,

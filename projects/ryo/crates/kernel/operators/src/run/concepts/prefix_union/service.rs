@@ -1,6 +1,6 @@
 //! Runtime prescreening, lazy stop checks, and materialization for [`MatcherPlan::Union`].
 
-use super::types::UnionMaterialize;
+use super::types::{ResolvedUnion, UnionMaterialize};
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
@@ -12,10 +12,10 @@ use crate::prepare::types::RelationInput;
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixScratch};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_materialize::service::{
-    matcher_child_counts, matcher_hit_stride, out_word, resolve_pending_state, slice_for_extent,
-    validate_text_span,
+    matcher_child_counts, matcher_hit_stride, out_word, slice_for_extent, validate_text_span,
 };
 use crate::run::concepts::prefix_materialize::types::WriteSpec;
+use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::prefix_union::interface::PrefixUnion;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
@@ -138,188 +138,6 @@ pub(crate) fn prescreen_union_matchers(program: &SyntaxPrefixProgram, scratch: &
     }
     scratch.union_active = active;
     scratch.union_active.clear();
-}
-
-/// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
-/// short-circuiting immediately as soon as any branch proves non-empty or falls back.
-pub(crate) fn eval_pending_union<T>(
-    program: &SyntaxPrefixProgram,
-    mid: PrefixMatcherId,
-    input: &PrefixPassInput<'_, T>,
-    budget: Option<Count>,
-    scratch: &mut PrefixScratch,
-) where
-    T: TreeRead,
-{
-    let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-    let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx)) else {
-        return;
-    };
-    let MatcherPlan::Union(branches) = &matcher.plan else {
-        return;
-    };
-    let (pending_status, empty_status) = match state.status {
-        MatcherEvalStatus::PendingOwn => {
-            (MatcherEvalStatus::PendingOwn, MatcherEvalStatus::EmptyOwn)
-        }
-        MatcherEvalStatus::PendingWhole => (
-            MatcherEvalStatus::PendingWhole,
-            MatcherEvalStatus::EmptyWhole,
-        ),
-        MatcherEvalStatus::Unevaluated
-        | MatcherEvalStatus::Fallback
-        | MatcherEvalStatus::EmptyOwn
-        | MatcherEvalStatus::EmptyWhole
-        | MatcherEvalStatus::HitsOwn
-        | MatcherEvalStatus::HitsWhole
-        | MatcherEvalStatus::MultiOwn
-        | MatcherEvalStatus::MultiWhole
-        | MatcherEvalStatus::AllKindsOwn
-        | MatcherEvalStatus::AllKindsWhole => return,
-    };
-    // O(branches) fast check: if any branch is already non-empty or fallback, union cannot be empty.
-    for branch in branches {
-        let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-        let Some(&b_state) = scratch.states.get(b_idx) else {
-            if let Some(slot) = scratch.states.get_mut(idx) {
-                slot.status = MatcherEvalStatus::Fallback;
-            }
-            return;
-        };
-        if b_state.epoch != scratch.file_epoch
-            || matches!(
-                b_state.status,
-                MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
-            )
-        {
-            if let Some(slot) = scratch.states.get_mut(idx) {
-                slot.status = MatcherEvalStatus::Fallback;
-            }
-            return;
-        }
-        if b_state.status != empty_status && b_state.status != pending_status {
-            return;
-        }
-    }
-    // Evaluate pending branches one at a time, bailing immediately on the first non-empty/fallback hit.
-    let mut all_empty = true;
-    for branch in branches {
-        let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-        if scratch.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
-            crate::run::concepts::prefix_pattern_eval::service::eval_pending_matcher(
-                program,
-                branch.matcher,
-                input,
-                budget,
-                scratch,
-            );
-        }
-        let Some(&b_state) = scratch.states.get(b_idx) else {
-            if let Some(slot) = scratch.states.get_mut(idx) {
-                slot.status = MatcherEvalStatus::Fallback;
-            }
-            return;
-        };
-        if b_state.epoch != scratch.file_epoch
-            || matches!(
-                b_state.status,
-                MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
-            )
-        {
-            if let Some(slot) = scratch.states.get_mut(idx) {
-                slot.status = MatcherEvalStatus::Fallback;
-            }
-            return;
-        }
-        if b_state.status != empty_status {
-            all_empty = false;
-            break;
-        }
-    }
-    if all_empty && let Some(slot) = scratch.states.get_mut(idx) {
-        slot.status = empty_status;
-    }
-}
-
-/// Resolved per-branch states and deduplication requirement for a union node.
-struct ResolvedUnion {
-    /// Resolved state for each branch in `branches` order.
-    states: Vec<MatcherFileState>,
-    /// Number of non-empty branches.
-    non_empty_count: Count,
-    /// Deduplication requirement of the sole non-empty branch when `non_empty_count == 1`.
-    single_dedup: PrefixDedup,
-}
-
-/// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
-fn resolve_union_branches<S>(
-    ctx: &UnionMaterialize<'_>,
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Option<ResolvedUnion>
-where
-    S: Tables,
-{
-    let prefix = &ctx.program.as_ref().prefix;
-    let mut states: Vec<MatcherFileState> = Vec::with_capacity(ctx.branches.len());
-    let mut non_empty_count = 0_usize;
-    let mut single_dedup = PrefixDedup::Distinct;
-    for branch in ctx.branches {
-        let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-        let initial = {
-            let scratch = buffers.as_ref().prefix_ref()?;
-            let &entry = scratch.states.get(b_mid)?;
-            if entry.epoch != scratch.file_epoch
-                || scratch.evaluated_fingerprint != prefix.fingerprint
-            {
-                return None;
-            }
-            entry
-        };
-        let state = resolve_pending_state(
-            ctx.program,
-            branch.matcher,
-            ctx.extent,
-            initial,
-            buffers,
-            inputs,
-            resources,
-        )?;
-        match (state.status, ctx.extent) {
-            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {}
-            (MatcherEvalStatus::HitsOwn | MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
-            | (
-                MatcherEvalStatus::HitsWhole | MatcherEvalStatus::AllKindsWhole,
-                NativeExtent::Whole,
-            ) => {
-                non_empty_count += 1;
-                single_dedup = branch.dedup;
-            }
-            (
-                MatcherEvalStatus::Unevaluated
-                | MatcherEvalStatus::Fallback
-                | MatcherEvalStatus::EmptyOwn
-                | MatcherEvalStatus::EmptyWhole
-                | MatcherEvalStatus::HitsOwn
-                | MatcherEvalStatus::HitsWhole
-                | MatcherEvalStatus::MultiOwn
-                | MatcherEvalStatus::MultiWhole
-                | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole
-                | MatcherEvalStatus::PendingOwn
-                | MatcherEvalStatus::PendingWhole,
-                NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-            ) => return None,
-        }
-        states.push(state);
-    }
-    Some(ResolvedUnion {
-        states,
-        non_empty_count: Count::from(non_empty_count),
-        single_dedup,
-    })
 }
 
 /// Collect visible positions matching any kind in `required_kinds` for an `AllKinds*` union branch.
@@ -445,6 +263,180 @@ fn unique_branch(resolved: &ResolvedUnion) -> Presence {
 }
 
 impl<Owner: OperationInstruments> PrefixUnion for Owner {
+    /// Resolve all pending branch matchers of a union node, returning `None` if any branch falls back.
+    fn resolve_union_branches<S>(
+        &self,
+        ctx: &UnionMaterialize<'_>,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Option<ResolvedUnion>
+    where
+        S: Tables,
+    {
+        let prefix = &ctx.program.as_ref().prefix;
+        let mut states: Vec<MatcherFileState> = Vec::with_capacity(ctx.branches.len());
+        let mut non_empty_count = 0_usize;
+        let mut single_dedup = PrefixDedup::Distinct;
+        for branch in ctx.branches {
+            let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
+            let initial = {
+                let scratch = buffers.as_ref().prefix_ref()?;
+                let &entry = scratch.states.get(b_mid)?;
+                if entry.epoch != scratch.file_epoch
+                    || scratch.evaluated_fingerprint != prefix.fingerprint
+                {
+                    return None;
+                }
+                entry
+            };
+            let state = self.resolve_pending_state(
+                crate::run::concepts::prefix_materialize::types::PendingMatcher {
+                    program: &ctx.program.as_ref().prefix,
+                    matcher_id: branch.matcher,
+                },
+                ctx.extent,
+                initial,
+                buffers,
+                inputs,
+                resources,
+            )?;
+            match (state.status, ctx.extent) {
+                (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {}
+                (
+                    MatcherEvalStatus::HitsOwn | MatcherEvalStatus::AllKindsOwn,
+                    NativeExtent::Own,
+                )
+                | (
+                    MatcherEvalStatus::HitsWhole | MatcherEvalStatus::AllKindsWhole,
+                    NativeExtent::Whole,
+                ) => {
+                    non_empty_count += 1;
+                    single_dedup = branch.dedup;
+                }
+                (
+                    MatcherEvalStatus::Unevaluated
+                    | MatcherEvalStatus::Fallback
+                    | MatcherEvalStatus::EmptyOwn
+                    | MatcherEvalStatus::EmptyWhole
+                    | MatcherEvalStatus::HitsOwn
+                    | MatcherEvalStatus::HitsWhole
+                    | MatcherEvalStatus::MultiOwn
+                    | MatcherEvalStatus::MultiWhole
+                    | MatcherEvalStatus::AllKindsOwn
+                    | MatcherEvalStatus::AllKindsWhole
+                    | MatcherEvalStatus::PendingOwn
+                    | MatcherEvalStatus::PendingWhole,
+                    NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
+                ) => return None,
+            }
+            states.push(state);
+        }
+        Some(ResolvedUnion {
+            states,
+            non_empty_count: Count::from(non_empty_count),
+            single_dedup,
+        })
+    }
+
+    /// Lazily resolve `Pending*` branches of a `Union` matcher inside `StopsService::known`,
+    /// short-circuiting immediately as soon as any branch proves non-empty or falls back.
+    fn eval_pending_union<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_, T>,
+        budget: Option<Count>,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+        let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
+        else {
+            return;
+        };
+        let MatcherPlan::Union(branches) = &matcher.plan else {
+            return;
+        };
+        let (pending_status, empty_status) = match state.status {
+            MatcherEvalStatus::PendingOwn => {
+                (MatcherEvalStatus::PendingOwn, MatcherEvalStatus::EmptyOwn)
+            }
+            MatcherEvalStatus::PendingWhole => (
+                MatcherEvalStatus::PendingWhole,
+                MatcherEvalStatus::EmptyWhole,
+            ),
+            MatcherEvalStatus::Unevaluated
+            | MatcherEvalStatus::Fallback
+            | MatcherEvalStatus::EmptyOwn
+            | MatcherEvalStatus::EmptyWhole
+            | MatcherEvalStatus::HitsOwn
+            | MatcherEvalStatus::HitsWhole
+            | MatcherEvalStatus::MultiOwn
+            | MatcherEvalStatus::MultiWhole
+            | MatcherEvalStatus::AllKindsOwn
+            | MatcherEvalStatus::AllKindsWhole => return,
+        };
+        // O(branches) fast check: if any branch is already non-empty or fallback, union cannot be empty.
+        for branch in branches {
+            let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
+            let Some(&b_state) = scratch.states.get(b_idx) else {
+                if let Some(slot) = scratch.states.get_mut(idx) {
+                    slot.status = MatcherEvalStatus::Fallback;
+                }
+                return;
+            };
+            if b_state.epoch != scratch.file_epoch
+                || matches!(
+                    b_state.status,
+                    MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
+                )
+            {
+                if let Some(slot) = scratch.states.get_mut(idx) {
+                    slot.status = MatcherEvalStatus::Fallback;
+                }
+                return;
+            }
+            if b_state.status != empty_status && b_state.status != pending_status {
+                return;
+            }
+        }
+        // Evaluate pending branches one at a time, bailing immediately on the first non-empty/fallback hit.
+        let mut all_empty = true;
+        for branch in branches {
+            let b_idx = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
+            if scratch.states.get(b_idx).map(|st| st.status) == Some(pending_status) {
+                self.eval_pending_matcher(program, branch.matcher, input, budget, scratch);
+            }
+            let Some(&b_state) = scratch.states.get(b_idx) else {
+                if let Some(slot) = scratch.states.get_mut(idx) {
+                    slot.status = MatcherEvalStatus::Fallback;
+                }
+                return;
+            };
+            if b_state.epoch != scratch.file_epoch
+                || matches!(
+                    b_state.status,
+                    MatcherEvalStatus::Unevaluated | MatcherEvalStatus::Fallback
+                )
+            {
+                if let Some(slot) = scratch.states.get_mut(idx) {
+                    slot.status = MatcherEvalStatus::Fallback;
+                }
+                return;
+            }
+            if b_state.status != empty_status {
+                all_empty = false;
+                break;
+            }
+        }
+        if all_empty && let Some(slot) = scratch.states.get_mut(idx) {
+            slot.status = empty_status;
+        }
+    }
+
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
     fn finish_union_table<S>(
         &self,
@@ -495,7 +487,7 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
         S: Tables,
     {
         use instrumentation::Instruments as _;
-        let Some(resolved) = resolve_union_branches(ctx, buffers, inputs, resources) else {
+        let Some(resolved) = self.resolve_union_branches(ctx, buffers, inputs, resources) else {
             return Ok(None);
         };
         if usize::from(resolved.non_empty_count) == 0 {

@@ -9,6 +9,7 @@ use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId
 use crate::prepare::types::{Gate, PlanNodeId, PreparedProgram, Producer, RelationInput};
 use crate::run::concepts::prefix::interface::PrefixExecution;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
+use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
 use crate::run::concepts::{prefix_eval, resources::interface::Resources};
 use crate::run::interface::PlanInputs;
@@ -290,98 +291,6 @@ where
     (state.epoch == scratch.file_epoch).then_some(mid)
 }
 
-/// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
-/// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
-/// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
-pub(crate) fn is_known_empty<S>(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Presence
-where
-    S: Tables,
-{
-    let Some(mid) = active_node_matcher(program, node, buffers) else {
-        return Presence::Absent;
-    };
-    let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-    let prefix = &program.as_ref().prefix;
-    let Some(matcher) = prefix.matchers.get(idx) else {
-        return Presence::Absent;
-    };
-    let Some(extent) = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-        prefix,
-        matcher,
-        &mut |rel| inputs.native_extent(rel),
-    ) else {
-        return Presence::Absent;
-    };
-    let status = buffers
-        .as_ref()
-        .prefix_ref()
-        .and_then(|scratch| scratch.states.get(idx))
-        .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
-    match (status, extent) {
-        (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => Presence::Present,
-        (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
-        | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole) => {
-            let field_words = match inputs.field_words() {
-                crate::run::types::FieldWords::Fixed(words)
-                | crate::run::types::FieldWords::File(words) => words,
-            };
-            let pass_in = PrefixPassInput {
-                tree: inputs.tree(),
-                source: resources.source(),
-                kind_words: inputs.kind_words(),
-                field_words,
-                text_kinds: inputs.text_kinds(),
-            };
-            let budget = Some(Count::from(
-                crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
-            ));
-            match &matcher.plan {
-                crate::prepare::concepts::prefix::types::MatcherPlan::Union(_) => {
-                    crate::run::concepts::prefix_union::service::eval_pending_union(
-                        prefix,
-                        mid,
-                        &pass_in,
-                        budget,
-                        buffers.as_mut().prefix_mut(),
-                    );
-                }
-                crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(_)
-                | crate::prepare::concepts::prefix::types::MatcherPlan::SingleNode { .. } => {
-                    crate::run::concepts::prefix_pattern_eval::service::eval_pending_matcher(
-                        prefix,
-                        mid,
-                        &pass_in,
-                        budget,
-                        buffers.as_mut().prefix_mut(),
-                    );
-                }
-            }
-            let after = buffers
-                .as_ref()
-                .prefix_ref()
-                .and_then(|scratch| scratch.states.get(idx))
-                .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
-            if matches!(
-                (after, extent),
-                (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                    | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-            ) {
-                Presence::Present
-            } else {
-                Presence::Absent
-            }
-        }
-        _ => Presence::Absent,
-    }
-}
-
 /// Clear per-file prefix state in O(1) without releasing cross-file caches.
 pub(crate) fn clear_file(scratch: &mut PrefixScratch) {
     let _epoch = prefix_eval::service::bump_file_epoch(scratch);
@@ -429,6 +338,99 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
 }
 
 impl<Owner: OperationInstruments> PrefixExecution for Owner {
+    /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
+    /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
+    /// lazily on demand and caches the result so dead rules short-circuit inside `StopsService`.
+    fn is_known_empty<S>(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Presence
+    where
+        S: Tables,
+    {
+        let Some(mid) = active_node_matcher(program, node, buffers) else {
+            return Presence::Absent;
+        };
+        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+        let prefix = &program.as_ref().prefix;
+        let Some(matcher) = prefix.matchers.get(idx) else {
+            return Presence::Absent;
+        };
+        let Some(extent) = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
+            prefix,
+            matcher,
+            &mut |rel| inputs.native_extent(rel),
+        ) else {
+            return Presence::Absent;
+        };
+        let status = buffers
+            .as_ref()
+            .prefix_ref()
+            .and_then(|scratch| scratch.states.get(idx))
+            .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
+        match (status, extent) {
+            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => Presence::Present,
+            (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
+            | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole) => {
+                let field_words = match inputs.field_words() {
+                    crate::run::types::FieldWords::Fixed(words)
+                    | crate::run::types::FieldWords::File(words) => words,
+                };
+                let pass_in = PrefixPassInput {
+                    tree: inputs.tree(),
+                    source: resources.source(),
+                    kind_words: inputs.kind_words(),
+                    field_words,
+                    text_kinds: inputs.text_kinds(),
+                };
+                let budget = Some(Count::from(
+                    crate::run::concepts::prefix_pattern_eval::service::LAZY_STOP_ANCHOR_LIMIT,
+                ));
+                match &matcher.plan {
+                    crate::prepare::concepts::prefix::types::MatcherPlan::Union(_) => {
+                        self.eval_pending_union(
+                            prefix,
+                            mid,
+                            &pass_in,
+                            budget,
+                            buffers.as_mut().prefix_mut(),
+                        );
+                    }
+                    crate::prepare::concepts::prefix::types::MatcherPlan::TreePattern(_)
+                    | crate::prepare::concepts::prefix::types::MatcherPlan::SingleNode { .. } => {
+                        self.eval_pending_matcher(
+                            prefix,
+                            mid,
+                            &pass_in,
+                            budget,
+                            buffers.as_mut().prefix_mut(),
+                        );
+                    }
+                }
+                let after = buffers
+                    .as_ref()
+                    .prefix_ref()
+                    .and_then(|scratch| scratch.states.get(idx))
+                    .map_or(MatcherEvalStatus::Unevaluated, |state| state.status);
+                if matches!(
+                    (after, extent),
+                    (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+                ) {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                }
+            }
+            _ => Presence::Absent,
+        }
+    }
+
     /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
     fn try_materialize<S>(
         &self,

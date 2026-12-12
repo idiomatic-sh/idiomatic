@@ -17,3 +17,15 @@ pub(crate) struct UnionMaterialize<'a> {
     /// Active file identity word.
     pub file: CellWord,
 }
+
+use crate::prepare::concepts::prefix::types::PrefixDedup;
+use crate::run::concepts::prefix::types::MatcherFileState;
+/// Resolved per-branch states and deduplication requirement for a union node.
+pub(crate) struct ResolvedUnion {
+    /// Resolved state for each branch in `branches` order.
+    pub states: Vec<MatcherFileState>,
+    /// Number of non-empty branches.
+    pub non_empty_count: ryo_table::Count,
+    /// Deduplication requirement of the sole non-empty branch when `non_empty_count == 1`.
+    pub single_dedup: PrefixDedup,
+}

@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_pattern_eval::service` rarest-kind anchor execution.
 #![cfg(test)]
 
-use super::service::eval_pending_matcher;
+use super::interface::PatternEvaluation as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, FieldCondition, HopOp, MatcherPlan, NodeCheck, PatternKindDispatch,
@@ -78,7 +78,7 @@ fn build_parent_child_pattern() -> TreePattern {
 }
 
 #[test]
-fn rarest_anchor_finds_parent_child_pair_with_field_filter() {
+fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     let source = b"fn x".to_vec();
     let mut tree = FileTree::<Off>::default();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
@@ -128,22 +128,34 @@ fn rarest_anchor_finds_parent_child_pair_with_field_filter() {
         TextCarriage::Omitted,
         TextCarriage::Carries,
     ];
-    eval_pending_matcher(
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::StopsService::new(kit.clone());
+    let input = PrefixPassInput {
+        tree: &tree,
+        source: OpenFileBytes::from(source.as_slice()),
+        kind_words: &kind_words,
+        field_words: &field_words,
+        text_kinds: &text_kinds,
+    };
+    owner.eval_pending_matcher(
         &program,
         PrefixMatcherId(0),
-        &PrefixPassInput {
-            tree: &tree,
-            source: OpenFileBytes::from(source.as_slice()),
-            kind_words: &kind_words,
-            field_words: &field_words,
-            text_kinds: &text_kinds,
-        },
-        None,
+        &input,
+        Some(0.into()),
         &mut scratch,
     );
+    assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
+    assert_eq!(scratch.hit_positions.len(), 0);
+    owner.eval_pending_matcher(&program, PrefixMatcherId(0), &input, None, &mut scratch);
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(
         scratch.hit_positions,
         vec![Position::from(1_u32), Position::from(2_u32)]
     );
+    owner.eval_pending_matcher(&program, PrefixMatcherId(0), &input, None, &mut scratch);
+    assert_eq!(scratch.hit_positions.len(), 2);
+    let recording = kit.snapshot().unwrap();
+    let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
+    assert_eq!(entry.calls, 3);
+    assert_eq!(entry.counts["positions_out"], 2);
 }

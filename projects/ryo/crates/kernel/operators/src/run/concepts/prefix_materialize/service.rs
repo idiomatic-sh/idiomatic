@@ -16,6 +16,7 @@ use crate::run::concepts::prefix_match::service::{
     ChildCountOutcome, GuardEvalCtx, count_matching_children,
 };
 use crate::run::concepts::prefix_materialize::interface::PrefixTables;
+use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{
@@ -250,48 +251,52 @@ pub(crate) fn matcher_child_counts(
     }
 }
 
-/// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
-pub(crate) fn resolve_pending_state<S>(
-    program: &PreparedProgram,
-    matcher_id: crate::prepare::concepts::prefix::types::PrefixMatcherId,
-    extent: NativeExtent,
-    mut state: MatcherFileState,
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Option<MatcherFileState>
-where
-    S: Tables,
-{
-    if matches!(
-        (state.status, extent),
-        (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
-            | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
-    ) {
-        let field_words = match inputs.field_words() {
-            FieldWords::Fixed(words) | FieldWords::File(words) => words,
-        };
-        let pass_in = crate::run::types::PrefixPassInput {
-            tree: inputs.tree(),
-            source: resources.source(),
-            kind_words: inputs.kind_words(),
-            field_words,
-            text_kinds: inputs.text_kinds(),
-        };
-        crate::run::concepts::prefix_pattern_eval::service::eval_pending_matcher(
-            &program.as_ref().prefix,
-            matcher_id,
-            &pass_in,
-            None,
-            buffers.as_mut().prefix_mut(),
-        );
-        let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
-        state = *buffers.as_ref().prefix_ref()?.states.get(mid)?;
-    }
-    Some(state)
-}
-
 impl<Owner: OperationInstruments> PrefixTables for Owner {
+    /// Evaluate a deferred `Pending*` tree-pattern matcher on first demand and return its updated state.
+    fn resolve_pending_state<S>(
+        &self,
+        matcher: super::types::PendingMatcher<'_>,
+        extent: NativeExtent,
+        mut state: MatcherFileState,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Option<MatcherFileState>
+    where
+        S: Tables,
+    {
+        let super::types::PendingMatcher {
+            program,
+            matcher_id,
+        } = matcher;
+        if matches!(
+            (state.status, extent),
+            (MatcherEvalStatus::PendingOwn, NativeExtent::Own)
+                | (MatcherEvalStatus::PendingWhole, NativeExtent::Whole)
+        ) {
+            let field_words = match inputs.field_words() {
+                FieldWords::Fixed(words) | FieldWords::File(words) => words,
+            };
+            let pass_in = crate::run::types::PrefixPassInput {
+                tree: inputs.tree(),
+                source: resources.source(),
+                kind_words: inputs.kind_words(),
+                field_words,
+                text_kinds: inputs.text_kinds(),
+            };
+            self.eval_pending_matcher(
+                program,
+                matcher_id,
+                &pass_in,
+                None,
+                buffers.as_mut().prefix_mut(),
+            );
+            let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
+            state = *buffers.as_ref().prefix_ref()?.states.get(mid)?;
+        }
+        Some(state)
+    }
+
     /// Deduplicate `raw_table` into `spec.node`'s output writer and release `raw_table`.
     fn deduplicate_table<S>(
         &self,
@@ -547,11 +552,10 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
         let RunPhase::File(file) = inputs.phase() else {
             return Ok(None);
         };
-        if buffers
-            .as_ref()
-            .prefix_ref()
-            .is_none_or(|scratch| scratch.suspended_depth.0 > 0)
-        {
+        let Some(scratch) = buffers.as_ref().prefix_ref() else {
+            return Ok(None);
+        };
+        if scratch.suspended_depth.0 > 0 {
             return Ok(None);
         }
         let prefix = &program.as_ref().prefix;
@@ -570,9 +574,6 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
             return Ok(None);
         }
         let initial_state = {
-            let Some(scratch) = buffers.as_ref().prefix_ref() else {
-                return Ok(None);
-            };
             let Some(&entry) = scratch.states.get(mid) else {
                 return Ok(None);
             };
@@ -594,9 +595,11 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
                 None | Some(NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole),
             ) => return Ok(None),
         };
-        let Some(state) = resolve_pending_state(
-            program,
-            binding.matcher,
+        let Some(state) = self.resolve_pending_state(
+            super::types::PendingMatcher {
+                program: prefix,
+                matcher_id: binding.matcher,
+            },
             extent,
             initial_state,
             buffers,
