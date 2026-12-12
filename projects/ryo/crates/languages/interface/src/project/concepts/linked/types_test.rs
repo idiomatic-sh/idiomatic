@@ -80,7 +80,7 @@ fn linked_project_accessors_and_debug() {
         linked.project.manifests().is_empty(),
         "borrows ProjectUseCase"
     );
-    assert_eq!(format!("{:?}", linked.instruments), "Off");
+    assert_eq!(format!("{:?}", linked.dispatcher.instruments), "Off");
     assert!(
         format!("{linked:?}").contains("LinkedProject"),
         "Debug names LinkedProject"

@@ -463,12 +463,15 @@ macro_rules! note_case {
 /// normal conformance collectors to check the exact analyzed-source answer.
 #[macro_export]
 macro_rules! note_read_case {
-    ($suite:expr, $root:expr, $provider:ty, $point:literal, $path:literal,
+    ($suite:expr, $root:expr, $provider:ty, $point:literal, $path:literal, $($rest:tt)*) => {
+        $crate::note_read_case!(@select $suite, $root, $provider, "notes.read", $point, $path, $($rest)*);
+    };
+    (@select $suite:expr, $root:expr, $provider:ty, $op:literal, $point:literal, $path:literal,
      $input:literal, $collector:ty, |$out:ident| $analyzed:expr $(, $manifest:literal)? $(,)?) => {{
         use ryo_language as language;
         struct NoteRead;
         impl $crate::ReplayCase<$crate::RecordingKit> for NoteRead {
-            const OPERATION: $crate::OperationId = $crate::OperationId::new("notes.read");
+            const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
             type Prepared = (language::LanguageConnection, Vec<u8>, Vec<language::ManifestFile>);
             type Expected = String;
             type Output<'a> = Result<String, $crate::ReplayError>;

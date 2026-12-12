@@ -1,0 +1,62 @@
+error[E0277]: the trait bound `ManifestDispatcher<instrumentation::Off>: ManifestRoute<Entry, ryo_language::PackageDependency, Vec<FileId>>` is not satisfied
+  --> tests/ui/fail_manifest_route_mismatch.rs:17:16
+   |
+17 |     relation::<ManifestDispatcher<instrumentation::Off>>();
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `ManifestRoute<Entry, ryo_language::PackageDependency, Vec<FileId>>` is not implemented for `ManifestDispatcher<instrumentation::Off>`
+help: the following other types implement trait `ManifestRoute<Item, R, D>`
+  --> tests/ui/fail_manifest_route_mismatch.rs:4:1
+   |
+ 4 | / ryo_language::reads! {
+ 5 | |  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
+ 6 | |  model members: &[FileId] = (Some(input.derived.as_slice())) {
+ 7 | |     each (members.iter().copied()) as file {
+...  |
+11 | | }
+   | |_^ `ManifestDispatcher<Kit>` implements `ManifestRoute<Entry, ryo_language::WorkspaceMember, Vec<FileId>>`
+   |
+  ::: src/project/concepts/linked/service.rs
+   |
+   | / impl<R, D, I> ManifestRoute<RegisteredManifest, R, D> for ManifestDispatcher<I>
+   | | where
+   | |     R: ryo_relations::RelationsItem,
+   | |     ryo_relations::CatalogMembership: From<[R; 0]>,
+   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D>`
+note: required by a bound in `relation`
+  --> tests/ui/fail_manifest_route_mismatch.rs:13:16
+   |
+13 | fn relation<T: ManifestRoute<Entry, PackageDependency, Vec<FileId>>>() {}
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `relation`
+   = note: this error originates in the macro `ryo_language::reads` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `ManifestDispatcher<instrumentation::Off>: ManifestRoute<Entry, ryo_language::WorkspaceMember, ()>` is not satisfied
+  --> tests/ui/fail_manifest_route_mismatch.rs:18:15
+   |
+18 |     derived::<ManifestDispatcher<instrumentation::Off>>();
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `ManifestRoute<Entry, ryo_language::WorkspaceMember, ()>` is not implemented for `ManifestDispatcher<instrumentation::Off>`
+   |
+help: the following other types implement trait `ManifestRoute<Item, R, D>`
+  --> tests/ui/fail_manifest_route_mismatch.rs:4:1
+   |
+ 4 | / ryo_language::reads! {
+ 5 | |  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
+ 6 | |  model members: &[FileId] = (Some(input.derived.as_slice())) {
+ 7 | |     each (members.iter().copied()) as file {
+...  |
+11 | | }
+   | |_^ `ManifestDispatcher<Kit>` implements `ManifestRoute<Entry, ryo_language::WorkspaceMember, Vec<FileId>>`
+   |
+  ::: src/project/concepts/linked/service.rs
+   |
+   | / impl<R, D, I> ManifestRoute<RegisteredManifest, R, D> for ManifestDispatcher<I>
+   | | where
+   | |     R: ryo_relations::RelationsItem,
+   | |     ryo_relations::CatalogMembership: From<[R; 0]>,
+   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D>`
+note: required by a bound in `derived`
+  --> tests/ui/fail_manifest_route_mismatch.rs:14:15
+   |
+14 | fn derived<T: ManifestRoute<Entry, WorkspaceMember, ()>>() {}
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `derived`
+   = note: this error originates in the macro `ryo_language::reads` (in Nightly builds, run with -Z macro-backtrace for more info)

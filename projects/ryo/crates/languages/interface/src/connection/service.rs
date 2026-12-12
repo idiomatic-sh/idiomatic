@@ -356,7 +356,9 @@ ryo_relations::each_relation!(file_source_answers);
 /// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
 #[macro_export]
 macro_rules! link {
-    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
+    (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
+    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             let instruments = $instruments;
             $crate::NumberedWalk::new($walk, ::core::clone::Clone::clone(&instruments)).map(
@@ -368,13 +370,13 @@ macro_rules! link {
                             $crate::language_crate_version!(),
                         )),
                         walk,
-                        $crate::LinkedProject::new($project, instruments),
+                        $crate::link!(@project $project, instruments $(, $plan)?),
                     )
                 },
             )
         }
     };
-    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $instruments:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr $(,)?) => {
         {
             struct OrdinaryRegistration;
             impl $crate::LanguageRegistration for OrdinaryRegistration {
@@ -399,6 +401,7 @@ macro_rules! link {
                 $name,
                 walk: $walk,
                 project: $project,
+                $(manifests: $plan,)?
                 instruments: $instruments,
                 register: &mut OrdinaryRegistration,
             )
