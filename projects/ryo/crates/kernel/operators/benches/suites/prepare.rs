@@ -555,7 +555,7 @@ fn prefix_work(
     let text_policy = input.text_policy();
     ops::prefix::begin_active_selection(&mut worker);
     ops::prefix::activate_root(&mut worker, &plan, node);
-    ops::prefix::execute_active_pass(
+    ops::prefix::PrefixService::new(kit.clone()).execute_active_pass(
         &plan,
         &ops::PrefixPassInput {
             tree: &tree,

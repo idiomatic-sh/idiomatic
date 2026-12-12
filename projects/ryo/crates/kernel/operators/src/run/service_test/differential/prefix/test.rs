@@ -20,8 +20,8 @@ use crate::prepare::types::{
 };
 use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::run::concepts::prefix::service::{
-    activate_root, begin_active_selection, compiled_matcher_count, compiled_node_count,
-    execute_active_pass, has_matchers, run_prefix_pass,
+    PrefixService, activate_root, begin_active_selection, compiled_matcher_count,
+    compiled_node_count, has_matchers,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
@@ -585,7 +585,7 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
     };
     begin_active_selection(&mut buf_on);
     activate_root(&mut buf_on, run.program, run.root);
-    execute_active_pass(
+    PrefixService::new(Off).execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree,
@@ -1316,7 +1316,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             slot_count: Count::from(2_usize),
         })),
     );
-    run_prefix_pass(
+    PrefixService::new(Off).run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {

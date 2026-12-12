@@ -8,10 +8,11 @@ use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId};
 use crate::prepare::types::{Gate, PlanNodeId, PreparedProgram, Producer, RelationInput};
 use crate::run::concepts::prefix::interface::PrefixExecution;
+use crate::run::concepts::prefix_eval::{self, interface::ActivePass as _};
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
-use crate::run::concepts::{prefix_eval, resources::interface::Resources};
+use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
 use ryo_table::{Count, Tables};
@@ -219,55 +220,79 @@ where
     let _old = scratch.root_matchers.insert(root, discovered);
 }
 
-/// Run the single-pass syntax prefix scan for all matchers previously activated via [`activate_root`].
-pub fn execute_active_pass<S, T>(
-    program: &PreparedProgram,
-    input: &PrefixPassInput<'_, T>,
-    resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-    buffers: &mut FileBuffers<S>,
-) where
-    S: Tables,
-    T: TreeRead,
-{
-    if program.as_ref().prefix.matchers.is_empty() {
-        return;
-    }
-    prefix_eval::service::run_active_pass(
-        &program.as_ref().prefix,
-        input,
-        resolve_extent,
-        buffers.as_mut().prefix_mut(),
-    );
+/// Fused syntax scan shared by the prepared groups in a worker.
+#[derive(Clone, Debug)]
+pub struct PrefixService<I> {
+    /// Recorder selected by the worker's composition root.
+    instruments: I,
 }
 
-/// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-pub fn run_prefix_pass<S, T>(
-    program: &PreparedProgram,
-    active_nodes: &[PlanNodeId],
-    input: &PrefixPassInput<'_, T>,
-    resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-    buffers: &mut FileBuffers<S>,
-) where
-    S: Tables,
-    T: TreeRead,
-{
-    let prefix = &program.as_ref().prefix;
-    if prefix.matchers.is_empty() || active_nodes.is_empty() {
-        return;
+impl<I: instrumentation::Instruments> OperationInstruments for PrefixService<I> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
     }
-    begin_active_selection(buffers);
-    let scratch = buffers.as_mut().prefix_mut();
-    for &node in active_nodes {
-        if let Some(mid) = prefix
-            .node_to_matcher
-            .get(plan_index(node).0)
-            .copied()
-            .flatten()
-        {
-            mark_matcher_active(scratch, mid);
+}
+
+impl<I: instrumentation::Instruments> PrefixService<I> {
+    /// Install the worker recorder once for every active pass.
+    #[must_use = "Keep the service for syntax scans."]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Run the single-pass syntax prefix scan for all matchers previously activated via [`activate_root`].
+    pub fn execute_active_pass<S, T>(
+        &self,
+        program: &PreparedProgram,
+        input: &PrefixPassInput<'_, T>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        buffers: &mut FileBuffers<S>,
+    ) where
+        S: Tables,
+        T: TreeRead,
+    {
+        if program.as_ref().prefix.matchers.is_empty() {
+            return;
         }
+        self.run_active_pass(
+            &program.as_ref().prefix,
+            input,
+            resolve_extent,
+            buffers.as_mut().prefix_mut(),
+        );
     }
-    execute_active_pass(program, input, resolve_extent, buffers);
+
+    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
+    pub fn run_prefix_pass<S, T>(
+        &self,
+        program: &PreparedProgram,
+        active_nodes: &[PlanNodeId],
+        input: &PrefixPassInput<'_, T>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        buffers: &mut FileBuffers<S>,
+    ) where
+        S: Tables,
+        T: TreeRead,
+    {
+        let prefix = &program.as_ref().prefix;
+        if prefix.matchers.is_empty() || active_nodes.is_empty() {
+            return;
+        }
+        begin_active_selection(buffers);
+        let scratch = buffers.as_mut().prefix_mut();
+        for &node in active_nodes {
+            if let Some(mid) = prefix
+                .node_to_matcher
+                .get(plan_index(node).0)
+                .copied()
+                .flatten()
+            {
+                mark_matcher_active(scratch, mid);
+            }
+        }
+        self.execute_active_pass(program, input, resolve_extent, buffers);
+    }
 }
 
 /// Resolve `node`'s active per-file [`PrefixMatcherId`] when prefix evaluation is live and unsuspended.

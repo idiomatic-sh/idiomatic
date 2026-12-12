@@ -1,7 +1,8 @@
 //! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
 #![cfg(test)]
 
-use super::service::{bump_file_epoch, run_active_pass};
+use super::interface::ActivePass as _;
+use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, MatcherPlan, PrefixAtom, PrefixCondition, PrefixFingerprint, PrefixMatcher,
@@ -68,7 +69,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
 
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
-    run_active_pass(
+    crate::prefix::PrefixService::new(Off).run_active_pass(
         &program,
         &PrefixPassInput {
             tree: &tree,

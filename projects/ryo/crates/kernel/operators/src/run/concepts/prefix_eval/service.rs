@@ -1,5 +1,6 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
 
+use super::types::{CachedRelationExtent, SeededCounts};
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
@@ -406,26 +407,6 @@ fn finalize_multi_hits(scratch: &mut PrefixScratch) {
     scratch.multi_hits.clear();
 }
 
-/// Cached relation-extent pair avoiding repeated callback lookups inside `seed_active_states`.
-#[derive(Clone, Copy)]
-struct CachedRelationExtent {
-    /// Cached relation input ordinal.
-    relation: RelationInput,
-    /// Resolved native extent for `relation`.
-    extent: NativeExtent,
-}
-
-/// Counts of runnable single-node, multi-hop, and union matchers seeded for the current file.
-#[derive(Clone, Copy)]
-struct SeededCounts {
-    /// Active single-node CSR matchers.
-    single_nodes: Count,
-    /// Active multi-hop tree-pattern matchers.
-    patterns: Count,
-    /// Active union matchers.
-    unions: Count,
-}
-
 /// Resolve and cache one relation's [`NativeExtent`] inside `rel_cache`.
 fn cached_extent(
     rel: RelationInput,
@@ -685,114 +666,135 @@ fn eval_kind_bucket<T>(
     }
 }
 
-/// Execute one fused single-pass scan over `input.tree` for all active matchers in `scratch.active_list`.
-pub(crate) fn run_active_pass<T>(
+/// Scan all present kind buckets with the active single-node matchers.
+fn scan_kind_buckets<T>(
     program: &SyntaxPrefixProgram,
     input: &PrefixPassInput<'_, T>,
-    resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+    own_end: Position,
+    has_embedded: Presence,
     scratch: &mut PrefixScratch,
 ) where
     T: TreeRead,
 {
-    let file_epoch = bump_file_epoch(scratch);
-    scratch.evaluated_fingerprint = program.fingerprint;
-    scratch.hit_positions.clear();
-    scratch.multi_hits.clear();
-    if program.matchers.is_empty() || scratch.active_list.is_empty() || input.kind_words.is_empty()
+    let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
     {
-        return;
-    }
-    if ryo_tree::tree_read::service::kinds(input.tree.kinds_present())
-        .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
-    {
-        return;
-    }
-    let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
-    if usize::from(seeded.single_nodes) + usize::from(seeded.patterns) + usize::from(seeded.unions)
-        == 0
-    {
-        return;
-    }
+        let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+        let kind_offsets = dispatch.offsets;
+        let kind_entries = dispatch.entries;
 
-    let own_end = input.tree.own_end();
-    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(input.tree.element_count())
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    if usize::from(seeded.single_nodes) > 0 {
-        let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
-        {
-            let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
-            let kind_offsets = dispatch.offsets;
-            let kind_entries = dispatch.entries;
-
-            for kind in ryo_tree::tree_read::service::kinds(input.tree.kinds_present()) {
-                let code = usize::from(u16::from(kind));
-                let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
-                    continue;
-                };
-                if off_start == off_end {
-                    continue;
-                }
-                let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
-                else {
-                    continue;
-                };
-                let Some(bucket) = kind_entries.get(from..to) else {
-                    continue;
-                };
-                let ids = input.tree.ids_of_kind(kind);
-                if ids.is_empty() {
-                    continue;
-                }
-                let own_ids = if has_embedded == Presence::Present {
-                    let split = ids.partition_point(|pos| *pos < own_end);
-                    ids.get(..split).unwrap_or(ids)
-                } else {
-                    ids
-                };
-                collect_kind_active(program, bucket, own_ids, ids, scratch);
-                if scratch.kind_active.is_empty() {
-                    continue;
-                }
-                let Some(&kind_word) = input.kind_words.get(code) else {
-                    continue;
-                };
-                let carriage = input
-                    .text_kinds
-                    .get(code)
-                    .copied()
-                    .unwrap_or(TextCarriage::Omitted);
-                eval_kind_bucket(
-                    program,
-                    input,
-                    &KindBucketSlice {
-                        kind_word: LiteralWord(u64::from(kind_word)),
-                        carriage,
-                        has_embedded,
-                        own_ids,
-                        ids,
-                    },
-                    scratch,
-                );
+        for kind in ryo_tree::tree_read::service::kinds(input.tree.kinds_present()) {
+            let code = usize::from(u16::from(kind));
+            let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
+                continue;
+            };
+            if off_start == off_end {
+                continue;
             }
+            let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
+            else {
+                continue;
+            };
+            let Some(bucket) = kind_entries.get(from..to) else {
+                continue;
+            };
+            let ids = input.tree.ids_of_kind(kind);
+            if ids.is_empty() {
+                continue;
+            }
+            let own_ids = if has_embedded == Presence::Present {
+                let split = ids.partition_point(|pos| *pos < own_end);
+                ids.get(..split).unwrap_or(ids)
+            } else {
+                ids
+            };
+            collect_kind_active(program, bucket, own_ids, ids, scratch);
+            if scratch.kind_active.is_empty() {
+                continue;
+            }
+            let Some(&kind_word) = input.kind_words.get(code) else {
+                continue;
+            };
+            let carriage = input
+                .text_kinds
+                .get(code)
+                .copied()
+                .unwrap_or(TextCarriage::Omitted);
+            eval_kind_bucket(
+                program,
+                input,
+                &KindBucketSlice {
+                    kind_word: LiteralWord(u64::from(kind_word)),
+                    carriage,
+                    has_embedded,
+                    own_ids,
+                    ids,
+                },
+                scratch,
+            );
         }
-        scratch.dispatch_cache = dispatch_cache;
-        finalize_multi_hits(scratch);
     }
-    if usize::from(seeded.patterns) > 0 {
-        crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
-            program,
-            input,
-            own_end,
-            has_embedded,
-            scratch,
-        );
-    }
-    if usize::from(seeded.unions) > 0 {
-        crate::run::concepts::prefix_union::service::prescreen_union_matchers(program, scratch);
+    scratch.dispatch_cache = dispatch_cache;
+    finalize_multi_hits(scratch);
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::ActivePass for Owner
+{
+    fn run_active_pass<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        input: &PrefixPassInput<'_, T>,
+        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        let file_epoch = bump_file_epoch(scratch);
+        scratch.evaluated_fingerprint = program.fingerprint;
+        scratch.hit_positions.clear();
+        scratch.multi_hits.clear();
+        if program.matchers.is_empty()
+            || scratch.active_list.is_empty()
+            || input.kind_words.is_empty()
+        {
+            return;
+        }
+        if ryo_tree::tree_read::service::kinds(input.tree.kinds_present())
+            .any(|code| usize::from(u16::from(code)) >= input.kind_words.len())
+        {
+            return;
+        }
+        let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
+        if usize::from(seeded.single_nodes)
+            + usize::from(seeded.patterns)
+            + usize::from(seeded.unions)
+            == 0
+        {
+            return;
+        }
+
+        let own_end = input.tree.own_end();
+        let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
+            < usize::from(input.tree.element_count())
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        if usize::from(seeded.single_nodes) > 0 {
+            scan_kind_buckets(program, input, own_end, has_embedded, scratch);
+        }
+        if usize::from(seeded.patterns) > 0 {
+            crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
+                program,
+                input,
+                own_end,
+                has_embedded,
+                scratch,
+            );
+        }
+        if usize::from(seeded.unions) > 0 {
+            crate::run::concepts::prefix_union::service::prescreen_union_matchers(program, scratch);
+        }
     }
 }
