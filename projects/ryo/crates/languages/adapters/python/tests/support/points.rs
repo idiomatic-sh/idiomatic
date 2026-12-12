@@ -647,6 +647,16 @@ pub(crate) fn run() {
     exercise_keyed_writers(&language, &log);
     exercise_file_writers(&language, &log);
     exercise_string_readers(&language, &log);
+    // 156 builtins plus 17 attribute, module and platform entries, independent of spelling or shadowing.
+    exercise_batches(
+        &language,
+        &log,
+        [(
+            Relation::ImplicitSymbol,
+            "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows",
+        )],
+        [("breakpoint = 0\n", [173]), ("pass\n", [173])],
+    );
     exercise_batches(
         &language,
         &log,

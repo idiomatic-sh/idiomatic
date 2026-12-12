@@ -6,6 +6,7 @@
 //! become the reaching set with the selection in the rule pack is an open decision of the product's owner.
 
 use super::interface::LexicalFacts;
+use super::types::ImplicitBuiltins;
 use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical as _;
@@ -18,8 +19,9 @@ use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::qualification::interface::Qualification as _;
+use crate::domain::qualification::interface::{Qualification as _, WriteQualification as _};
 use crate::domain::qualification::service::QualificationService;
+use crate::domain::qualification::types::Builtin;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
@@ -36,7 +38,7 @@ use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 
 use crate::domain::qualification::constants::{
-    AMBIGUOUS, BUILTIN, BUILTIN_MODULE, BUILTIN_NAMES, LOCAL, NOT_APPLICABLE, UNRESOLVED,
+    AMBIGUOUS, BUILTIN, BUILTIN_MODULE, LOCAL, NOT_APPLICABLE, UNRESOLVED,
 };
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -547,18 +549,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
         let scope = LexicalFactsService.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
         let builtin = ModelNamesService.fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        for name in BUILTIN_NAMES {
-            if let Some(since) = QualificationService.builtin_named(*name) {
-                rows.write(ImplicitSymbolRow {
-                    name: ModelNamesService.fixed_word(words, held, *name),
-                    kind: builtin,
-                    scope,
-                    since_major: since.major,
-                    since_minor: since.minor,
-                    file: read.file,
-                });
-            }
-        }
+        QualificationService
+            .writer(&self.instruments)
+            .builtin_rows(&mut ImplicitBuiltins {
+                scope,
+                file: read.file,
+                kind: builtin,
+                words,
+                held,
+                rows,
+            });
         let module_global =
             ModelNamesService.fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
         for (catalog, kind) in [
@@ -589,5 +589,21 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
             file: read.file,
         });
         self.instruments.leave(mark, &[]);
+    }
+}
+
+impl<R> crate::domain::qualification::interface::BuiltinRows for ImplicitBuiltins<'_, R>
+where
+    R: Rows<ImplicitSymbolRow>,
+{
+    fn write(&mut self, builtin: Builtin) {
+        self.rows.write(ImplicitSymbolRow {
+            name: ModelNamesService.fixed_word(self.words, self.held, builtin.name),
+            kind: self.kind,
+            scope: self.scope,
+            since_major: builtin.since.major,
+            since_minor: builtin.since.minor,
+            file: self.file,
+        });
     }
 }

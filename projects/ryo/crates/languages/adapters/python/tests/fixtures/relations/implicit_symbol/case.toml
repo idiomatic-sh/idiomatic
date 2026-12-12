@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "149684f28ef47069ca04aa222dace9ab950d8388545bbf0159d94b6fc71a8ce2"
 
 [components]
+"rows.builtin_versions" = "src/domain/qualification/service.rs"
 "rows.implicit_symbol" = "src/domain/lexical_facts/service.rs"
 "fill.implicit_symbol" = "src/domain/relations/collections/relations/implicit_symbol/item.rs"
 
 [operations]
+"rows.builtin_versions" = 1
 "rows.implicit_symbol" = 1
 "fill.implicit_symbol" = 1
 
@@ -27,10 +29,12 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.builtin_versions" = ["decoded-rows"]
 "rows.implicit_symbol" = ["decoded-rows"]
 "fill.implicit_symbol" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.builtin_versions" = "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows"
 "rows.implicit_symbol" = "ryo_python::domain::lexical_facts::service::LexicalWriter.implicit_symbol_rows"
 
 [[points]]
@@ -42,5 +46,17 @@ counts = {}
 [[points]]
 operation = "fill.implicit_symbol"
 point = "ryo_python::domain::lexical_facts::service::LexicalWriter.implicit_symbol_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.builtin_versions"
+point = "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.implicit_symbol"
+point = "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows"
 calls = 1
 counts = {}
