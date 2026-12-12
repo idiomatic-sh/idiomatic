@@ -336,11 +336,10 @@ impl GoNames for GoNamesService {
         at: Position,
     ) -> Symbol {
         let line = ConstraintBytes(written(tree, at).0.as_bytes());
-        let kind_bytes = ConstraintsService
-            .kind_of(ConstraintsService.written(line))
-            .0;
-        let kind_str = std::str::from_utf8(kind_bytes).unwrap_or_default();
-        word(symbols, NameText::from(kind_str))
+        word(
+            symbols,
+            ConstraintsService.kind_of(ConstraintsService.written(line)),
+        )
     }
 
     fn directive_text(
@@ -349,10 +348,10 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_>,
         at: Position,
     ) -> Symbol {
-        let line = ConstraintBytes(written(tree, at).0.as_bytes());
-        let expression =
-            std::str::from_utf8(ConstraintsService.argument(line).0).unwrap_or_default();
-        word(symbols, NameText::from(expression))
+        word(
+            symbols,
+            ConstraintsService.argument(NameText::from(written(tree, at).0)),
+        )
     }
 
     fn named(&self, symbols: &WalkWords<'_>, text: NameText<'_>) -> Symbol {

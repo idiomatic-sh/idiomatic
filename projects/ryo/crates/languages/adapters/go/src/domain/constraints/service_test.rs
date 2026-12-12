@@ -37,4 +37,16 @@ fn subject((bytes, at): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    for (line, kind, argument) in [
+        ("//go:build linux && arm64", "go:build", "linux && arm64"),
+        ("//  +build  α,β  ", "+build", "α,β"),
+        ("// ordinary", "", ""),
+    ] {
+        let found = ConstraintsService.written(ConstraintBytes(line.as_bytes()));
+        assert_eq!(<&str>::from(ConstraintsService.kind_of(found)), kind);
+        assert_eq!(
+            <&str>::from(ConstraintsService.argument(ryo_language::NameText::from(line))),
+            argument
+        );
+    }
 }

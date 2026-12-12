@@ -1,14 +1,13 @@
 //! Implementation of `Constraints`: classifies Go `//go:build` and `// +build` build constraint lines.
 
 use super::constants::{
-    GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, PLUS_BUILD_KIND, SLASH_SLASH, SLASH_STAR,
-    STAR_SLASH,
+    GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, SLASH_SLASH, SLASH_STAR, STAR_SLASH,
 };
 use super::interface::Constraints;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::service::{end_at, start_at};
-use ryo_language::Position;
+use ryo_language::{NameText, Position};
 
 /// Stateless service implementing `Constraints`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -63,7 +62,7 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
                 line.get(close + STAR_SLASH.len()..).unwrap_or_default(),
             ))
             .0;
-        } else if line.starts_with(SLASH_SLASH) {
+        } else if line.starts_with(SLASH_SLASH.as_bytes()) {
             return Content::Comments;
         } else if let Some(rest) = line.strip_prefix(SLASH_STAR) {
             *block = BlockComment::Open;
@@ -78,13 +77,15 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
 impl Constraints for ConstraintsService {
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
-        if let Some(rest) = line.strip_prefix(GO_BUILD)
+        if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
             && ending(ConstraintBytes(rest)) == Ending::Ends
         {
             return Constraint::GoBuild;
         }
-        if let Some(comment) = line.strip_prefix(SLASH_SLASH)
-            && let Some(rest) = trimmed(ConstraintBytes(comment)).0.strip_prefix(PLUS_BUILD)
+        if let Some(comment) = line.strip_prefix(SLASH_SLASH.as_bytes())
+            && let Some(rest) = trimmed(ConstraintBytes(comment))
+                .0
+                .strip_prefix(PLUS_BUILD.as_bytes())
             && ending(ConstraintBytes(rest)) == Ending::Ends
         {
             return Constraint::PlusBuild;
@@ -112,7 +113,7 @@ impl Constraints for ConstraintsService {
                 }
                 continue;
             }
-            if !line.starts_with(SLASH_SLASH) {
+            if !line.starts_with(SLASH_SLASH.as_bytes()) {
                 ended = true;
             }
             if (line_start..offset).contains(&start.0) {
@@ -133,23 +134,25 @@ impl Constraints for ConstraintsService {
         Constraint::Other
     }
 
-    fn kind_of(&self, constraint: Constraint) -> ConstraintBytes<'static> {
+    fn kind_of(&self, constraint: Constraint) -> NameText<'static> {
         match constraint {
-            Constraint::GoBuild => ConstraintBytes(GO_BUILD_KIND),
-            Constraint::PlusBuild => ConstraintBytes(PLUS_BUILD_KIND),
-            Constraint::Other => ConstraintBytes(&[]),
+            Constraint::GoBuild => NameText::from(GO_BUILD_KIND),
+            Constraint::PlusBuild => NameText::from(PLUS_BUILD),
+            Constraint::Other => NameText::default(),
         }
     }
 
-    fn argument<'a>(&self, line: ConstraintBytes<'a>) -> ConstraintBytes<'a> {
-        let line = trimmed(line).0;
-        let rest = line.strip_prefix(GO_BUILD).unwrap_or_else(|| {
+    fn argument<'a>(&self, line: NameText<'a>) -> NameText<'a> {
+        let line = <&str>::from(line).trim();
+        let rest = line.strip_prefix(GO_BUILD).or_else(|| {
             line.strip_prefix(SLASH_SLASH)
-                .map_or(line, |comment| trimmed(ConstraintBytes(comment)).0)
+                .unwrap_or(line)
+                .trim_start()
                 .strip_prefix(PLUS_BUILD)
-                .unwrap_or_default()
         });
-        trimmed(ConstraintBytes(rest))
+        rest.map_or_else(NameText::default, |argument| {
+            NameText::from(argument.trim())
+        })
     }
 
     fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
