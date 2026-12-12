@@ -14,6 +14,12 @@ point = "ryo_ryoql::checking::service::fragments_checked"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 4
+counts = {}
+
 [expected_outputs]
 "ryoql.syntax_path" = ["syntax-path-desugaring-equivalence", "syntax-path-fragment-parameter", "syntax-path-text-source-and-chaining"]
 

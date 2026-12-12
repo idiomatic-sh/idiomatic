@@ -35,7 +35,7 @@ use crate::query_tokens::types::{
 use crate::remapping::service::{remap_call_with_inputs, remap_select};
 use crate::remapping::types::ParameterCheck;
 use crate::rooting::service::{
-    attribute_root, check_declared_step_conflicts, rewrite_call_declared_arguments,
+    RootAttribution, check_declared_step_conflicts, rewrite_call_declared_arguments,
     rewrite_select_declared_sources,
 };
 use crate::syntax::errors::SyntaxError;
@@ -387,7 +387,7 @@ impl<E: CheckEnv> CheckService<E> {
         root.linked = Linking::Linked;
         root.steps = linked;
         root.fragment_contracts = contracts;
-        attribute_root(&mut root, &root_id);
+        RootAttribution::new(&self.instruments).attribute_root(&mut root, &root_id);
         Ok(root)
     }
 

@@ -12,6 +12,7 @@ request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
 [components]
+"ryoql.root-sites" = "src/rooting/service.rs"
 "ryoql.fragment-signature" = "src/checking/service.rs"
 "ryoql.input-columns" = "src/observation_inputs/service.rs"
 "ryoql.parse.rules" = "src/parse/service.rs"
@@ -20,6 +21,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.root-sites" = 1
 "ryoql.fragment-signature" = 1
 "ryoql.input-columns" = 1
 "ryoql.parse.rules" = 1
@@ -1020,7 +1022,104 @@ point = "ryo_ryoql::checking::service::fragments_checked"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "ryoql.root-sites"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::rooting::service::attribute_root"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.root-sites" = ["root-emit-attribution", "linked-origin-and-trace-depth"]
 "ryoql.fragment-signature" = ["duplicate-output-column-and-declaration-origin"]
 "ryoql.input-columns" = ["duplicate-column"]
 "ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]

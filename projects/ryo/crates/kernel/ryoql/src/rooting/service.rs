@@ -11,6 +11,7 @@ use crate::query_syntax::types::{ArgumentValue, Call, Expression, Select, Source
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::StepIdentity;
+use instrumentation::Instruments;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -79,59 +80,74 @@ pub(crate) fn assign_root_identities(program: &mut WrittenProgram) {
     }
 }
 
-/// Assigns root source locations to parser nodes not already attributed to fragments.
-pub(crate) fn attribute_root(program: &mut WrittenProgram, root: &QuerySourceId) {
-    for import in &program.imports {
-        program.origins.push(QueryOrigin {
-            source_id: root.clone(),
-            span: import.span,
-            trace: shared_trace(Arc::default()),
-        });
+/// Attribute root expressions without replacing fragment origins.
+#[derive(Debug)]
+pub(crate) struct RootAttribution<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> RootAttribution<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
     }
-    for step in &program.steps {
-        if let Some(identity) = crate::program::service::identity_of(step.name.1) {
-            let _root_step_origin =
-                program
-                    .step_origins
-                    .entry(identity)
-                    .or_insert_with(|| QueryOrigin {
+    /// Assigns root source locations to parser nodes not already attributed to fragments.
+    pub(crate) fn attribute_root(&self, program: &mut WrittenProgram, root: &QuerySourceId) {
+        let point = concat!(module_path!(), stringify!(::attribute_root)).into();
+        self.instruments.measure(point, || {
+            for import in &program.imports {
+                program.origins.push(QueryOrigin {
+                    source_id: root.clone(),
+                    span: import.span,
+                    trace: shared_trace(Arc::default()),
+                });
+            }
+            for step in &program.steps {
+                if let Some(identity) = crate::program::service::identity_of(step.name.1) {
+                    let _root_step_origin =
+                        program
+                            .step_origins
+                            .entry(identity)
+                            .or_insert_with(|| QueryOrigin {
+                                source_id: root.clone(),
+                                span: step.span,
+                                trace: shared_trace(Arc::default()),
+                            });
+                }
+                program.origins.push(QueryOrigin {
+                    source_id: root.clone(),
+                    span: step.span,
+                    trace: shared_trace(Arc::default()),
+                });
+                if let Expression::Call(call) = &step.expression {
+                    program.origins.push(QueryOrigin {
                         source_id: root.clone(),
-                        span: step.span,
+                        span: call.span,
                         trace: shared_trace(Arc::default()),
                     });
-        }
-        program.origins.push(QueryOrigin {
-            source_id: root.clone(),
-            span: step.span,
-            trace: shared_trace(Arc::default()),
-        });
-        if let Expression::Call(call) = &step.expression {
+                }
+            }
             program.origins.push(QueryOrigin {
                 source_id: root.clone(),
-                span: call.span,
+                span: program.emit.span,
                 trace: shared_trace(Arc::default()),
             });
-        }
+            for output in &mut program.observations {
+                let origin = QueryOrigin {
+                    source_id: root.clone(),
+                    span: output.span,
+                    trace: shared_trace(Arc::default()),
+                };
+                output.origin = crate::query_tokens::types::Attribution::Located(origin.clone());
+                program.origins.push(origin);
+            }
+            program.emit_origin = crate::query_tokens::types::Attribution::Located(QueryOrigin {
+                source_id: root.clone(),
+                span: program.emit.span,
+                trace: shared_trace(Arc::default()),
+            });
+        });
     }
-    program.origins.push(QueryOrigin {
-        source_id: root.clone(),
-        span: program.emit.span,
-        trace: shared_trace(Arc::default()),
-    });
-    for output in &mut program.observations {
-        let origin = QueryOrigin {
-            source_id: root.clone(),
-            span: output.span,
-            trace: shared_trace(Arc::default()),
-        };
-        output.origin = crate::query_tokens::types::Attribution::Located(origin.clone());
-        program.origins.push(origin);
-    }
-    program.emit_origin = crate::query_tokens::types::Attribution::Located(QueryOrigin {
-        source_id: root.clone(),
-        span: program.emit.span,
-        trace: shared_trace(Arc::default()),
-    });
 }
 
 /// Reject any root step whose name conflicts with a declared observation input.

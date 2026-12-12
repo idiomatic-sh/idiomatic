@@ -420,3 +420,25 @@ impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
         }
     }
 }
+
+/// Prepare a single linked request with the independently captured rows for its source.
+pub(crate) fn primary(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    label: &str,
+) -> Result<Preparation<Input<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    let mut data = restore(capture, kit, label)?;
+    data.prepared.requests.truncate(1);
+    let request = data
+        .prepared
+        .requests
+        .first()
+        .ok_or_else(|| ReplayError::new("missing primary query"))?;
+    let id = ryo_ryoql::syntax::service::root_id(&request.text).to_string();
+    data.expected
+        .retain(|row| row.split('\t').nth(1) == Some(id.as_str()));
+    if data.expected.is_empty() {
+        return Err(ReplayError::new(format!("missing {label} rows for {id}")));
+    }
+    Ok(data)
+}

@@ -78,3 +78,33 @@ fn subject(scenario: Input) -> Value {
 fn every_step_of_the_root_is_given_an_identity() {
     assert!(subject(Scenario::UnidentifiedSteps));
 }
+
+#[test]
+fn root_attribution_keeps_a_fragment_step_and_labels_the_emit() {
+    use crate::{
+        Check as _,
+        cases::{FRAGMENT, IMPORT, catalog, checker, request},
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let checked = checker(kit.clone())
+        .check(request(IMPORT, &catalog(&[("fragment", FRAGMENT)])))
+        .expect("linked fragment");
+    let Attribution::Located(emit) = checked.linked.emit_origin else {
+        panic!("missing emit origin")
+    };
+    assert_eq!(emit.source_id, checked.source);
+    assert_eq!(emit.span, checked.root.emit.span);
+    let sites = checked
+        .linked
+        .step_origins
+        .values()
+        .map(|origin| origin.source_id.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(sites, ["fragment"]);
+    let snapshot = kit.snapshot().expect("balanced root attribution");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::rooting::service::attribute_root"].calls,
+        1
+    );
+}
