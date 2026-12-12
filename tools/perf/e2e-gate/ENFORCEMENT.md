@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #694. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #715. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -29,6 +29,12 @@ This is the enforcement review for the open stack through #694. The [plan](PLAN.
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## What the later replay checks proved
+
+At #715, Tastemaker and the source inventory agree on the 35 remaining replay gaps. All 874 selected component operations and 60 workflows passed locally. The 65 ignored port parameters and nine default fallbacks are separate findings. The behavior audit and benchmark comparisons also remain open.
+
+The manifest reader signature now carries the worker through both typed and registered routes. The [linked reader test](../../../projects/ryo/crates/languages/interface/src/project/concepts/linked/service_test.rs) uses two independent roots so a substituted worker is observable. All nine providers migrated. Adding a reader with the old signature fails compilation.
+
+A Go child projection accepted a function literal in place of a declaration. The new check compares the syntax tree. Rust indexing tests distinguish zero builds from a single shared build. TypeScript checks field order, and Python verifies the parsed result after a change to the captured input. For streamed operations, the measured duration includes iteration and the consumer callback. It cannot establish which part of that pass caused a slowdown.
 
 At #693, 708 of 766 placements have declarations. Ordered kind names in all nine providers are checked against pinned grammar spellings. Swapping names and repinning the file fails at the first differing index. The initial implementation passed the nine isolated checks but registered a second component dispatch in 114 existing selections. The new unit test checks the dispatch count during setup. The full workspace now passes 849 component checks and 60 workflows.
 
