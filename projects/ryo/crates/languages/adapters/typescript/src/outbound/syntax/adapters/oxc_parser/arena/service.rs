@@ -374,6 +374,20 @@ pub(in super::super) fn clear_and_shrink_lazy_scratch(scratch: &mut OxcWalkScrat
     shrink_vec(&mut scratch.flow_open, items_cap);
     scratch.flow_sibling.clear();
     shrink_vec(&mut scratch.flow_sibling, items_cap);
+    scratch.flow_draft.cfg_blocks.clear();
+    shrink_vec(&mut scratch.flow_draft.cfg_blocks, items_cap);
+    scratch.flow_draft.cfg_edges.clear();
+    shrink_vec(&mut scratch.flow_draft.cfg_edges, items_cap);
+    scratch.flow_draft.cfg_steps.clear();
+    shrink_vec(&mut scratch.flow_draft.cfg_steps, items_cap);
+    scratch.flow_draft.node_blocks.clear();
+    shrink_vec(&mut scratch.flow_draft.node_blocks, items_cap);
+    scratch.flow_draft.references.clear();
+    shrink_vec(&mut scratch.flow_draft.references, items_cap);
+    scratch.flow_draft.redeclarations.clear();
+    shrink_vec(&mut scratch.flow_draft.redeclarations, items_cap);
+    scratch.flow_positions.0.clear();
+    shrink_vec(&mut scratch.flow_positions.0, items_cap);
 }
 
 impl ryo_language::WalkScratch for OxcWalkScratch {

@@ -119,7 +119,7 @@ impl<'a> From<ParseConfigurationIdentity<'a>> for &'a str {
 
 /// Character separating segments in a qualified spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SegmentSeparator(char);
+pub struct SegmentSeparator(pub(super) char);
 
 impl From<char> for SegmentSeparator {
     #[inline]

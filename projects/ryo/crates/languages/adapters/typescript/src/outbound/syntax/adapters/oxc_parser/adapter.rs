@@ -7,19 +7,20 @@ use super::arena::service::{
 };
 use super::constants::{
     IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
+    TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
-use super::flow::service::{assign_flow_positions, drafted_flow};
+use super::flow::service::{assign_flow_positions, drafted_flow, remap_flow_and_semantics};
 use super::patterns::service::collect_patterns;
 use super::projection::service::{
     annotate, attach, expression_body, gap, insert_leaf, jsx_names, meta_words, node_properties,
     normalized, parameter,
 };
 use super::schemas::{node_kind, parse_options, source_type_of, token_kind};
-use super::semantics::service::{collect_semantics, populate_semantics_from_return};
+use super::semantics::service::{collect_semantics, draft_semantics_from_nodes};
 use super::types::{
-    ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, FlowDraft, NodeIndex, NodePositions,
-    OxcDecoded, OxcWalkScratch, PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex,
-    TrackNodes, VisitorStack, WrittenNodePosition,
+    ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcWalkScratch,
+    PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TrackNodes, VisitorStack,
+    WrittenNodePosition,
 };
 use super::writer::service::NumberedWriter;
 use crate::domain::extras::types::Extra;
@@ -42,9 +43,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, Count, FileTree, FileTreeWriter, FlowMemberFact, FlowStepFact, IdentifierTest,
-    NameText, Offset, Position, SourceWords, SyntaxAcceptance, TreeRead as _, Trees as _,
-    TreesService, WalkError, WordForm,
+    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, Position,
+    SourceWords, SyntaxAcceptance, TreeRead as _, Trees as _, TreesService, WalkError, WordForm,
 };
 
 /// The Oxc syntax adapter.
@@ -341,7 +341,7 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
             identifier: &TypeScriptIdentifierTest,
-            columns: &[],
+            columns: TYPESCRIPT_SOURCE_WORD_COLUMNS,
         }
     }
 }
@@ -647,7 +647,8 @@ fn project(
 }
 
 /// Lazily computes `oxc_semantic` CFG facts (`with_cfg(true)`, `with_build_nodes(true)`), reusing
-/// `scratch` and optionally populating `semantics_out` in the same `oxc_semantic` pass.
+/// `scratch` and optionally populating `semantics_out` in the same `oxc_semantic` pass without a
+/// second AST walk or `sorted_idents` lookup.
 fn collect_flow(
     text: SyntaxSource<'_>,
     dialect: Dialect,
@@ -660,6 +661,12 @@ fn collect_flow(
     out.edges.clear();
     out.steps.clear();
     out.members.clear();
+    scratch.flow_draft.cfg_blocks.clear();
+    scratch.flow_draft.cfg_edges.clear();
+    scratch.flow_draft.cfg_steps.clear();
+    scratch.flow_draft.node_blocks.clear();
+    scratch.flow_draft.references.clear();
+    scratch.flow_draft.redeclarations.clear();
     let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
     let source_str = <&str>::from(readable);
     let source_type = source_type_of(dialect);
@@ -672,22 +679,17 @@ fn collect_flow(
         .with_build_nodes(true)
         .with_cfg(true)
         .build(&parsed.program);
-    if let Some(sem_out) = semantics_out {
-        populate_semantics_from_return(
-            readable,
-            &parsed.program,
-            &semantic,
-            tree,
-            &mut scratch.sorted_idents,
-            sem_out,
-        );
+    let mut semantics_target = semantics_out;
+    if let Some(sem_out) = semantics_target.as_deref_mut() {
+        draft_semantics_from_nodes(readable, &semantic, &mut scratch.flow_draft, sem_out);
     }
-    let mut draft = FlowDraft::default();
-    drafted_flow(&semantic.semantic, &mut draft);
-    let mut positions = NodePositions(vec![
-        WrittenNodePosition(NO_INDEX);
-        semantic.semantic.nodes().len()
-    ]);
+    drafted_flow(&semantic.semantic, &mut scratch.flow_draft);
+    let node_count = semantic.semantic.nodes().len();
+    scratch.flow_positions.0.clear();
+    scratch
+        .flow_positions
+        .0
+        .resize(node_count, WrittenNodePosition(NO_INDEX));
     drop(semantic);
     scratch.flow_open.clear();
     scratch.flow_sibling.clear();
@@ -700,7 +702,7 @@ fn collect_flow(
             TrackNodes::Yes,
             CollectDecoded::No,
             ArenaCapacity {
-                tokens: Count::from(positions.0.len()),
+                tokens: Count::from(node_count),
                 source_bytes: Count::from(0_usize),
             },
             &mut scratch.arena,
@@ -719,8 +721,9 @@ fn collect_flow(
         node_handle(root),
         &mut scratch.flow_sibling,
         &mut next_node,
-        &mut positions.0,
+        &mut scratch.flow_positions.0,
     );
+    clear_and_shrink_arena_scratch(scratch);
     let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
     let expected_nodes = usize::from(tree.node_count());
     debug_assert_eq!(
@@ -728,26 +731,24 @@ fn collect_flow(
         "lazy CFG projection node count diverged from FileTree node_count"
     );
     if walked_nodes != expected_nodes {
+        if let Some(sem_out) = semantics_target {
+            let fallback_alloc = take_allocator(scratch);
+            collect_semantics(
+                text,
+                dialect,
+                tree,
+                &fallback_alloc,
+                &mut scratch.sorted_idents,
+                sem_out,
+            );
+            return_allocator(scratch, fallback_alloc);
+        }
         return;
     }
-    out.blocks.extend_from_slice(&draft.cfg_blocks);
-    out.edges.extend_from_slice(&draft.cfg_edges);
-    for drafted in &draft.cfg_steps {
-        if let Some(&pos) = positions.0.get(drafted.node.index())
-            && pos.0 != NO_INDEX
-        {
-            out.steps.push(FlowStepFact {
-                node: Position::from(pos.0),
-                ..drafted.step
-            });
-        }
-    }
-    for (&pos, block) in positions.0.iter().zip(&draft.node_blocks) {
-        if pos.0 != NO_INDEX {
-            out.members.push(FlowMemberFact {
-                node: Position::from(pos.0),
-                block: *block,
-            });
-        }
-    }
+    remap_flow_and_semantics(
+        &scratch.flow_positions.0,
+        &scratch.flow_draft,
+        out,
+        semantics_target,
+    );
 }

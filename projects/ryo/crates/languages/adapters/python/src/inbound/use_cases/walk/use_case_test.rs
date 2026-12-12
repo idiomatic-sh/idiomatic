@@ -9,7 +9,7 @@ use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
-use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::grown::GrownShape;
 use crate::fixtures::table_laws::broken_laws;
@@ -67,6 +67,8 @@ enum Given {
     NonEagerCompleteness,
     /// `fills_are_complete` is flow-independent while flow-dependent fills report `Partial` under `FlowState::Incomplete`.
     FlowIncompletePartial,
+    /// Every declared `SourceWords` column's emitted identifiers appear in Python's token words.
+    SourceWordsDeclaredColumns,
 }
 
 type Input = Given;
@@ -304,6 +306,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("undeclared_key_falls_back_to_whole_fill"),
         word: Word::Succeeds,
         input: || Given::KeyCheck(keys::KeyCheck::Undeclared),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("source_words_declared_columns_present_in_token_words"),
+        word: Word::Succeeds,
+        input: || Given::SourceWordsDeclaredColumns,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -689,6 +697,10 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         }
         Given::NonEagerCompleteness => check_non_eager_completeness(),
         Given::FlowIncompletePartial => Ok(flow_incomplete::check_flow_incomplete_partial()),
+        Given::SourceWordsDeclaredColumns => {
+            check_source_words_declared_columns();
+            Ok(String::new())
+        }
         Given::Path(path) => check_detected_path(path),
     }
 }
@@ -701,4 +713,147 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+fn verify_python_declared_columns(
+    file: &mut ryo_language::NumberedFile<'_>,
+    syms: &ryo_language::Symbols,
+    src_bytes: ByteSlice<'_>,
+    identifier: &dyn ryo_language::IdentifierTest,
+    columns: &[ryo_language::DeclaredColumn],
+) -> usize {
+    use ryo_language::{
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer, Lookup as _,
+        NO_SYMBOL, NameText, Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId,
+        TextLookup, WordForm,
+    };
+    use std::collections::HashSet;
+
+    let mut token_words: HashSet<String> = HashSet::new();
+    for &sym in file.words {
+        if sym != NO_SYMBOL
+            && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
+        {
+            let _inserted = token_words.insert(<&str>::from(name).to_owned());
+        }
+    }
+    let mut checked_rows = 0_usize;
+    for decl in columns {
+        let rel = CatalogService
+            .all()
+            .iter()
+            .copied()
+            .find(|&candidate| CatalogService.name(candidate) == decl.relation)
+            .expect("unknown declared relation");
+        let col_idx = CatalogService
+            .columns(rel)
+            .iter()
+            .position(|&col| CatalogService.column_name(col) == decl.column)
+            .expect("declared column must exist in relation");
+        let width = CatalogService.kinds(rel).len();
+        let cols: Box<[ColumnNumber]> = (0..width)
+            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let demand = Demand::Columns(ColumnSet(cols));
+        let mut sink = ColumnSink::default();
+        let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+        assert!(
+            matches!(answer, FactAnswer::Answered(_)),
+            "declared relation {rel:?} must answer"
+        );
+        let Some(col_cells) = sink.columns.get(col_idx) else {
+            continue;
+        };
+        for &cell in col_cells {
+            let Ok(id_u32) = u32::try_from(u64::from(cell)) else {
+                continue;
+            };
+            let id = TextId::from(id_u32);
+            let bytes: &[u8] = file.fact_words.text(id).into();
+            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+                continue;
+            }
+            let Ok(raw) = core::str::from_utf8(bytes) else {
+                continue;
+            };
+            let spelling = match decl.spelling {
+                Spelling::Whole => raw,
+                Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
+            };
+            let mut form = [WordForm::NotIdentifier];
+            identifier.classify(&[NameText::from(spelling)], &mut form);
+            if form[0] == WordForm::Identifier {
+                checked_rows += 1;
+                assert!(
+                    token_words.contains(spelling),
+                    "Python SourceWords violation: {rel:?}.{:?} emitted {raw:?} -> {spelling:?}, missing from token_words",
+                    decl.column
+                );
+            }
+        }
+    }
+    checked_rows
+}
+
+fn check_source_words_declared_columns() {
+    use ryo_language::SourceWords;
+
+    let linked = crate::linked(QuietKit).expect("link python");
+    let SourceWords::Declared {
+        identifier,
+        columns,
+    } = linked.walk().source_words()
+    else {
+        panic!("Python must declare SourceWords::Declared");
+    };
+    assert!(
+        !columns.is_empty(),
+        "Python must declare source-word columns"
+    );
+
+    let source = concat!(
+        "import os\n",
+        "import os.path as osp\n",
+        "from sys import version as ver\n",
+        "from . import helper\n",
+        "def dec(fn):\n",
+        "    return fn\n",
+        "class Base:\n",
+        "    pass\n",
+        "@dec\n",
+        "class Child(Base):\n",
+        "    def run(self, param: 'Child') -> 'Base':\n",
+        "        x = eval('1')\n",
+        "        y = osp.join(os.curdir, ver, helper())\n",
+        "        return x or y\n",
+    );
+    let mut reader = linked.walk().open();
+    let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut checked_rows = 0_usize;
+    let src_bytes = ByteSlice::from(source.as_bytes());
+    reader
+        .visit(
+            VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from("contract.py"),
+                    file: FileId::from(0_u32),
+                    source: src_bytes,
+                    fields: FieldRequest::Wanted,
+                },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Wanted,
+            },
+            &mut tree,
+            &mut symbols,
+            &mut |mut file, syms| {
+                checked_rows +=
+                    verify_python_declared_columns(&mut file, syms, src_bytes, identifier, columns);
+            },
+        )
+        .expect("visit contract.py");
+    assert!(
+        checked_rows > 0_usize,
+        "contract test must verify emitted identifier rows"
+    );
 }

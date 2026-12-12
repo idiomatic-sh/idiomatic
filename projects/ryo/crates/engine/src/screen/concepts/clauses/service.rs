@@ -6,7 +6,7 @@ use super::types::{
     BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseId, ClauseList,
     ClauseSpelling, ClauseTable, CutStatus, DerivedRequirements, EarlyRetireEligibility,
     FieldProjectionState, FieldWordKey, FileClauseState, FileStamp, PreparedClauses, RawClause,
-    UnsatisfiableFlag,
+    UnsatisfiableFlag, WordClauseKey, WordClauseOrigin,
 };
 use crate::screen::concepts::compile::types::{FactAvailability, TargetOffer};
 use crate::screen::concepts::evaluate::types::BitHit;
@@ -50,17 +50,35 @@ impl ClauseList {
         self.normalize();
     }
 
-    /// Combines two union branches into one disjunctive requirement when both branches are constrained.
+    /// Combines two union branches into disjunctive requirements when both branches are constrained:
+    /// preserves every clause shared by both branches plus the disjunction of the smallest differing pair.
     #[must_use = "Use the combined ClauseList for a union step's file prerequisites."]
     pub(crate) fn either(&self, other: &Self) -> Self {
-        match (self.items.first(), other.items.first()) {
-            (Some(left), Some(right)) if left == right => Self::singleton(left.clone()),
-            (Some(left), Some(right)) => {
-                let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
-                Self::singleton(RawClause(Arc::new(merged)))
-            }
-            (None, _) | (_, None) => Self::default(),
+        if self.items.is_empty() || other.items.is_empty() {
+            return Self::default();
         }
+        let mut combined = Self::default();
+        let mut left_only: Option<&RawClause> = None;
+        for clause in &self.items {
+            if other.items.contains(clause) {
+                combined.items.push(clause.clone());
+            } else if left_only.is_none() {
+                left_only = Some(clause);
+            } else {
+                // Only the smallest differing left clause is paired into the union disjunction.
+            }
+        }
+        if let Some(left) = left_only
+            && let Some(right) = other
+                .items
+                .iter()
+                .find(|clause| !self.items.contains(clause))
+        {
+            let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
+            combined.items.push(RawClause(Arc::new(merged)));
+        }
+        combined.normalize();
+        combined
     }
 
     /// Sorts clauses by ascending alternative count, deduplicates, and truncates to [`CLAUSE_CAP`].
@@ -207,11 +225,16 @@ pub(crate) fn intern_shape_clause(
 /// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
 pub(crate) fn intern_word_clause(
     raw: &RawClause,
+    origin: WordClauseOrigin,
     words: &mut impl Intern,
     out: &mut Vec<BoundWordClause>,
-    dedup: &mut FxHashMap<RawClause, ClauseId>,
+    dedup: &mut FxHashMap<WordClauseKey, ClauseId>,
 ) -> ClauseId {
-    if let Some(&existing) = dedup.get(raw) {
+    let key = WordClauseKey {
+        raw: raw.clone(),
+        origin,
+    };
+    if let Some(&existing) = dedup.get(&key) {
         return existing;
     }
     let mut ids = Vec::with_capacity(raw.0.len());
@@ -224,8 +247,9 @@ pub(crate) fn intern_word_clause(
         id,
         words: ids.into_boxed_slice(),
         has_unknown: Presence::Absent,
+        origin,
     });
-    let _old = dedup.insert(raw.clone(), id);
+    let _old = dedup.insert(key, id);
     id
 }
 
@@ -271,6 +295,7 @@ pub(crate) fn bind_clause_atoms(
         for raw_word in &entry.requirements.words.items {
             word_ids.push(intern_word_clause(
                 raw_word,
+                entry.requirements.word_origin,
                 words,
                 &mut table.word_clauses,
                 &mut word_dedup,
@@ -442,6 +467,8 @@ where
     }
     let answer = if clause.has_unknown == Presence::Present
         || file.complete().words != ProjectionCoverage::Complete
+        || (clause.origin == WordClauseOrigin::FactColumn
+            && scratch.non_ascii_bare_word == crate::screen::types::NonAsciiBareWord::Present)
     {
         ClauseAnswer::Satisfied
     } else if let PositionWords::Projected(word_ids) = file.words() {

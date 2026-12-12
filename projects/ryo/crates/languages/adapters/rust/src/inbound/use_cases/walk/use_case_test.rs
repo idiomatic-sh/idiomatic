@@ -45,6 +45,8 @@ enum Given {
     LibraryError,
     /// Verifies `rust.walk.syntax` instrument span is closed even when syntax reading returns `Err`.
     ErrorClosesSpan,
+    /// Verifies every declared `SourceWords` column's emitted identifiers appear in Rust's token words.
+    SourceWordsDeclaredColumns,
 }
 
 /// Case input type.
@@ -121,6 +123,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::ErrorClosesSpan,
         expect: Expect::Value("balanced"),
+    },
+    Case {
+        name: CaseName("source_words_declared_columns_present_in_token_words"),
+        word: Word::Succeeds,
+        input: || Given::SourceWordsDeclaredColumns,
+        expect: Expect::Value("ok"),
     },
 ];
 
@@ -335,6 +343,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok("unexpected")
         }
         Given::ErrorClosesSpan => Ok(probe_error_closes_span()),
+        Given::SourceWordsDeclaredColumns => {
+            check_source_words_declared_columns();
+            Ok("ok")
+        }
     }
 }
 
@@ -346,4 +358,146 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+fn verify_rust_declared_columns(
+    file: &mut ryo_language::NumberedFile<'_>,
+    syms: &ryo_language::Symbols,
+    src_bytes: ByteSlice<'_>,
+    identifier: &dyn ryo_language::IdentifierTest,
+    columns: &[ryo_language::DeclaredColumn],
+) -> usize {
+    use crate::fixtures::contract::ColumnSink;
+    use ryo_language::{
+        Catalog as _, CatalogService, ColumnNumber, ColumnSet, Lookup as _, NO_SYMBOL, NameText,
+        Spelling, SymbolTable as _, SymbolTableService, SymbolText, TextId, TextLookup, WordForm,
+    };
+    use std::collections::HashSet;
+
+    let mut token_words: HashSet<String> = HashSet::new();
+    for &sym in file.words {
+        if sym != NO_SYMBOL
+            && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
+        {
+            let _inserted = token_words.insert(<&str>::from(name).to_owned());
+        }
+    }
+    let mut checked_rows = 0_usize;
+    for decl in columns {
+        let rel = CatalogService
+            .all()
+            .iter()
+            .copied()
+            .find(|&candidate| CatalogService.name(candidate) == decl.relation)
+            .expect("unknown declared relation");
+        let col_idx = CatalogService
+            .columns(rel)
+            .iter()
+            .position(|&col| CatalogService.column_name(col) == decl.column)
+            .expect("declared column must exist in relation");
+        let width = CatalogService.kinds(rel).len();
+        let cols: Box<[ColumnNumber]> = (0..width)
+            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let demand = Demand::Columns(ColumnSet(cols));
+        let mut sink = ColumnSink::default();
+        let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+        assert!(
+            matches!(answer, FactAnswer::Answered(_)),
+            "declared relation {rel:?} must answer"
+        );
+        let Some(col_cells) = sink.columns.get(col_idx) else {
+            continue;
+        };
+        for &cell in col_cells {
+            let Ok(id_u32) = u32::try_from(cell) else {
+                continue;
+            };
+            let id = TextId::from(id_u32);
+            let bytes: &[u8] = file.fact_words.text(id).into();
+            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+                continue;
+            }
+            let Ok(raw) = core::str::from_utf8(bytes) else {
+                continue;
+            };
+            let spelling = match decl.spelling {
+                Spelling::Whole => raw,
+                Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
+            };
+            let mut form = [WordForm::NotIdentifier];
+            identifier.classify(&[NameText::from(spelling)], &mut form);
+            if form[0] == WordForm::Identifier {
+                checked_rows += 1;
+                assert!(
+                    token_words.contains(spelling),
+                    "Rust SourceWords violation: {rel:?}.{:?} emitted {raw:?} -> {spelling:?}, missing from token_words",
+                    decl.column
+                );
+            }
+        }
+    }
+    checked_rows
+}
+
+fn check_source_words_declared_columns() {
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{SourceWords, WordRequest};
+
+    let linked = crate::linked(QuietKit).expect("link rust");
+    let SourceWords::Declared {
+        identifier,
+        columns,
+    } = linked.walk().source_words()
+    else {
+        panic!("Rust must declare SourceWords::Declared");
+    };
+    assert!(!columns.is_empty(), "Rust must declare source-word columns");
+
+    let source = concat!(
+        "use std::collections::HashMap as Map;\n",
+        "use std::fmt::{self, Debug};\n",
+        "#[cfg(test)]\n",
+        "#[allow(clippy::unwrap_used)]\n",
+        "trait MyTrait: Debug {}\n",
+        "struct Holder(u32);\n",
+        "impl MyTrait for Holder {}\n",
+        "impl Holder {\n",
+        "    fn r#type(&self, item: Map<String, Holder>) {\n",
+        "        let s = \"hello\\nworld\";\n",
+        "        let r = r#\"raw_ident\"#;\n",
+        "        std::mem::drop((item, s, r));\n",
+        "        self.0.to_string();\n",
+        "    }\n",
+        "}\n",
+    );
+    let mut reader = linked.walk().open();
+    let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut checked_rows = 0_usize;
+    let src_bytes = ByteSlice::from(source.as_bytes());
+    reader
+        .visit(
+            ryo_language::VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from("contract.rs"),
+                    file: FileId::from(0_u32),
+                    source: src_bytes,
+                    fields: FieldRequest::Wanted,
+                },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Wanted,
+            },
+            &mut tree,
+            &mut symbols,
+            &mut |mut file, syms| {
+                checked_rows +=
+                    verify_rust_declared_columns(&mut file, syms, src_bytes, identifier, columns);
+            },
+        )
+        .expect("visit contract.rs");
+    assert!(
+        checked_rows > 0_usize,
+        "contract test must verify emitted identifier rows"
+    );
 }

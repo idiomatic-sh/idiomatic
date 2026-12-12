@@ -30,6 +30,26 @@ pub(crate) struct ClauseList {
     pub items: Vec<RawClause>,
 }
 
+/// Whether a bound word clause came directly from own-tree source text or a declared fact column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum WordClauseOrigin {
+    /// Derived strictly from own-tree `SourceText` tokens (never affected by identifier normalization).
+    #[default]
+    SourceText,
+    /// Derived from a language-declared `FactColumn` (conservatively bypassed when a file carries
+    /// non-ASCII identifier-like tokens that parser normalization could fold into ASCII spellings).
+    FactColumn,
+}
+
+/// Deduplication key pairing an unbound word clause with its provenance.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WordClauseKey {
+    /// Unbound disjunctive clause spellings.
+    pub raw: RawClause,
+    /// Provenance of the clause (`SourceText` vs `FactColumn`).
+    pub origin: WordClauseOrigin,
+}
+
 /// Unbound file prerequisites derived once per `(rule, target)` and cached in `ScreenRequirements`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RuleRequirements {
@@ -39,6 +59,8 @@ pub(crate) struct RuleRequirements {
     pub shape: ClauseList,
     /// Lexical word clauses (identifier alternatives).
     pub words: ClauseList,
+    /// Provenance of `words` (`FactColumn` if any clause came from a declared catalog column).
+    pub word_origin: WordClauseOrigin,
 }
 
 /// Whether a rule's static prerequisites are already unsatisfiable.
@@ -140,6 +162,8 @@ pub(crate) struct BoundWordClause {
     pub words: Box<[TextId]>,
     /// Present when an alternative could not be resolved or classified as a source word.
     pub has_unknown: Presence,
+    /// Provenance of this word clause (`SourceText` vs `FactColumn`).
+    pub origin: WordClauseOrigin,
 }
 
 /// Pairing of a rule ordinal and its admitted binding number for clause preparation.

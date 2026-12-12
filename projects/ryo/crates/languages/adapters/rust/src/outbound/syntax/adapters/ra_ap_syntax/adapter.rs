@@ -3,6 +3,7 @@
 //! leaves is the language's own `Kind`.
 
 use super::arguments::service::{called, index, offset};
+use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::schemas::{repaired, step_of};
 use super::types::{
     ArgumentList, Cursor, Expansion, HeldMacro, MacroName, Open, RustText, Step, Walker,
@@ -128,7 +129,7 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
         const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
         SourceWords::Declared {
             identifier: &IDENTIFIER,
-            columns: &[],
+            columns: RUST_SOURCE_WORD_COLUMNS,
         }
     }
 

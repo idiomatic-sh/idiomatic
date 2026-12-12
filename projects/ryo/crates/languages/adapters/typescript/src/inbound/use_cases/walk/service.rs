@@ -130,20 +130,35 @@ fn has_pattern_carriers(
     has_regexp_constructor(tree, script, decoded)
 }
 
-/// Lazily populates `file.semantics_buf` at most once per visited file.
+/// Lazily populates `file.semantics_buf` at most once per visited file, piggybacking `flow_buf`
+/// from the same `oxc_semantic` pass whenever flow has not been computed yet so files never
+/// re-parse or run `SemanticBuilder` twice.
 fn ensure_semantics<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
 where
     S: SyntaxPort,
 {
     if file.semantics_ready == PassState::Unloaded {
-        file.syntax.read_semantics(
-            SyntaxSource(<&[u8]>::from(file.script)),
-            file.dialect,
-            file.table,
-            file.syntax_scratch,
-            file.semantics_buf,
-        );
-        file.semantics_ready = PassState::Loaded;
+        if file.flow_ready == PassState::Unloaded {
+            file.syntax.read_flow(
+                SyntaxSource(<&[u8]>::from(file.script)),
+                file.dialect,
+                file.table,
+                file.syntax_scratch,
+                file.flow_buf,
+                Some(&mut *file.semantics_buf),
+            );
+            file.flow_ready = PassState::Loaded;
+            file.semantics_ready = PassState::Loaded;
+        } else {
+            file.syntax.read_semantics(
+                SyntaxSource(<&[u8]>::from(file.script)),
+                file.dialect,
+                file.table,
+                file.syntax_scratch,
+                file.semantics_buf,
+            );
+            file.semantics_ready = PassState::Loaded;
+        }
     }
 }
 

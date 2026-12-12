@@ -33,6 +33,8 @@ enum Given {
     WalkDeclined(&'static str),
     /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
     LazyProbe(&'static str, &'static [Relation]),
+    /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
+    SourceWordsDeclaredColumns,
 }
 
 /// Case outcome on success.
@@ -53,6 +55,8 @@ enum Outcome {
         /// Whether every requested relation returned at least one row.
         all_non_empty: bool,
     },
+    /// Every declared `SourceWords` column's emitted identifiers matched raw token words.
+    SourceWordsVerified,
 }
 
 /// Sample source containing bindings, control flow, and a regex literal.
@@ -115,7 +119,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("binding_fills_run_semantics_once_without_cfg_or_patterns"),
+        name: CaseName("binding_fills_run_unified_semantics_and_cfg_once"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -129,8 +133,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flows: 0,
+            semantics: 0,
+            flows: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -179,13 +183,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("regexp_constructor_triggers_semantics_once_without_cfg"),
+        name: CaseName("regexp_constructor_triggers_unified_pass_once"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(REGEXP_CALL_SAMPLE, &[Relation::PatternParse]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 1,
-            flows: 0,
+            semantics: 0,
+            flows: 1,
             patterns: 1,
             all_non_empty: true,
         }),
@@ -201,6 +205,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             patterns: 0,
             all_non_empty: true,
         }),
+    },
+    Case {
+        name: CaseName("resolves_then_flow_piggybacks_cfg_in_one_pass"),
+        word: Word::Succeeds,
+        input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::Resolves, Relation::FlowBlock]),
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            semantics: 0,
+            flows: 1,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("source_words_declared_columns_present_in_token_words"),
+        word: Word::Succeeds,
+        input: || Given::SourceWordsDeclaredColumns,
+        expect: Expect::Value(Outcome::SourceWordsVerified),
     },
     Case {
         name: CaseName("walking_unowned_extension_is_refused"),
@@ -242,6 +264,10 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Ok(Outcome::Recognized(Recognition::Reads))
         }
         Given::LazyProbe(source, relations) => probe_lazy_walk(source, relations),
+        Given::SourceWordsDeclaredColumns => {
+            check_source_words_declared_columns();
+            Ok(Outcome::SourceWordsVerified)
+        }
     }
 }
 
@@ -435,4 +461,141 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+fn verify_ts_declared_columns(
+    file: &mut ryo_language::NumberedFile<'_>,
+    syms: &ryo_language::Symbols,
+    src_bytes: ByteSlice<'_>,
+    identifier: &dyn ryo_language::IdentifierTest,
+    columns: &[ryo_language::DeclaredColumn],
+) -> usize {
+    use ryo_language::{
+        Lookup as _, NO_SYMBOL, NameText, Spelling, SymbolTable as _, SymbolTableService,
+        SymbolText, TextId, TextLookup, WordForm,
+    };
+    use std::collections::HashSet;
+
+    let mut token_words: HashSet<String> = HashSet::new();
+    for &sym in file.words {
+        if sym != NO_SYMBOL
+            && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
+        {
+            let _inserted = token_words.insert(<&str>::from(name).to_owned());
+        }
+    }
+    let mut checked_rows = 0_usize;
+    for decl in columns {
+        let rel = CatalogService
+            .all()
+            .iter()
+            .copied()
+            .find(|&candidate| CatalogService.name(candidate) == decl.relation)
+            .expect("unknown declared relation");
+        let col_idx = CatalogService
+            .columns(rel)
+            .iter()
+            .position(|&col| CatalogService.column_name(col) == decl.column)
+            .expect("declared column must exist in relation");
+        let mut sink = ColumnSink::default();
+        let demand = all_columns(rel);
+        let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+        assert!(
+            matches!(answer, FactAnswer::Answered(_)),
+            "declared relation {rel:?} must answer"
+        );
+        let col_cells = sink.columns.get(col_idx).expect("filled column cells");
+        for &cell in col_cells {
+            let Ok(id_u32) = u32::try_from(u64::from(cell)) else {
+                continue;
+            };
+            let id = TextId::from(id_u32);
+            let bytes: &[u8] = file.fact_words.text(id).into();
+            if file.fact_words.find(file.fact_words.text(id)) != TextLookup::Found(id) {
+                continue;
+            }
+            let Ok(raw) = core::str::from_utf8(bytes) else {
+                continue;
+            };
+            let spelling = match decl.spelling {
+                Spelling::Whole => raw,
+                Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
+            };
+            let mut form = [WordForm::NotIdentifier];
+            identifier.classify(&[NameText::from(spelling)], &mut form);
+            if form[0] == WordForm::Identifier {
+                checked_rows += 1;
+                assert!(
+                    token_words.contains(spelling),
+                    "TS SourceWords violation: {rel:?}.{:?} emitted {raw:?} -> {spelling:?}, missing from token_words",
+                    decl.column
+                );
+            }
+        }
+    }
+    checked_rows
+}
+
+fn check_source_words_declared_columns() {
+    use ryo_language::WordRequest;
+
+    let linked = crate::linked(QuietKit).expect("link typescript");
+    let SourceWords::Declared {
+        identifier,
+        columns,
+    } = linked.walk().source_words()
+    else {
+        panic!("TypeScript must declare SourceWords::Declared");
+    };
+    assert!(
+        !columns.is_empty(),
+        "TypeScript must declare source-word columns"
+    );
+
+    let source = concat!(
+        "import fs, { readFile as rf } from 'fs';\n",
+        "import * as pathMod from 'path';\n",
+        "const modReq = require('os');\n",
+        "type Alias = number;\n",
+        "interface Base { x: Alias }\n",
+        "function dec(t: unknown) { return t; }\n",
+        "@dec\n",
+        "class Derived extends Base {\n",
+        "  #priv = 1;\n",
+        "  method(param: Alias, { a: b }: { a: number }) {\n",
+        "    const \\u0066oo = 'hello';\n",
+        "    const tmpl = `world`;\n",
+        "    console.log(fs, rf, pathMod.join, modReq, foo, tmpl, this.#priv, param, b);\n",
+        "  }\n",
+        "}\n",
+    );
+    let mut reader = linked.walk().open();
+    let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut checked_rows = 0_usize;
+    let src_bytes = ByteSlice::from(source.as_bytes());
+    reader
+        .visit(
+            ryo_language::VisitRequest {
+                request: WalkRequest {
+                    path: SourcePath::from("contract.ts"),
+                    file: FileId::from(0_u32),
+                    source: src_bytes,
+                    fields: FieldRequest::Wanted,
+                },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Wanted,
+            },
+            &mut tree,
+            &mut symbols,
+            &mut |mut file, syms| {
+                checked_rows +=
+                    verify_ts_declared_columns(&mut file, syms, src_bytes, identifier, columns);
+            },
+        )
+        .expect("visit contract.ts");
+    assert!(
+        checked_rows > 0_usize,
+        "contract test must verify emitted identifier rows"
+    );
 }

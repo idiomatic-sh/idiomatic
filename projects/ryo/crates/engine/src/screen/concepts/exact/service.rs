@@ -10,6 +10,7 @@ use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offer
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
+    WordClauseOrigin,
 };
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactEligibility, ExactRowState, FactSlot, NEED_EMPTY, NeedId,
@@ -99,6 +100,20 @@ pub(crate) struct CollectedClauses {
     pub shape: ClauseList,
     /// Candidate source-word prerequisite clauses prior to identifier filtering.
     pub words: ClauseList,
+    /// Provenance of `words` (`FactColumn` if any contributing clause came from a declared fact column).
+    pub word_origin: WordClauseOrigin,
+}
+
+/// Combines two [`WordClauseOrigin`] values conservatively (`FactColumn` dominates `SourceText`).
+const fn combine_word_origin(left: WordClauseOrigin, right: WordClauseOrigin) -> WordClauseOrigin {
+    match (left, right) {
+        (WordClauseOrigin::SourceText, WordClauseOrigin::SourceText) => {
+            WordClauseOrigin::SourceText
+        }
+        (WordClauseOrigin::FactColumn, _) | (_, WordClauseOrigin::FactColumn) => {
+            WordClauseOrigin::FactColumn
+        }
+    }
 }
 
 /// Whether a step preserves exact row identity for certificate propagation.
@@ -828,6 +843,7 @@ where
             unsatisfiable: UnsatisfiableFlag::Satisfiable,
             shape: collected.shape,
             words: kept_words,
+            word_origin: collected.word_origin,
         }
     }
 
@@ -840,7 +856,29 @@ where
         out: &mut CollectedClauses,
     ) {
         for test in tests {
-            if test.function != Function::GlobAny || test.literals.is_empty() {
+            if test.literals.is_empty() {
+                continue;
+            }
+            if test.function == Function::EndsWith {
+                let provenance = self.trace_column_provenance(
+                    ctx.plan,
+                    node,
+                    test.input,
+                    test.column,
+                    ctx.offers,
+                );
+                if let ColumnProvenance::FactColumn { relation, column } = provenance
+                    && let Some(Spelling::LastSegment(sep)) =
+                        self.declared_word_spelling(relation, column, ctx.source_words)
+                    && let Some(clause) =
+                        ends_with_last_segment_clause(&test.literals, ctx.symbols, sep)
+                {
+                    out.words.include(&ClauseList::singleton(clause));
+                    out.word_origin = WordClauseOrigin::FactColumn;
+                }
+                continue;
+            }
+            if test.function != Function::GlobAny {
                 continue;
             }
             let provenance =
@@ -874,6 +912,7 @@ where
                             plain_spelled_clause(&test.literals, ctx.symbols, spelling)
                     {
                         out.words.include(&ClauseList::singleton(clause));
+                        out.word_origin = WordClauseOrigin::FactColumn;
                     }
                 }
                 ColumnProvenance::Other => {}
@@ -906,6 +945,9 @@ where
                         let sub = self.collect_rule_clauses(ctx, *upstream, memo, active);
                         acc.shape.include(&sub.shape);
                         acc.words.include(&sub.words);
+                        if !sub.words.items.is_empty() {
+                            acc.word_origin = combine_word_origin(acc.word_origin, sub.word_origin);
+                        }
                     }
                 }
                 acc
@@ -940,6 +982,11 @@ where
                     };
                     acc.shape = acc.shape.either(&sub.shape);
                     acc.words = acc.words.either(&sub.words);
+                    acc.word_origin = if acc.words.items.is_empty() {
+                        WordClauseOrigin::SourceText
+                    } else {
+                        combine_word_origin(acc.word_origin, sub.word_origin)
+                    };
                 }
                 acc
             }
@@ -1266,8 +1313,9 @@ fn plain_prefixed_clause(
     }
 }
 
-/// Builds one wildcard-free word clause from `literals` using `spelling`.
-fn plain_spelled_clause(
+/// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
+/// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
+pub(super) fn plain_spelled_clause(
     literals: &[ryo_symbols::TextId],
     symbols: &FrozenDictionary,
     spelling: Spelling,
@@ -1279,17 +1327,66 @@ fn plain_spelled_clause(
         let Ok(raw) = core::str::from_utf8(bytes) else {
             return None;
         };
-        if raw.is_empty() || is_wildcard_free(text) != ryo_tree::Presence::Present {
+        if raw.is_empty() {
             return None;
         }
         let word = match spelling {
-            Spelling::Whole => raw,
-            Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
+            Spelling::Whole => {
+                if is_wildcard_free(text) != ryo_tree::Presence::Present {
+                    return None;
+                }
+                raw
+            }
+            Spelling::LastSegment(sep) => {
+                let sep_char = char::from(sep);
+                if is_wildcard_free(text) == ryo_tree::Presence::Present {
+                    raw.rsplit(sep_char).next().unwrap_or(raw)
+                } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
+                    && !last.is_empty()
+                    && is_wildcard_free(ryo_symbols::TextBytes::from(last.as_bytes()))
+                        == ryo_tree::Presence::Present
+                    && !prefix
+                        .bytes()
+                        .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
+                {
+                    last
+                } else {
+                    return None;
+                }
+            }
         };
         if word.is_empty() {
             return None;
         }
         let _inserted = alts.insert(ClauseSpelling(Box::from(word)));
+    }
+    if alts.is_empty() {
+        None
+    } else {
+        Some(RawClause(Arc::new(alts)))
+    }
+}
+
+/// Builds one word clause from `EndsWith` `literals` for a `Spelling::LastSegment(sep)` column
+/// when every suffix literal contains `sep` followed by a non-empty last segment.
+pub(super) fn ends_with_last_segment_clause(
+    literals: &[ryo_symbols::TextId],
+    symbols: &FrozenDictionary,
+    sep: ryo_language::SegmentSeparator,
+) -> Option<RawClause> {
+    let sep_char = char::from(sep);
+    let mut alts = BTreeSet::new();
+    for &word_id in literals {
+        let text = symbols.text(word_id);
+        let bytes: &[u8] = text.into();
+        let Ok(raw) = core::str::from_utf8(bytes) else {
+            return None;
+        };
+        let (_, last) = raw.rsplit_once(sep_char)?;
+        if last.is_empty() {
+            return None;
+        }
+        let _inserted = alts.insert(ClauseSpelling(Box::from(last)));
     }
     if alts.is_empty() {
         None

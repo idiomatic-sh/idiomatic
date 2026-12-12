@@ -62,7 +62,7 @@ pub(crate) struct SemanticNodeIndex(pub u32);
 
 /// Preorder position written for one Oxc semantic node (`NO_INDEX` when absent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WrittenNodePosition(pub u32);
+pub(crate) struct WrittenNodePosition(pub u32);
 
 /// Flat UTF-8 pool holding decoded token spellings, quoted pattern flags, and `BigInt` literals.
 #[derive(Debug, Default)]
@@ -143,6 +143,10 @@ pub(crate) struct OxcWalkScratch {
     pub flow_open: Vec<SiblingHandle>,
     /// Sibling sort stack reused during lazy CFG position translation.
     pub flow_sibling: Vec<SiblingHandle>,
+    /// Draft CFG and semantic records reused across lazy `oxc_semantic` passes.
+    pub flow_draft: FlowDraft,
+    /// Semantic `NodeId -> FileTree Position` table reused across lazy CFG passes.
+    pub flow_positions: NodePositions,
 }
 
 impl core::fmt::Debug for OxcWalkScratch {
@@ -335,9 +339,29 @@ pub(super) enum PatternFlags<'a> {
     Unknown,
 }
 
+/// Draft identifier reference keyed by parser `NodeId` prior to `FileTree` position translation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DraftReference {
+    /// Parser semantic node id of the `IdentifierReference`.
+    pub node: oxc_semantic::NodeId,
+    /// Declaration start offset resolved by `oxc_semantic::Scoping`, if bound.
+    pub declaration: Option<Offset>,
+    /// Reference read/write/type flags spelling.
+    pub flags: NameText<'static>,
+}
+
+/// Draft binding redeclaration keyed by parser `NodeId` prior to `FileTree` position translation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DraftRedeclaration {
+    /// Parser semantic node id of the redeclaring `BindingIdentifier`.
+    pub node: oxc_semantic::NodeId,
+    /// Byte start offset of the symbol's first declaration.
+    pub first: Offset,
+}
+
 /// The graphs of a file's functions as the semantic pass built them, by the parser's node and block ids.
 #[derive(Debug, Default)]
-pub(super) struct FlowDraft {
+pub(crate) struct FlowDraft {
     /// Every block's marks, by block id.
     pub cfg_blocks: Vec<ryo_language::FlowBlockFact>,
     /// Every edge, by block ids.
@@ -346,11 +370,15 @@ pub(super) struct FlowDraft {
     pub cfg_steps: Vec<DraftStep>,
     /// Every node's block, by node id.
     pub node_blocks: Vec<ryo_language::BlockNumber>,
+    /// Draft semantic references when piggybacking semantics alongside CFG.
+    pub references: Vec<DraftReference>,
+    /// Draft semantic redeclarations when piggybacking semantics alongside CFG.
+    pub redeclarations: Vec<DraftRedeclaration>,
 }
 
 /// A step with a node, by the node's id.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DraftStep {
+pub(crate) struct DraftStep {
     /// The step, its node not yet placed.
     pub step: ryo_language::FlowStepFact,
     /// The parser's id of its node.
@@ -359,4 +387,4 @@ pub(super) struct DraftStep {
 
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
-pub(super) struct NodePositions(pub Vec<WrittenNodePosition>);
+pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);

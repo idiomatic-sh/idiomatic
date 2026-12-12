@@ -5,7 +5,7 @@ use super::concepts::clauses::service::{bind_clause_atoms, run_contents_pass_unm
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
-    CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram,
+    CompileTarget, FactAvailability, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
@@ -13,19 +13,21 @@ use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::service::run_checks_pass_unmeasured;
 use super::concepts::evaluate::types::BitWord;
 use super::concepts::patterns::types::PatternText;
-use super::concepts::roots::service::{AdmittedBinding, finalize_exact_certificates};
+use super::concepts::roots::service::{
+    AdmittedBinding, collect_word_intern_bindings, finalize_exact_certificates,
+};
 use super::interface::{Screen, ScreenFile};
 use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{Catalog, Description, Relation};
-use ryo_symbols::{Intern, TextCount};
+use ryo_symbols::{Intern, TextBytes, TextCount};
 use ryo_table::{Count, Position};
 use ryo_tree::{FieldCode, KindBits, Presence};
 use std::collections::BTreeSet;
@@ -284,6 +286,11 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
 
         let bind_atoms_start = self.instruments.enter(ScreenPoint::PrepareBindAtoms.into());
         let prepared_clauses = bind_clause_atoms(&derived, bound, target, words);
+        for domain in &program.domains {
+            if let ScreenDomain::Text(spelling) = domain {
+                let _id = words.intern(TextBytes::from(spelling.0.as_bytes()));
+            }
+        }
         self.instruments.leave(bind_atoms_start, &[]);
 
         let rows_start = self
@@ -298,6 +305,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             &witness_bindings,
             &prepared_clauses.extra_tree_needs,
         );
+        let word_intern_bindings = collect_word_intern_bindings(&program, &witness_bindings);
         let rows_counts = out_count(Count::from(program.roots.len()));
         self.instruments.leave(rows_start, &rows_counts);
 
@@ -311,6 +319,7 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
             clauses: prepared_clauses.table,
             asked_first,
             tree_needs,
+            word_intern_bindings,
             requirement_programs: prepared_clauses.insertions,
         }
     }
@@ -519,6 +528,14 @@ impl ScreenScratch {
         if self.exact.capacity() > SOFT_CAP_VERDICT_MAPS {
             self.exact.shrink_to(SOFT_CAP_VERDICT_MAPS);
         }
+        self.symbol_word_cache.clear();
+        if self.symbol_word_cache.capacity()
+            > super::concepts::evaluate::constants::SOFT_CAP_LITERAL_PREVIOUS
+        {
+            self.symbol_word_cache
+                .shrink_to(super::concepts::evaluate::constants::SOFT_CAP_LITERAL_PREVIOUS);
+        }
+        self.non_ascii_bare_word = super::types::NonAsciiBareWord::Absent;
     }
 }
 
@@ -541,7 +558,33 @@ impl Screens {
             clauses: ClauseTable::default(),
             asked_first: Box::new([]),
             tree_needs: FxHashMap::default(),
+            word_intern_bindings: FxHashSet::default(),
             requirement_programs: Count::from(0_usize),
+        }
+    }
+
+    /// Reports whether `binding` has any pre-fill content word clauses.
+    #[must_use = "Inspect presence to decide whether contents pass needs projected position words."]
+    pub(crate) fn has_word_clauses(&self, binding: BindingNumber) -> Presence {
+        if self
+            .clauses
+            .by_binding
+            .get(&binding)
+            .is_some_and(|plan| !plan.word_clauses.is_empty())
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    /// Reports whether `binding` evaluates pattern predicates over unseen position words.
+    #[must_use = "Inspect presence to decide whether position words must be interned or lookup-only."]
+    pub(crate) fn needs_word_interning(&self, binding: BindingNumber) -> Presence {
+        if self.word_intern_bindings.contains(&binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
         }
     }
 

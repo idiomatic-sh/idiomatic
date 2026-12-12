@@ -196,6 +196,7 @@ struct PassSummary {
     tally_step_runs: usize,
     tally_nodes_made: usize,
     tally_literal_positions: usize,
+    tally_certified: usize,
     tally_bound_proofs: usize,
     tally_requirement_programs: usize,
     tally_bulk_screen_files: usize,
@@ -811,6 +812,7 @@ fn summarize_report(
     let mut tally_step_runs = 0usize;
     let mut tally_nodes_made = 0usize;
     let mut tally_literal_positions = 0usize;
+    let mut tally_certified = 0usize;
     let mut tally_bound_proofs = 0usize;
     let mut tally_requirement_programs = 0usize;
     let mut tally_bulk_screen_files = 0usize;
@@ -825,7 +827,8 @@ fn summarize_report(
         tally_step_runs += usize::from(t.step_runs);
         tally_nodes_made += usize::from(t.nodes_made);
         tally_literal_positions += usize::from(t.literal_positions);
-        tally_bound_proofs += usize::from(t.certified);
+        tally_certified += usize::from(t.certified);
+        tally_bound_proofs += usize::from(t.bound_proofs);
         tally_requirement_programs += usize::from(t.requirement_programs);
         tally_bulk_screen_files += usize::from(t.bulk_screen_files);
     }
@@ -855,6 +858,7 @@ fn summarize_report(
         tally_step_runs,
         tally_nodes_made,
         tally_literal_positions,
+        tally_certified,
         tally_bound_proofs,
         tally_requirement_programs,
         tally_bulk_screen_files,

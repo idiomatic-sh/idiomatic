@@ -355,6 +355,7 @@ fn fixture_screens() -> Screens {
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     }
 }
@@ -505,6 +506,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         clauses: ClauseTable::default(),
         asked_first: Box::new([]),
         tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
     let service = WitnessRunService::new(Off);
@@ -853,5 +855,27 @@ fn end_file_and_shrink_releases_oversized_witness_buffers() {
     assert_eq!(
         hit.contains_position(Position::from(1_u32)),
         BitHit::Present
+    );
+}
+
+#[test]
+fn literal_pos_index_skips_zero_sentinel_entries() {
+    let mut eval = WitnessEvalState::default();
+    let zero = TextId::from(0_u32);
+    let target = TextId::from(7_u32);
+    let words = [zero, zero, target, zero, target, zero];
+    let mask = eval.literal_positions.positions_of(target, &words);
+    assert_eq!(
+        mask.contains_position(Position::from(2_u32)),
+        BitHit::Present
+    );
+    assert_eq!(
+        mask.contains_position(Position::from(4_u32)),
+        BitHit::Present
+    );
+    assert_eq!(mask.popcount(), Count::from(2_usize));
+    assert!(
+        !eval.literal_positions.heads.contains_key(&zero),
+        "TextId(0) internal AST nodes must never be inserted into LiteralPosIndex::heads"
     );
 }

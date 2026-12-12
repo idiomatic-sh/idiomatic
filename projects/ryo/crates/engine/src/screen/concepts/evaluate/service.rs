@@ -173,13 +173,31 @@ impl LiteralPosIndex {
         }
     }
 
-    /// Indexes any unindexed tail of `words` and returns all tree positions holding `target`.
+    /// Indexes any unindexed tail of `words` (skipping sentinel `TextId(0)` internal AST positions)
+    /// and returns all tree positions holding `target`.
     #[must_use = "Use the returned WitnessBitMask as the positions matching this literal."]
     pub(crate) fn positions_of(&mut self, target: TextId, words: &[TextId]) -> WitnessBitMask {
         let end = PosLink(LITERAL_LIST_END);
+        let zero = TextId::from(0_u32);
+        if target == zero {
+            let mut mask = WitnessBitMask::default();
+            for (idx, &word) in words.iter().enumerate() {
+                if word == zero
+                    && let Ok(pos_u32) = u32::try_from(idx)
+                {
+                    mask.insert_position(Position::from(pos_u32));
+                }
+            }
+            return mask;
+        }
         let already = self.previous.len();
         if let Some(tail) = words.get(already..) {
+            self.previous.reserve(tail.len());
             for &word in tail {
+                if word == zero {
+                    self.previous.push(end);
+                    continue;
+                }
                 let pos_u32 = u32::try_from(self.previous.len()).unwrap_or(LITERAL_LIST_END);
                 let prev = self.heads.insert(word, PosLink(pos_u32)).unwrap_or(end);
                 self.previous.push(prev);
@@ -524,18 +542,27 @@ where
         }
     }
     ensure_domain(program, edge.candidates, file, eval);
-    let cand_prec = match eval.domain_answers.get(edge.candidates.0) {
-        Some(Ans::Nodes { mask, precision }) => {
-            if mask.has_any() == BitHit::Absent {
-                return Ans::Nodes {
-                    mask: WitnessBitMask::default(),
-                    precision: *precision,
-                };
-            }
-            *precision
-        }
+    let (cand_mask_empty, cand_prec) = match eval.domain_answers.get(edge.candidates.0) {
+        Some(Ans::Nodes { mask, precision }) => (mask.has_any() == BitHit::Absent, *precision),
         Some(Ans::Unconstrained | Ans::Pending) | None => return Ans::Unconstrained,
     };
+    if cand_mask_empty {
+        return Ans::Nodes {
+            mask: WitnessBitMask::default(),
+            precision: cand_prec,
+        };
+    }
+    if edge.reach == ReachMode::Direct
+        && matches!(eval.domain_answers.get(edge.targets.0), Some(Ans::Pending))
+        && is_pure_text_literals(program, edge.targets, Count::from(0_usize)) == Presence::Present
+        && let Some(Ans::Nodes {
+            mask: candidates, ..
+        }) = eval.domain_answers.get(edge.candidates.0)
+        && let Some(direct) =
+            filter_direct_edge_text_literals(program, edge, candidates, cand_prec, file)
+    {
+        return direct;
+    }
     ensure_domain(program, edge.targets, file, eval);
     let Some(Ans::Nodes {
         mask: candidates, ..
@@ -798,6 +825,242 @@ where
     DomainMemoAnswer::exact(mask)
 }
 
+/// Maximum recursion depth for pure literal-text disjunction inspection.
+const MAX_TEXT_DISJUNCTION_DEPTH: usize = 32_usize;
+
+/// Reports whether `id` is a pure tree of `ScreenDomain::Text` and `ScreenDomain::Either`
+/// (with no lazy edge overrides) that can be evaluated by direct word lookup without building
+/// `LiteralPosIndex`.
+fn is_pure_text_literals(program: &WitnessProgram, id: DomainId, depth: Count) -> Presence {
+    let level = usize::from(depth);
+    if level >= MAX_TEXT_DISJUNCTION_DEPTH {
+        return Presence::Absent;
+    }
+    if matches!(program.edges.get(id.0), Some(Some(_))) {
+        return Presence::Absent;
+    }
+    match program.domains.get(id.0) {
+        Some(ScreenDomain::Text(_)) => Presence::Present,
+        Some(ScreenDomain::Either { left, right }) => {
+            let next = Count::from(level.saturating_add(1_usize));
+            if is_pure_text_literals(program, *left, next) == Presence::Present
+                && is_pure_text_literals(program, *right, next) == Presence::Present
+            {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }
+        _ => Presence::Absent,
+    }
+}
+
+/// Inline capacity for stack-backed literal `TextId` sets before spilling to the heap.
+const INLINE_LITERAL_IDS: usize = 16_usize;
+
+/// Stack-first set of `TextId`s avoiding heap allocation for common literal text disjunctions.
+struct LiteralIdSet {
+    /// Stack storage for up to `INLINE_LITERAL_IDS` unique ids.
+    inline: [TextId; INLINE_LITERAL_IDS],
+    /// Number of valid entries in `inline`.
+    len: Count,
+    /// Overflow storage when a disjunction exceeds `INLINE_LITERAL_IDS` unique ids.
+    overflow: Vec<TextId>,
+}
+
+impl LiteralIdSet {
+    /// Creates an empty stack-backed `LiteralIdSet`.
+    fn new() -> Self {
+        Self {
+            inline: [TextId::from(0_u32); INLINE_LITERAL_IDS],
+            len: Count::from(0_usize),
+            overflow: Vec::new(),
+        }
+    }
+
+    /// Reports whether no literal ids were found in the file dictionary.
+    fn is_empty(&self) -> Presence {
+        if usize::from(self.len) == 0_usize {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    /// Returns the sole id when exactly one literal id is present.
+    fn single(&self) -> Option<TextId> {
+        if usize::from(self.len) == 1_usize && self.overflow.is_empty() {
+            self.inline.first().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Tests membership of `word` in the collected set.
+    fn contains(&self, word: TextId) -> Presence {
+        let present = self
+            .inline
+            .get(..usize::from(self.len))
+            .is_some_and(|slice| slice.contains(&word))
+            || self.overflow.contains(&word);
+        if present {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    /// Inserts `word` if not already present.
+    fn insert(&mut self, word: TextId) {
+        if self.contains(word) == Presence::Present {
+            return;
+        }
+        let count = usize::from(self.len);
+        if let Some(slot) = self.inline.get_mut(count) {
+            *slot = word;
+            self.len = Count::from(count.saturating_add(1_usize));
+        } else {
+            self.overflow.push(word);
+        }
+    }
+}
+
+/// Collects every owner-interned `TextId` present in `file` for a pure `Text`/`Either` domain tree.
+fn collect_pure_text_literal_ids<F>(
+    program: &WitnessProgram,
+    id: DomainId,
+    file: &F,
+    out: &mut LiteralIdSet,
+) where
+    F: ScreenFile,
+{
+    match program.domains.get(id.0) {
+        Some(ScreenDomain::Text(spelling)) => {
+            if let TextLookup::Found(word_id) = file.find(TextBytes::from(spelling.0.as_bytes())) {
+                out.insert(word_id);
+            }
+        }
+        Some(ScreenDomain::Either { left, right }) => {
+            collect_pure_text_literal_ids(program, *left, file, out);
+            collect_pure_text_literal_ids(program, *right, file, out);
+        }
+        _ => {}
+    }
+}
+
+/// Filters `candidates` across a direct parent/child edge whose target is a pure `Text`/`Either`
+/// literal tree without building `LiteralPosIndex`.
+fn filter_direct_edge_text_literals<F>(
+    program: &WitnessProgram,
+    edge: WitnessEdge,
+    candidates: &WitnessBitMask,
+    cand_prec: DomainPrecision,
+    file: &F,
+) -> Option<DomainMemoAnswer>
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return None;
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return None;
+    };
+    let mut targets = LiteralIdSet::new();
+    collect_pure_text_literal_ids(program, edge.targets, file, &mut targets);
+    if targets.is_empty() == Presence::Present {
+        return Some(DomainMemoAnswer::Nodes {
+            mask: WitnessBitMask::default(),
+            precision: cand_prec,
+        });
+    }
+    let tree = file.tree();
+    let mut out = WitnessBitMask::default();
+    match edge.direction {
+        StepDirection::ToChild => {
+            for_each_position(candidates, |pos| {
+                if tree.children_of(pos).iter().copied().any(|child| {
+                    let idx = usize::try_from(u32::from(child)).unwrap_or(usize::MAX);
+                    words
+                        .get(idx)
+                        .is_some_and(|&word| targets.contains(word) == Presence::Present)
+                }) {
+                    out.insert_position(pos);
+                }
+            });
+        }
+        StepDirection::ToParent => {
+            for_each_position(candidates, |pos| {
+                let parent = tree.parent_of(pos);
+                if parent != pos {
+                    let idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
+                    if words
+                        .get(idx)
+                        .is_some_and(|&word| targets.contains(word) == Presence::Present)
+                    {
+                        out.insert_position(pos);
+                    }
+                }
+            });
+        }
+    }
+    Some(DomainMemoAnswer::Nodes {
+        mask: out,
+        precision: cand_prec,
+    })
+}
+
+/// Filters `lhs_mask` directly against a pure `Text`/`Either(Text, ...)` domain tree without
+/// building `LiteralPosIndex`.
+fn intersect_mask_text_literals<F>(
+    program: &WitnessProgram,
+    lhs_mask: &WitnessBitMask,
+    lhs_precision: DomainPrecision,
+    rhs: DomainId,
+    file: &F,
+) -> DomainMemoAnswer
+where
+    F: ScreenFile,
+{
+    if file.complete().words != ProjectionCoverage::Complete {
+        return DomainMemoAnswer::approx(lhs_mask.clone());
+    }
+    let PositionWords::Projected(words) = file.words() else {
+        return DomainMemoAnswer::approx(lhs_mask.clone());
+    };
+    let mut targets = LiteralIdSet::new();
+    collect_pure_text_literal_ids(program, rhs, file, &mut targets);
+    if targets.is_empty() == Presence::Present {
+        return DomainMemoAnswer::Nodes {
+            mask: WitnessBitMask::default(),
+            precision: lhs_precision,
+        };
+    }
+    let mut mask = WitnessBitMask::default();
+    if let Some(single_id) = targets.single() {
+        for_each_position(lhs_mask, |pos| {
+            let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+            if words.get(idx).copied() == Some(single_id) {
+                mask.insert_position(pos);
+            }
+        });
+    } else {
+        for_each_position(lhs_mask, |pos| {
+            let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+            if words
+                .get(idx)
+                .is_some_and(|&word| targets.contains(word) == Presence::Present)
+            {
+                mask.insert_position(pos);
+            }
+        });
+    }
+    DomainMemoAnswer::Nodes {
+        mask,
+        precision: lhs_precision,
+    }
+}
+
 /// Evaluates `ScreenDomain::Both` preserving exactness metadata without cloning cached bitsets.
 fn eval_both_domain<F>(
     program: &WitnessProgram,
@@ -814,7 +1077,19 @@ where
         program.syntax_only.get(left.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
     let right_syntax_only =
         program.syntax_only.get(right.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
-    let (first, second) = if left_reads_facts && right_syntax_only {
+    let left_is_text_scan = matches!(
+        program.domains.get(left.0),
+        Some(ScreenDomain::TextMatching { .. })
+    ) || is_pure_text_literals(program, left, Count::from(0_usize))
+        == Presence::Present;
+    let right_is_text_scan = matches!(
+        program.domains.get(right.0),
+        Some(ScreenDomain::TextMatching { .. })
+    ) || is_pure_text_literals(program, right, Count::from(0_usize))
+        == Presence::Present;
+    let (first, second) = if (left_reads_facts && right_syntax_only)
+        || (right_syntax_only && left_is_text_scan && !right_is_text_scan)
+    {
         (right, left)
     } else {
         (left, right)
@@ -824,21 +1099,25 @@ where
         if mask.has_any() == BitHit::Absent {
             return Ans::approx(WitnessBitMask::default());
         }
-        if matches!(eval.domain_answers.get(second.0), Some(Ans::Pending))
-            && let Some(ScreenDomain::TextMatching { pattern, polarity }) =
+        if matches!(eval.domain_answers.get(second.0), Some(Ans::Pending)) {
+            if let Some(ScreenDomain::TextMatching { pattern, polarity }) =
                 program.domains.get(second.0)
-        {
-            return intersect_mask_text_matching(
-                program,
-                mask,
-                *precision,
-                PatternCheck {
-                    slot: *pattern,
-                    polarity: *polarity,
-                },
-                file,
-                &mut eval.tag_cache,
-            );
+            {
+                return intersect_mask_text_matching(
+                    program,
+                    mask,
+                    *precision,
+                    PatternCheck {
+                        slot: *pattern,
+                        polarity: *polarity,
+                    },
+                    file,
+                    &mut eval.tag_cache,
+                );
+            }
+            if is_pure_text_literals(program, second, Count::from(0_usize)) == Presence::Present {
+                return intersect_mask_text_literals(program, mask, *precision, second, file);
+            }
         }
     }
     ensure_domain(program, second, file, eval);

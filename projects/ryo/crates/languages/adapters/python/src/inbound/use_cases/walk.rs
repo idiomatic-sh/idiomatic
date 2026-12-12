@@ -1,5 +1,6 @@
 //! The `walk` use case: one pass per file writing the tree and filling catalog and named relations.
 
+mod constants;
 pub(crate) mod readers;
 pub(crate) mod service;
 pub(crate) mod use_case;
