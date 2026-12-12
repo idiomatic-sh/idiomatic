@@ -1,269 +1,22 @@
 //! Replay and synthetic growth workloads for `project`.
 
-use super::author::{FixtureManifest, LanguageFixture, check_operation_count, decode_capture};
+use crate::language_capture::{
+    FixtureManifest, LanguageFixture, check_operation_count, decode_capture,
+};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::author::service::AuthorService;
-use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, DependencyKind, DependencyOrigin, FileId, FilePath,
-    Flag, GivenProjectInventory, LinkedProject, ManifestDispatcher, ManifestFile, ManifestInput,
-    ManifestItem as _, ManifestName, ManifestReader, ManifestRoute, ManifestText, Missing, NO_FILE,
-    NO_SYMBOL, NameText, ObservedEntries, Optionality, PackageDependency, PackageDependencyRow,
-    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
-    RootPath, RowWriter, Rows, SourcePath, Support, SymbolTable as _, Symbols, ToolMessage,
-    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+    AbsenceCause, Bytes, Coverage, FileId, FilePath, GivenProjectInventory, LinkedProject,
+    ManifestDispatcher, ManifestFile, ManifestInput, ManifestItem as _, ManifestRoute,
+    ManifestText, Missing, ObservedEntries, PackageDependencyRow, ProjectEngine as _,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation,
+    ReportText, Repository, Resolved, RootPath, Rows, Symbols, WorkspaceMemberRow,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
 
-/// Manifest basenames recognized across the four corpora.
-static MANIFEST_NAMES: &[ManifestName] = &[
-    ManifestName::literal(b"pyproject.toml"),
-    ManifestName::literal(b"package.json"),
-    ManifestName::literal(b"Cargo.toml"),
-];
-
-/// Derived workspace membership pair produced by `BenchProject::resolve`.
-#[derive(Clone, Copy)]
-struct DerivedMember {
-    /// Manifest file id owning the workspace.
-    workspace: FileId,
-    /// Member package file id.
-    package: FileId,
-}
-
-/// Derived package dependency entry produced by `BenchProject::resolve`.
-#[derive(Clone)]
-struct DerivedDependency {
-    /// Declaring manifest file id.
-    source: FileId,
-    /// Dependency spelling to intern into `Symbols`.
-    package_name: String,
-}
-
-/// Derived repository model produced by `BenchProject::resolve`.
-#[derive(Clone, Default)]
-struct DerivedProject {
-    /// Workspace member pairs read by `WorkspaceMembersReader`.
-    members: Vec<DerivedMember>,
-    /// Package dependencies read by `PackageDepsReader`.
-    dependencies: Vec<DerivedDependency>,
-}
-
-/// Manifest reader for `WorkspaceMember` declared via `ryo_language::reads!`.
-struct WorkspaceMembersReader;
-
-ryo_language::reads! {
-    WorkspaceMembersReader => WorkspaceMember, manifests(DerivedProject) |input, _symbols|
-    model members: &[DerivedMember] = (Some(input.derived.members.as_slice())) {
-        each (members.iter().copied()) as pair {
-            row {
-                workspace: value(pair.workspace),
-                package: value(pair.package),
-            }
-        }
-    }
-}
-
-/// Manifest reader for `PackageDependency` declared via `ryo_language::reads!`.
-struct PackageDepsReader;
-
-ryo_language::reads! {
-    PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols|
-    model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
-        each (deps.iter()) as dep {
-            given dep_sym = AuthorService::symbol_table().intern_derived(
-                symbols,
-                ByteSlice::default(),
-                NameText::from(dep.package_name.as_str()),
-            );
-            row {
-                source: value(dep.source),
-                target: value(NO_FILE),
-                binding: value(dep_sym),
-                package: value(dep_sym),
-                kind: value(DependencyKind::Normal),
-                condition: value(NO_SYMBOL),
-                optional: value(Optionality::Required),
-                origin: value(DependencyOrigin::Registry),
-                requirement: value(NO_SYMBOL),
-                exact: value(Flag::Lowered),
-                branch: value(NO_SYMBOL),
-                tag: value(NO_SYMBOL),
-                revision: value(NO_SYMBOL),
-                interpreter: value(NO_SYMBOL),
-                catalog: value(NO_SYMBOL),
-                replacement: value(NO_SYMBOL),
-            }
-        }
-    }
-}
-
-/// Benchmark `ProjectUseCase` resolving corpus manifest inventories and per-file project rows.
-struct BenchProject {
-    /// Corpus manifest records.
-    manifests: Vec<FixtureManifest>,
-}
-
-impl ryo_language::PerFileProject for BenchProject {
-    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
-    const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest<'_>,
-        file: FileId,
-        _bytes: &Bytes,
-        out: &mut ProjectEntries,
-    ) {
-        let index = usize::try_from(u32::from(file)).unwrap_or(usize::MAX);
-        if let Some(manifest) = self.manifests.get(index) {
-            out.0.push(FilePath::from(manifest.path.clone()));
-        }
-    }
-
-    fn file_rows(
-        &self,
-        request: &ProjectRequest<'_>,
-        file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        let index = usize::try_from(u32::from(file)).unwrap_or(usize::MAX);
-        if let Some(manifest) = self.manifests.get(index) {
-            let ws_id = FileId::from(manifest.workspace_file);
-            for &member in &manifest.member_files {
-                Rows::<WorkspaceMemberRow>::write(
-                    rows,
-                    WorkspaceMemberRow {
-                        workspace: ws_id,
-                        package: FileId::from(member),
-                    },
-                );
-            }
-        }
-        Ok(Resolved {
-            refused: Vec::new(),
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
-            derived: (),
-        })
-    }
-}
-
-impl ProjectUseCase for BenchProject {
-    type Derived = DerivedProject;
-    type PerFile = Self;
-
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Supported(self)
-    }
-
-    fn manifests(&self) -> &'static [ManifestName] {
-        MANIFEST_NAMES
-    }
-
-    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        if MANIFEST_NAMES
-            .iter()
-            .any(|name| path.as_ref().ends_with(<&str>::from(*name)))
-        {
-            PrimaryFileRole::Configuration
-        } else {
-            PrimaryFileRole::Source
-        }
-    }
-
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        for manifest in request.manifests {
-            out.0.push(manifest.path.clone());
-        }
-    }
-
-    fn resolve(
-        &self,
-        request: &ProjectRequest<'_>,
-    ) -> Result<Resolved<Self::Derived>, ProjectError> {
-        let mut derived = DerivedProject::default();
-        let mut refused = Vec::new();
-        for manifest in &self.manifests {
-            if manifest.refused {
-                refused.push(Refused {
-                    path: FilePath::from(manifest.path.clone()),
-                    reason: ToolMessage::from("manifest syntax refused".to_owned()),
-                });
-                continue;
-            }
-            let ws_id = FileId::from(manifest.workspace_file);
-            for &member in &manifest.member_files {
-                derived.members.push(DerivedMember {
-                    workspace: ws_id,
-                    package: FileId::from(member),
-                });
-            }
-            for dep in &manifest.dependencies {
-                derived.dependencies.push(DerivedDependency {
-                    source: ws_id,
-                    package_name: dep.clone(),
-                });
-            }
-        }
-        Ok(Resolved {
-            refused,
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
-            derived,
-        })
-    }
-
-    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Self::Derived>> {
-        reads_manifests::<PackageDepsReader>()
-    }
-
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<WorkspaceMembersReader>()
-    }
-
-    fn source_dependency(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn analyzed_source(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn module_identity(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn project_namespace_membership(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn manifest_diagnostic(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-}
+use crate::linked_fake::{BenchProject, MANIFEST_NAMES, WorkspaceMembersReader};
 
 /// Counting `RowWriter` verifying exact `WorkspaceMemberRow` and `PackageDependencyRow` emissions.
 #[derive(Default)]
@@ -654,4 +407,223 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
             file_sink.workspace_rows,
         ));
     });
+}
+
+use ryo_language::{EntryObservation, ObservedEntryState};
+use ryo_replay::{ComponentKit, RecordingKit};
+
+/// One per-file request into the measured linked project.
+pub(crate) struct FileRowsReplay;
+
+/// Prepared request with the worker-owned engine and output buffers.
+pub(crate) struct PerFileInput {
+    /// Production per-file dispatcher.
+    engine: LinkedProject<BenchProject, ComponentKit>,
+    /// Request storage backing borrowed inputs and observations.
+    request: OwnedRequest,
+    /// Existing symbol sink for typed output.
+    symbols: Symbols,
+    /// Per-file rows in the provider's emission order.
+    rows: ProjectFileRows,
+}
+
+impl ReplayCase<RecordingKit> for FileRowsReplay {
+    const OPERATION: OperationId = OperationId::new("language.project.file_rows");
+    type Prepared = PerFileInput;
+    type Expected = (ProjectFileRows, EntryObservation);
+    type Output<'a> = (&'a ProjectFileRows, Result<Resolved, ProjectError>);
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = decode_capture(capture)?;
+        let files = fixture
+            .files
+            .into_iter()
+            .map(|file| FilePath::from(file.path))
+            .collect::<Vec<_>>();
+        let mut request = build_request(&fixture.manifests, &files);
+        let manifest = fixture
+            .manifests
+            .get(1)
+            .ok_or_else(|| ReplayError::new("missing second manifest"))?;
+        request.observed_entries = ObservedEntries::new(vec![EntryObservation {
+            path: FilePath::from(manifest.path.clone()),
+            state: ObservedEntryState::File,
+        }]);
+        let mut reference = str::from_utf8(capture.file("project-members.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines();
+        let path = reference
+            .next()
+            .ok_or_else(|| ReplayError::new("missing reference path"))?;
+        let observed = EntryObservation {
+            path: FilePath::from(path.to_owned()),
+            state: ObservedEntryState::File,
+        };
+        let mut rows = ProjectFileRows::new();
+        let id = |text: &str| {
+            text.parse::<u32>()
+                .map(FileId::from)
+                .map_err(|error| ReplayError::new(error.to_string()))
+        };
+        for row in reference {
+            let (workspace, package) = row
+                .split_once(' ')
+                .ok_or_else(|| ReplayError::new("malformed member row"))?;
+            rows.write(WorkspaceMemberRow {
+                workspace: id(workspace)?,
+                package: id(package)?,
+            });
+        }
+        if rows == ProjectFileRows::new() {
+            return Err(ReplayError::new("empty workspace reference"));
+        }
+        let engine = LinkedProject::new(
+            BenchProject {
+                manifests: fixture.manifests,
+            },
+            kit.at_point("language.project.file_rows"),
+        );
+        Ok(Preparation {
+            prepared: PerFileInput {
+                engine,
+                request,
+                symbols: Symbols::default(),
+                rows: ProjectFileRows::new(),
+            },
+            expected: (rows, observed),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let request = state.request.as_request();
+        let resolution = state.engine.file_rows(
+            &request,
+            FileId::from(1),
+            &Bytes::default(),
+            request.observed_entries,
+            &mut state.symbols,
+            &mut state.rows,
+        );
+        (&state.rows, resolution)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let (rows, resolution) = actual;
+        for (name, matched) in [
+            ("workspace-members", rows == &expected.0),
+            (
+                "project-receipt",
+                resolution.as_ref().is_ok_and(|out| {
+                    out.observed_entries.as_slice() == std::slice::from_ref(&expected.1)
+                }),
+            ),
+            (
+                "resolution-effects",
+                resolution.as_ref().is_ok_and(|out| {
+                    out.refused.is_empty() && out.unlisted.is_empty() && out.consulted.is_empty()
+                }),
+            ),
+        ] {
+            checks.check(
+                name,
+                matched.then_some(()).ok_or_else(|| {
+                    ReplayError::new(format!("{name} differs from the per-file reference"))
+                }),
+            );
+        }
+    }
+}
+
+use ryo_language::{LanguagePort as _, LanguagePortService, Languages, ProjectToRead};
+
+/// Exercise entry collection on unsorted input with a nonadjacent duplicate.
+pub(crate) struct EntriesReplay;
+/// The linked reader, repository request and backing note slots.
+pub(crate) struct EntryInput {
+    /// Production language selection, ordering and deduplication.
+    port: LanguagePortService<ComponentKit>,
+    /// Owned manifest and file data.
+    request: OwnedRequest,
+    /// One note slot per file.
+    notes: Vec<ryo_language::FileNote>,
+}
+impl ReplayCase<RecordingKit> for EntriesReplay {
+    const OPERATION: OperationId = OperationId::new("language.project_entries");
+    type Prepared = EntryInput;
+    type Expected = Vec<FilePath>;
+    type Output<'a> = ProjectEntries;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = decode_capture(capture)?;
+        let files = fixture
+            .files
+            .into_iter()
+            .map(|file| FilePath::from(file.path))
+            .collect::<Vec<_>>();
+        let mut request = build_request(&fixture.manifests, &files);
+        request.manifests.reverse();
+        let first = request
+            .manifests
+            .first()
+            .cloned()
+            .ok_or_else(|| ReplayError::new("missing project manifest"))?;
+        request.manifests.push(first);
+        let kit = kit.at_point("language.project_entries");
+        let connection = ryo_language::link!(
+            "entries",walk:crate::connection_fake::ConnWalk,
+            project:BenchProject{manifests:fixture.manifests},
+            instruments:kit.clone(),
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let port = LanguagePortService::new(Languages(vec![connection]), kit);
+        let expected = str::from_utf8(capture.file("project-entries.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines()
+            .map(|line| FilePath::from(line.to_owned()))
+            .collect::<Vec<_>>();
+        if expected.is_empty() {
+            return Err(ReplayError::new("missing project entries"));
+        }
+        let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
+        Ok(Preparation {
+            prepared: EntryInput {
+                port,
+                request,
+                notes,
+            },
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let request = &state.request;
+        state.port.project_entries(&ProjectToRead {
+            root: &request.root,
+            repository: request.repository,
+            search_scope: &request.search_scope,
+            given_inventory: &request.given_inventory,
+            observed_entries: &request.observed_entries,
+            manifests: &request.manifests,
+            files: &request.files,
+            notes: &state.notes,
+            wanted: &request.wanted,
+        })
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "distinct-sorted-paths",
+            (actual.0 == *expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("project entry inventory differs")),
+        );
+    }
 }

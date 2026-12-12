@@ -1,5 +1,17 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
 
+/// Adapter for captured connection and language-port requests.
+#[path = "../tests/support/connection/fake.rs"]
+mod connection_fake;
+/// Shared language fixture decoder.
+#[path = "../tests/support/language/builder.rs"]
+mod language_capture;
+/// Adapter for captured manifest inventories.
+#[path = "../tests/support/linked/fake.rs"]
+mod linked_fake;
+/// Adapter for captured numbered walks.
+#[path = "../tests/support/numbered/fake.rs"]
+mod numbered_fake;
 /// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
 #[expect(
     clippy::panic,
@@ -7,7 +19,7 @@
 )]
 #[path = "../tests/support/tables/fake.rs"]
 mod store_table;
-/// Replay cases and Divan growth workloads for `author`, `connection`, `project`, and `walk`.
+/// Replay cases and Divan workloads for language services.
 mod suites;
 
 use divan::Bencher;
@@ -41,8 +53,12 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<connection::ConnectionReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<connection::FillReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::WalkReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
     suite.finish()
 }
 

@@ -213,7 +213,8 @@ compact_methods! {
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()));
-        let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
+        let kit = instrumentation::recording::Recorder::default();
+        let mut source = ConnectionService.file_source::<MockWalk, _>(&mut state, &kit);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(rel, demand, &mut words, &mut sink);
@@ -234,6 +235,15 @@ compact_methods! {
         probe.reset();
         expect(Relation::SyntaxTree, &Demand::Exists, (FactAnswer::Refused(AbsenceCause::NoSuchConstruct), 0_usize));
         assert_eq!(probe.counts().0, 0_usize, "refused touches no sink");
+        let snapshot = kit.snapshot().expect("all dispatches completed");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let fill = &points["language.fill.token_link"];
+        assert_eq!(fill.calls, 3);
+        assert_eq!(fill.counts["rows"], 7);
+        assert_eq!(fill.outcomes["written"], 3);
+        let refused = &points["language.fill.syntax_tree"];
+        assert_eq!(refused.counts["rows"], 0);
+        assert_eq!(refused.outcomes["absent"], 1);
     }
     fn verify_named_relations() {
         static_items! {

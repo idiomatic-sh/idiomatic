@@ -398,7 +398,8 @@ fn propagates_project_errors() {
 
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
-    let engine = LinkedProject::new(PerFileMockProjectUseCase, Off);
+    let kit = instrumentation::recording::Recorder::default();
+    let engine = LinkedProject::new(PerFileMockProjectUseCase, kit.clone());
     assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
     let storage = sample_request();
@@ -486,6 +487,11 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
             "unrelated wanted must not emit per-file partials"
         );
     }
+    let snapshot = kit.snapshot().expect("all per-file reads completed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["language.project.file_entries"].calls, 1);
+    assert_eq!(points["language.project.file_rows"].calls, 3);
+    assert_eq!(points["language.project.file_rows"].outcomes["resolved"], 3);
 }
 
 #[test]

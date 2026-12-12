@@ -243,7 +243,8 @@ compact_methods! {
         let refused = vec![Refused { path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
         let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
-        let port = LanguagePortService::new(Languages(vec![first, second]), Off);
+        let kit = instrumentation::recording::Recorder::default();
+        let port = LanguagePortService::new(Languages(vec![first, second]), kit.clone());
         assert_eq!(port.connections().len(), 2_usize, "preserves link count");
         let linked_vals = port.linked();
         let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();
@@ -262,6 +263,10 @@ compact_methods! {
             assert_eq!(answer.refused, want, "refused manifest tagged");
             assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
         });
+        let snapshot = kit.snapshot().expect("all calls completed");
+        let entries = &snapshot.threads[&std::thread::current().id()].points["language.project_entries"];
+        assert_eq!(entries.calls, 1);
+        assert_eq!(entries.counts["entries"], 2);
     }
     fn verify_per_language_notes() {
         let (seen_a, seen_b) = (NoteLog::default(), NoteLog::default());

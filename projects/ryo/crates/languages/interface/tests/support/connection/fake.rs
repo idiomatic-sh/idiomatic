@@ -1,0 +1,306 @@
+//! Captured connection adapter for language interface replays.
+
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory,
+};
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
+    FileRelation, FileTreeWriter, FileVisit, ManifestName, ManifestReader, NodeId, Offset,
+    OptionalCapability, Position, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
+    ProjectUse, Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved,
+    SourcePath, SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName,
+    WalkError, WalkRequest, absent,
+};
+use ryo_language::{Expansions, Symbol};
+use ryo_symbols::{Dictionary, Intern as _, TextBytes};
+use ryo_table::Count;
+
+/// Declared columns for the benchmark named file-scope relation.
+static NAMED_COLUMNS: &[FileColumn] = &[
+    FileColumn {
+        name: ryo_relations::catalog::service::name_ref_literal(b"label"),
+        kind: CellKind::Symbol,
+    },
+    FileColumn {
+        name: ryo_relations::catalog::service::name_ref_literal(b"file"),
+        kind: CellKind::File,
+    },
+    FileColumn {
+        name: ryo_relations::catalog::service::name_ref_literal(b"rank"),
+        kind: CellKind::Number,
+    },
+];
+
+/// Benchmark named file-scope relation schema.
+pub(crate) static NAMED_SCHEMA: FileRelation = FileRelation {
+    name: ryo_relations::catalog::service::name_ref_literal(b"bench_items"),
+    columns: NAMED_COLUMNS,
+};
+
+/// Manifest basename recognized by the connection benchmark's linked language.
+pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
+    ManifestName::literal(b"pyproject.toml"),
+    ManifestName::literal(b"package.json"),
+    ManifestName::literal(b"Cargo.toml"),
+];
+
+/// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
+pub(crate) struct ConnFileState {
+    /// Numeric file identifier.
+    pub(crate) file: FileId,
+    /// Token-link `(source, target)` position pairs to emit.
+    pub(crate) links: Vec<(u32, u32)>,
+    /// Number of named relation rows to write per schema.
+    pub(crate) named_rows: usize,
+}
+
+/// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
+pub(crate) struct ConnWalk;
+
+/// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
+pub(crate) struct ConnTokenLinkFill;
+
+ryo_language::fills! {
+    ConnTokenLinkFill => TokenLink, walk(ConnWalk) |file, _words, rows| {
+        for &(src, dst) in &file.links {
+            rows.write(TokenLinkRow {
+                source: CellsService.node_id(file.file, Position::from(src)),
+                target: CellsService.node_id(file.file, Position::from(dst)),
+                link_kind: Symbol::from(1_u32),
+                file: file.file,
+                span: ryo_language::ByteSpan {
+                    start: Offset::from(src),
+                    end: Offset::from(dst),
+                },
+            });
+        }
+    }
+    key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
+        let wanted = u32::from(CellsService.node_position(NodeId::from(u64::from(key))));
+        for &(src, dst) in &file.links {
+            if src == wanted {
+                rows.write(TokenLinkRow {
+                    source: CellsService.node_id(file.file, Position::from(src)),
+                    target: CellsService.node_id(file.file, Position::from(dst)),
+                    link_kind: Symbol::from(1_u32),
+                    file: file.file,
+                    span: ryo_language::ByteSpan {
+                        start: Offset::from(src),
+                        end: Offset::from(dst),
+                    },
+                });
+            }
+        }
+    }
+}
+
+impl ryo_language::SyntaxRenderer<ConnWalk> for ConnWalk {
+    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
+
+    fn render(
+        _file: &mut ConnFileState,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        if u32::from(request.node).is_multiple_of(2_u32) {
+            let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
+            Ok(RenderOutcome::Rendered(text))
+        } else {
+            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
+        }
+    }
+}
+
+impl WalkUseCase for ConnWalk {
+    type Scratch = ();
+
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        std::slice::from_ref(&NAMED_SCHEMA)
+    }
+
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Reads
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+
+    fn walk(
+        &self,
+        _request: WalkRequest<'_>,
+        _tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        _visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+
+/// The connection fixture examines each supplied file during its fill pass.
+struct ConnAnalyzedSource;
+
+ryo_language::reads! {
+    ConnAnalyzedSource => ryo_language::AnalyzedSource, manifests(()) |input, _symbols|
+    model files: &[FilePath] = (Some(input.request.files)) {
+        each (0_usize..files.len()) as index {
+            row { path: value(FileId::from(u32::try_from(index).ok()?)) }
+        }
+    }
+}
+
+/// Minimal `ProjectUseCase` linked alongside `ConnWalk` to exercise `LanguagePort` dispatch.
+pub(crate) struct ConnProject;
+
+impl ProjectUseCase for ConnProject {
+    type Derived = ();
+    type PerFile = ryo_language::NoPerFileProject;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        MANIFEST_NAMES
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        if MANIFEST_NAMES
+            .iter()
+            .any(|name| path.as_ref().ends_with(<&str>::from(*name)))
+        {
+            PrimaryFileRole::Configuration
+        } else {
+            PrimaryFileRole::Source
+        }
+    }
+
+    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
+        for manifest in request.manifests {
+            out.0.push(manifest.path.clone());
+        }
+    }
+
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
+        Ok(Resolved {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: request.observed_entries.as_slice().to_vec(),
+            derived: (),
+        })
+    }
+
+    fn package_dependency(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::PackageDependency, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn workspace_member(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn source_dependency(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn analyzed_source(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived>> {
+        ryo_language::reads_manifests::<ConnAnalyzedSource>()
+    }
+
+    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn module_identity(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn project_namespace_membership(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+
+    fn manifest_diagnostic(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived>> {
+        absent(AbsenceCause::NoManifests)
+    }
+}
+
+/// Static fixed vocabulary spellings exercised through `ConnectionService::fixed`.
+pub(crate) const STATIC_FIXED_NAMES: [&str; 32] = [
+    "self",
+    "cls",
+    "super",
+    "return",
+    "yield",
+    "import",
+    "from",
+    "class",
+    "def",
+    "async",
+    "await",
+    "try",
+    "except",
+    "finally",
+    "with",
+    "raise",
+    "match",
+    "case",
+    "type",
+    "interface",
+    "export",
+    "const",
+    "let",
+    "var",
+    "function",
+    "struct",
+    "enum",
+    "trait",
+    "impl",
+    "pub",
+    "mod",
+    "use",
+];

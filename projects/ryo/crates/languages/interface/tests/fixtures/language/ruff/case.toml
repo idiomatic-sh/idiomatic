@@ -14,7 +14,42 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "47c43b6db86c1dcd4d32b244272088e32d3d9e3a21440030c171db7c8bfde7bc"
 
+# The second manifest's exact receipt path and ordered workspace/member pairs.
+[[files]]
+path = "project-members.capture"
+roles = ["expected"]
+sha256 = "14056d928e55e047d889228bc8e10260b521e5201b7a7cbeed3970f9bf617a7b"
+
+# First file's note path, then nodes in preorder and tokens in source order.
+# Each record holds kind, start, end and exact spelling bytes or '-' for no symbol.
+[[files]]
+path = "first-walk.capture"
+roles = ["expected"]
+sha256 = "83b3ad6ff1f9d17458c567dceeb3c9dbe616cde343568ad1090cdae769c954ce"
+
+# The second file's source and target node IDs, link kind, file ID and span, in column order.
+[[files]]
+path = "token-link-columns.capture"
+roles = ["expected"]
+sha256 = "17150fb6b17dd99e6d004a64d8a885011ffc2c1e67fb2d28ba92dfd824011e37"
+
+# Unique lexical paths from the manifest inventory supplied in reverse with a repeated path.
+[[files]]
+path = "project-entries.capture"
+roles = ["expected"]
+sha256 = "38800adf3915c6a1cccb012c32f9e81504c9ffffb6c7ed05f09a45bf7d8fa096"
+
+[components]
+"language.project_entries" = "src/connection/concepts/language_port/service.rs"
+"language.fill.token_link" = "src/connection/service.rs"
+"language.walk" = "src/walk/concepts/numbered/service.rs"
+"language.project.file_rows" = "src/project/concepts/linked/service.rs"
+
 [operations]
+"language.project_entries" = 1
+"language.fill.token_link" = 1
+"language.walk" = 1
+"language.project.file_rows" = 1
 "language.author.build_and_index" = 6
 "language.connection.fill_and_read" = 6
 "language.walk.visit_batch" = 6
@@ -22,13 +57,13 @@ sha256 = "47c43b6db86c1dcd4d32b244272088e32d3d9e3a21440030c171db7c8bfde7bc"
 
 [[points]]
 operation = "language.connection.fill_and_read"
-point = "performance::suites::connection::ConnTokenLinkFill.fill"
+point = "performance::connection_fake::ConnTokenLinkFill.fill"
 calls = 6
 counts = {}
 
 [[points]]
 operation = "language.connection.fill_and_read"
-point = "performance::suites::connection::ConnTokenLinkFill.fill_key"
+point = "performance::connection_fake::ConnTokenLinkFill.fill_key"
 calls = 6
 counts = { key_count = 6, key_ordinal = 6 }
 
@@ -158,8 +193,39 @@ point = "symbols.intern"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "language.project.file_rows"
+point = "language.project.file_rows"
+calls = 1
+counts = {}
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.walk"
+point = "language.walk"
+calls = 1
+counts = { elements = 21 }
+outcomes = { walked = 1 }
+
+[[points]]
+operation = "language.fill.token_link"
+point = "language.fill.token_link"
+calls = 1
+counts = { rows = 12 }
+outcomes = { written = 1 }
+
+[[points]]
+operation = "language.project_entries"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 4 }
+
 [expected_outputs]
+"language.project_entries" = ["distinct-sorted-paths"]
+"language.fill.token_link" = ["fill-extent", "link-columns"]
+"language.walk" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.project.file_rows" = ["workspace-members", "project-receipt", "resolution-effects"]
 "language.author.build_and_index" = ["elements", "symbols", "shape-classes", "distinct-keys", "inside-targets", "exact-floats", "flow-words"]
-"language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "fixed-words"]
+"language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "linked-declarations", "fixed-words"]
 "language.walk.visit_batch" = ["files-walked", "elements", "token-words", "filled-rows", "projections"]
 "language.project.resolve_manifests" = ["entries", "workspace-rows", "dep-rows", "file-rows", "refused", "coverage"]

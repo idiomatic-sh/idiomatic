@@ -433,6 +433,7 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 
 #[test]
 fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
+    let kit = instrumentation::recording::Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let walk = NumberedWalk::new(
@@ -440,7 +441,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             observed_resets_before_walk: Arc::clone(&resets_seen),
             observed_buf_cap_before_walk: Arc::clone(&cap_seen),
         },
-        Off,
+        kit.clone(),
     )
     .expect("construct walk");
     let mut reader = walk.open();
@@ -508,4 +509,13 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
         cap_seen.load(Ordering::SeqCst) <= 64_usize,
         "TrackingScratch shrunk oversized buf back to <= 64 bytes after Err walk"
     );
+    let snapshot = kit.snapshot().expect("every walk closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let recorded = &points["language.walk"];
+    assert_eq!(recorded.calls, 4);
+    assert_eq!(recorded.counts["elements"], 2);
+    assert_eq!(recorded.outcomes["walked"], 2);
+    assert_eq!(recorded.outcomes["library"], 1);
+    assert_eq!(recorded.outcomes["unsupported"], 1);
+    assert_eq!(points["language.walk.clear"].calls, 3);
 }

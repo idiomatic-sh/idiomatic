@@ -1,117 +1,35 @@
-// ignore: idiomatic.arch/file-length - domain-benchmarks closes benches/suites/ to one file per service, so connection holds its fills!/link!/LanguagePort harness, ConnectionReplay, and Divan growth workload together
 //! Replay and synthetic growth workloads for `connection`.
 
-use super::author::{FixtureEvent, LanguageFixture, check_operation_count, decode_capture};
+use crate::language_capture::{
+    FixtureEvent, LanguageFixture, check_operation_count, decode_capture,
+};
 use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
-};
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, FactAnswer, FactSource as _, FileColumn, FileCompleteness,
-    FileId, FileNote, FilePath, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, Fillers, FixedNames, FixedWord, GivenProjectInventory, KindBits,
-    LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestName,
-    ManifestReader, ManifestReading, ManifestText, Missing, NO_FIELD, NameText, NamedRequest,
-    NodeId, ObservedEntries, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse,
-    Recognition, Relation, RenderContext, RenderOutcome, RenderReason, RenderRequest, ReportText,
-    Repository, Resolved, RootPath, Rows, SourcePath, SourceWords, Support, Symbols,
-    SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
-    TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-    absent, link,
+    Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
+    ConnectionService, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FactAnswer,
+    FactSource as _, FileId, FileNote, FilePath, FileRows, FileTree, FixedNames, FixedWord,
+    GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _, LanguagePortService,
+    Languages, ManifestFile, ManifestReading, ManifestText, Missing, NO_FIELD, NameText,
+    NamedRequest, ObservedEntries, Offset, Position, ProjectFileRows, ProjectSearchScope,
+    ProjectToRead, Relation, RenderContext, RenderOutcome, RenderRequest, ReportText, Repository,
+    RootPath, Rows, Symbols, SyntaxErrorRow, TreeImpact, TreeWrite as _, link,
 };
-use ryo_language::{Expansions, Symbol};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{Count, Shape, ShapeColumn, StoredRead as _, Tables as _};
 use ryo_tree::tree_write;
 use std::hint::black_box;
 
-/// Declared columns for the benchmark named file-scope relation.
-static NAMED_COLUMNS: &[FileColumn] = &[
-    FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"label"),
-        kind: CellKind::Symbol,
-    },
-    FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"file"),
-        kind: CellKind::File,
-    },
-    FileColumn {
-        name: ryo_relations::catalog::service::name_ref_literal(b"rank"),
-        kind: CellKind::Number,
-    },
-];
+use crate::connection_fake::{ConnFileState, ConnProject, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA};
 
-/// Benchmark named file-scope relation schema.
-static NAMED_SCHEMA: FileRelation = FileRelation {
-    name: ryo_relations::catalog::service::name_ref_literal(b"bench_items"),
-    columns: NAMED_COLUMNS,
+use crate::connection_fake::{ConnTokenLinkFill, STATIC_FIXED_NAMES};
+use ryo_language::{
+    AbsenceCause, ByteSlice, Coverage, FileCompleteness, Fill, FillCompleteness, Fillers,
+    SyntaxCompleteness, TableFill, TextCarriage, TokenLinkRow, WalkError, WalkVocabulary,
 };
-
-/// Manifest basename recognized by the connection benchmark's linked language.
-static MANIFEST_NAMES: &[ManifestName] = &[
-    ManifestName::literal(b"pyproject.toml"),
-    ManifestName::literal(b"package.json"),
-    ManifestName::literal(b"Cargo.toml"),
-];
-
-/// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
-struct ConnFileState {
-    /// Numeric file identifier.
-    file: FileId,
-    /// Token-link `(source, target)` position pairs to emit.
-    links: Vec<(u32, u32)>,
-    /// Number of named relation rows to write per schema.
-    named_rows: usize,
-}
-
-/// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
-struct ConnWalk;
-
-/// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-struct ConnTokenLinkFill;
-
-ryo_language::fills! {
-    ConnTokenLinkFill => TokenLink, walk(ConnWalk) |file, _words, rows| {
-        for &(src, dst) in &file.links {
-            rows.write(TokenLinkRow {
-                source: CellsService.node_id(file.file, Position::from(src)),
-                target: CellsService.node_id(file.file, Position::from(dst)),
-                link_kind: Symbol::from(1_u32),
-                file: file.file,
-                span: ryo_language::ByteSpan {
-                    start: Offset::from(src),
-                    end: Offset::from(dst),
-                },
-            });
-        }
-    }
-    key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let wanted = u32::from(CellsService.node_position(NodeId::from(u64::from(key))));
-        for &(src, dst) in &file.links {
-            if src == wanted {
-                rows.write(TokenLinkRow {
-                    source: CellsService.node_id(file.file, Position::from(src)),
-                    target: CellsService.node_id(file.file, Position::from(dst)),
-                    link_kind: Symbol::from(1_u32),
-                    file: file.file,
-                    span: ryo_language::ByteSpan {
-                        start: Offset::from(src),
-                        end: Offset::from(dst),
-                    },
-                });
-            }
-        }
-    }
-}
-
+use ryo_symbols::{Intern as _, TextBytes};
 /// Generates absent filler bodies for every relation except `token_link`.
 macro_rules! conn_no_filler_unless_token_link {
     (token_link $($rest:tt)*) => {};
@@ -125,23 +43,6 @@ macro_rules! conn_no_fillers_except_token_link {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $( ::ryo_relations::$module!(conn_no_filler_unless_token_link, $module); )* )*
     };
-}
-
-impl ryo_language::SyntaxRenderer<ConnWalk> for ConnWalk {
-    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
-
-    fn render(
-        _file: &mut ConnFileState,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
-            Ok(RenderOutcome::Rendered(text))
-        } else {
-            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
-        }
-    }
 }
 
 impl Fillers for ConnWalk {
@@ -229,162 +130,6 @@ impl Fillers for ConnWalk {
     }
 }
 
-impl WalkUseCase for ConnWalk {
-    type Scratch = ();
-
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
-
-    fn capabilities(&self) -> &'static [OptionalCapability] {
-        &[]
-    }
-
-    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
-    }
-
-    fn includes_expansions(&self, _relation: Relation) -> Expansions {
-        Expansions::Excluded
-    }
-
-    fn named_declarations(&self) -> &'static [FileRelation] {
-        std::slice::from_ref(&NAMED_SCHEMA)
-    }
-
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Reads
-    }
-
-    fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
-    }
-
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
-
-    fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
-    }
-
-    fn uses_project(&self) -> ProjectUse {
-        ProjectUse::Ignores
-    }
-
-    fn walk(
-        &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_>,
-        _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit,
-    ) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
-/// The connection fixture examines each supplied file during its fill pass.
-struct ConnAnalyzedSource;
-
-ryo_language::reads! {
-    ConnAnalyzedSource => ryo_language::AnalyzedSource, manifests(()) |input, _symbols|
-    model files: &[FilePath] = (Some(input.request.files)) {
-        each (0_usize..files.len()) as index {
-            row { path: value(FileId::from(u32::try_from(index).ok()?)) }
-        }
-    }
-}
-
-/// Minimal `ProjectUseCase` linked alongside `ConnWalk` to exercise `LanguagePort` dispatch.
-struct ConnProject;
-
-impl ProjectUseCase for ConnProject {
-    type Derived = ();
-    type PerFile = ryo_language::NoPerFileProject;
-
-    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
-        ryo_language::PerFileHandle::Unsupported
-    }
-
-    fn manifests(&self) -> &'static [ManifestName] {
-        MANIFEST_NAMES
-    }
-
-    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        if MANIFEST_NAMES
-            .iter()
-            .any(|name| path.as_ref().ends_with(<&str>::from(*name)))
-        {
-            PrimaryFileRole::Configuration
-        } else {
-            PrimaryFileRole::Source
-        }
-    }
-
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        for manifest in request.manifests {
-            out.0.push(manifest.path.clone());
-        }
-    }
-
-    fn resolve(
-        &self,
-        request: &ProjectRequest<'_>,
-    ) -> Result<Resolved<Self::Derived>, ProjectError> {
-        Ok(Resolved {
-            refused: Vec::new(),
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
-            derived: (),
-        })
-    }
-
-    fn package_dependency(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn workspace_member(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn source_dependency(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn analyzed_source(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived>> {
-        ryo_language::reads_manifests::<ConnAnalyzedSource>()
-    }
-
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn module_identity(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn project_namespace_membership(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-
-    fn manifest_diagnostic(
-        &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived>> {
-        absent(AbsenceCause::NoManifests)
-    }
-}
-
 /// Sink counting `SyntaxErrorRow` emissions from `ConnectionService::syntax_error_rows`.
 #[derive(Default)]
 struct SyntaxErrorCounter {
@@ -402,47 +147,34 @@ impl Rows<SyntaxErrorRow> for SyntaxErrorCounter {
     fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
 }
 
+/// Build the owned shape once from the ordered field declarations.
+fn columns(fields: &[(&str, CellKind)]) -> Shape {
+    Shape::from(
+        fields
+            .iter()
+            .map(|&(name, kind)| ShapeColumn {
+                name: name.to_owned().into(),
+                kind,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    Shape::from(vec![
-        ShapeColumn {
-            name: "source".to_owned().into(),
-            kind: CellKind::Node,
-        },
-        ShapeColumn {
-            name: "target".to_owned().into(),
-            kind: CellKind::Node,
-        },
-        ShapeColumn {
-            name: "link_kind".to_owned().into(),
-            kind: CellKind::Symbol,
-        },
-        ShapeColumn {
-            name: "file".to_owned().into(),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: "span".to_owned().into(),
-            kind: CellKind::Span,
-        },
+    columns(&[
+        ("source", CellKind::Node),
+        ("target", CellKind::Node),
+        ("link_kind", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
     ])
 }
-
 /// Builds the 3-column shape matching `NAMED_SCHEMA`.
 fn named_shape() -> Shape {
-    Shape::from(vec![
-        ShapeColumn {
-            name: "label".to_owned().into(),
-            kind: CellKind::Symbol,
-        },
-        ShapeColumn {
-            name: "file".to_owned().into(),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: "rank".to_owned().into(),
-            kind: CellKind::Number,
-        },
+    columns(&[
+        ("label", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("rank", CellKind::Number),
     ])
 }
 
@@ -501,6 +233,8 @@ pub(crate) struct ConnectionObserved {
     rendered: u64,
     /// Number of linked languages exposed by `LanguagePort`.
     linked_count: u64,
+    /// The port and reader still expose the declared behavior.
+    declarations_match: bool,
     /// Fixed-word roundtrip checks passed.
     fixed_checked: u64,
 }
@@ -545,6 +279,7 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
             syntax_errors,
             rendered,
             linked_count: 1_u64,
+            declarations_match: true,
             fixed_checked: u64::try_from(fixture.fixed_names.len().min(STATIC_FIXED_NAMES.len()))
                 .unwrap_or(u64::MAX),
         };
@@ -569,61 +304,26 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "filled-rows",
-            (actual.filled_rows == expected.filled_rows)
-                .then_some(())
-                .ok_or_else(|| {
+        for (name, reference, observed) in [
+            ("filled-rows", expected.filled_rows, actual.filled_rows),
+            ("keyed-rows", expected.keyed_rows, actual.keyed_rows),
+            ("named-rows", expected.named_rows, actual.named_rows),
+            (
+                "syntax-errors",
+                expected.syntax_errors,
+                actual.syntax_errors,
+            ),
+            ("rendered", expected.rendered, actual.rendered),
+        ] {
+            checks.check(
+                name,
+                (observed == reference).then_some(()).ok_or_else(|| {
                     ReplayError::new(format!(
-                        "connection filled_rows mismatch: expected {}, observed {}",
-                        expected.filled_rows, actual.filled_rows
+                        "connection {name} mismatch: expected {reference}, observed {observed}"
                     ))
                 }),
-        );
-        checks.check(
-            "keyed-rows",
-            (actual.keyed_rows == expected.keyed_rows)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "connection keyed_rows mismatch: expected {}, observed {}",
-                        expected.keyed_rows, actual.keyed_rows
-                    ))
-                }),
-        );
-        checks.check(
-            "named-rows",
-            (actual.named_rows == expected.named_rows)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "connection named_rows mismatch: expected {}, observed {}",
-                        expected.named_rows, actual.named_rows
-                    ))
-                }),
-        );
-        checks.check(
-            "syntax-errors",
-            (actual.syntax_errors == expected.syntax_errors)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "connection syntax_errors mismatch: expected {}, observed {}",
-                        expected.syntax_errors, actual.syntax_errors
-                    ))
-                }),
-        );
-        checks.check(
-            "rendered",
-            (actual.rendered == expected.rendered)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "connection rendered mismatch: expected {}, observed {}",
-                        expected.rendered, actual.rendered
-                    ))
-                }),
-        );
+            );
+        }
         checks.check(
             "project-rows",
             (actual.project_rows == expected.project_rows)
@@ -637,6 +337,12 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
                 .ok_or_else(|| ReplayError::new("linked language count mismatch")),
         );
         checks.check(
+            "linked-declarations",
+            (actual.declarations_match == expected.declarations_match)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("linked declarations differ")),
+        );
+        checks.check(
             "fixed-words",
             (actual.fixed_checked == expected.fixed_checked)
                 .then_some(())
@@ -644,42 +350,6 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
         );
     }
 }
-
-/// Static fixed vocabulary spellings exercised through `ConnectionService::fixed`.
-const STATIC_FIXED_NAMES: [&str; 32] = [
-    "self",
-    "cls",
-    "super",
-    "return",
-    "yield",
-    "import",
-    "from",
-    "class",
-    "def",
-    "async",
-    "await",
-    "try",
-    "except",
-    "finally",
-    "with",
-    "raise",
-    "match",
-    "case",
-    "type",
-    "interface",
-    "export",
-    "const",
-    "let",
-    "var",
-    "function",
-    "struct",
-    "enum",
-    "trait",
-    "impl",
-    "pub",
-    "mod",
-    "use",
-];
 
 /// Verifies `ConnectionService::fixed` across the first `count` static fixed names.
 fn check_fixed_names(count: usize) -> u64 {
@@ -796,7 +466,7 @@ where
         }
     }
     observed.syntax_errors = diag_counter.count;
-    observed.linked_count =
+    (observed.linked_count, observed.declarations_match) =
         run_linked_port_dispatch(fixture, kit, &mut symbols, &mut observed.project_rows);
     observed
 }
@@ -807,7 +477,7 @@ fn run_linked_port_dispatch<I>(
     kit: &I,
     symbols: &mut Symbols,
     row_sink: &mut ProjectFileRows,
-) -> u64
+) -> (u64, bool)
 where
     I: Instruments,
 {
@@ -817,7 +487,7 @@ where
         project: ConnProject,
         instruments: kit.clone(),
     ) else {
-        return 0_u64;
+        return (0_u64, false);
     };
     assert_eq!(
         connection.walk().render_support(),
@@ -834,7 +504,9 @@ where
         &[],
         "bench project declares no per-file relations"
     );
+    let declarations = linked_declarations(&connection);
     let port = LanguagePortService::new(Languages(vec![connection]), kit.clone());
+    let declarations_match = declarations && port.unknown_reasons().0.is_empty();
     assert_eq!(
         port.connections().len(),
         1_usize,
@@ -902,7 +574,7 @@ where
         matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
         "linked port project resolves cleanly"
     );
-    linked_count
+    (linked_count, declarations_match)
 }
 
 /// Divan growth workload timing `ConnectionService::file_source` `fill` + `named` over `count` rows
@@ -948,4 +620,134 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         });
         let _observed = black_box((filled, named));
     });
+}
+
+use ryo_replay::{ComponentKit, RecordingKit};
+
+use crate::store_table::{PreparedShape, Store, TestTable};
+use ryo_table::{RowNumber, TableError};
+/// Replay one column demand on the second file, whose node IDs have a nonzero file half.
+pub(crate) struct FillReplay;
+/// Prepared file, word storage, demand and worker kit.
+pub(crate) struct FillInput(
+    ConnFileState,
+    Dictionary,
+    Demand,
+    ComponentKit,
+    Store<Off>,
+    PreparedShape,
+);
+impl ReplayCase<RecordingKit> for FillReplay {
+    const OPERATION: OperationId = OperationId::new("language.fill.token_link");
+    type Prepared = FillInput;
+    type Expected = Vec<Vec<u64>>;
+    type Output<'a> = (FactAnswer, Result<TestTable, TableError>);
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let file = decode_capture(capture)?
+            .files
+            .into_iter()
+            .nth(1)
+            .ok_or_else(|| ReplayError::new("missing second file"))?;
+        let expected = str::from_utf8(capture.file("token-link-columns.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines()
+            .map(|line| {
+                line.split_ascii_whitespace()
+                    .map(|word| {
+                        word.parse::<u64>()
+                            .map_err(|error| ReplayError::new(error.to_string()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if expected.len() != 5
+            || file.links.is_empty()
+            || expected
+                .iter()
+                .any(|column| column.len() != file.links.len())
+        {
+            return Err(ReplayError::new("invalid token-link column dimensions"));
+        }
+        let state = ConnFileState {
+            file: FileId::from(1),
+            named_rows: file.links.len(),
+            links: file.links,
+        };
+        let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
+        let words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut store = open_worker(Off);
+        let shape = store.prepare(&token_link_shape());
+        Ok(Preparation {
+            prepared: FillInput(
+                state,
+                words,
+                demand,
+                kit.at_point("language.fill.token_link"),
+                store,
+                shape,
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let FillInput(file, words, demand, kit, store, shape) = state;
+        let mut sink = store.write_filled(shape);
+        let mut source = ConnectionService.file_source::<ConnWalk, _>(file, kit);
+        let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
+        (answer, store.filled(sink))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "fill-extent",
+            (actual.0 == FactAnswer::Answered(ryo_language::FillExtent::Asked))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("unexpected token-link fill extent")),
+        );
+        checks.check(
+            "link-columns",
+            actual
+                .1
+                .is_ok_and(|table| {
+                    usize::from(table.width()) == expected.len()
+                        && (0_u32..).zip(expected).all(|(column, words)| {
+                            usize::from(table.rows()) == words.len()
+                                && (0_u32..).zip(words).all(|(row, &word)| {
+                                    u64::from(
+                                        table
+                                            .cell(RowNumber::from(row), ColumnNumber::from(column)),
+                                    ) == word
+                                })
+                        })
+                })
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("token-link columns differ")),
+        );
+    }
+}
+
+/// Check the linked contract through the public reader and project interfaces.
+fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
+    let walk = connection.walk();
+    let path = ryo_language::SourcePath::from("Cargo.toml");
+    walk.vocabulary() == WalkVocabulary::default()
+        && walk.spells(KindBits::from(1)) == TextCarriage::Carries
+        && walk.configuration_identity() == ryo_language::ParseConfigurationIdentity::default()
+        && walk.includes_expansions(Relation::TokenLink) == ryo_language::Expansions::Excluded
+        && walk.named_declarations() == std::slice::from_ref(&NAMED_SCHEMA)
+        && walk.recognizes(path) == ryo_language::Recognition::Reads
+        && walk.skips().is_empty()
+        && walk.unknown_reasons().is_empty()
+        && matches!(walk.source_words(), ryo_language::SourceWords::Undeclared)
+        && walk.uses_project() == ryo_language::ProjectUse::Ignores
+        && walk
+            .capabilities()
+            .contains(&ryo_language::OptionalCapability::Identifier)
+        && connection.project().primary_role(path) == ryo_language::PrimaryFileRole::Configuration
 }

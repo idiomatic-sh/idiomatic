@@ -1,0 +1,210 @@
+//! Captured numbered adapter for language interface replays.
+
+use crate::language_capture::{FixtureEvent, FixtureFile};
+use instrumentation::Instruments;
+use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKinds};
+
+use ryo_language::{
+    AbsenceCause, ByteSlice, ByteSpan, Bytes, Cells as _, CellsService, Connection as _,
+    ConnectionService, Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
+    FileCompleteness, FileId, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem,
+    Fillers, FixedNames, KindBits, NO_FIELD, NameText, NamedRequest, Offset, Position, Relation,
+    Rows, Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact,
+    TreeWrite as _, WalkError, WalkVocabulary,
+};
+use ryo_symbols::Dictionary;
+
+use std::collections::HashMap;
+
+/// Per-file state held during one `BatchWalk::walk` visit.
+pub(crate) struct WalkFileState<'f> {
+    /// File identifier for the open visit.
+    pub(crate) file: FileId,
+    /// Borrowed token-link pairs from the corpus fixture.
+    pub(crate) links: &'f [(u32, u32)],
+    /// Borrowed path bytes emitted as per-file project notes.
+    pub(crate) note_bytes: &'f [u8],
+}
+
+/// Token-link filler for `BatchWalk<I>`.
+struct BatchTokenLinkFill<I>(std::marker::PhantomData<fn() -> I>);
+
+impl<I> FillItem for BatchTokenLinkFill<I>
+where
+    I: Instruments,
+{
+    type Walk = BatchWalk<I>;
+    type Relation = TokenLink;
+
+    fn fill(
+        _instruments: &impl Instruments,
+        file: &mut <Self::Walk as Fillers>::File<'_>,
+        _words: &mut Dictionary,
+        rows: &mut impl Rows<TokenLinkRow>,
+    ) {
+        for &(src, dst) in file.links {
+            rows.write(TokenLinkRow {
+                source: CellsService.node_id(file.file, Position::from(src)),
+                target: CellsService.node_id(file.file, Position::from(dst)),
+                link_kind: Symbol::from(1_u32),
+                file: file.file,
+                span: ByteSpan {
+                    start: Offset::from(src),
+                    end: Offset::from(dst),
+                },
+            });
+        }
+    }
+}
+
+/// Generates absent filler bodies for every relation except `token_link`.
+macro_rules! walk_no_filler_unless_token_link {
+    (token_link $($rest:tt)*) => {};
+    ($module:ident $($rest:tt)*) => {
+        ::ryo_language::no_filler!($module $($rest)*);
+    };
+}
+
+/// Expands `walk_no_filler_unless_token_link` across the relation catalog.
+macro_rules! walk_no_fillers_except_token_link {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(walk_no_filler_unless_token_link, $module); )* )*
+    };
+}
+
+/// Multi-file `WalkUseCase` replaying real corpus tree events into `FileTreeWriter`.
+pub(crate) struct BatchWalk<I> {
+    /// Pre-indexed corpus file records keyed by file ordinal.
+    pub(crate) files: HashMap<u32, FixtureFile>,
+    /// Measuring kit forwarded into `ConnectionService::file_source`.
+    pub(crate) instruments: I,
+}
+
+impl<I: Instruments> Fillers for BatchWalk<I> {
+    type File<'f> = WalkFileState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    ryo_relations::each_relation!(walk_no_fillers_except_token_link);
+
+    fn token_link(
+        instruments: &impl Instruments,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<TokenLinkRow>,
+    ) -> Fill {
+        ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
+    }
+
+    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn coverage(relation: Relation) -> Coverage {
+        if relation == Relation::TokenLink {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named(
+        _file: &mut Self::File<'_>,
+        request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        request
+            .relations
+            .iter()
+            .map(|_| Err(WalkError::Unsupported))
+            .collect()
+    }
+
+    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
+        let mut owned = core::mem::take(out);
+        let mut vec = Vec::from(owned);
+        vec.extend_from_slice(file.note_bytes);
+        owned = Bytes::from(vec);
+        *out = owned;
+    }
+
+    fn spells(kind: KindBits) -> TextCarriage {
+        if u16::from(kind) == 0_u16 {
+            TextCarriage::Omitted
+        } else {
+            TextCarriage::Carries
+        }
+    }
+
+    fn vocabulary() -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(vec![
+                NameText::from("root"),
+                NameText::from("expr"),
+                NameText::from("ident"),
+            ]),
+            fields: FieldNames(vec![NameText::from("")]),
+            fixed: FixedNames(vec![NameText::from("token-link")]),
+        }
+    }
+}
+
+/// Writes one corpus file's preorder events into `writer`.
+pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[FixtureEvent]) {
+    for event in events {
+        match event {
+            FixtureEvent::EnterNode { kind, start } => {
+                writer.enter_node(KindBits::from(*kind), NO_FIELD, Offset::from(*start));
+            }
+            FixtureEvent::Token { kind, start, end } => {
+                writer.token(
+                    KindBits::from(*kind),
+                    NO_FIELD,
+                    Offset::from(*start),
+                    Offset::from(*end),
+                );
+            }
+            FixtureEvent::DecodedToken {
+                kind,
+                start,
+                end,
+                decoded,
+            } => {
+                writer.decoded_token(
+                    KindBits::from(*kind),
+                    NO_FIELD,
+                    Offset::from(*start),
+                    Offset::from(*end),
+                    NameText::from(decoded.as_str()),
+                );
+            }
+            FixtureEvent::NodeProperty { .. } => {}
+            FixtureEvent::LeaveNode { end } => {
+                writer.leave_node(Offset::from(*end));
+            }
+            FixtureEvent::Diagnose {
+                start,
+                end,
+                message,
+            } => {
+                writer.diagnose_with_metadata(
+                    Offset::from(*start),
+                    Offset::from(*end),
+                    NameText::from(message.as_str()),
+                    DiagnosticMetadata {
+                        phase: DiagnosticPhase::Parse,
+                        impact: TreeImpact::Incomplete,
+                        code: DiagnosticCode::from("P001"),
+                    },
+                );
+            }
+        }
+    }
+}

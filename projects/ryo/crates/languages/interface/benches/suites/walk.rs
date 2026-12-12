@@ -1,228 +1,34 @@
 //! Replay and synthetic growth workloads for `walk`.
 
-use super::author::{
+use crate::language_capture::{
     FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
 };
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
-};
-use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Catalog as _, Cells as _, CellsService, ColumnNumber,
-    ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, Expansions, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileFacts, FileId, FileRelation, FileRows, FileTree, FileTreeWriter,
-    FileVisit, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits, LanguageNaming,
-    NO_FIELD, NO_SYMBOL, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Offset, OptionalCapability, Position, ProjectUse, Recognition, Relation, Rows,
-    SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage,
-    TokenLink, TokenLinkRow, TreeImpact, TreeRead as _, TreeWrite as _, TypedReader as _,
-    UnknownName, VisitRequest, WalkEngine as _, WalkError, WalkRequest, WalkVocabulary,
-    WordRequest,
+    ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
+    FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols,
+    SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
+    WalkRequest, WordRequest,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::Dictionary;
-use ryo_table::{Count, Shape, StoredRead as _, Tables as _};
-use ryo_tree::tree_write;
+use ryo_table::{Shape, StoredRead as _, Tables as _};
 use std::collections::HashMap;
 use std::hint::black_box;
 
-/// Per-file state held during one `BatchWalk::walk` visit.
-struct WalkFileState<'f> {
-    /// File identifier for the open visit.
-    file: FileId,
-    /// Borrowed token-link pairs from the corpus fixture.
-    links: &'f [(u32, u32)],
-    /// Borrowed path bytes emitted as per-file project notes.
-    note_bytes: &'f [u8],
-}
-
-/// Token-link filler for `BatchWalk<I>`.
-struct BatchTokenLinkFill<I>(std::marker::PhantomData<fn() -> I>);
-
-impl<I> FillItem for BatchTokenLinkFill<I>
-where
-    I: Instruments,
-{
-    type Walk = BatchWalk<I>;
-    type Relation = TokenLink;
-
-    fn fill(
-        _instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        _words: &mut Dictionary,
-        rows: &mut impl Rows<TokenLinkRow>,
-    ) {
-        for &(src, dst) in file.links {
-            rows.write(TokenLinkRow {
-                source: CellsService.node_id(file.file, Position::from(src)),
-                target: CellsService.node_id(file.file, Position::from(dst)),
-                link_kind: Symbol::from(1_u32),
-                file: file.file,
-                span: ByteSpan {
-                    start: Offset::from(src),
-                    end: Offset::from(dst),
-                },
-            });
-        }
-    }
-}
-
-/// Generates absent filler bodies for every relation except `token_link`.
-macro_rules! walk_no_filler_unless_token_link {
-    (token_link $($rest:tt)*) => {};
-    ($module:ident $($rest:tt)*) => {
-        ::ryo_language::no_filler!($module $($rest)*);
-    };
-}
-
-/// Expands `walk_no_filler_unless_token_link` across the relation catalog.
-macro_rules! walk_no_fillers_except_token_link {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!(walk_no_filler_unless_token_link, $module); )* )*
-    };
-}
-
-/// Multi-file `WalkUseCase` replaying real corpus tree events into `FileTreeWriter`.
-struct BatchWalk<I> {
-    /// Pre-indexed corpus file records keyed by file ordinal.
-    files: HashMap<u32, FixtureFile>,
-    /// Measuring kit forwarded into `ConnectionService::file_source`.
-    instruments: I,
-}
-
-impl<I: Instruments> Fillers for BatchWalk<I> {
-    type File<'f> = WalkFileState<'f>;
-    type Renderer = ryo_language::NoSyntaxRenderer;
-
-    ryo_relations::each_relation!(walk_no_fillers_except_token_link);
-
-    fn token_link(
-        instruments: &impl Instruments,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary,
-        demand: &Demand,
-        rows: &mut impl Rows<TokenLinkRow>,
-    ) -> Fill {
-        ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
-    }
-
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-
-    fn coverage(relation: Relation) -> Coverage {
-        if relation == Relation::TokenLink {
-            Coverage::Answers
-        } else {
-            Coverage::Absent(AbsenceCause::NoSuchConstruct)
-        }
-    }
-
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
-        FillCompleteness::Complete
-    }
-
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
-    }
-
-    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
-        let mut owned = core::mem::take(out);
-        let mut vec = Vec::from(owned);
-        vec.extend_from_slice(file.note_bytes);
-        owned = Bytes::from(vec);
-        *out = owned;
-    }
-
-    fn spells(kind: KindBits) -> TextCarriage {
-        if u16::from(kind) == 0_u16 {
-            TextCarriage::Omitted
-        } else {
-            TextCarriage::Carries
-        }
-    }
-
-    fn vocabulary() -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: WalkKinds(vec![
-                NameText::from("root"),
-                NameText::from("expr"),
-                NameText::from("ident"),
-            ]),
-            fields: FieldNames(vec![NameText::from("")]),
-            fixed: FixedNames(vec![NameText::from("token-link")]),
-        }
-    }
-}
-
-/// Writes one corpus file's preorder events into `writer`.
-fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[FixtureEvent]) {
-    for event in events {
-        match event {
-            FixtureEvent::EnterNode { kind, start } => {
-                writer.enter_node(KindBits::from(*kind), NO_FIELD, Offset::from(*start));
-            }
-            FixtureEvent::Token { kind, start, end } => {
-                writer.token(
-                    KindBits::from(*kind),
-                    NO_FIELD,
-                    Offset::from(*start),
-                    Offset::from(*end),
-                );
-            }
-            FixtureEvent::DecodedToken {
-                kind,
-                start,
-                end,
-                decoded,
-            } => {
-                writer.decoded_token(
-                    KindBits::from(*kind),
-                    NO_FIELD,
-                    Offset::from(*start),
-                    Offset::from(*end),
-                    NameText::from(decoded.as_str()),
-                );
-            }
-            FixtureEvent::NodeProperty { .. } => {}
-            FixtureEvent::LeaveNode { end } => {
-                writer.leave_node(Offset::from(*end));
-            }
-            FixtureEvent::Diagnose {
-                start,
-                end,
-                message,
-            } => {
-                writer.diagnose_with_metadata(
-                    Offset::from(*start),
-                    Offset::from(*end),
-                    NameText::from(message.as_str()),
-                    DiagnosticMetadata {
-                        phase: DiagnosticPhase::Parse,
-                        impact: TreeImpact::Incomplete,
-                        code: DiagnosticCode::from("P001"),
-                    },
-                );
-            }
-        }
-    }
-}
-
+use crate::numbered_fake::{BatchWalk, WalkFileState, write_file_tree};
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory,
+};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Connection as _, ConnectionService, Expansions, FileFacts, FileRelation, FileTreeWriter,
+    FileVisit, OptionalCapability, ProjectUse, Recognition, SourceWords, UnknownName,
+};
+use ryo_table::Count;
+use ryo_tree::tree_write;
 impl<I: Instruments> WalkUseCase for BatchWalk<I> {
     type Scratch = ();
 
@@ -670,4 +476,185 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         }
         let _observed = black_box(consumer.observed);
     });
+}
+
+use ryo_language::{SymbolTable as _, SymbolTableService, SymbolText};
+use ryo_replay::{ComponentKit, RecordingKit};
+
+/// Owned observation buffers reserved before the numbered reader runs.
+#[derive(Default)]
+struct NumberedObservation {
+    /// One entry per tree element, including the no-symbol slots.
+    words: Vec<Symbol>,
+    /// The requested per-file project notes.
+    notes: Vec<u8>,
+    /// Completion status for each consumer visit.
+    visits: Vec<FileCompleteness>,
+}
+
+impl NumberedConsumer for NumberedObservation {
+    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource,
+    {
+        self.words.extend_from_slice(file.words);
+        self.notes
+            .extend_from_slice(<&[u8]>::from(file.notes.as_slice()));
+        self.visits.push(file.completeness);
+    }
+}
+
+/// Own the source and the reader's output so all spelling lookups happen after timing.
+pub(crate) struct SingleVisit {
+    /// Worker-bound numbered walker.
+    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit>,
+    /// Path supplied to the walk.
+    path: String,
+    /// File bytes that token extents address.
+    source: Vec<u8>,
+    /// Tree receiving the captured event stream.
+    tree: FileTree,
+    /// File-local symbol table for resolving observed spellings.
+    symbols: Symbols,
+    /// Outputs captured by the consumer.
+    observed: NumberedObservation,
+}
+
+/// Replay the first file's complete numbered tree and word sequence.
+pub(crate) struct NumberedReplay;
+impl ReplayCase<RecordingKit> for NumberedReplay {
+    const OPERATION: OperationId = OperationId::new("language.walk");
+    type Prepared = SingleVisit;
+    type Expected = (String, Vec<String>);
+    type Output<'a> = (&'a SingleVisit, Result<(), WalkError>);
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let record = decode_capture(capture)?
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing first file"))?;
+        let path = record.path.clone();
+        let source = record.source.clone();
+        let mut reference = str::from_utf8(capture.file("first-walk.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines();
+        let notes = reference
+            .next()
+            .ok_or_else(|| ReplayError::new("missing expected notes"))?
+            .to_owned();
+        let elements = reference.map(str::to_owned).collect::<Vec<_>>();
+        if elements.is_empty() {
+            return Err(ReplayError::new("missing first file elements"));
+        }
+        let kit = kit.at_point("language.walk");
+        let walk = NumberedWalk::new(
+            BatchWalk {
+                files: HashMap::from([(0_u32, record)]),
+                instruments: kit.clone(),
+            },
+            kit,
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let observed = NumberedObservation {
+            words: Vec::with_capacity(elements.len()),
+            notes: Vec::with_capacity(notes.len()),
+            visits: Vec::with_capacity(1),
+        };
+        Ok(Preparation {
+            prepared: SingleVisit {
+                walk,
+                path,
+                source,
+                tree: FileTree::default(),
+                symbols: Symbols::default(),
+                observed,
+            },
+            expected: (notes, elements),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let request = WalkRequest {
+            path: SourcePath::from(state.path.as_str()),
+            file: FileId::from(0),
+            source: ByteSlice::from(state.source.as_slice()),
+            fields: FieldRequest::Unwanted,
+        };
+        let visit = VisitRequest {
+            request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
+            words: WordRequest::Wanted,
+        };
+        let result = state.walk.open_typed().visit(
+            visit,
+            &mut state.tree,
+            &mut state.symbols,
+            &mut state.observed,
+        );
+        (state, result)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let (file, result) = actual;
+        let visited = result.is_ok()
+            && file.observed.visits
+                == [FileCompleteness {
+                    syntax: SyntaxCompleteness::Complete,
+                    lexical: SyntaxCompleteness::Complete,
+                }];
+        let source = ByteSlice::from(file.source.as_slice());
+        let ordered = file
+            .observed
+            .words
+            .iter()
+            .enumerate()
+            .map(|(index, &word)| {
+                if index >= usize::from(file.tree.element_count()) {
+                    return Err(ReplayError::new("word vector exceeds element count"));
+                }
+                let at = Position::from(
+                    u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?,
+                );
+                let kind = u16::from(file.tree.kind_of(at));
+                let span = file.tree.span_of(at);
+                let spelling = if word == NO_SYMBOL {
+                    "-".to_owned()
+                } else {
+                    let SymbolText::Text(text) =
+                        SymbolTableService.text_of(&file.symbols, source, word)
+                    else {
+                        return Err(ReplayError::new("unreadable token spelling"));
+                    };
+                    format!("{:?}", <&str>::from(text).as_bytes())
+                };
+                Ok(format!(
+                    "{kind} {} {} {spelling}",
+                    u32::from(span.start),
+                    u32::from(span.end)
+                ))
+            })
+            .collect::<Result<Vec<_>, ReplayError>>();
+        for (name, matched) in [
+            ("visit-completed", visited),
+            ("path-notes", file.observed.notes == expected.0.as_bytes()),
+            (
+                "numbered-elements",
+                usize::from(file.tree.element_count()) == expected.1.len()
+                    && ordered.as_ref().is_ok_and(|values| values == &expected.1),
+            ),
+        ] {
+            checks.check(
+                name,
+                matched.then_some(()).ok_or_else(|| {
+                    ReplayError::new(format!("{name} differs from numbered file reference"))
+                }),
+            );
+        }
+    }
 }
