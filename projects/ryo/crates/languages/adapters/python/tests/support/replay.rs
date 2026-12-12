@@ -464,22 +464,13 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedRows<FormatFields>>(
         fixtures.join("format_specs/case.toml"),
     )?;
+    suite.run::<ryo_replay::rows::CapturedRows<FStringSpecs>>(
+        fixtures.join("format_specs/case.toml"),
+    )?;
     register_manifests(&mut suite)?;
     suite.run::<render::Receiver>(fixtures.join("render/case.toml"))?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
-    ryo_replay::vocabulary_case!(
-        suite,
-        fixtures.join("vocabulary/case.toml"),
-        Provider,
-        "python",
-        "ryo_python::domain::syntax::service::kind_names",
-    );
-    ryo_replay::recognition_cases!(
-        suite,
-        fixtures.join("recognition/case.toml"),
-        Provider,
-        "ryo_python::domain::language::service::LanguageService.recognizes",
-    );
+    register_grammar(&mut suite, &fixtures)?;
     note_cases(&mut suite, &root)?;
     suite.run::<ryo_replay::rows::CapturedRows<ModuleOptions>>(
         fixtures.join("python37/case.toml"),
@@ -765,4 +756,37 @@ impl ryo_replay::rows::RowSelection for FormatFields {
     const SHOWN: &'static str = "format_specs/input.py";
     const GROUPED: bool = true;
     const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/format_specs/expected.rs");
+}
+
+/// Specification rows for f-string fields.
+struct FStringSpecs;
+
+impl ryo_replay::rows::RowSelection for FStringSpecs {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("rows.fstring_specs");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::standard_format_spec::service::FStringWriter.fstring_rows");
+    const SELECTION: Relation = Relation::FormatSpecification;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "format_specs/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/format_specs/expected.rs");
+}
+
+/// Check provider recognition and the ordered grammar through the public walk.
+fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayError> {
+    ryo_replay::vocabulary_case!(
+        suite,
+        fixtures.join("vocabulary/case.toml"),
+        Provider,
+        "python",
+        "ryo_python::domain::syntax::service::kind_names",
+    );
+    ryo_replay::recognition_cases!(
+        suite,
+        fixtures.join("recognition/case.toml"),
+        Provider,
+        "ryo_python::domain::language::service::LanguageService.recognizes",
+    );
+    Ok(())
 }

@@ -13,19 +13,29 @@ roles = ["expected"]
 sha256 = "60b97052db8c22ef0cd7028e54748ea0ff5ba34868c852578a248194148d9434"
 
 [components]
+"rows.fstring_specs" = "src/domain/standard_format_spec/service.rs"
 "spec.owned_fields" = "src/domain/spec_facts/service.rs"
 
 [operations]
+"rows.fstring_specs" = 1
 "spec.owned_fields" = 1
 
 [entry_clocks]
+"rows.fstring_specs" = "ryo_python::domain::standard_format_spec::service::FStringWriter.fstring_rows"
 "spec.owned_fields" = "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
 
 [expected_outputs]
+"rows.fstring_specs" = ["decoded-rows"]
 "spec.owned_fields" = ["decoded-rows"]
 
 [[points]]
 operation = "spec.owned_fields"
 point = "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.fstring_specs"
+point = "ryo_python::domain::standard_format_spec::service::FStringWriter.fstring_rows"
 calls = 1
 counts = {}

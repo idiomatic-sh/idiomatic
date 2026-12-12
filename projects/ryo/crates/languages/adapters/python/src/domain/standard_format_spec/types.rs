@@ -99,3 +99,26 @@ impl std::fmt::Display for PresentationCharacter {
         std::fmt::Display::fmt(&self.0, f)
     }
 }
+
+/// F-string output over the current file and its existing scratch space.
+pub(crate) struct FStringInput<'b, 'f> {
+    /// Borrow the current syntax.
+    pub(crate) syntax: &'b crate::domain::node::types::SyntaxFile<'f>,
+    /// Version of the format grammar.
+    pub(crate) target: StandardFormatTarget,
+    /// Interpolation order scratch space.
+    pub(crate) owned: &'b mut Vec<crate::domain::spec_facts::types::OwnedField>,
+    /// Per-file cache for fixed labels.
+    pub(crate) memo: &'b mut crate::domain::model_names::types::FixedWords,
+    /// Joined literal scratch space.
+    pub(crate) text: &'b mut crate::domain::model::types::TextBuffer,
+}
+
+/// Writer for the interpolated part of the format specification relation.
+#[derive(Debug)]
+pub(crate) struct FStringWriter<'i, I> {
+    /// Worker kit for the current request.
+    pub(crate) instruments: &'i I,
+    /// Interpolation owner lookup for this worker.
+    pub(crate) facts: crate::domain::spec_facts::service::SpecFactsService<'i, I>,
+}

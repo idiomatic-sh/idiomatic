@@ -21,6 +21,8 @@ use crate::domain::rendering::constants::UNRENDERED;
 
 use crate::domain::rendering::types::{RenderRead, RenderRole};
 
+use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
+use crate::domain::standard_format_spec::service::StandardFormatSpecService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -678,7 +680,7 @@ where
         with_python_file(file, |target| {
             FormatSpecificationReader {
                 port,
-                facts: crate::domain::spec_facts::service::SpecFactsService::new(instruments),
+                writer: StandardFormatSpecService.writer(instruments),
             }
             .fill_spec(target, words, rows);
         });

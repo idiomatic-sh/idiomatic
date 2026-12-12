@@ -1123,15 +1123,17 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
         ],
         [("1\n2\n", [2, 2]), ("pass\n", [0, 0])],
     );
-    exercise_batches(
-        language,
-        log,
-        [(
-            Relation::FormatSpecification,
-            "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields",
-        )],
-        [("f'{x:08d} {y:q}'\n", [2]), ("pass\n", [0])],
-    );
+    for point in [
+        "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields",
+        "ryo_python::domain::standard_format_spec::service::FStringWriter.fstring_rows",
+    ] {
+        exercise_batches(
+            language,
+            log,
+            [(Relation::FormatSpecification, point)],
+            [("f'{x:08d} {y:q}'\n", [2]), ("pass\n", [0])],
+        );
+    }
     let names = [
         (
             Relation::CallArgument,
