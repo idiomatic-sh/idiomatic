@@ -717,3 +717,25 @@ pub fn derive_scope_key(seed: &ScopeKeySeed) -> DigestKey {
 
     hasher.finalize_key()
 }
+
+/// Derive the complete key used for cache lookup and publication.
+pub(crate) struct ScopeHasher<I> {
+    /// Recorder injected by the pipeline.
+    instruments: I,
+}
+impl<I> ScopeHasher<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder at construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Derive the complete key used for cache lookup and publication.
+    pub(crate) fn derive_scope_key(&self, seed: &ScopeKeySeed) -> DigestKey {
+        self.instruments.measure(
+            crate::domain::answer_codec::types::KeyPoint::ScopeKey.into(),
+            || derive_scope_key(seed),
+        )
+    }
+}

@@ -24,6 +24,8 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.scope_key" = "src/domain/answer_codec/service.rs"
+"query.project_digest" = "src/domain/answer_codec/concepts/key_inputs/service.rs"
 "query.project_rows" = "src/domain/decode/service.rs"
 "query.decode_slot_answers" = "src/domain/decode/concepts/batch_decode/service.rs"
 "query.build_routed_shards_with_keeping" = "src/domain/route/concepts/engine_plan/service.rs"
@@ -56,6 +58,8 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+"query.scope_key" = 1
+"query.project_digest" = 1
 "query.project_rows" = 1
 "query.decode_slot_answers" = 1
 "query.build_routed_shards_with_keeping" = 1
@@ -92,6 +96,12 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.check_session_line" = 1
 "query.session_report.node_counters_event" = 1
 "query.session_report.off" = 1
+
+# Full retained key from the pipeline before key instrumentation (df40e18f9) with a stable in-memory corpus root.
+[[files]]
+path = "scope-key.capture"
+roles = ["expected"]
+sha256 = "659c419975600038428955f76daff374d7a7503ee211ccd36e83334e955dd086"
 
 # Session counters from #193 (e4488232b), one cold worker and the selected source file.
 # Source file SHA-256 823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7.
@@ -1098,7 +1108,57 @@ point = "query.project_rows"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "query.query"
+point = "query.project_digest"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.project_digest"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pipeline"
+point = "query.project_digest"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.project_digest"
+point = "query.project_digest"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.scope_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.scope_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.pipeline"
+point = "query.scope_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.scope_key"
+point = "query.scope_key"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"query.scope_key" = ["query.pipeline summary", "query.persisted scope key"]
+"query.project_digest" = ["query.pipeline summary", "query.persisted scope key"]
 "query.project_rows" = ["query.rows summary"]
 "query.decode_slot_answers" = ["query.pipeline summary"]
 "query.build_routed_shards_with_keeping" = ["query.pipeline summary"]

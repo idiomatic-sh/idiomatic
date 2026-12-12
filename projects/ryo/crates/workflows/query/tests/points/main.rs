@@ -1059,6 +1059,13 @@ fn assert_warm_cache_hit_outcomes(
         1,
         "warm hits still resolve the file inventory"
     );
+    for point in ["query.project_digest", "query.scope_key"] {
+        assert_eq!(
+            calls(point),
+            1,
+            "warm cache lookup must derive {point} once"
+        );
+    }
     for point in [
         "query.partition_compatible_groups",
         "query.build_routed_shards_with_keeping",

@@ -137,3 +137,8 @@ pub(crate) const SHA256_K: [u32; 64] = [
     0xbef9_a3f7,
     0xc671_78f2,
 ];
+
+/// Hash project authority, inventory and search inputs.
+pub(super) const POINT_PROJECT_DIGEST: &[u8] = b"query.project_digest";
+/// Derive the complete request scope key.
+pub(super) const POINT_SCOPE_KEY: &[u8] = b"query.scope_key";

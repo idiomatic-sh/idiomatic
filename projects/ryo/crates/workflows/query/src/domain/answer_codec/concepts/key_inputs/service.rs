@@ -392,3 +392,25 @@ pub fn group_admission_key(
     let rules = build_scope_rules(specs);
     group_admission_key_from_rules(&rules, hosted, languages)
 }
+
+/// Hash project authority, inventory and search inputs for scope admission.
+pub(crate) struct ProjectHasher<I> {
+    /// Recorder injected by the pipeline.
+    instruments: I,
+}
+impl<I> ProjectHasher<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder at construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Hash project authority, inventory and search inputs for scope admission.
+    pub(crate) fn digest_project_inputs(&self, inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
+        self.instruments.measure(
+            crate::domain::answer_codec::types::KeyPoint::ProjectDigest.into(),
+            || digest_project_inputs(inputs),
+        )
+    }
+}
