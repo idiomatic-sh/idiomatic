@@ -1,6 +1,6 @@
 // Decode a pinned reference dictionary and restore its state outside the measured calls.
 
-use ryo_replay::{Capture, ReplayError};
+use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_symbols::{
     Dictionary, FrozenDictionary, Intern as _, TextId,
     intern::service::{freeze, layer},
@@ -23,6 +23,8 @@ pub(crate) struct Call {
 
 /// Mutable dictionary, ordered calls and selected read-only interval.
 pub(crate) struct CapturedWords {
+    /// Number of original slots recorded before any calls.
+    pub initial: u64,
     /// Starting layer and frozen base.
     pub words: Dictionary,
     /// Ordered dictionary mutations and hits.
@@ -45,6 +47,20 @@ pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let hit_count = usize::try_from(number(&mut reader)?)
         .map_err(|error| ReplayError::new(error.to_string()))?;
+    let windows = call_count.div_ceil(512);
+    for (operation, observed) in [
+        ("symbols.intern", call_count),
+        ("symbols.lookup", hit_count),
+        ("symbols.snapshot", windows * 2),
+    ] {
+        let declared = capture.operation_count(OperationId::new(operation))?;
+        let observed = u64::try_from(observed).map_err(|err| ReplayError::new(err.to_string()))?;
+        if declared != observed || observed == 0 {
+            return Err(ReplayError::new(format!(
+                "{operation} declares {declared} operations for {observed} captured calls"
+            )));
+        }
+    }
     let hit_end = hit_start
         .checked_add(hit_count)
         .filter(|end| *end <= call_count)
@@ -72,6 +88,7 @@ pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
         return Err(ReplayError::new("extra bytes in symbol capture"));
     }
     Ok(CapturedWords {
+        initial: u64::from(base_count) + u64::from(own_count),
         words,
         calls,
         hits: hit_start..hit_end,

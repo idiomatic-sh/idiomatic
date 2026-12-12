@@ -22,3 +22,14 @@ lookup_selection = "Longest consecutive interval of ordinary hits from this trac
 path = "words.bin"
 roles = ["input", "expected"]
 sha256 = "3540a7fce73bd1dbcaa054fcc64c27f70856b40aba8b5e35dd238823394d4664"
+
+# One lookup per recorded hit, one intern per captured call, two retained views per 512-call window.
+[operations]
+"symbols.intern" = 27981
+"symbols.lookup" = 3995
+"symbols.snapshot" = 110
+
+[expected_outputs]
+"symbols.intern" = ["assigned-ids", "spelling-roundtrip"]
+"symbols.lookup" = ["lookup-replies"]
+"symbols.snapshot" = ["sibling-membership", "sibling-assigned-ids", "sibling-spellings", "snapshot-id-limits", "snapshot-membership", "snapshot-spellings", "first-insert-count"]

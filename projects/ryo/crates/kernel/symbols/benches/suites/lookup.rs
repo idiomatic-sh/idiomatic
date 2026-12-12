@@ -1,6 +1,6 @@
 //! Reconstruct the actual read-only portion of the reference call stream.
 
-use super::intern::builder::{Call, restore};
+use super::intern::builder::restore;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextLookup};
@@ -13,7 +13,7 @@ pub(crate) struct Input {
     /// Restored subject of the measured operation.
     words: Dictionary,
     /// The actual ordered probe sequence.
-    calls: Vec<Call>,
+    calls: Vec<Box<[u8]>>,
     /// Result buffer allocated during preparation.
     answers: Vec<TextLookup>,
 }
@@ -46,7 +46,7 @@ impl<I: Instruments> ReplayCase<I> for LookupReplay {
         Ok(Preparation {
             prepared: Input {
                 words: captured.words,
-                calls,
+                calls: calls.into_iter().map(|call| call.spelling).collect(),
                 answers,
             },
             expected,
@@ -55,9 +55,7 @@ impl<I: Instruments> ReplayCase<I> for LookupReplay {
 
     fn run(state: &mut Input) -> &[TextLookup] {
         for call in &state.calls {
-            state
-                .answers
-                .push(state.words.find(call.spelling.as_ref().into()));
+            state.answers.push(state.words.find(call.as_ref().into()));
         }
         &state.answers
     }

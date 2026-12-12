@@ -87,7 +87,8 @@ fn django_workers_preserve_snapshot_hits_and_misses() {
     let mut right = layer(&seed);
     // RYS1 declares 306 base slots and 1,170 worker slots at entry.
     let mut next = 1_476_u32;
-    assert_eq!(u64::from(seed.count()), u64::from(next));
+    assert_eq!(input.initial, u64::from(next));
+    assert_eq!(u64::from(seed.count()), input.initial);
     let mut snapshots = vec![(next, seed)];
     for (index, batch) in input.calls.chunks(512).enumerate() {
         snapshots.extend([(next, share(&left)), (next, share(&right))]);
