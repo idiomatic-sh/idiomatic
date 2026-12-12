@@ -5,6 +5,11 @@
 
 /// The rayon job scheduling adapter: it runs the jobs on the rayon pool its caller runs on.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn rayon() -> impl crate::outbound::job_scheduling::interface::JobSchedulingPort {
-    super::adapters::rayon::adapter::JobSchedulingRayonAdapter
+pub(crate) fn rayon<I>(
+    instruments: I,
+) -> impl crate::outbound::job_scheduling::interface::JobSchedulingPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::rayon::adapter::JobSchedulingRayonAdapter { instruments }
 }
