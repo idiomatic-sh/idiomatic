@@ -28,6 +28,7 @@ pub(crate) fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape
 
 /// Keep complete rows belonging to the indicated set, once each in left-input order.
 pub(in crate::operator_catalog::collections::operators) fn members(
+    owner: &impl crate::operator_catalog::concepts::columns::interface::FilteredRows,
     left: &impl ryo_table::TableColumns,
     right: &impl ryo_table::TableColumns,
     order: &[ryo_table::ColumnNumber],
@@ -44,19 +45,15 @@ pub(in crate::operator_catalog::collections::operators) fn members(
         let _new_member = first(&mut members, &right_columns, row);
     }
     let mut emitted = DistinctRows::default();
-    for row in row_numbers(left.rows())? {
+    owner.copy_matching(left, &left_columns, writer, |row| {
         if membership(&members, &right_columns, &left_columns, row) == expected
             && first(&mut emitted, &left_columns, row) == Occurrence::First
         {
-            crate::operator_catalog::concepts::columns::service::selected(
-                writer,
-                left,
-                &left_columns,
-                row,
-            );
+            ryo_table::RowHit::Hit
+        } else {
+            ryo_table::RowHit::Miss
         }
-    }
-    Ok(())
+    })
 }
 
 item!(Difference, SetArguments, bind_recipe);
@@ -106,7 +103,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                members(left, right, order, ryo_table::RowHit::Miss, writer)
+                members(self, left, right, order, ryo_table::RowHit::Miss, writer)
             })
     }
 }

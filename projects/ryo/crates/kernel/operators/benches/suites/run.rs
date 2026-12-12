@@ -442,6 +442,13 @@ pub(crate) fn historical_worker_replays(
         (FitsRenderedReplay, FitsRendered, "fits-rendered"),
         (GroupMinReplay, GroupMin, "group-min"),
         (GroupMaxReplay, GroupMax, "group-max"),
+        (
+            MatchingRowsReplay,
+            Difference,
+            "difference",
+            "kernel.copy-matching",
+            "ryo_operators::operator_catalog::concepts::columns::service::copy_matching"
+        ),
         (DifferenceReplay, Difference, "difference"),
         (IntersectionReplay, Intersection, "intersection"),
         (

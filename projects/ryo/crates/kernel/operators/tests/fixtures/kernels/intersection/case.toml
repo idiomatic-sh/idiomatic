@@ -27,5 +27,12 @@ point = "ryo_operators::operator_catalog::collections::operators::intersection::
 calls = 1
 counts = {}
 
+[[points]]
+operation = "item.intersection"
+point = "ryo_operators::operator_catalog::concepts::columns::service::copy_matching"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "item.intersection" = ["ordered-table-and-dictionary"]
