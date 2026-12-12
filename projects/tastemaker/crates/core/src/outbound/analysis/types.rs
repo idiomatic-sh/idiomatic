@@ -32,8 +32,6 @@ pub struct MemoryBytes(pub u64);
 /// Which files a lint call reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Corpus {
-    /// Every file below the root the repository does not ignore: a case's scratch directory.
-    Walked,
     /// These files, relative to the root: the files the workspace governs, so ryo walks nothing and sees no other file.
     Listed(Vec<RepoPath>),
     /// Only these files, given as text: a scenario's project, written nowhere. The root names nothing then.

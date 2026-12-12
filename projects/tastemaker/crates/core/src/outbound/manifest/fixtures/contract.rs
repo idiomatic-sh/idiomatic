@@ -220,10 +220,16 @@ fn answer(adapter: &impl ManifestPort, question: Question) -> Result<Value, Fail
             });
             Ok(written.0.contains("file-length") && written.0.contains("crate"))
         }
-        Question::NotToml => adapter.rule(&not_toml).map(|_| true),
+        Question::NotToml => adapter
+            .definition(DefinitionKind::Rule, &not_toml)
+            .map(|_| true),
         Question::NotAWorkspace => adapter.workspace_file(&not_toml).map(|_| true),
-        Question::NotASpec => adapter.spec(&not_toml).map(|_| true),
-        Question::NotATemplate => adapter.template(&not_toml).map(|_| true),
+        Question::NotASpec => adapter
+            .definition(DefinitionKind::Spec, &not_toml)
+            .map(|_| true),
+        Question::NotATemplate => adapter
+            .definition(DefinitionKind::Template, &not_toml)
+            .map(|_| true),
         Question::NotAPackage => adapter.package(&not_toml).map(|_| true),
         Question::NotADefinition => adapter
             .definition(DefinitionKind::Template, &not_toml)

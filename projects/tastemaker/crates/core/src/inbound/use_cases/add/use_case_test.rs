@@ -13,9 +13,7 @@ use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{DefinitionText, EntryDraft};
 use crate::outbound::repository::interface::RepositoryPort as _;
-use tastemaker_values::domain::definitions::types::{
-    Definition, RuleFile, SpecFile, TemplateFile, WorkspaceFile,
-};
+use tastemaker_values::domain::definitions::types::{Definition, WorkspaceFile};
 use tastemaker_values::domain::entries::types::{Value as ParamValue, ValueText, ValueWriter};
 use tastemaker_values::domain::files::types::{FileText, MachinePath};
 use tastemaker_values::domain::packages::types::{DefinitionKind, Lock, PackageManifest};
@@ -331,15 +329,6 @@ impl<M: ValueWriter> ValueWriter for FailingLockManifest<M> {
 impl<M: ManifestPort> ManifestPort for FailingLockManifest<M> {
     fn workspace_file(&self, text: &DefinitionText) -> Result<WorkspaceFile, ManifestError> {
         self.0.workspace_file(text)
-    }
-    fn spec(&self, text: &DefinitionText) -> Result<SpecFile, ManifestError> {
-        self.0.spec(text)
-    }
-    fn rule(&self, text: &DefinitionText) -> Result<RuleFile, ManifestError> {
-        self.0.rule(text)
-    }
-    fn template(&self, text: &DefinitionText) -> Result<TemplateFile, ManifestError> {
-        self.0.template(text)
     }
     fn definition(
         &self,

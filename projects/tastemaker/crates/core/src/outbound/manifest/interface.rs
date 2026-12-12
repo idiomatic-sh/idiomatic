@@ -3,9 +3,7 @@
 
 use super::errors::ManifestError;
 use super::types::{DefinitionText, EntryDraft};
-use tastemaker_values::domain::definitions::types::{
-    Definition, RuleFile, SpecFile, TemplateFile, WorkspaceFile,
-};
+use tastemaker_values::domain::definitions::types::{Definition, WorkspaceFile};
 use tastemaker_values::domain::files::types::FileText;
 use tastemaker_values::domain::packages::types::{DefinitionKind, Lock, PackageManifest};
 
@@ -21,29 +19,7 @@ pub trait ManifestPort:
     /// `Shape` when the text is not one.
     fn workspace_file(&self, text: &DefinitionText) -> Result<WorkspaceFile, ManifestError>;
 
-    /// A `spec.toml`; its owned entries name no package until the spec's release adopts them.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn spec(&self, text: &DefinitionText) -> Result<SpecFile, ManifestError>;
-
-    /// A `rule.toml`.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn rule(&self, text: &DefinitionText) -> Result<RuleFile, ManifestError>;
-
-    /// A `template.toml`, its content inline.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn template(&self, text: &DefinitionText) -> Result<TemplateFile, ManifestError>;
-
-    /// The definition file of `kind`: a `rule.toml`, a `spec.toml` or a `template.toml`, read as `rule`, `spec` and
-    /// `template` read it.
+    /// The definition file of `kind`: a `rule.toml`, a `spec.toml` or a `template.toml`.
     ///
     /// # Errors
     ///

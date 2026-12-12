@@ -31,6 +31,10 @@ enum Scenario {
     FilesTraversal,
     /// Reading a symbolic link inside the package pointing outside the package root is refused.
     SymlinkEscape,
+    /// Listing files in a package nested deeper than `MAX_PACKAGE_DEPTH` is refused.
+    MaxDepthExceeded,
+    /// A symlinked directory inside the package is skipped rather than listed as a file or traversed.
+    SymlinkDirectorySkipped,
 }
 
 type Input = Scenario;
@@ -126,44 +130,39 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_parent_traversal_read_is_refused"),
         word: Word::Refuses,
         input: || Scenario::ReadTraversal("../outside.txt"),
-        expect: Expect::Refusal(|error| {
-            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        expect: Expect::Refusal(escapes),
     },
     Case {
         name: CaseName("an_absolute_path_read_is_refused"),
         word: Word::Refuses,
         input: || Scenario::ReadTraversal("/etc/passwd"),
-        expect: Expect::Refusal(|error| {
-            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        expect: Expect::Refusal(escapes),
     },
     Case {
         name: CaseName("a_traversal_versions_listing_is_refused"),
         word: Word::Refuses,
         input: || Scenario::VersionsTraversal,
-        expect: Expect::Refusal(|error| {
-            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        expect: Expect::Refusal(escapes),
     },
     Case {
         name: CaseName("a_traversal_files_listing_is_refused"),
         word: Word::Refuses,
         input: || Scenario::FilesTraversal,
+        expect: Expect::Refusal(escapes),
+    },
+    Case {
+        name: CaseName("a_symlink_escaping_the_package_root_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::SymlinkEscape,
+        expect: Expect::Refusal(escapes),
+    },
+    Case {
+        name: CaseName("a_package_nested_beyond_max_depth_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::MaxDepthExceeded,
         expect: Expect::Refusal(|error| {
-            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("maximum nesting depth"))
+            {
                 crate::cases::Selection::Matches
             } else {
                 crate::cases::Selection::Differs
@@ -171,28 +170,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("a_symlink_escaping_the_package_root_is_refused"),
-        word: Word::Refuses,
-        input: || Scenario::SymlinkEscape,
-        expect: Expect::Refusal(|error| {
-            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        name: CaseName("a_symlinked_directory_inside_a_package_is_skipped_not_listed"),
+        word: Word::Succeeds,
+        input: || Scenario::SymlinkDirectorySkipped,
+        expect: Expect::Value(String::new()),
     },
 ];
 
+fn escapes(error: &PackagesError) -> crate::cases::Selection {
+    if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+        crate::cases::Selection::Matches
+    } else {
+        crate::cases::Selection::Differs
+    }
+}
+
+fn io_error(error: std::io::Error) -> PackagesError {
+    PackagesError::Read {
+        path: String::new(),
+        reason: error.to_string(),
+    }
+}
+
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let directory = tempfile::tempdir().map_err(|error| PackagesError::Read {
-        path: String::new(),
-        reason: error.to_string(),
-    })?;
-    std::fs::create_dir_all(directory.path().join("pkg")).map_err(|error| PackagesError::Read {
-        path: String::new(),
-        reason: error.to_string(),
-    })?;
+    let directory = tempfile::tempdir().map_err(io_error)?;
+    std::fs::create_dir_all(directory.path().join("pkg")).map_err(io_error)?;
     let root = PackageRoot(directory.path().display().to_string().into());
     let (source, base) = match scenario {
         Scenario::HeldWithinTheirBound => {
@@ -200,18 +202,24 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             use super::types::HeldPackages;
             let adapter = PackagesPathAdapter::default();
             // Past the numbers whose text sorts before the older ones' (`100000` before `65536`): the one let go is the oldest held.
+            let first = adapter.hold(HeldFiles::default());
             let mut last = PackageRoot(String::new().into());
-            for _ in 0..=(HELD_PACKAGES * 3) {
+            for _ in 0..(HELD_PACKAGES * 3) {
                 last = adapter.hold(HeldFiles::default());
             }
             let HeldPackages(held) = &adapter.held;
-            let kept = held.lock().map_or(0, |held| held.len());
-            let last_held = held.lock().is_ok_and(|held| held.contains_key(&last));
-            return Ok(if kept == HELD_PACKAGES && last_held {
+            let kept = held.lock().map_or(0, |held| held.entries.len());
+            let first_evicted = held
+                .lock()
+                .is_ok_and(|held| !held.entries.contains_key(&first));
+            let last_held = held
+                .lock()
+                .is_ok_and(|held| held.entries.contains_key(&last));
+            return Ok(if kept == HELD_PACKAGES && first_evicted && last_held {
                 String::new()
             } else {
                 format!(
-                    "HeldPackages holds {kept}, bound {HELD_PACKAGES}, the last held is there: {last_held}"
+                    "HeldPackages holds {kept}, bound {HELD_PACKAGES}, first evicted: {first_evicted}, last held: {last_held}"
                 )
             });
         }
@@ -229,7 +237,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 }
             });
             let HeldPackages(held) = &adapter.held;
-            let kept = held.lock().map_or(0, |held| held.len());
+            let kept = held.lock().map_or(0, |held| held.entries.len());
             return Ok(if kept == HELD_PACKAGES {
                 String::new()
             } else {
@@ -238,18 +246,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::Locate(source, base) => (source, base),
         Scenario::VersionsOfAFile => {
-            std::fs::create_dir_all(directory.path().join("rules")).map_err(|error| {
-                PackagesError::Read {
-                    path: String::new(),
-                    reason: error.to_string(),
-                }
-            })?;
-            std::fs::write(directory.path().join("rules/f"), "").map_err(|error| {
-                PackagesError::Read {
-                    path: String::new(),
-                    reason: error.to_string(),
-                }
-            })?;
+            std::fs::create_dir_all(directory.path().join("rules")).map_err(io_error)?;
+            std::fs::write(directory.path().join("rules/f"), "").map_err(io_error)?;
             let versions = PackagesPathAdapter::default().versions(
                 &root,
                 &crate::outbound::packages::types::PackageFile("rules/f".into()),
@@ -265,12 +263,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::ReadTraversal(target) => {
             let pkg_root = PackageRoot(directory.path().join("pkg").display().to_string().into());
-            std::fs::write(directory.path().join("outside.txt"), "secret").map_err(|error| {
-                PackagesError::Read {
-                    path: String::new(),
-                    reason: error.to_string(),
-                }
-            })?;
+            std::fs::write(directory.path().join("outside.txt"), "secret").map_err(io_error)?;
             let text = PackagesPathAdapter::default().read(
                 &pkg_root,
                 &crate::outbound::packages::types::PackageFile(target.into()),
@@ -293,9 +286,21 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             )?;
             return Ok(format!("{} files", files.0.len()));
         }
-        Scenario::SymlinkEscape => {
-            return symlink_escape(directory.path());
+        Scenario::SymlinkEscape => return symlink_escape(directory.path()),
+        Scenario::MaxDepthExceeded => {
+            let mut deep = directory.path().join("pkg");
+            for level in 0..=super::constants::MAX_PACKAGE_DEPTH + 1 {
+                deep.push(format!("d{level}"));
+            }
+            std::fs::create_dir_all(&deep).map_err(io_error)?;
+            let pkg_root = PackageRoot(directory.path().join("pkg").display().to_string().into());
+            let files = PackagesPathAdapter::default().files(
+                &pkg_root,
+                &crate::outbound::packages::types::PackageFile(String::new().into()),
+            )?;
+            return Ok(format!("{} files", files.0.len()));
         }
+        Scenario::SymlinkDirectorySkipped => return symlink_directory_skipped(directory.path()),
     };
     let located = PackagesPathAdapter::default().locate(
         &Dependency {
@@ -317,17 +322,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 #[cfg(unix)]
 fn symlink_escape(directory: &std::path::Path) -> Result<Value, Failure> {
     let outside = directory.join("outside.txt");
-    std::fs::write(&outside, "secret").map_err(|error| PackagesError::Read {
-        path: String::new(),
-        reason: error.to_string(),
-    })?;
+    std::fs::write(&outside, "secret").map_err(io_error)?;
     let pkg = directory.join("pkg");
-    std::os::unix::fs::symlink(&outside, pkg.join("escape.toml")).map_err(|error| {
-        PackagesError::Read {
-            path: String::new(),
-            reason: error.to_string(),
-        }
-    })?;
+    std::os::unix::fs::symlink(&outside, pkg.join("escape.toml")).map_err(io_error)?;
     let pkg_root = PackageRoot(pkg.display().to_string().into());
     let text = PackagesPathAdapter::default().read(
         &pkg_root,
@@ -342,6 +339,35 @@ fn symlink_escape(_directory: &std::path::Path) -> Result<Value, Failure> {
         path: "escape.toml".to_owned(),
         reason: "path escapes the package root".to_owned(),
     })
+}
+
+#[cfg(unix)]
+fn symlink_directory_skipped(directory: &std::path::Path) -> Result<Value, Failure> {
+    let pkg = directory.join("pkg");
+    let sub = pkg.join("sub");
+    std::fs::create_dir_all(&sub).map_err(io_error)?;
+    std::fs::write(sub.join("real.toml"), "version = 2\n").map_err(io_error)?;
+    std::os::unix::fs::symlink(&sub, pkg.join("link_dir")).map_err(io_error)?;
+    let pkg_root = PackageRoot(pkg.display().to_string().into());
+    let files = PackagesPathAdapter::default().files(
+        &pkg_root,
+        &crate::outbound::packages::types::PackageFile(String::new().into()),
+    )?;
+    let listed = files
+        .0
+        .iter()
+        .map(|file| file.0.to_string())
+        .collect::<Vec<_>>();
+    Ok(if listed == ["sub/real.toml"] {
+        String::new()
+    } else {
+        format!("{listed:?}")
+    })
+}
+
+#[cfg(not(unix))]
+fn symlink_directory_skipped(_directory: &std::path::Path) -> Result<Value, Failure> {
+    Ok(String::new())
 }
 
 #[test]

@@ -6,8 +6,9 @@ use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::fixtures::contract::check;
 use crate::outbound::manifest::interface::ManifestPort as _;
 use crate::outbound::manifest::types::DefinitionText;
-use tastemaker_values::domain::definitions::types::Role;
+use tastemaker_values::domain::definitions::types::{Definition, Role};
 use tastemaker_values::domain::entries::types::ImportPattern;
+use tastemaker_values::domain::packages::types::DefinitionKind;
 use tastemaker_values::domain::topics::service::{keys, topics};
 use tastemaker_values::domain::topics::types::{Necessity, TopicBody};
 
@@ -288,9 +289,9 @@ fn level_refused(error: &ManifestError) -> crate::cases::Selection {
 fn versions_are_refused(adapter: &ManifestTomlAdapter) -> bool {
     let text = DefinitionText(concat!("version", " = 3\n").into());
     let refused = |answer: Option<ManifestError>| matches!(answer, Some(ManifestError::Shape { reason }) if reason.contains("`version` is no key"));
-    refused(adapter.rule(&text).err())
-        && refused(adapter.spec(&text).err())
-        && refused(adapter.template(&text).err())
+    refused(adapter.definition(DefinitionKind::Rule, &text).err())
+        && refused(adapter.definition(DefinitionKind::Spec, &text).err())
+        && refused(adapter.definition(DefinitionKind::Template, &text).err())
         && refused(adapter.workspace_file(&text).err())
         && refused(adapter.package(&text).err())
 }
@@ -305,8 +306,12 @@ fn subject((kind, text): Input) -> Result<Value, Failure> {
                 && file.composition.specs[0].header.include.0.len() == 2
         }
         Kind::Spec => {
-            let spec = adapter.spec(&text)?;
-            spec.composition.conditions.len() == 1 && spec.composition.templates.len() == 1
+            matches!(
+                adapter.definition(DefinitionKind::Spec, &text)?,
+                Definition::Spec(spec)
+                    if spec.composition.conditions.len() == 1
+                        && spec.composition.templates.len() == 1
+            )
         }
         Kind::AllowListed => {
             adapter.workspace_file(&text)?.composition.imports_allow
@@ -321,10 +326,20 @@ fn subject((kind, text): Input) -> Result<Value, Failure> {
                     .map(|name| &*name.0)
                     .eq(["parsers"])
         }
-        Kind::Rule => adapter.rule(&text)?.scenarios.len() == 1,
+        Kind::Rule => {
+            matches!(
+                adapter.definition(DefinitionKind::Rule, &text)?,
+                Definition::Rule(rule) if rule.scenarios.len() == 1
+            )
+        }
         Kind::Versioned => versions_are_refused(&adapter),
         Kind::Skeletons => skeletons_are_read(),
-        Kind::Template => !adapter.template(&text)?.content.0.is_empty(),
+        Kind::Template => {
+            matches!(
+                adapter.definition(DefinitionKind::Template, &text)?,
+                Definition::Template(template) if !template.content.0.is_empty()
+            )
+        }
         Kind::Pinned => !adapter.workspace_file(&text)?.composition.rules.is_empty(),
     };
     Ok(if fine {
@@ -357,9 +372,9 @@ fn skeletons_are_read() -> bool {
             let text = DefinitionText(form.skeleton.0.into());
             let adapter = ManifestTomlAdapter;
             let refusal = match *name {
-                "rule" => adapter.rule(&text).err(),
-                "spec" => adapter.spec(&text).err(),
-                _ => adapter.template(&text).err(),
+                "rule" => adapter.definition(DefinitionKind::Rule, &text).err(),
+                "spec" => adapter.definition(DefinitionKind::Spec, &text).err(),
+                _ => adapter.definition(DefinitionKind::Template, &text).err(),
             };
             let required = form.tables.first().map(keys).unwrap_or_default();
             refusal.is_some()

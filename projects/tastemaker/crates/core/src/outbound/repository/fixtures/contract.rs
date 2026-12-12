@@ -16,8 +16,6 @@ use tastemaker_values::domain::paths::types::RepoPath;
 pub enum Question {
     /// A file written is read back.
     WrittenIsRead,
-    /// A file written is listed under its directory.
-    WrittenIsListed,
     /// A file written is walked, and so is its directory.
     WrittenIsWalked,
     /// A file never written is absent.
@@ -63,12 +61,6 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_file_written_is_read_back"),
         word: Word::Succeeds,
         input: || Question::WrittenIsRead,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName("a_file_written_is_listed_under_its_directory"),
-        word: Word::Succeeds,
-        input: || Question::WrittenIsListed,
         expect: Expect::Value(true),
     },
     Case {
@@ -212,12 +204,6 @@ fn answer(
             repository.write(&path, &text)?;
             Ok(repository.read(&path)? == text)
         }
-        Question::WrittenIsListed => {
-            repository.write(&path, &text)?;
-            Ok(repository
-                .list(&RepoPath("contract".into()))?
-                .contains(&path))
-        }
         Question::WrittenIsWalked => {
             repository.write(&path, &text)?;
             let walk = repository.walk(&RepoPath("contract".into()))?;
@@ -349,7 +335,6 @@ fn roots_are_apart(adapter: &impl RepositoryPort, root: &MachinePath) -> Result<
     one.write(&file, &FileText("one\n".into()))?;
     other.write(&RepoPath("apart/b.txt".into()), &FileText("other\n".into()))?;
     let unseen = other.exists(&file) == Presence::Absent && other.read(&file).is_err();
-    let unlisted = !other.list(&RepoPath("apart".into()))?.contains(&file)
-        && !other.walk(&RepoPath("apart".into()))?.files.contains(&file);
+    let unlisted = !other.walk(&RepoPath("apart".into()))?.files.contains(&file);
     Ok(unseen && unlisted && one.read(&file)? == FileText("one\n".into()))
 }

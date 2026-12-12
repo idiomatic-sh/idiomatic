@@ -631,7 +631,6 @@ fn convert_request(request: AnalysisRequest) -> Result<LintRequest, AnalysisErro
             })
             .collect(),
         corpus: match request.corpus {
-            Corpus::Walked => Reads::Walked,
             Corpus::Listed(paths) => {
                 Reads::Listed(paths.into_iter().map(|path| RelativePath(path.0)).collect())
             }

@@ -1138,19 +1138,12 @@ impl ValidateUseCaseImpl {
             kind_word(version.release.kind).0,
             version.release.name.0
         ));
-        match version.release.kind {
-            DefinitionKind::Rule => {
-                let rule = match self.manifest.rule(&text) {
-                    Ok(rule) => rule,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+        match self.manifest.definition(version.release.kind, &text) {
+            Err(reason) => return Ok(refused(reason)),
+            Ok(Definition::Rule(rule)) => {
                 self.rule_proof(&mut problems, &label, version, &version.release, &rule)?;
             }
-            DefinitionKind::Spec => {
-                let spec = match self.manifest.spec(&text) {
-                    Ok(spec) => spec,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+            Ok(Definition::Spec(spec)) => {
                 explained(&mut problems, &spec.description, &spec.why);
                 described(&mut problems, &spec);
                 for VersionFile {
@@ -1160,11 +1153,23 @@ impl ValidateUseCaseImpl {
                 {
                     let owned = owned_label(&label, path);
                     if path.0.ends_with(kind_file(DefinitionKind::Rule).0) {
-                        match self.manifest.rule(&DefinitionText(owned_text.0.clone())) {
-                            Ok(rule) => {
+                        match self
+                            .manifest
+                            .definition(DefinitionKind::Rule, &DefinitionText(owned_text.0.clone()))
+                        {
+                            Ok(Definition::Rule(rule)) => {
                                 let release =
                                     owned_release(&version.release, DefinitionKind::Rule, path);
                                 self.rule_proof(&mut problems, &owned, version, &release, &rule)?;
+                            }
+                            Ok(Definition::Spec(_) | Definition::Template(_)) => {
+                                problems.push(Problem(
+                                    format!(
+                                        "`{}`: read as a different definition kind than asked",
+                                        path.0
+                                    )
+                                    .into(),
+                                ));
                             }
                             Err(reason) => {
                                 problems.push(Problem(format!("`{}`: {reason}", path.0).into()));
@@ -1172,16 +1177,25 @@ impl ValidateUseCaseImpl {
                         }
                     }
                     if path.0.ends_with(kind_file(DefinitionKind::Template).0) {
-                        match self
-                            .manifest
-                            .template(&DefinitionText(owned_text.0.clone()))
-                        {
-                            Ok(template) => {
+                        match self.manifest.definition(
+                            DefinitionKind::Template,
+                            &DefinitionText(owned_text.0.clone()),
+                        ) {
+                            Ok(Definition::Template(template)) => {
                                 let release =
                                     owned_release(&version.release, DefinitionKind::Template, path);
                                 problems.extend(
                                     self.template_proof(version, &owned, &release, &template)?,
                                 );
+                            }
+                            Ok(Definition::Rule(_) | Definition::Spec(_)) => {
+                                problems.push(Problem(
+                                    format!(
+                                        "`{}`: read as a different definition kind than asked",
+                                        path.0
+                                    )
+                                    .into(),
+                                ));
                             }
                             Err(reason) => {
                                 problems.push(Problem(format!("`{}`: {reason}", path.0).into()));
@@ -1192,11 +1206,7 @@ impl ValidateUseCaseImpl {
                 covered(&mut problems, &label, &judged_spec(&spec));
                 problems.extend(self.spec_cases(version, &spec)?);
             }
-            DefinitionKind::Template => {
-                let template = match self.manifest.template(&text) {
-                    Ok(template) => template,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+            Ok(Definition::Template(template)) => {
                 explained(&mut problems, &template.description, &template.why);
                 problems.extend(self.template_proof_cases(
                     version,
@@ -2339,7 +2349,8 @@ impl ValidateUseCaseImpl {
         repository: &dyn Repository,
     ) -> Result<Vec<tastemaker_values::domain::packages::types::Lock>, ValidateError> {
         repository
-            .list(&RepoPath(Box::default()))?
+            .walk(&RepoPath(Box::default()))?
+            .files
             .iter()
             .filter(|path| path.0.rsplit('/').next() == Some(LOCK_FILE))
             .map(|path| {

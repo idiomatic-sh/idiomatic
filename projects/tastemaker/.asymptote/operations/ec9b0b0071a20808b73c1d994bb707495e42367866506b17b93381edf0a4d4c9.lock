@@ -1,0 +1,6 @@
+version = 1
+parents = ["512b22116a40b891b24e98c5104b698d2371ef770d98919a76c002e8352d7a7b", "c11dba1db08dffe58bbaed472be54e728e3fb96fee9201749ac5ae1dc5d5f6e9"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-unwrap-or-default", path = "crates/core/src/application/reporting/service.rs", level = "error", fingerprint = "5d0fc7988cfa7220" },
+]

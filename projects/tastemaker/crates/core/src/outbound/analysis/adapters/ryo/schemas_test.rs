@@ -164,7 +164,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
                     exclude: Vec::new(),
                 }],
                 placed: Vec::new(),
-                corpus: Corpus::Walked,
+                corpus: Corpus::Listed(Vec::new()),
                 beside: Vec::new(),
                 hosted: crate::outbound::analysis::types::Hosted::Nothing,
             })?);

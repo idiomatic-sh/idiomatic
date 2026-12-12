@@ -3,8 +3,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::constants::{
-    CURRENT, ESCAPES_ROOT, GIT, HELD, HELD_PACKAGES, MISSING, PARENT, REGISTRY, SEPARATOR,
-    SEPARATOR_TEXT,
+    CURRENT, ESCAPES_ROOT, GIT, HELD, HELD_PACKAGES, MAX_PACKAGE_DEPTH, MISSING, PARENT, REGISTRY,
+    SEPARATOR, SEPARATOR_TEXT, TOO_DEEP,
 };
 use super::types::{ContainedPath, HeldPackages};
 use super::writer::{contained, listed, validate_relative};
@@ -22,8 +22,6 @@ use tastemaker_values::domain::paths::types::PathText;
 pub(crate) struct PackagesPathAdapter {
     /// The packages held in memory, by their directory.
     pub held: HeldPackages,
-    /// How many packages it has held, so each is read at a directory of its own.
-    pub made: std::sync::atomic::AtomicU64,
 }
 
 impl PackagesPathAdapter {
@@ -37,6 +35,7 @@ impl PackagesPathAdapter {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entries
             .get(directory)
             .map(reading)
     }
@@ -232,7 +231,13 @@ impl PackagesPort for PackagesPathAdapter {
         };
         let mut found = Vec::new();
         for entry in listed(&resolved)? {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let entry_path = entry.path();
+            let meta =
+                std::fs::symlink_metadata(&entry_path).map_err(|error| PackagesError::Read {
+                    path: entry_path.display().to_string(),
+                    reason: error.to_string(),
+                })?;
+            if meta.is_dir() {
                 found.push(VersionText(entry.file_name().to_string_lossy().into()));
             }
         }
@@ -261,17 +266,23 @@ impl PackagesPort for PackagesPathAdapter {
             return Ok(crate::outbound::packages::types::PackageFiles(Vec::new()));
         };
         let mut found = Vec::new();
-        let mut pending = vec![(root, String::new())];
-        while let Some((current, prefix)) = pending.pop() {
+        let mut pending = vec![(root, String::new(), 0_usize)];
+        while let Some((current, prefix, depth)) = pending.pop() {
             for entry in listed(&current)? {
+                let entry_path = entry.path();
+                let meta = std::fs::symlink_metadata(&entry_path).map_err(|error| {
+                    PackagesError::Read {
+                        path: entry_path.display().to_string(),
+                        reason: error.to_string(),
+                    }
+                })?;
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let relative = if prefix.is_empty() {
                     name
                 } else {
                     format!("{prefix}{SEPARATOR_TEXT}{name}")
                 };
-                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
-                    let entry_path = entry.path();
+                if meta.file_type().is_symlink() {
                     let target = std::fs::canonicalize(&entry_path).map_err(|error| {
                         PackagesError::Read {
                             path: entry_path.display().to_string(),
@@ -284,13 +295,27 @@ impl PackagesPort for PackagesPathAdapter {
                             reason: ESCAPES_ROOT.to_owned(),
                         });
                     }
-                    if target.is_file() {
+                    let target_meta =
+                        std::fs::metadata(&target).map_err(|error| PackagesError::Read {
+                            path: entry_path.display().to_string(),
+                            reason: error.to_string(),
+                        })?;
+                    // Symlinked directories stay unentered and unlisted so cycles and shadow trees are avoided.
+                    if target_meta.is_file() {
                         found.push(PackageFile(relative.into()));
                     }
-                } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    pending.push((entry.path(), relative));
-                } else {
+                } else if meta.is_dir() {
+                    if depth >= MAX_PACKAGE_DEPTH {
+                        return Err(PackagesError::Read {
+                            path: entry_path.display().to_string(),
+                            reason: TOO_DEEP.to_owned(),
+                        });
+                    }
+                    pending.push((entry_path, relative, depth + 1));
+                } else if meta.is_file() {
                     found.push(PackageFile(relative.into()));
+                } else {
+                    // Non-regular filesystem entries (sockets, pipes, devices) are ignored.
                 }
             }
         }
@@ -345,21 +370,24 @@ impl PackagesPort for PackagesPathAdapter {
     }
 
     fn hold(&self, files: HeldFiles) -> PackageRoot {
-        let mut held = self
+        let mut state = self
             .held
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The number is taken under the lock, so holds insert in the order of their numbers whatever the threads do: a number taken
-        // before the lock could be inserted after the `HELD_PACKAGES` that follow it, and never let go.
-        let number = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let number = state.next.0;
+        state.next.0 = state.next.0.wrapping_add(1);
         let directory = PackageRoot(format!("{HELD}{number}").into());
-        drop(held.insert(directory.clone(), files));
-        // The numbers are taken in order, so the one held longest is the one `HELD_PACKAGES` numbers back: the directories'
-        // text does not sort by number.
-        if let Some(oldest) = number.checked_sub(u64::try_from(HELD_PACKAGES).unwrap_or(u64::MAX)) {
-            drop(held.remove(&PackageRoot(format!("{HELD}{oldest}").into())));
+        while state.entries.len() >= HELD_PACKAGES {
+            if let Some(oldest) = state.order.pop_front() {
+                drop(state.entries.remove(&oldest));
+            } else {
+                break;
+            }
         }
+        state.order.push_back(directory.clone());
+        drop(state.entries.insert(directory.clone(), files));
+        drop(state);
         directory
     }
 }

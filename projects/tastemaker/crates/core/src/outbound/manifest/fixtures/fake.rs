@@ -57,36 +57,30 @@ impl ManifestPort for ManifestFake {
             .ok_or_else(|| missing(text))
     }
 
-    fn spec(&self, text: &DefinitionText) -> Result<SpecFile, ManifestError> {
-        self.specs
-            .get(&text.0)
-            .cloned()
-            .ok_or_else(|| missing(text))
-    }
-
-    fn rule(&self, text: &DefinitionText) -> Result<RuleFile, ManifestError> {
-        self.rules
-            .get(&text.0)
-            .cloned()
-            .ok_or_else(|| missing(text))
-    }
-
-    fn template(&self, text: &DefinitionText) -> Result<TemplateFile, ManifestError> {
-        self.templates
-            .get(&text.0)
-            .cloned()
-            .ok_or_else(|| missing(text))
-    }
-
     fn definition(
         &self,
         kind: DefinitionKind,
         text: &DefinitionText,
     ) -> Result<Definition, ManifestError> {
         match kind {
-            DefinitionKind::Rule => self.rule(text).map(Definition::Rule),
-            DefinitionKind::Spec => self.spec(text).map(Definition::Spec),
-            DefinitionKind::Template => self.template(text).map(Definition::Template),
+            DefinitionKind::Rule => self
+                .rules
+                .get(&text.0)
+                .cloned()
+                .map(Definition::Rule)
+                .ok_or_else(|| missing(text)),
+            DefinitionKind::Spec => self
+                .specs
+                .get(&text.0)
+                .cloned()
+                .map(Definition::Spec)
+                .ok_or_else(|| missing(text)),
+            DefinitionKind::Template => self
+                .templates
+                .get(&text.0)
+                .cloned()
+                .map(Definition::Template)
+                .ok_or_else(|| missing(text)),
         }
     }
 

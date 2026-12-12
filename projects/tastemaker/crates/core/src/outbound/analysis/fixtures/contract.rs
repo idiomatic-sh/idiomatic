@@ -108,7 +108,7 @@ fn answer(
                     root: root.clone(),
                     rules: Vec::new(),
                     placed: Vec::new(),
-                    corpus: Corpus::Walked,
+                    corpus: Corpus::Listed(Vec::new()),
                     beside: Vec::new(),
                     hosted: Hosted::Nothing,
                 })
@@ -173,7 +173,7 @@ fn answer(
                     root: root.clone(),
                     rules: vec![rule.clone(), rule],
                     placed: Vec::new(),
-                    corpus: Corpus::Walked,
+                    corpus: Corpus::Listed(Vec::new()),
                     beside: Vec::new(),
                     hosted: Hosted::Nothing,
                 })

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::Repository;
-use crate::outbound::repository::types::{Presence, RepoPaths, Walk};
+use crate::outbound::repository::types::{Presence, Walk};
 use tastemaker_values::domain::files::types::{FileText, MachinePath, Stamp};
 use tastemaker_values::domain::paths::service::containment;
 use tastemaker_values::domain::paths::types::{Containment, RepoPath};
@@ -106,10 +106,6 @@ pub struct ProjectFake {
 impl Repository for ProjectFake {
     fn root(&self) -> &MachinePath {
         self.repository.root()
-    }
-
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        self.repository.list(under)
     }
 
     fn walk(&self, under: &RepoPath) -> Result<Walk, RepositoryError> {

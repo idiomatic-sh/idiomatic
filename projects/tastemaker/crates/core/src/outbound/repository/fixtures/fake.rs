@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use super::project::{ProjectFake, find_in_scratch, stamps_of};
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::{FoundRepository, Repository, RepositoryPort};
-use crate::outbound::repository::types::{Presence, RepoPaths, Walk};
+use crate::outbound::repository::types::{Presence, Walk};
 use tastemaker_values::domain::files::types::{
     Declarer, DirectoryName, FileText, MachinePath, SkippedDirectories, SkippedDirectory,
 };
@@ -251,21 +251,14 @@ impl Repository for RepositoryFake {
         &self.root
     }
 
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        Ok(RepoPaths(
-            self.files_of(&self.root)
-                .keys()
-                .filter(|path| {
-                    self.scratch_of(&self.root).is_none() || !path.0.starts_with(".git/")
-                })
-                .filter(|path| containment(path, under) == Containment::Inside)
-                .cloned()
-                .collect(),
-        ))
-    }
-
     fn walk(&self, under: &RepoPath) -> Result<Walk, RepositoryError> {
-        let files = self.list(under)?.0;
+        let files: Vec<RepoPath> = self
+            .files_of(&self.root)
+            .keys()
+            .filter(|path| self.scratch_of(&self.root).is_none() || !path.0.starts_with(".git/"))
+            .filter(|path| containment(path, under) == Containment::Inside)
+            .cloned()
+            .collect();
         let mut directories = BTreeSet::from([under.clone()]);
         for file in &files {
             let mut rest = &*file.0;

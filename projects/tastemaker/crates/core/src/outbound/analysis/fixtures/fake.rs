@@ -70,7 +70,6 @@ pub struct AnalysisFake {
 /// them the rule governs is the caller's to say.
 fn listed(corpus: &Corpus, path: &str) -> bool {
     match corpus {
-        Corpus::Walked => true,
         Corpus::Listed(paths) => paths.iter().any(|listed| &*listed.0 == path),
         Corpus::Given(files) => files.iter().any(|given| &*given.path.0 == path),
     }

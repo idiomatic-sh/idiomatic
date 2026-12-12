@@ -134,6 +134,10 @@ pub struct PathRest<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GlobIndex(pub usize);
 
+/// Reusable scratch buffer of glob positions matching a path, cleared before each test.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GlobMatches(pub Vec<usize>);
+
 /// Whether one path matched, with what its captures took.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Match {
@@ -226,8 +230,11 @@ pub struct ResolvedSelectors(pub Vec<Resolved>);
 
 /// Globs the matching port compiles together: a path is tested against all of them in one pass.
 pub trait PathSet: Send + Sync {
+    /// Whether `rest` passes at least one glob in the set, without collecting positions.
+    fn passes(&self, rest: PathRest<'_>) -> Coverage;
+
     /// The positions of the globs `rest` passes, written into `into`, which is cleared first.
-    fn passing(&self, rest: PathRest<'_>, into: &mut Vec<GlobIndex>);
+    fn passing(&self, rest: PathRest<'_>, into: &mut GlobMatches);
 }
 
 /// The test the matching port compiles a spelled pattern into.

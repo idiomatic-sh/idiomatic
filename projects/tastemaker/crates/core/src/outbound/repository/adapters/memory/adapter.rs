@@ -17,7 +17,7 @@ use super::types::{
 };
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::{FoundRepository, Repository, RepositoryPort};
-use crate::outbound::repository::types::{Marker, Presence, RepoPaths, Walk};
+use crate::outbound::repository::types::{Marker, Presence, Walk};
 use tastemaker_values::domain::files::types::{
     Declarer, DirectoryName, FileSize, FileText, MachinePath, ModifiedTime, SkippedDirectories,
     SkippedDirectory, Stamp,
@@ -345,10 +345,6 @@ impl Repository for RepositoryMemoryRepository {
         &self.root
     }
 
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        Ok(RepoPaths(self.walk(under)?.files))
-    }
-
     fn walk(&self, under: &RepoPath) -> Result<Walk, RepositoryError> {
         Ok(self.with(under, Walk::default, |tree, at| {
             let start = &at.target;
@@ -531,10 +527,6 @@ impl Repository for RepositoryMemoryRepository {
 impl Repository for RepositoryMemoryProject {
     fn root(&self) -> &MachinePath {
         self.repository.root()
-    }
-
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        self.repository.list(under)
     }
 
     fn walk(&self, under: &RepoPath) -> Result<Walk, RepositoryError> {

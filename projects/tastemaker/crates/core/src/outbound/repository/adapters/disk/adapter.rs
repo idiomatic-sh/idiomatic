@@ -8,7 +8,7 @@ use super::types::{PathState, RepositoryDiskProject, RepositoryDiskRepository};
 use super::writer::{check_repo_path, inspect_path, symlink_refused, verify_contained, walk_tree};
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::{FoundRepository, Repository, RepositoryPort};
-use crate::outbound::repository::types::{Marker, Presence, RepoPaths, Walk};
+use crate::outbound::repository::types::{Marker, Presence, Walk};
 use tastemaker_values::domain::files::types::{
     Declarer, DirectoryName, FileText, MachinePath, SkippedDirectories, SkippedDirectory, Stamp,
 };
@@ -223,10 +223,6 @@ impl Repository for RepositoryDiskRepository {
         walk_tree(root, &start, self.skipped.clone(), self.store.clone())
     }
 
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        self.walk(under).map(|walk| RepoPaths(walk.files))
-    }
-
     fn read(&self, path: &RepoPath) -> Result<FileText, RepositoryError> {
         let root = Path::new(&*self.root.0);
         let target = location(&self.root, path);
@@ -336,10 +332,6 @@ impl Repository for RepositoryDiskRepository {
 impl Repository for RepositoryDiskProject {
     fn root(&self) -> &MachinePath {
         self.repository.root()
-    }
-
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        self.repository.list(under)
     }
 
     fn walk(&self, under: &RepoPath) -> Result<Walk, RepositoryError> {
