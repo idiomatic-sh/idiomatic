@@ -185,6 +185,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         suite, Provider, super::conformance::LoadedManifestCase,
         super::conformance::load_replay_manifest, super::conformance::replay_manifest;
         SourceDependency, "source_dependency", "packages",
+            "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots" as "rust_targets.visit_roots";
+        SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs" as "dependencies.visit_externs";
         WorkspaceMember, "workspace_member", "packages",
             "ryo_rust::domain::link_state::service::LinkStateService.located_of" as "link_state.locate";

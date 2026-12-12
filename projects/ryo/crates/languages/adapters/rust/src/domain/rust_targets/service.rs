@@ -247,6 +247,14 @@ fn targets_of(
 pub(crate) struct RustTargetsService;
 
 impl super::interface::RustTargets for RustTargetsService {
+    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::TargetBatch<'i, I>;
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::TargetBatch { instruments }
+    }
+
     fn library_of(
         &self,
         directory: &RepoPath,
@@ -273,5 +281,40 @@ impl super::interface::RustTargets for RustTargetsService {
         entries: &mut Asked<RepoPath, Vec<Entry>>,
     ) -> BTreeSet<RepoPath> {
         targets_of(directory, manifest, package, entries)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Batch for super::types::TargetBatch<'_, I> {
+    fn visit_roots(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+        mut emit: impl FnMut(RepoPath, Vec<RepoPath>),
+    ) {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TargetBatch.visit_roots)
+            )),
+            || {
+                for manifest in files.iter().filter(|path| {
+                    path.rsplit('/').next() == Some(crate::domain::paths::constants::MANIFEST)
+                }) {
+                    let package = PathsService.directory_of(manifest);
+                    let declared: Vec<RepoPath> = roots
+                        .get(&package)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|root| {
+                            PathsService.join(&RepoPath(Box::default()), &Relative(root.0.clone()))
+                        })
+                        .filter(|root| files.contains(root))
+                        .collect();
+
+                    emit(package, declared);
+                }
+            },
+        );
     }
 }

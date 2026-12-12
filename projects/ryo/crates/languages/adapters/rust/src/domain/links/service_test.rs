@@ -3,7 +3,7 @@
 use crate::domain::links::interface::{Links as _, MergeLinks as _};
 use crate::domain::links::service::LinksService;
 use crate::domain::module_tree::interface::ModuleTree as _;
-use crate::domain::package_index::interface::PackageIndex as _;
+use crate::domain::package_index::interface::{BuildIndex as _, PackageIndex as _};
 use crate::domain::package_index::service::PackageIndexService;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -317,8 +317,12 @@ fn link(
     facts: &[Option<ModuleFacts>],
     externs: &Externs,
 ) -> Linked {
-    let kept = PackageIndexService.kept_files(files, outputs);
-    let packages = PackageIndexService.index(&kept, roots);
+    let crate::domain::package_index::types::IndexedProject {
+        kept,
+        owners: packages,
+    } = PackageIndexService
+        .builder(crate::fixtures::contract::QuietKit)
+        .build(files, outputs, roots);
     let run = LinkRun {
         kept: &kept,
         files,

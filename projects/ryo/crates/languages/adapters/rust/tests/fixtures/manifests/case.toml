@@ -169,6 +169,7 @@ roles = ["expected"]
 sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 
 [components]
+"rust_targets.visit_roots" = "src/domain/rust_targets/service.rs"
 "dependencies.visit_externs" = "src/domain/dependencies/service.rs"
 "link_state.locate" = "src/domain/link_state/service.rs"
 "conditions.resolve" = "src/domain/conditions/service.rs"
@@ -193,6 +194,7 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"rust_targets.visit_roots" = 1
 "dependencies.visit_externs" = 1
 "link_state.locate" = 1
 "conditions.resolve" = 1
@@ -217,6 +219,7 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"rust_targets.visit_roots" = "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots"
 "dependencies.visit_externs" = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs"
 "link_state.locate" = "ryo_rust::domain::link_state::service::LinkStateService.located_of"
 "conditions.resolve" = "ryo_rust::domain::conditions::service::PlatformBatch.resolve"
@@ -307,6 +310,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rust_targets.visit_roots" = ["project-answer"]
 "dependencies.visit_externs" = ["project-answer"]
 "link_state.locate" = ["project-answer"]
 "conditions.resolve" = ["project-answer"]
@@ -393,5 +397,11 @@ counts = {}
 [[points]]
 operation = "dependencies.visit_externs"
 point = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rust_targets.visit_roots"
+point = "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots"
 calls = 1
 counts = {}

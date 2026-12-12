@@ -348,3 +348,10 @@ pub(crate) struct Library {
     /// The name its dependents' code writes for it.
     pub name: TargetName,
 }
+
+/// A project operation borrowing the requesting worker's kit.
+#[derive(Debug)]
+pub(crate) struct TargetBatch<'i, I> {
+    /// Instruments selected by the provider.
+    pub(crate) instruments: &'i I,
+}

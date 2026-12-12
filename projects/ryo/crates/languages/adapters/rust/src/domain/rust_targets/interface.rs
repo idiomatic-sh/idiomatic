@@ -7,6 +7,13 @@ use crate::domain::rust_targets::types::{Manifest, PackageName, PackageSection, 
 
 /// Operations provided by the `targets` domain concept.
 pub(crate) trait RustTargets {
+    /// The batch operation bound to one worker.
+    type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
+    /// Bind the project operation to the requesting worker.
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// The root file of the library of a package, when it has one: where `[lib]` puts it, or `src/lib.rs` when Cargo finds it there.
     fn library_of(
         &self,
@@ -32,4 +39,15 @@ pub(crate) trait RustTargets {
         package: &PackageSection,
         entries: &mut Asked<RepoPath, Vec<Entry>>,
     ) -> BTreeSet<RepoPath>;
+}
+
+/// Visit target roots across a retained project.
+pub(crate) trait Batch {
+    /// Visit each manifest directory and its present target roots, including the caller's extent updates.
+    fn visit_roots(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        roots: &std::collections::BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+        emit: impl FnMut(RepoPath, Vec<RepoPath>),
+    );
 }

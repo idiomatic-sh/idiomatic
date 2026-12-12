@@ -32,8 +32,12 @@ pub(crate) trait Links {
     fn link_span(&self, link: &SourceDependencyLink) -> ryo_language::ByteSpan;
 
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-    /// Nothing when the project has no manifest of the language.
-    fn packaged_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Option<Packaged>;
+    fn packaged_in(
+        &self,
+        files: &[FilePath],
+        packages: &Packages,
+        indexed: crate::domain::package_index::types::IndexedProject,
+    ) -> Packaged;
 
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;

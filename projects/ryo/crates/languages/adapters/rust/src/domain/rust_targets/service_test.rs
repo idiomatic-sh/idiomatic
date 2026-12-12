@@ -19,6 +19,8 @@ use crate::domain::workspaces::fixtures::answering;
 /// What a row of the cases does: the files of the package and the manifest it has.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Normalize target roots against the retained repository files, keeping even packages without roots.
+    Retained,
     /// A library, a main file, a binary found, an example and a test, all by their place.
     Found,
     /// A nested package with redundant separators and unrelated files in the repository root.
@@ -60,6 +62,7 @@ fn library(path: &str) -> Section<LibrarySection> {
 
 fn subject(scenario: Input) -> Value {
     let (directory, files, manifest, package) = match scenario {
+        Scenario::Retained => return retained(),
         Scenario::Found => (
             "",
             vec![
@@ -162,6 +165,12 @@ fn subject(scenario: Input) -> Value {
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("visit_only_present_normalized_targets_under_manifests"),
+        word: Word::Succeeds,
+        input: || Scenario::Retained,
+        expect: Expect::Value("app=app/src/lib.rs;empty="),
+    },
+    Case {
         name: CaseName("implicit_targets_use_the_normalized_package_source_directory"),
         word: Word::Succeeds,
         input: || Scenario::Nested,
@@ -204,4 +213,48 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Omit missing files, absent manifests and paths that escape the repository.
+fn retained() -> Value {
+    use super::interface::Batch as _;
+    let path = |name: &str| RepoPath(name.into());
+    let files = [
+        "app/Cargo.toml",
+        "app/src/lib.rs",
+        "empty/Cargo.toml",
+        "other/src/main.rs",
+    ]
+    .map(path)
+    .into_iter()
+    .collect();
+    let roots = std::collections::BTreeMap::from([
+        (
+            path("app"),
+            [
+                "app/./src/lib.rs",
+                "app/src/missing.rs",
+                "../other/src/main.rs",
+            ]
+            .map(path)
+            .into_iter()
+            .collect(),
+        ),
+        (
+            path("other"),
+            [path("other/src/main.rs")].into_iter().collect(),
+        ),
+    ]);
+    let mut actual = Vec::new();
+    RustTargetsService
+        .batch(&crate::fixtures::contract::QuietKit)
+        .visit_roots(&files, &roots, |directory, roots| {
+            let names = roots
+                .into_iter()
+                .map(|root| root.0)
+                .collect::<Vec<_>>()
+                .join(",");
+            actual.push(format!("{}={names}", directory.0));
+        });
+    Box::leak(actual.join(";").into_boxed_str())
 }

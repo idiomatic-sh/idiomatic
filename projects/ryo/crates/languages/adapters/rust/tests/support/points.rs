@@ -603,6 +603,7 @@ fn assert_project_link(out: &Collect) {
 
 /// An absent manifest stops before linking demand is inspected. A package-only read skips the link index.
 fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
+    const ROOTS: &str = "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots";
     const EXTERNS: &str = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs";
     const LOCATED: &str = "ryo_rust::domain::link_state::service::LinkStateService.located_of";
     const CONDITIONS: &str = "ryo_rust::domain::conditions::service::PlatformBatch.resolve";
@@ -637,13 +638,13 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         (
             request.manifests,
             &[Relation::FilePackage][..],
-            &[SUPPLY, CANDIDATES, LINKING][..],
+            &[SUPPLY, CANDIDATES, LINKING, INDEX][..],
             Some(Relation::FilePackage),
         ),
         (
             request.manifests,
             request.wanted,
-            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS][..],
+            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS, INDEX][..],
             Some(Relation::SourceDependency),
         ),
     ] {
@@ -685,13 +686,18 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             .filter(|(name, _)| {
                 matches!(
                     *name,
-                    SUPPLY | CANDIDATES | CONDITIONS | LINKING | INDEX | LOCATED | EXTERNS
+                    SUPPLY | CANDIDATES | CONDITIONS | LINKING | INDEX | LOCATED | EXTERNS | ROOTS
                 )
             })
             .collect();
         let ordered: Vec<_> = expected
             .iter()
-            .flat_map(|name| [(*name, true), (*name, false)])
+            .flat_map(|name| {
+                let roots = (*name == INDEX).then_some([(ROOTS, true), (ROOTS, false)]);
+                std::iter::once((*name, true))
+                    .chain(roots.into_iter().flatten())
+                    .chain(std::iter::once((*name, false)))
+            })
             .collect();
         assert_eq!(actual, ordered, "project selection for {wanted:?}");
     }

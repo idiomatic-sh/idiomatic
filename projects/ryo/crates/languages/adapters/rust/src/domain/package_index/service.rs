@@ -4,56 +4,15 @@ use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::constants::MANIFEST;
 use super::types::{
     ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory, PackageIndexBuilder,
 };
+use crate::domain::rust_targets::interface::{Batch as _, RustTargets as _};
+use crate::domain::rust_targets::service::RustTargetsService;
 
+use crate::domain::paths::types::Lying;
 use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::{Lying, Relative};
 use ryo_language::{Count, FilePath};
-
-/// The packages among `files`: the manifests, each with the roots Cargo declares for it, `roots` by package directory.
-#[must_use = "discarding the returned value drops computed data"]
-fn index(files: &BTreeSet<RepoPath>, roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>) -> Index {
-    let mut found = Index::default();
-    for manifest in files
-        .iter()
-        .filter(|path| path.rsplit('/').next() == Some(MANIFEST))
-    {
-        let package = PathsService.directory_of(manifest);
-        let declared: Vec<RepoPath> = roots
-            .get(&package)
-            .into_iter()
-            .flatten()
-            .filter_map(|root| {
-                PathsService.join(&RepoPath(Box::default()), &Relative(root.0.clone()))
-            })
-            .filter(|root| files.contains(root))
-            .collect();
-        let at = ListIndex(found.directories.len());
-        found.extents.push(PackageDirectory {
-            directory: package.clone(),
-            package: at,
-            reach: ExtentReach::Own,
-        });
-        found.extents.extend(
-            declared
-                .iter()
-                .filter(|root| PathsService.within(root, &package) == Lying::Apart)
-                .map(|root| PackageDirectory {
-                    directory: PathsService.directory_of(root),
-                    package: at,
-                    reach: ExtentReach::Target,
-                }),
-        );
-        found.directories.push(Package {
-            directory: package,
-            roots: declared,
-        });
-    }
-    found
-}
 
 /// Whether `file` is in the directory `package`.
 /// How many directories deep a path is.
@@ -102,20 +61,8 @@ impl super::interface::PackageIndex for PackageIndexService {
         PackageIndexBuilder { instruments }
     }
 
-    fn index(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-    ) -> Index {
-        index(files, roots)
-    }
-
     fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
         package_of(index, file)
-    }
-
-    fn kept_files(&self, files: &[FilePath], outputs: &[RepoPath]) -> BTreeSet<RepoPath> {
-        kept_files(files, outputs)
     }
 }
 
@@ -134,7 +81,33 @@ impl<I: ryo_language::Instruments> super::interface::BuildIndex for PackageIndex
                 stringify!(PackageIndexBuilder.build)
             )));
         let kept = kept_files(files, outputs);
-        let owners = index(&kept, roots);
+        let mut owners = Index::default();
+        RustTargetsService.batch(&self.instruments).visit_roots(
+            &kept,
+            roots,
+            |package, declared| {
+                let at = ListIndex(owners.directories.len());
+                owners.extents.push(PackageDirectory {
+                    directory: package.clone(),
+                    package: at,
+                    reach: ExtentReach::Own,
+                });
+                owners.extents.extend(
+                    declared
+                        .iter()
+                        .filter(|root| PathsService.within(root, &package) == Lying::Apart)
+                        .map(|root| PackageDirectory {
+                            directory: PathsService.directory_of(root),
+                            package: at,
+                            reach: ExtentReach::Target,
+                        }),
+                );
+                owners.directories.push(Package {
+                    directory: package,
+                    roots: declared,
+                });
+            },
+        );
         let project = IndexedProject { kept, owners };
         self.instruments.leave(start, &[]);
         project
