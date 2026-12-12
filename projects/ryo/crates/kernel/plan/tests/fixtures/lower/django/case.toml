@@ -8,7 +8,12 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "django/db/models/query.py"
 workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments plus E902 lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[components]
+"plan.typing.check" = "src/typing/service.rs"
+"plan.passes" = "src/passes/service.rs"
+
 [operations]
+"plan.typing.check" = 3
 "plan.lower" = 1
 "plan.logical" = 1
 "plan.judge" = 2
@@ -408,6 +413,13 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "plan.typing"
+calls = 3
+counts = { rows_in = 249 }
+
+# The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 249 }

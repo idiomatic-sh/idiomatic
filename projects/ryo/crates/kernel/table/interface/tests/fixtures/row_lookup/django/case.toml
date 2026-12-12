@@ -20,6 +20,9 @@ path = "django-index.bin"
 roles = ["input", "expected"]
 sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 
+[components]
+"table.row_lookup.build" = "src/row_lookup/service.rs"
+
 [operations]
 "table.row_lookup.build" = 1
 "table.row_lookup.get" = 7

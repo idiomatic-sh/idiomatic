@@ -8,7 +8,12 @@ image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f
 source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragments plus deprecated_cfg_attr lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[components]
+"plan.typing.check" = "src/typing/service.rs"
+"plan.passes" = "src/passes/service.rs"
+
 [operations]
+"plan.typing.check" = 3
 "plan.lower" = 1
 "plan.logical" = 1
 "plan.judge" = 2
@@ -388,6 +393,13 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "plan.typing"
+calls = 3
+counts = { rows_in = 271 }
+
+# The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 271 }

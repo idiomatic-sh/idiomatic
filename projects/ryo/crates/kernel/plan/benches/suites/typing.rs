@@ -43,6 +43,27 @@ pub(crate) fn check_queries(requests: &[QueryRequest]) -> Result<Vec<CheckedQuer
     requests.iter().cloned().map(check_one).collect()
 }
 
+/// Restore the corpus queries followed by the recorded type-mismatch control.
+fn typing_queries(requests: &[QueryRequest]) -> Result<Vec<CheckedQuery>, ReplayError> {
+    let mut checked = check_queries(requests)?;
+    let empty_modules =
+        query_module_catalog_try_new([]).map_err(|error| ReplayError::new(error.to_string()))?;
+    let bad_request = QueryRequest {
+        text: with_modules(
+            "typing-control".into(),
+            TYPE_MISMATCH_QUERY.into(),
+            &empty_modules,
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?,
+        named: Vec::new(),
+        hosted: Vec::new(),
+        observations: Vec::new(),
+    };
+    let bad_checked = check_one(bad_request)?;
+    checked.push(bad_checked);
+    Ok(checked)
+}
+
 /// Replay case verifying accepted and refused typed judgments through [`LowerService::judge`].
 pub(crate) struct TypingReplay<I>(PhantomData<I>);
 
@@ -76,22 +97,7 @@ where
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = load_inputs(capture)?;
-        let mut checked = check_queries(&inputs.requests)?;
-        let empty_modules = query_module_catalog_try_new([])
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-        let bad_request = QueryRequest {
-            text: with_modules(
-                "typing-control".into(),
-                TYPE_MISMATCH_QUERY.into(),
-                &empty_modules,
-            )
-            .map_err(|error| ReplayError::new(error.to_string()))?,
-            named: Vec::new(),
-            hosted: Vec::new(),
-            observations: Vec::new(),
-        };
-        let bad_checked = check_one(bad_request)?;
-        checked.push(bad_checked);
+        let checked = typing_queries(&inputs.requests)?;
         if u64::try_from(checked.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
             return Err(ReplayError::new("typing query count differs from capture"));
         }
@@ -125,5 +131,76 @@ where
             .count();
         let found = vec![format!("TYPING\taccepted={accepted}\trefused={refused}")];
         matches_rows(checks, "typing-accepted-and-refused", expected, &found);
+    }
+}
+
+/// Directly check typed constraints without lowering or judging a plan.
+pub(crate) struct CheckTypingReplay;
+
+impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.check");
+    type Prepared = (
+        ryo_plan::TypingService<
+            CatalogService,
+            ryo_relations::DescriptionService,
+            ryo_relations::TermsService,
+            I,
+        >,
+        Vec<CheckedQuery>,
+    );
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Vec<Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>>
+    where
+        I: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        let queries = typing_queries(&inputs.requests)?;
+        if u64::try_from(queries.len()).ok()
+            != Some(capture.operation_count(<Self as ReplayCase<I>>::OPERATION)?)
+        {
+            return Err(ReplayError::new(
+                "typing corpus and control count differ from reference",
+            ));
+        }
+        let service = ryo_plan::TypingService::new(
+            CatalogService,
+            ryo_relations::DescriptionService,
+            ryo_relations::TermsService,
+            kit,
+        );
+        Ok(Preparation {
+            prepared: (service, queries),
+            expected: expected_lines(capture, "TYPING\t")?,
+        })
+    }
+
+    fn run((service, queries): &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        queries.iter().map(|query| service.check(query)).collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let accepted = actual.iter().filter(|result| result.is_ok()).count();
+        let refused = actual.len() - accepted;
+        let found = vec![format!("TYPING\taccepted={accepted}\trefused={refused}")];
+        matches_rows(checks, "captured-typed-verdicts", expected, &found);
+        checks.check(
+            "type-mismatch-control",
+            if actual.last().is_some_and(Result::is_err) {
+                Ok(())
+            } else {
+                Err(ReplayError::new(
+                    "the type-mismatch control must be refused",
+                ))
+            },
+        );
     }
 }

@@ -8,7 +8,12 @@ image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transitive fragments plus eslint.no-debugger lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[components]
+"plan.typing.check" = "src/typing/service.rs"
+"plan.passes" = "src/passes/service.rs"
+
 [operations]
+"plan.typing.check" = 3
 "plan.lower" = 1
 "plan.logical" = 1
 "plan.judge" = 2
@@ -373,6 +378,13 @@ counts = {}
 
 [[points]]
 operation = "plan.typing"
+point = "plan.typing"
+calls = 3
+counts = { rows_in = 258 }
+
+# The isolated check uses the typing observation from the original judgment of these exact queries.
+[[points]]
+operation = "plan.typing.check"
 point = "plan.typing"
 calls = 3
 counts = { rows_in = 258 }

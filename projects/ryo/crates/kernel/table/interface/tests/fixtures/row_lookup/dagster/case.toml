@@ -21,6 +21,9 @@ path = "index.bin"
 roles = ["input", "expected"]
 sha256 = "47f7f1b4d0a260f48037d5641a5c1bf76319d17ca725c201163e948b97c45826"
 
+[components]
+"table.row_lookup.build" = "src/row_lookup/service.rs"
+
 [operations]
 "table.row_lookup.build" = 1
 "table.row_lookup.get" = 19
