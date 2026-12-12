@@ -19,7 +19,7 @@ use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
 };
 use crate::cross_file::concepts::repeats::service::{
-    RepeatsService, find_evaluated, reuse_get, reuse_remember, try_remember,
+    RepeatsService, find_evaluated, reuse_get, reuse_remember,
 };
 use crate::cross_file::concepts::repeats::types::{
     EvaluatedMemo, MemoCandidate, NodeReuseCandidate, NodeReuseMemo, ReuseToggle,
@@ -135,7 +135,7 @@ pub(crate) struct EvaluateService<F, Cat, Op, R, L, B, I> {
     /// Last-reader sub-service for releasing carried tables immediately after their final reader.
     last_reader: LastReaderService<I>,
     /// Repeats analysis sub-service for intermediate node reuse.
-    repeats: RepeatsService<Cat>,
+    repeats: RepeatsService<Cat, I>,
     /// Measuring adapter.
     instruments: I,
 }
@@ -176,7 +176,7 @@ where
         );
         let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
-        let repeats = RepeatsService::new(catalog);
+        let repeats = RepeatsService::new(catalog, instruments.clone());
         Self {
             stores,
             completeness,
@@ -639,7 +639,7 @@ where
         };
 
         if req.admit_memo == MemoAdmissionGate::Offer {
-            let _admitted = try_remember(
+            let _admitted = self.repeats.admit_evaluation(
                 evaluated_memo,
                 buffers,
                 &MemoCandidate {

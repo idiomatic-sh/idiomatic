@@ -11,7 +11,9 @@ use crate::cross_file::constants::{
     ANSWER_ROW_LIMIT, ENTRY_CELL_LIMIT, REUSE_ENTRY_LIMIT, REUSE_NODE_CELL_LIMIT,
     SESSION_CELL_LIMIT,
 };
+use crate::cross_file::types::CrossFileCount;
 use crate::scan::concepts::outcomes::types::BindingPlace;
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_programs::{ProgramBase, Programs};
@@ -71,18 +73,48 @@ where
 
 /// Sub-service owning the injected catalog to identify reusable intermediate plan nodes.
 #[derive(Debug)]
-pub(crate) struct RepeatsService<Cat> {
+pub(crate) struct RepeatsService<Cat, I> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
+    /// Production measurement adapter.
+    instruments: I,
 }
 
-impl<Cat> RepeatsService<Cat>
+impl<Cat, I> RepeatsService<Cat, I>
 where
     Cat: Catalog,
+    I: Instruments,
 {
     /// Constructs a repeats analysis service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
-        Self { catalog }
+    pub(crate) const fn new(catalog: Arc<Cat>, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+
+    /// Offers a freshly evaluated table to the group memo and counts accepted entries.
+    pub(crate) fn admit_evaluation<S>(
+        &self,
+        memo: &mut EvaluatedMemo<S>,
+        buffers: &mut FileBuffers<S>,
+        candidate: &MemoCandidate<'_, S>,
+    ) -> MemoAdmission
+    where
+        S: Tables,
+    {
+        let start = self
+            .instruments
+            .enter(concat!(module_path!(), stringify!(::admit_evaluation)).into());
+        let admission = try_remember(memo, buffers, candidate);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(u64::from(admission == MemoAdmission::Admitted)),
+            }],
+        );
+        admission
     }
 
     /// Computes per-node dependency bitmasks for all demanded nodes in `plan` rooted at `root`.

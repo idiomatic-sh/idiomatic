@@ -16,6 +16,7 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::constants::FILE_COLUMN_NAME;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::RequestPlace;
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::{FilePath, SourcePath};
 use ryo_operators::{
@@ -572,18 +573,24 @@ where
 
 /// Sub-service owning the injected catalog for materializing packed closed project relations.
 #[derive(Debug)]
-pub(crate) struct JoinedService<Cat> {
+pub(crate) struct JoinedService<Cat, I> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
+    /// Production measurement adapter.
+    instruments: I,
 }
 
-impl<Cat> JoinedService<Cat>
+impl<Cat, I> JoinedService<Cat, I>
 where
     Cat: Catalog,
+    I: Instruments,
 {
     /// Constructs a joined table materialization service owning `catalog`.
-    pub(crate) const fn new(catalog: Arc<Cat>) -> Self {
-        Self { catalog }
+    pub(crate) const fn new(catalog: Arc<Cat>, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
     }
 
     /// Re-numbers a packed closed project relation into the active worker's file and word numbering
@@ -593,6 +600,25 @@ where
     ///
     /// Returns [`FileRefusal`] if interning a project path exceeds `u32::MAX`.
     pub(crate) fn materialize_project_table<S>(
+        &self,
+        relation: Relation,
+        collected: &CollectedPopulation<S::Packed>,
+        packed: &S::Packed,
+        shard_paths: &mut ShardPaths<'_>,
+        words: &mut Dictionary,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<S::Table, FileRefusal>
+    where
+        S: Tables,
+    {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::materialize_project_table)).into(),
+            || self.renumber_project_rows(relation, collected, packed, shard_paths, words, buffers),
+        )
+    }
+
+    /// Translate collected paths and word IDs before populating the worker table.
+    fn renumber_project_rows<S>(
         &self,
         relation: Relation,
         collected: &CollectedPopulation<S::Packed>,

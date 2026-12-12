@@ -44,6 +44,8 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.cross_file.budget.check" = "src/cross_file/concepts/budget/service.rs"
 "engine.cross_file.joined.number" = "src/cross_file/concepts/framing/service.rs"
 "engine.cross_file.locate" = "src/cross_file/concepts/readiness/service.rs"
+"engine.cross_file.admit_evaluation" = "src/cross_file/concepts/repeats/service.rs"
+"engine.cross_file.materialize" = "src/cross_file/concepts/joined/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 12
@@ -75,6 +77,8 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.cross_file.budget.check" = 1
 "engine.cross_file.joined.number" = 1
 "engine.cross_file.locate" = 1
+"engine.cross_file.admit_evaluation" = 1
+"engine.cross_file.materialize" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -611,6 +615,30 @@ point = "cross_file.locate"
 calls = 1
 counts = { rows_in = 26 }
 
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "engine.cross_file.admit_evaluation"
+point = "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.materialize"
+point = "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.visit_and_publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
@@ -641,3 +669,5 @@ counts = { rows_in = 26 }
 "engine.cross_file.budget.check" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.joined.number" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.locate" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.admit_evaluation" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.materialize" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
