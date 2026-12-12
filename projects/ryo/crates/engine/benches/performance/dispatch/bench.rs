@@ -260,3 +260,10 @@ single_dispatch!(
     "screen.checks.row_guards",
     |capture, kit| screen::branch_case(capture, kit, Branch::Recovered)
 );
+single_dispatch!(
+    PublishFrontier,
+    scan::ScanReplay,
+    "engine.scan.rule.frontier",
+    "execute.rule.frontier",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);

@@ -9,10 +9,10 @@ use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::FileVisitService;
 use super::concepts::file_visit::types::{ScanScratch, SharedScan};
+use super::concepts::outcomes::service::inc_rule;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
-use super::concepts::rule_dispatch::service::inc_rule;
 use super::concepts::screening_pass::interface::ScreeningPass;
 use super::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
 use super::types::{

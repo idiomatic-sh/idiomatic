@@ -19,8 +19,11 @@ use crate::scan::concepts::crossing_origins::types::{
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
+use crate::scan::concepts::outcomes::service::{
+    FrontierPublisher, inc_rule, maybe_push_empty_request_witness,
+};
 use crate::scan::concepts::outcomes::types::{
-    FileAnswers, PartialRead, RuleAnswer, RuleCount, RuleOutcome, ScanCounters,
+    FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::rule_eval::types::{
@@ -148,88 +151,6 @@ where
     }
 }
 
-/// Finalizes counters, queues a non-empty or partial/refused [`QueuedFrontier`] (leaving
-/// partial-free empty cut frontiers implicit), and returns its local [`RuleAnswer`].
-fn finish_cut_rule_frontier<S, P, O, Loc>(
-    target: &RuleTarget<'_, S, P, O>,
-    carry_error: Option<FileRefusal>,
-    inputs_carried: Option<Vec<CarriedInput>>,
-    partials: Vec<PartialRead>,
-    muts: &mut RuleMutable<'_, S, Loc>,
-) -> RuleAnswer<S>
-where
-    S: Tables,
-{
-    let (frontier_kind, answer) = if let Some(refusal) = carry_error {
-        inc_rule(&mut muts.counters.refused);
-        (
-            Some(QueuedFrontierKind::Refused(refusal.clone())),
-            RuleAnswer::Refused(refusal),
-        )
-    } else {
-        let kind = if let Some(inputs) = inputs_carried {
-            inc_rule(&mut muts.counters.productive);
-            let frontier_partials = if partials.is_empty() {
-                Vec::new()
-            } else {
-                partials.clone()
-            };
-            Some(QueuedFrontierKind::Rows {
-                inputs,
-                partial: frontier_partials,
-            })
-        } else {
-            inc_rule(&mut muts.counters.empty);
-            if partials.is_empty() {
-                maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
-                None
-            } else {
-                Some(QueuedFrontierKind::Empty {
-                    partial: partials.clone(),
-                })
-            }
-        };
-        (kind, RuleAnswer::Empty { partial: partials })
-    };
-    if let Some(kind) = frontier_kind {
-        muts.queued_frontiers.push(QueuedFrontier {
-            binding: target.enabled.binding,
-            request: target.enabled.request,
-            group: Some(target.key),
-            kind,
-        });
-    }
-    answer
-}
-
-/// Records at most one partial-free `Empty` witness per `(file, request)` when no frontier has
-/// yet been queued for `enabled.request`, so `CrossFile` can distinguish a completed empty scan
-/// from an aborted or never-visited file without materializing one slot per empty cut rule.
-fn maybe_push_empty_request_witness(
-    enabled: &EnabledRule,
-    queued_frontiers: &mut Vec<QueuedFrontier>,
-) {
-    if queued_frontiers
-        .iter()
-        .any(|queued| queued.request == enabled.request)
-    {
-        return;
-    }
-    queued_frontiers.push(QueuedFrontier {
-        binding: enabled.binding,
-        request: enabled.request,
-        group: None,
-        kind: QueuedFrontierKind::Empty {
-            partial: Vec::new(),
-        },
-    });
-}
-
-/// Helper to increment a [`RuleCount`] by one.
-pub(crate) fn inc_rule(count: &mut RuleCount) {
-    *count = RuleCount::from(u64::from(*count).saturating_add(1_u64));
-}
-
 /// Adds `buffers`' current `step_runs` and `nodes_made` into `counters` before an `ended()` reset.
 pub(crate) fn flush_buffer_counts<S>(buffers: &FileBuffers<S>, counters: &mut ScanCounters)
 where
@@ -349,6 +270,8 @@ enum ResolvedBound {
 pub(crate) struct RuleDispatchService<Runner, Op, I> {
     /// Publishes exact screen candidates.
     publisher: LocationPublisher<I>,
+    /// Split frontier publication and accounting.
+    frontiers: FrontierPublisher<I>,
     /// Per-rule operator evaluation sub-service.
     eval: RuleEvalService<Runner, Op, I>,
     /// Measuring adapter.
@@ -372,6 +295,7 @@ where
     pub(crate) fn new(runner: Runner, operators: Op, instruments: I) -> Self {
         let eval = RuleEvalService::new(runner, operators, instruments.clone());
         Self {
+            frontiers: FrontierPublisher::new(instruments.clone()),
             publisher: LocationPublisher::new(instruments.clone()),
             eval,
             instruments,
@@ -816,7 +740,8 @@ where
         );
         self.instruments.leave(carry_start, &[]);
 
-        finish_cut_rule_frontier(target, carry_error, inputs_carried, partials, muts)
+        self.frontiers
+            .finish_cut_rule_frontier(target, carry_error, inputs_carried, partials, muts)
     }
 
     /// Evaluates one crossing step, enforcing its [`CrossingBound`] and [`BoundKey`] filters

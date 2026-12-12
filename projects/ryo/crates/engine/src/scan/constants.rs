@@ -201,3 +201,6 @@ pub(crate) const POINT_EXECUTE_SCAN_RESET_FACTS: &[u8] = b"execute.scan.reset_fa
 pub(crate) const WIRE_OUTCOME_COMPUTED: &[u8] = b"computed";
 /// Selection already interned by this worker.
 pub(crate) const WIRE_OUTCOME_REUSED: &[u8] = b"reused";
+
+/// Publish one split rule frontier and account for its local answer.
+pub(crate) const POINT_EXECUTE_RULE_FRONTIER: &[u8] = b"execute.rule.frontier";

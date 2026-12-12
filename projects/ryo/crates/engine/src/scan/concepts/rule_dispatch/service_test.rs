@@ -1,6 +1,6 @@
-//! Unit tests for `RuleDispatchService`, `inc_rule`, and `flush_buffer_counts`.
+//! Unit tests for `RuleDispatchService` and `flush_buffer_counts`.
 
-use super::service::{RuleDispatchService, flush_buffer_counts, inc_rule};
+use super::service::{RuleDispatchService, flush_buffer_counts};
 use super::types::{PopulatedLayouts, QueuedFrontierKind, RuleDispatchState, RuleLoopContext};
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::crossing_origins::types::CarriedBlock;
@@ -10,7 +10,7 @@ use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::FrozenScan;
 use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, RuleCount, ScanCounters,
+    BindingPlace, FileAnswers, OpenCounters, RuleAnswer, ScanCounters,
 };
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::{BindingRefusal, FileRefusal};
@@ -177,14 +177,6 @@ fn make_empty_file<'a>(
         executable: Ok(ExecutablePermission::NotExecutable),
         root,
     }
-}
-
-#[test]
-fn inc_rule_increments_monotonically() {
-    let mut count = RuleCount::from(0_u64);
-    inc_rule(&mut count);
-    inc_rule(&mut count);
-    assert_eq!(count, RuleCount::from(2_u64));
 }
 
 #[test]
