@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
@@ -65,6 +66,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
 "plan.typing.headings" = 1
 "plan.typing.source" = 1
@@ -275,7 +277,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "ccb2f08f16e622283751c03635b0a3f6bfaf8e285808dde862c32daa453482af"
+sha256 = "5eec99a8ea5bb532b79727939a0604d60de4a80cec99f288af3fe70c99ed90f1"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1639,7 +1641,32 @@ point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
 calls = 10
 counts = {}
 
+[[points]]
+operation = "plan.typing.bounds"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]

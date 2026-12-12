@@ -484,3 +484,34 @@ impl ReplayCase<ryo_replay::RecordingKit> for ReshapeTypesReplay {
         );
     }
 }
+
+/// Check both numeric columns produced by a span projection.
+pub(crate) struct BoundsTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for BoundsTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.bounds");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/bounds.ryoql",
+            "TYPED-BOUNDS\t",
+            kit.at_point("ryo_plan::typing::concepts::grouping::service::type_span_bounds"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed("bounds-headings", "TYPED-BOUNDS", expected, &actual, checks);
+    }
+}

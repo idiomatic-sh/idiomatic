@@ -19,7 +19,7 @@ use crate::typing::concepts::graph::service::{
 };
 use crate::typing::concepts::grouping::service::type_group_or_order;
 use crate::typing::concepts::grouping::service::{
-    type_fits_rendered, type_render_syntax, type_span_between, type_span_bounds,
+    BoundsTypes, type_fits_rendered, type_render_syntax, type_span_between,
 };
 use crate::typing::concepts::patterns::service::{type_replace, type_source_matches};
 use crate::typing::concepts::reshape::service::ReshapeTypes;
@@ -41,6 +41,8 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) struct CallTypes<I> {
     /// Shared with the typing service.
     instruments: I,
+    /// Check both numeric columns produced by a span projection.
+    bounds: BoundsTypes<I>,
     /// Derive column types and order for table reshaping operators.
     reshape: ReshapeTypes<I>,
 }
@@ -50,6 +52,7 @@ impl<I: Instruments> CallTypes<I> {
     pub(crate) fn new(instruments: I) -> Self {
         Self {
             reshape: ReshapeTypes::new(instruments.clone()),
+            bounds: BoundsTypes::new(instruments.clone()),
             instruments,
         }
     }
@@ -68,7 +71,7 @@ impl<I: Instruments> CallTypes<I> {
                 OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
                 OP_FITS_RENDERED => type_fits_rendered(state, name, call),
                 OP_SPAN_BETWEEN => type_span_between(state, name, call),
-                OP_SPAN_BOUNDS => type_span_bounds(state, name, call),
+                OP_SPAN_BOUNDS => self.bounds.type_span_bounds(state, name, call),
                 OP_SOURCE_MATCHES => type_source_matches(state, name, call),
                 OP_REPLACE => type_replace(state, name, call),
                 OP_UNION | OP_INTERSECTION | OP_DIFFERENCE => type_set_op(state, name, call),

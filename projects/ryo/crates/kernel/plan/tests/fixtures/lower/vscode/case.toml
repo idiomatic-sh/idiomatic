@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
@@ -65,6 +66,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
 "plan.typing.headings" = 1
 "plan.typing.source" = 1
@@ -275,7 +277,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "41e5002aca07be7b409f870c58c71f071820721a45039ce0152fd56fb7f04168"
+sha256 = "f3bc34c4b8268f1261cffc07a72efea691d1a1b3c13728681b97899d58608c1f"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1624,7 +1626,32 @@ point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
 calls = 4
 counts = {}
 
+[[points]]
+operation = "plan.typing.bounds"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 14
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 14
+counts = {}
+
 [expected_outputs]
+"plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]

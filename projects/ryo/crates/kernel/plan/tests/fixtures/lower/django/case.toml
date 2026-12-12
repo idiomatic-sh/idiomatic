@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
@@ -65,6 +66,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
 "plan.typing.headings" = 1
 "plan.typing.source" = 1
@@ -271,7 +273,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "3b6bc6170e475014fa2caf7131198fb9d0e721d8794c8a67f57adc4601cd6214"
+sha256 = "76b6dba72fcf6959f8430ff2feb329f33941b1f65ba3417c16e4f3c79fd63f85"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1696,7 +1698,32 @@ point = "ryo_plan::typing::concepts::reshape::service::type_reshape"
 calls = 31
 counts = {}
 
+[[points]]
+operation = "plan.typing.bounds"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
+calls = 3
+counts = {}
+
 [expected_outputs]
+"plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]

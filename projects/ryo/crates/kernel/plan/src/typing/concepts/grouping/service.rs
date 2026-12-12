@@ -17,6 +17,7 @@ use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgPresence, ColumnKey, NativeEdges, OpName, SlotName, TypedStep, TypingState, UniqueArgError,
 };
+use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::CellKind;
@@ -247,44 +248,62 @@ pub(crate) fn type_span_between(
     })
 }
 
-/// Type `span-bounds`.
-pub(crate) fn type_span_bounds(
-    state: &TypingState<'_>,
-    name: &StepName,
-    call: &Call,
-) -> Result<TypedStep, TypingError> {
-    check_unique_args(
-        call,
-        &[
-            SlotName(ARG_FROM),
-            SlotName(ARG_SPAN),
-            SlotName(ARG_START_OUTPUT),
-            SlotName(ARG_END_OUTPUT),
-        ],
-        UniqueArgError::SpanBounds,
-    )?;
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let span_name = arg_word(call, SlotName(ARG_SPAN))?;
-    let span = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
-    if span.kind != CellKind::Span {
-        return Err(TypingError::KindMismatch { span: call.span });
+/// Check both numeric columns produced by a span projection.
+#[derive(Debug)]
+pub(crate) struct BoundsTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> BoundsTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let start_out = arg_word(call, SlotName(ARG_START_OUTPUT))?;
-    let end_out = arg_word(call, SlotName(ARG_END_OUTPUT))?;
-    ensure_new_column(&from.fields, ColumnKey(&start_out.0), call.span)?;
-    ensure_new_column(&from.fields, ColumnKey(&end_out.0), call.span)?;
-    if start_out == end_out {
-        return Err(TypingError::DuplicateOutput {
-            name: WrittenText::from(end_out.0),
-            span: call.span,
-        });
+
+    /// Type `span-bounds`.
+    pub(crate) fn type_span_bounds(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_span_bounds)).into();
+        self.instruments.measure(point, || {
+            check_unique_args(
+                call,
+                &[
+                    SlotName(ARG_FROM),
+                    SlotName(ARG_SPAN),
+                    SlotName(ARG_START_OUTPUT),
+                    SlotName(ARG_END_OUTPUT),
+                ],
+                UniqueArgError::SpanBounds,
+            )?;
+            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+            let span_name = arg_word(call, SlotName(ARG_SPAN))?;
+            let span = find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+            if span.kind != CellKind::Span {
+                return Err(TypingError::KindMismatch { span: call.span });
+            }
+            let start_out = arg_word(call, SlotName(ARG_START_OUTPUT))?;
+            let end_out = arg_word(call, SlotName(ARG_END_OUTPUT))?;
+            ensure_new_column(&from.fields, ColumnKey(&start_out.0), call.span)?;
+            ensure_new_column(&from.fields, ColumnKey(&end_out.0), call.span)?;
+            if start_out == end_out {
+                return Err(TypingError::DuplicateOutput {
+                    name: WrittenText::from(end_out.0),
+                    span: call.span,
+                });
+            }
+            from.fields.push(open_col(start_out, CellKind::Number));
+            from.fields.push(open_col(end_out, CellKind::Number));
+            Ok(TypedStep {
+                name: Some(name.clone()),
+                fields: from.fields,
+                scope: from.scope,
+                native_edges: NativeEdges::Other,
+            })
+        })
     }
-    from.fields.push(open_col(start_out, CellKind::Number));
-    from.fields.push(open_col(end_out, CellKind::Number));
-    Ok(TypedStep {
-        name: Some(name.clone()),
-        fields: from.fields,
-        scope: from.scope,
-        native_edges: NativeEdges::Other,
-    })
 }
