@@ -18,7 +18,7 @@ mod ordered_current;
 mod ordered_study;
 mod suites;
 
-/// Restore and check all eleven measured service and hot-operator boundaries.
+/// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let run_dir = manifest_dir.join("tests/fixtures/run");
@@ -31,7 +31,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let partition = ryo_replay::Capture::manifest(&kernels_dir.join("heavy-partition"));
     suite.run::<run::PartitionReplay<false>>(&partition)?;
     suite.run::<run::PartitionReplay<true>>(&partition)?;
-    prepare::syntax_replays(&mut suite, &kernels_dir)?;
+    syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
     suite.run::<run::KindReplay<false>>(&native_kind)?;
     suite.run::<run::KindReplay<true>>(&native_kind)?;
@@ -239,3 +239,137 @@ kernel_subjects!(
     kernel_words => Words,
     kernel_worklist => Worklist,
 );
+
+use prepare::{HitReplay, PrefixReplay, PrefixTarget};
+use ryo_replay::{OperationId, ReplayError};
+
+/// Pair one syntax operation with its exact point and fixture.
+macro_rules! syntax_case {
+    ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
+        struct $case;
+        impl PrefixTarget for $case {
+            const OPERATION: OperationId = OperationId::new($op);
+            const POINT: &'static str = $point;
+        }
+        $suite.run::<$replay<$case>>(&$manifest)?;
+    };
+}
+
+/// Register each syntax entry with the capture and preparation phase it needs.
+fn syntax_replays(
+    suite: &mut ryo_replay::Suite,
+    directory: &std::path::Path,
+) -> Result<(), ReplayError> {
+    edge_replays(suite, directory)?;
+    let aliases = ryo_replay::Capture::manifest(&directory.join("prefix-aliases"));
+    let union = ryo_replay::Capture::manifest(&directory.join("prefix-union"));
+    let sibling = ryo_replay::Capture::manifest(&directory.join("prefix-sibling"));
+    syntax_case!(suite;
+        PrefixReplay,
+        BindSibling,
+        sibling,
+        "prepare.bind-sibling",
+        "ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        UnifyProbe,
+        sibling,
+        "prepare.unify-probe",
+        "ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        CompilePrefix,
+        aliases,
+        "prepare.compile-prefix",
+        "ryo_operators::prepare::concepts::prefix::service::compile_program"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        BindKinds,
+        aliases,
+        "prepare.bind-kinds",
+        "ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        IndexPrefix,
+        aliases,
+        "prepare.index-prefix",
+        "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        RegisterUnion,
+        union,
+        "prepare.register-union",
+        "ryo_operators::prepare::concepts::prefix_expand::service::register_union_matcher"
+    );
+    syntax_case!(suite;
+        HitReplay,
+        WriteHits,
+        aliases,
+        "run.write-prefix-hits",
+        "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples"
+    );
+    syntax_case!(suite;
+        HitReplay,
+        DispatchHits,
+        aliases,
+        "run.materialize-prefix",
+        "ryo_operators::run::concepts::prefix::service::try_materialize"
+    );
+    syntax_case!(suite;
+        HitReplay,
+        UnionHits,
+        union,
+        "run.prefix-union",
+        "ryo_operators::run::concepts::prefix_union::service::materialize_union"
+    );
+    Ok(())
+}
+
+/// Check each stage of the captured edge query against its ordered answer.
+fn edge_replays(
+    suite: &mut ryo_replay::Suite,
+    directory: &std::path::Path,
+) -> Result<(), ReplayError> {
+    let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
+    syntax_case!(suite;
+        PrefixReplay,
+        ActivePass,
+        edge,
+        "run.active-pass",
+        "ryo_operators::run::concepts::prefix_eval::service::run_active_pass"
+    );
+    syntax_case!(suite;
+        HitReplay,
+        EvaluatePattern,
+        edge,
+        "run.evaluate-pattern",
+        "ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        BindNodes,
+        edge,
+        "prepare.bind-nodes",
+        "ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        ResolvePattern,
+        edge,
+        "prepare.resolve-pattern",
+        "ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"
+    );
+    syntax_case!(suite;
+        PrefixReplay,
+        JoinPrefix,
+        edge,
+        "prepare.join-prefix",
+        "ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"
+    );
+    Ok(())
+}
