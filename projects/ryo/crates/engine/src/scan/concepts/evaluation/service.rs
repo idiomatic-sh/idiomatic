@@ -11,13 +11,13 @@ use crate::scan::concepts::crossing_origins::types::{
     SinkCallback, SinkEvent,
 };
 use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::file_inputs::types::LazyFillState;
+use crate::scan::concepts::file_inputs::types::{FileFactCache, LazyFillState, RelationSlot};
 use crate::scan::concepts::file_relations::service::{
     copy_table_across_groups, named_shape, read_named_tables,
 };
 use crate::scan::concepts::file_relations::types::{
-    CatalogSnapshot, ExtentBounds, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext,
-    NamedReadResult,
+    CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
+    NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ScanScratch,
@@ -47,8 +47,13 @@ use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileProject, ManifestText, NoteRequest, SyntaxCompleteness,
     WalkRequest,
 };
-use ryo_operators::{FileBuffers, OperatorCatalog, Run};
-use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
+use ryo_operators::{
+    FileBuffers, NativeExtent, OperatorCatalog, PrefixPassInput, RelationInput, Run,
+};
+use ryo_relations::{
+    Expansions, FactForm, FileId, LanguageName, NodeExtent, Relation, RelationName, RowScope,
+    TreeReading,
+};
 use ryo_symbols::Lookup as _;
 use ryo_table::{Count, RowCount, TableWrite as _, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
@@ -915,6 +920,7 @@ where
             loop_ctx.file.language,
             canonical_order,
         );
+        run_group_prefix_passes(loop_ctx, lent.as_ref(), &mut state);
         let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
@@ -1143,5 +1149,210 @@ fn release_turns_through<S>(
         && let Some(slice) = schedule.nodes.get(lo.0..hi.0)
     {
         ryo_operators::run::service::release_frame_nodes(buffers, slice);
+    }
+}
+
+/// Resolves the active [`NativeExtent`] for `relation` using the same contract as `FileInputs::native_extent`.
+fn resolve_prefix_native_extent<S>(
+    bound: &ryo_programs::BoundPrograms,
+    walk: &LanguageWalkSnapshot,
+    catalog: &CatalogSnapshot,
+    cache: &FileFactCache<S>,
+    relation: RelationInput,
+) -> NativeExtent
+where
+    S: Tables,
+{
+    let resolve_tree_extent = |rel: Relation| match catalog.tree_reading(rel) {
+        TreeReading::Nodes | TreeReading::Edges | TreeReading::Places | TreeReading::TokenLinks => {
+            match catalog.fact_form(rel) {
+                Some(FactForm::NodeTable(_)) => {
+                    let expansions = if walk.expansions_included.contains(&rel) {
+                        Expansions::Included
+                    } else {
+                        Expansions::Excluded
+                    };
+                    match catalog.effective_extent(rel, expansions) {
+                        NodeExtent::Own => NativeExtent::Own,
+                        NodeExtent::Embedded => NativeExtent::Whole,
+                    }
+                }
+                Some(FactForm::Filled { .. }) | None => NativeExtent::Own,
+            }
+        }
+        TreeReading::Filled => NativeExtent::Filled,
+    };
+    match ryo_programs::input(bound, relation) {
+        ryo_programs::InputSource::Absent => match walk.input_relations.get(&relation).copied() {
+            Some(rel) => resolve_tree_extent(rel),
+            None => {
+                if walk.expansions_included.iter().any(|&rel| {
+                    matches!(catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
+                        && catalog.effective_extent(rel, Expansions::Included)
+                            == NodeExtent::Embedded
+                }) {
+                    NativeExtent::Whole
+                } else {
+                    NativeExtent::Own
+                }
+            }
+        },
+        ryo_programs::InputSource::Named(_)
+        | ryo_programs::InputSource::Project(_)
+        | ryo_programs::InputSource::Hosted(_) => NativeExtent::Filled,
+        ryo_programs::InputSource::Filled(rel) => {
+            let ordinal = catalog.number_of(rel);
+            if matches!(
+                cache.slot(ordinal).and_then(std::cell::OnceCell::get),
+                Some(RelationSlot::Table(_))
+            ) {
+                return NativeExtent::Filled;
+            }
+            resolve_tree_extent(rel)
+        }
+    }
+}
+
+/// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
+fn activate_surviving_prefix_roots<S, H, P, O>(
+    loop_ctx: &RuleLoopContext<'_, S, P, O>,
+    state: &mut RuleDispatchState<'_, '_, S, H>,
+) where
+    S: Tables,
+{
+    let shared = state.shared.state();
+    for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+        if loop_ctx
+            .initial_refusals
+            .contains_key(&Count::from(rule_idx))
+        {
+            continue;
+        }
+        let verdict = loop_ctx
+            .verdicts
+            .get(rule_idx)
+            .copied()
+            .unwrap_or(Verdict::Run);
+        if verdict == Verdict::Skip {
+            continue;
+        }
+        let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language: loop_ctx.file.language,
+        };
+        let has_layout_partials = matches!(spec.layout, BindingLayout::Selected(layout_idx)
+            if loop_ctx
+                .populated
+                .partials
+                .get(&GroupLayoutKey {
+                    group: key,
+                    layout: layout_idx,
+                })
+                .is_some_and(|list| !list.is_empty()));
+        let has_named_partials = loop_ctx
+            .group_named
+            .get(&key)
+            .is_some_and(|res| !res.partials.is_empty());
+        if has_layout_partials || has_named_partials || verdict == Verdict::DeferredEmpty {
+            continue;
+        }
+        let (Some(group), Some(worker_group)) =
+            (shared.groups.get(&key), state.groups.get_mut(&key))
+        else {
+            continue;
+        };
+        let plan = ryo_programs::bound_plan(&group.bound);
+        if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
+            continue;
+        }
+        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+            continue;
+        };
+        match ryo_programs::bound_cut(&group.bound, binding_num) {
+            ryo_plan::RuleCut::FileLocal => {
+                if verdict == Verdict::ExactCandidate && spec.layout == BindingLayout::NoneNeeded {
+                    continue;
+                }
+                let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
+                ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
+            }
+            ryo_plan::RuleCut::Split(cut) => {
+                for crossing in &cut.crossing {
+                    let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
+                    ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
+                }
+            }
+            ryo_plan::RuleCut::ProjectOnly => {}
+        }
+    }
+}
+
+/// Executes the fused single-pass syntax prefix pass once per prepared group on whole-parse files.
+fn run_group_prefix_passes<S, H, P, O, F>(
+    loop_ctx: &RuleLoopContext<'_, S, P, O>,
+    lent: Option<&LentFile<'_, F>>,
+    state: &mut RuleDispatchState<'_, '_, S, H>,
+) where
+    S: Tables,
+    F: FactAccess,
+{
+    if loop_ctx.syntax_rejected == Presence::Present {
+        return;
+    }
+    let Some(lent_file) = lent else {
+        return;
+    };
+    let shared = state.shared.state();
+    let mut any_matchers = Presence::Absent;
+    for (key, worker_group) in state.groups.iter_mut() {
+        if key.language != loop_ctx.file.language {
+            continue;
+        }
+        if let Some(group) = shared.groups.get(key)
+            && ryo_operators::prefix::has_matchers(ryo_programs::bound_plan(&group.bound))
+                == Presence::Present
+        {
+            ryo_operators::prefix::begin_active_selection(&mut worker_group.buffers);
+            any_matchers = Presence::Present;
+        }
+    }
+    if any_matchers == Presence::Absent {
+        return;
+    }
+    activate_surviving_prefix_roots(loop_ctx, state);
+    for (key, worker_group) in state.groups.iter_mut() {
+        if key.language != loop_ctx.file.language {
+            continue;
+        }
+        let Some(group) = shared.groups.get(key) else {
+            continue;
+        };
+        let plan = ryo_programs::bound_plan(&group.bound);
+        if ryo_operators::prefix::has_matchers(plan) == Presence::Absent {
+            continue;
+        }
+        let fact_cache = &worker_group.fact_cache;
+        ryo_operators::prefix::execute_active_pass(
+            plan,
+            &PrefixPassInput {
+                tree: lent_file.tree,
+                source: ryo_operators::OpenFileBytes::from(<&[u8]>::from(loop_ctx.source_bytes)),
+                kind_words: group.kind_words.as_slice(),
+                text_kinds: &group.text_kinds,
+            },
+            |rel| {
+                resolve_prefix_native_extent(
+                    &group.bound,
+                    &group.walk,
+                    &shared.catalog,
+                    fact_cache,
+                    rel,
+                )
+            },
+            &mut worker_group.buffers,
+        );
     }
 }

@@ -1,0 +1,53 @@
+//! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
+#![cfg(test)]
+
+use super::service::{build_kind_dispatch, compile_program};
+use super::types::{PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId};
+use crate::compare::types::LiteralWord;
+use crate::prepare::types::BoundGraph;
+use ryo_symbols::FrozenDictionary;
+use ryo_table::CellWord;
+use ryo_tree::Presence;
+
+#[test]
+fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
+    let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let empty = compile_program(&BoundGraph::default(), &[], &dict);
+    assert!(empty.matchers.is_empty());
+    assert!(empty.kind_offsets.is_empty());
+
+    let matchers = [
+        PrefixMatcher {
+            relation: 0.into(),
+            required_kinds: Box::from([LiteralWord(10)]),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+        },
+        PrefixMatcher {
+            relation: 0.into(),
+            required_kinds: Box::from([LiteralWord(10), LiteralWord(20)]),
+            condition: PrefixCondition::Always,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+        },
+    ];
+    let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];
+    let mut offsets: Vec<PrefixDispatchOffset> = Vec::new();
+    let mut entries: Vec<PrefixMatcherId> = Vec::new();
+    build_kind_dispatch(&matchers, &kind_words, &mut offsets, &mut entries);
+    assert_eq!(
+        offsets,
+        vec![
+            PrefixDispatchOffset(0),
+            PrefixDispatchOffset(2),
+            PrefixDispatchOffset(3)
+        ]
+    );
+    assert_eq!(
+        entries,
+        vec![PrefixMatcherId(0), PrefixMatcherId(1), PrefixMatcherId(1)]
+    );
+}

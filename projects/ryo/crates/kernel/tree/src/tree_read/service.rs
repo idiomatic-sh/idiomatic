@@ -141,6 +141,23 @@ pub fn kind_codes<I>(tree: &FileTree<I>) -> &[KindBits] {
     &tree.columns.kind
 }
 
+/// Report whether the finished tree contains any embedded language segments after its own elements.
+#[must_use = "Check presence before slicing tree positions to own_end."]
+///
+/// ```
+/// use ryo_tree::{FileTree, Presence, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
+/// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
+/// assert_eq!(ryo_tree::tree_read::service::has_embedded_segments(finished(&mut sink)), Presence::Absent);
+/// ```
+pub fn has_embedded_segments<I>(tree: &FileTree<I>) -> Presence {
+    if tree.columns.segments.is_empty() {
+        Presence::Absent
+    } else {
+        Presence::Present
+    }
+}
+
 /// The parser records inferred positions in ascending order.
 pub(crate) fn implied(positions: &super::schema::ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {

@@ -84,6 +84,11 @@ impl<I: Instruments> StopsService<I> {
         if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
             return StopAnswer::Proceed;
         }
+        if crate::run::concepts::prefix::service::is_known_empty(program, node, buffers, inputs)
+            == Presence::Present
+        {
+            return StopAnswer::Empty;
+        }
         let state = buffers.as_ref();
         if let Some(entry) = state.known.get(index)
             && entry.epoch == state.known_epoch

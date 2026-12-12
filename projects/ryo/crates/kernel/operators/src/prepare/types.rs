@@ -452,6 +452,8 @@ pub(crate) struct BoundGraph {
     pub emission: EmissionMode,
     /// Precomputed static closed partition-keyed subgraphs keyed by `PartitionTarget`.
     pub partition_subgraphs: rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry>,
+    /// Compiled CSR single-pass syntax prefix program over `Base(Tree(Elements))` chains.
+    pub prefix: crate::prepare::concepts::prefix::types::SyntaxPrefixProgram,
     /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
     /// cleared to `None` before preparation returns.
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,

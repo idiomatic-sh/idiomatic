@@ -378,6 +378,12 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
             crate::prepare::concepts::subgraph::service::precompute_partition_subgraphs(&graph);
         graph.as_mut().partition_subgraphs = partition_subgraphs;
         crate::prepare::concepts::subgraph::service::propagate_probe_reachability(&mut graph);
+        let prefix = crate::prepare::concepts::prefix::service::compile_program(
+            graph.as_ref(),
+            kind_words,
+            symbols,
+        );
+        graph.as_mut().prefix = prefix;
         Ok(graph)
     }
 

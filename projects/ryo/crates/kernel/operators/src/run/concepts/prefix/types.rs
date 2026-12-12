@@ -1,0 +1,116 @@
+//! Reusable worker-local scratch types for fused single-pass syntax prefix execution.
+
+use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::types::{
+    PrefixDispatchOffset, PrefixFingerprint, PrefixMatcherId,
+};
+use crate::prepare::concepts::steps::types::PlanNodeId;
+use ryo_table::Position;
+
+/// Generation stamp invalidating worker-local per-file or active-set prefix slots in O(1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrefixEpoch(pub u32);
+
+/// Offset into [`PrefixScratch::hit_positions`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PrefixHitOffset(pub u32);
+
+/// Nesting depth of `with_restricted_frame` suspending prefix shortcuts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrefixSuspendDepth(pub u32);
+
+/// One staged `(matcher, position)` hit collected during multi-kind or fused multi-matcher scans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PrefixHit {
+    /// Matcher that accepted `position`.
+    pub matcher: PrefixMatcherId,
+    /// Matched syntax tree element position.
+    pub position: Position,
+}
+
+/// Per-file evaluation status for one [`PrefixMatcherId`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MatcherEvalStatus {
+    /// Not evaluated in the current file.
+    #[default]
+    Unevaluated,
+    /// Bailed during evaluation (e.g. out-of-bounds span); delegate to `RunService`.
+    Fallback,
+    /// Evaluated under `NativeExtent::Own` with zero matches.
+    EmptyOwn,
+    /// Evaluated under `NativeExtent::Whole` with zero matches.
+    EmptyWhole,
+    /// Evaluated under `NativeExtent::Own` with matches in `hit_positions[hit_start..hit_end]`.
+    HitsOwn,
+    /// Evaluated under `NativeExtent::Whole` with matches in `hit_positions[hit_start..hit_end]`.
+    HitsWhole,
+    /// Staging hits in `multi_hits` under `NativeExtent::Own` until `finalize_multi_hits`.
+    MultiOwn,
+    /// Staging hits in `multi_hits` under `NativeExtent::Whole` until `finalize_multi_hits`.
+    MultiWhole,
+    /// Pure kind-only matcher evaluated non-empty under `NativeExtent::Own` (read from `FileTree` CSR).
+    AllKindsOwn,
+    /// Pure kind-only matcher evaluated non-empty under `NativeExtent::Whole` (read from `FileTree` CSR).
+    AllKindsWhole,
+}
+
+/// Epoch-stamped per-matcher result stored in [`PrefixScratch::states`] (16 bytes).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MatcherFileState {
+    /// Epoch matching [`PrefixScratch::file_epoch`] when valid for the open file.
+    pub epoch: PrefixEpoch,
+    /// Evaluation status and resolved native extent.
+    pub status: MatcherEvalStatus,
+    /// Inclusive start offset into [`PrefixScratch::hit_positions`].
+    pub hit_start: PrefixHitOffset,
+    /// Exclusive end offset into [`PrefixScratch::hit_positions`].
+    pub hit_end: PrefixHitOffset,
+}
+
+/// Worker-local lazily resolved CSR dispatch index used when `prepare` received empty `kind_words`.
+#[derive(Debug, Default)]
+pub(crate) struct PrefixKindDispatch {
+    /// Fingerprint of the `SyntaxPrefixProgram` this dispatch index was built for.
+    pub fingerprint: PrefixFingerprint,
+    /// Runtime `kind_words` snapshot this dispatch index was built against.
+    pub kind_words: Vec<LiteralWord>,
+    /// CSR offsets indexed by `u16 KindBits`.
+    pub kind_offsets: Vec<PrefixDispatchOffset>,
+    /// Flat CSR matcher entries.
+    pub kind_entries: Vec<PrefixMatcherId>,
+}
+
+/// Reusable worker-local scratch for single-pass syntax prefix execution and lazy materialization.
+#[derive(Debug, Default)]
+pub(crate) struct PrefixScratch {
+    /// Active per-file epoch (bumped in O(1) at file end).
+    pub file_epoch: PrefixEpoch,
+    /// Fingerprint of the `SyntaxPrefixProgram` that produced the active `file_epoch` states.
+    pub evaluated_fingerprint: PrefixFingerprint,
+    /// Active selection epoch (bumped in O(1) at each `begin_active_selection`).
+    pub active_epoch: PrefixEpoch,
+    /// Nesting depth of `with_restricted_frame`; non-zero suspends all prefix shortcuts.
+    pub suspended_depth: PrefixSuspendDepth,
+    /// Per-matcher per-file evaluation states indexed by `PrefixMatcherId`.
+    pub states: Vec<MatcherFileState>,
+    /// Per-matcher epoch marks indicating membership in `active_list`.
+    pub active_marks: Vec<PrefixEpoch>,
+    /// Dense deduplicated list of active `PrefixMatcherId`s for the current file.
+    pub active_list: Vec<PrefixMatcherId>,
+    /// Flat contiguous arena of matched tree positions (shrunk to `SOFT_CAP_PREFIX_HITS` in `ended`).
+    pub hit_positions: Vec<Position>,
+    /// Reusable staging buffer for multi-kind and multi-matcher hits (shrunk in `ended`).
+    pub multi_hits: Vec<PrefixHit>,
+    /// Reusable per-kind scratch listing active non-trivial matchers on the current kind.
+    pub kind_active: Vec<PrefixMatcherId>,
+    /// Cached CSR dispatch index built once per worker when `prepare` had empty `kind_words`.
+    pub dispatch_cache: PrefixKindDispatch,
+    /// Fingerprint of the program cached inside `root_matchers`.
+    pub root_cache_fp: PrefixFingerprint,
+    /// Cross-file worker cache mapping each rule root `PlanNodeId` to its frontier `PrefixMatcherId`s.
+    pub root_matchers: rustc_hash::FxHashMap<PlanNodeId, Box<[PrefixMatcherId]>>,
+    /// Reusable DFS stack for lazy root-matcher discovery.
+    pub walk_stack: Vec<PlanNodeId>,
+    /// Reusable visited set for lazy root-matcher discovery.
+    pub walk_visited: rustc_hash::FxHashSet<PlanNodeId>,
+}

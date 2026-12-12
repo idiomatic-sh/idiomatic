@@ -379,3 +379,29 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
         Presence::Present
     );
 }
+
+#[test]
+fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut writer_state = small(&mut tree);
+    let plain = finished(&mut writer_state);
+    assert_eq!(
+        super::service::has_embedded_segments(plain),
+        Presence::Absent
+    );
+
+    let _root = writer_state.embed(
+        1.into(),
+        EmbeddedText {
+            text: "x".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer_state.enter_node(3.into(), 0.into(), 0.into());
+    writer_state.leave_node(1.into());
+    let with_embed = finished(&mut writer_state);
+    assert_eq!(
+        super::service::has_embedded_segments(with_embed),
+        Presence::Present
+    );
+}

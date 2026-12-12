@@ -1,0 +1,77 @@
+//! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
+#![cfg(test)]
+
+use super::service::{bump_file_epoch, run_active_pass};
+use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::types::{
+    BytePredicate, PrefixAtom, PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
+    PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
+};
+use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
+use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
+use instrumentation::Off;
+use ryo_table::{CellWord, Count, Offset, Position};
+use ryo_tree::{FileTree, Presence, TreeWrite as _};
+
+#[test]
+fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
+    let mut scratch = PrefixScratch {
+        file_epoch: PrefixEpoch(u32::MAX),
+        ..PrefixScratch::default()
+    };
+    assert_eq!(bump_file_epoch(&mut scratch), PrefixEpoch(1));
+
+    let source = b"match_me other".to_vec();
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
+    sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
+    sink.token(
+        1_u16.into(),
+        0_u16.into(),
+        Offset::from(9),
+        Offset::from(14),
+    );
+    sink.leave_node(Offset::from(14));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+
+    let program = SyntaxPrefixProgram {
+        fingerprint: PrefixFingerprint(42),
+        kind_words_snapshot: Box::new([]),
+        kind_offsets: Box::new([]),
+        kind_entries: Box::new([]),
+        predicates: Box::from([BytePredicate::Eq(PrefixPatternBytes(
+            b"match_me".to_vec().into(),
+        ))]),
+        matchers: Box::from([PrefixMatcher {
+            relation: 0.into(),
+            required_kinds: Box::from([LiteralWord(101)]),
+            condition: PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(0))])),
+            reads_base_text: Presence::Present,
+            needs_text: Presence::Present,
+            needs_span: Presence::Absent,
+        }]),
+        node_to_binding: Box::new([]),
+        node_to_matcher: Box::new([]),
+    };
+    scratch.active_epoch = PrefixEpoch(1);
+    scratch.active_marks = vec![PrefixEpoch(1)];
+    scratch.active_list = vec![PrefixMatcherId(0)];
+
+    let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
+    let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
+    run_active_pass(
+        &program,
+        &PrefixPassInput {
+            tree: &tree,
+            source: OpenFileBytes::from(source.as_slice()),
+            kind_words: &kind_words,
+            text_kinds: &text_kinds,
+        },
+        |_| NativeExtent::Own,
+        &mut scratch,
+    );
+    assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
+    assert_eq!(scratch.hit_positions, vec![Position::from(1_u32)]);
+}
