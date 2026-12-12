@@ -1,15 +1,19 @@
 //! The writer of the adapter: converts `toml_parser` events into tree sink operations while reusing scratch buffers.
 
 use super::super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
-use super::super::schemas::scalar_kind;
+use super::super::schemas::{reports, scalar_kind};
 use super::super::types::{DecodeOutcome, Decoding, Opened, TableReadPhase, TokenPart};
+use super::super::types::{ParsedEvents, TomlPasses, TomlText};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{ByteSlice, Trees as _, TreesService};
 use ryo_language::{Count, Offset};
 use std::fmt::{Debug, Display, Formatter, Write as _};
 use toml_parser::decoder::{Encoding, ScalarKind};
+use toml_parser::parser::parse_document;
 use toml_parser::{ParseError, Raw, Source, Span};
 
 /// A tree the writer writes the parser's events into. Every byte before its end is in one token: the text no event spans is
@@ -352,5 +356,80 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
         } else {
             self.token(kind, span);
         }
+    }
+}
+
+/// Drive the event writer for a complete TOML source.
+pub(in super::super) trait ParseEvents {
+    /// Reads the events of `text` into `tree`, which already holds the document node, and closes the document.
+    fn parse_events<T>(
+        &self,
+        tree: T,
+        text: SyntaxSource<'_>,
+        writer_open: &mut Vec<Kind>,
+        held: &mut Vec<HeldSpace>,
+        decode_buf: &mut DecodeBuffer,
+        digit_buf: &mut DigitBuffer,
+    ) -> ParsedEvents<T>
+    where
+        T: TreeSink;
+}
+
+impl<I: ryo_language::Instruments> ParseEvents for TomlPasses<I> {
+    fn parse_events<T>(
+        &self,
+        tree: T,
+        text: SyntaxSource<'_>,
+        writer_open: &mut Vec<Kind>,
+        held: &mut Vec<HeldSpace>,
+        decode_buf: &mut DecodeBuffer,
+        digit_buf: &mut DigitBuffer,
+    ) -> ParsedEvents<T>
+    where
+        T: TreeSink,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TomlPasses.parse_events)
+            )));
+        // TOML is UTF-8: the library reads the text up to the first byte that is not, and the rest is text it could not read.
+        let readable_text = TreesService.readable_text(ByteSlice::from(text.0));
+        let content = TomlText(<&str>::from(readable_text.0));
+        let source = Source::new(content.0);
+        let tokens = source.lex().into_vec();
+        writer_open.clear();
+        writer_open.push(Kind::Node(Node::Toml));
+        held.clear();
+        decode_buf.0.clear();
+        digit_buf.0.clear();
+        let mut writer = EventWriter {
+            tree,
+            source,
+            open: writer_open,
+            held,
+            reading: TableReadPhase::Entries,
+            empty: None,
+            depth: Count::from(0_usize),
+            refused: Count::from(0_usize),
+            decode_buf,
+            digit_buf,
+            refusals: Vec::new(),
+        };
+        // The event pass builds the tree; what it reports, the recoverable parse below reports too, with what it means.
+        parse_document(&tokens, &mut writer, &mut |_: ParseError| {});
+        writer.close_all();
+        writer.flush();
+        writer.tree.finish(offset(Count::from(text.0.len())));
+        let reports = reports(content, &writer.refusals);
+        let parsed = ParsedEvents {
+            tree: writer.tree,
+            readable: Count::from(content.0.len()),
+            reports,
+        };
+        self.instruments.leave(mark, &[]);
+        parsed
     }
 }

@@ -1,7 +1,9 @@
 //! The file tree the walk writes: the tree of the writer's events, numbered as the engine's tree numbers it, each node and token
 //! with its role under the construct open.
 
-use super::super::writer::service::TreeSink;
+use super::super::constants::NOT_UTF8;
+use super::super::types::{ParsedEvents, TomlPasses};
+use super::super::writer::service::{TreeSink, offset};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -9,6 +11,7 @@ use crate::domain::file_view::types::{DecodedSlice, Decodings};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use ryo_language::{Count, NameText, SyntaxAcceptance};
 use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
 
 /// The tree written into the writer of a file's tree, and where its last token ends.
@@ -98,5 +101,47 @@ impl TreeSink for Numbered<'_, '_, '_, '_> {
         self.builder.token(kind_bits(kind), field, start, end);
         FileViewService.record(self.decodings, start, end, text);
         self.end = end;
+    }
+}
+
+/// Finalize the numbered tree with file diagnostics.
+pub(in super::super) trait PublishDiagnostics {
+    /// Publish the parser's diagnostics and acceptance on the completed numbered tree.
+    fn publish(&self, parsed: ParsedEvents<Numbered<'_, '_, '_, '_>>, bytes: Count);
+}
+
+impl<I: ryo_language::Instruments> PublishDiagnostics for TomlPasses<I> {
+    fn publish(&self, parsed: ParsedEvents<Numbered<'_, '_, '_, '_>>, bytes: Count) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TomlPasses.publish)
+            )));
+        let ParsedEvents {
+            tree,
+            readable,
+            reports,
+        } = parsed;
+        let length = offset(bytes);
+        let tree_writer = tree.builder;
+        let accepted = reports.is_empty() && usize::from(readable) == usize::from(bytes);
+        if usize::from(readable) < usize::from(bytes) {
+            tree_writer.diagnose(offset(readable), length, NameText::from(NOT_UTF8));
+        }
+        for report in reports {
+            tree_writer.diagnose(
+                offset(report.start),
+                offset(report.end),
+                NameText::from(report.message.0.as_str()),
+            );
+        }
+        tree_writer.set_syntax_acceptance(if accepted {
+            SyntaxAcceptance::Accepted
+        } else {
+            SyntaxAcceptance::Rejected
+        });
+        self.instruments.leave(mark, &[]);
     }
 }

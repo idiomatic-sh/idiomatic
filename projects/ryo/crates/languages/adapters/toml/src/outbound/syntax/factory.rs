@@ -3,10 +3,13 @@
 //! only by an edge.
 
 use super::adapters::toml_parser::adapter::SyntaxTomlParserAdapter;
+use super::adapters::toml_parser::types::TomlPasses;
 use super::interface::SyntaxPort;
 
 /// The `toml_parser` syntax adapter: the parser of the `toml` crate.
 #[must_use = "constructs the toml_parser syntax adapter"]
 pub(crate) fn toml_parser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
-    SyntaxTomlParserAdapter { instruments }
+    SyntaxTomlParserAdapter {
+        passes: TomlPasses { instruments },
+    }
 }

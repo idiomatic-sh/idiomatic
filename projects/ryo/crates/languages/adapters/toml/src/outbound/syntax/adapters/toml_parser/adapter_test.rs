@@ -1,13 +1,13 @@
 //! The `toml_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it,
 //! including all 733 pinned ABNF tree dumps in `tests/fixtures/standard/`.
 
-use super::adapter::SyntaxTomlParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::factory::toml_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, tree_of};
 use ryo_language::{FileTree, Position, TreeRead as _, TreeText as _};
 use std::borrow::Cow;
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 /// What a row reads: a text whose elements are listed, a text held to a dump written out, or every file pinned.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// Published diagnostics, including a suffix the parser cannot decode.
+    Diagnostics(&'static [u8]),
     /// The elements of the text.
     Tree(&'static str),
     /// A text and a dump of the standard's tree of it, written as the reference tool prints it: our tree has the standard's, or not.
@@ -35,6 +37,18 @@ type Failure = ();
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_bad_utf8_suffix_does_not_hide_an_unclosed_header_in_the_prefix"),
+        word: Word::Succeeds,
+        input: || Given::Diagnostics(b"[package\n\xff"),
+        expect: Expect::Value(Cow::Borrowed("2")),
+    },
+    Case {
+        name: CaseName("a_complete_utf8_header_needs_no_diagnostic"),
+        word: Word::Succeeds,
+        input: || Given::Diagnostics(b"[package]\n"),
+        expect: Expect::Value(Cow::Borrowed("0")),
+    },
     Case {
         name: CaseName("a_key_value_is_a_node_with_its_key_and_its_value"),
         word: Word::Succeeds,
@@ -264,12 +278,7 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = tree_of(
-        &SyntaxTomlParserAdapter {
-            instruments: crate::fixtures::contract::QuietKit,
-        },
-        bytes,
-    );
+    let tree = tree_of(&toml_parser(crate::fixtures::contract::QuietKit), bytes);
     if dump.starts_with("refused") {
         let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
         let says = usize::from(tree.syntax_error_count()) > 0
@@ -319,17 +328,18 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
 /// Runs one adapter case.
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
+        Given::Diagnostics(bytes) => {
+            let tree = tree_of(&toml_parser(crate::fixtures::contract::QuietKit), bytes);
+            Ok(Cow::Owned(
+                usize::from(tree.syntax_error_count()).to_string(),
+            ))
+        }
         Given::Tree(text) => {
-            let shown = elements_of(
-                &SyntaxTomlParserAdapter {
-                    instruments: crate::fixtures::contract::QuietKit,
-                },
-                text,
-            )
-            .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-            .collect::<Vec<_>>()
-            .join(" ");
+            let shown = elements_of(&toml_parser(crate::fixtures::contract::QuietKit), text)
+                .iter()
+                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+                .collect::<Vec<_>>()
+                .join(" ");
             Ok(Cow::Owned(shown))
         }
         Given::Standard(text, dump) => {
@@ -366,8 +376,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxTomlParserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    });
+    check(&toml_parser(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }

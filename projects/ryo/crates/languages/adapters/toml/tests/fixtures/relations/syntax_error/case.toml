@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "41c0da0c3060dfabb2321abacb74a9bbb8f98027c3bd5e54b2459a7fbd9a00d5"
 
 [components]
+"toml.publish" = "src/outbound/syntax/adapters/toml_parser/walk/service.rs"
 "fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
 
 [operations]
+"toml.publish" = 1
 "fill.syntax_error" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"toml.publish" = ["decoded-rows"]
 "fill.syntax_error" = ["decoded-rows"]
+
+[entry_clocks]
+"toml.publish" = "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish"
+
+[[points]]
+operation = "toml.publish"
+point = "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish"
+calls = 1
+counts = {}

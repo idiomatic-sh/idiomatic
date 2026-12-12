@@ -10,34 +10,28 @@
 //! where it is, and a document it finds no error in is read as values, which says what is wrong with a number. The library's decoder reads every key and string; what it decodes cleanly is recorded for the readers of the file.
 //! The library's names stop here; what leaves is the language's own `Kind`.
 
-use super::constants::NOT_UTF8;
-use super::schemas::{event_kind, reports, string_kind};
-use super::types::{Decoding, Opened, ParsedEvents, TableReadPhase, TokenPart, TomlText};
-use super::walk::service::Numbered;
-use super::writer::service::{EventWriter, TreeSink, offset, start_of};
+use super::schemas::{event_kind, string_kind};
+use super::types::{Decoding, Opened, TableReadPhase, TokenPart, TomlPasses};
+use super::walk::service::{Numbered, PublishDiagnostics as _};
+use super::writer::service::{EventWriter, ParseEvents as _, TreeSink, start_of};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{
-    DecodeBuffer, Decodings, DigitBuffer, HeldSpace, ParserScratch,
-};
+use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
-    Trees as _, TreesService, WalkError,
-};
+use ryo_language::{Count, FileTreeWriter, Offset, TreeWrite as _, WalkError};
 use toml_parser::decoder::Encoding;
-use toml_parser::parser::{EventKind, EventReceiver, parse_document};
-use toml_parser::{ErrorSink, ParseError, Source, Span};
+use toml_parser::parser::{EventKind, EventReceiver};
+use toml_parser::{ErrorSink, Span};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
 pub(crate) struct SyntaxTomlParserAdapter<I> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    pub(crate) passes: TomlPasses<I>,
 }
 
 impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
@@ -185,54 +179,6 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
     }
 }
 
-/// Reads the events of `text` into `tree`, which already holds the document node, and closes the document.
-pub(super) fn parse_events<T>(
-    tree: T,
-    text: SyntaxSource<'_>,
-    writer_open: &mut Vec<Kind>,
-    held: &mut Vec<HeldSpace>,
-    decode_buf: &mut DecodeBuffer,
-    digit_buf: &mut DigitBuffer,
-) -> ParsedEvents<T>
-where
-    T: TreeSink,
-{
-    // TOML is UTF-8: the library reads the text up to the first byte that is not, and the rest is text it could not read.
-    let readable_text = TreesService.readable_text(ByteSlice::from(text.0));
-    let content = TomlText(<&str>::from(readable_text.0));
-    let source = Source::new(content.0);
-    let tokens = source.lex().into_vec();
-    writer_open.clear();
-    writer_open.push(Kind::Node(Node::Toml));
-    held.clear();
-    decode_buf.0.clear();
-    digit_buf.0.clear();
-    let mut writer = EventWriter {
-        tree,
-        source,
-        open: writer_open,
-        held,
-        reading: TableReadPhase::Entries,
-        empty: None,
-        depth: Count::from(0_usize),
-        refused: Count::from(0_usize),
-        decode_buf,
-        digit_buf,
-        refusals: Vec::new(),
-    };
-    // The event pass builds the tree; what it reports, the recoverable parse below reports too, with what it means.
-    parse_document(&tokens, &mut writer, &mut |_: ParseError| {});
-    writer.close_all();
-    writer.flush();
-    writer.tree.finish(offset(Count::from(text.0.len())));
-    let reports = reports(content, &writer.refusals);
-    ParsedEvents {
-        tree: writer.tree,
-        readable: Count::from(content.0.len()),
-        reports,
-    }
-}
-
 impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
     fn read(
         &self,
@@ -242,23 +188,19 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
         builder: &mut FileTreeWriter<'_>,
     ) -> Result<(), WalkError> {
         let mark = self
+            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxTomlParserAdapter.read)
             )));
-        let length = offset(Count::from(text.0.len()));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Toml)),
             field_bits(Field::None),
             Offset::from(0_u32),
         );
-        let ParsedEvents {
-            tree,
-            readable,
-            reports,
-        } = parse_events(
+        let parsed = self.passes.parse_events(
             Numbered::new(builder, decodings, &mut scratch.numbered_open),
             text,
             &mut scratch.writer_open,
@@ -266,24 +208,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
             &mut scratch.decode_buf,
             &mut scratch.digit_buf,
         );
-        let tree_writer = tree.builder;
-        let accepted = reports.is_empty() && usize::from(readable) == text.0.len();
-        if usize::from(readable) < text.0.len() {
-            tree_writer.diagnose(offset(readable), length, NameText::from(NOT_UTF8));
-        }
-        for report in reports {
-            tree_writer.diagnose(
-                offset(report.start),
-                offset(report.end),
-                NameText::from(report.message.0.as_str()),
-            );
-        }
-        tree_writer.set_syntax_acceptance(if accepted {
-            SyntaxAcceptance::Accepted
-        } else {
-            SyntaxAcceptance::Rejected
-        });
-        self.instruments.leave(mark, &[]);
+        self.passes.publish(parsed, Count::from(text.0.len()));
+        self.passes.instruments.leave(mark, &[]);
         Ok(())
     }
 }

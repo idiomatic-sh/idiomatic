@@ -89,3 +89,10 @@ pub(super) struct ParsedEvents<T> {
     /// What the library said is wrong with the document.
     pub reports: Vec<ParseReport>,
 }
+
+/// Whole-file TOML passes sharing the kit selected at provider construction.
+#[derive(Debug)]
+pub(crate) struct TomlPasses<I> {
+    /// Injected measuring kit.
+    pub(crate) instruments: I,
+}
