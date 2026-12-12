@@ -66,6 +66,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ExpectedOutcome::File(7)),
     },
     Case {
+        name: CaseName("base_url_resolves_without_any_paths_aliases"),
+        word: Word::Succeeds,
+        input: || ("plain/read.ts", "lib/b"),
+        expect: Expect::Value(ExpectedOutcome::File(1)),
+    },
+    Case {
+        name: CaseName("unrelated_paths_do_not_leak_into_a_base_only_configuration"),
+        word: Word::Succeeds,
+        input: || ("plain/read.ts", "@lib/c"),
+        expect: Expect::Value(ExpectedOutcome::Outside),
+    },
+    Case {
         name: CaseName("an_alias_of_an_extended_configuration_holds"),
         word: Word::Succeeds,
         input: || ("src/b.ts", "@lib/c"),
@@ -119,6 +131,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn packages() -> PackageSet {
     PackageSet {
         entries: vec![
+            Package {
+                manifest: ManifestPath("plain/tsconfig.json".into()),
+                declared: Declared {
+                    base_url: Some(ManifestPath("".into())),
+                    ..Declared::default()
+                },
+            },
             Package {
                 manifest: ManifestPath("base/tsconfig.json".into()),
                 declared: Declared {
