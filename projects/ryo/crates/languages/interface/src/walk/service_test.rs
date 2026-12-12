@@ -433,22 +433,39 @@ crate::fills! {
     }
 }
 
-#[derive(Clone, Default)]
-struct NestedFillProbe(Arc<AtomicUsize>);
+struct MethodDiagnostics;
+
+impl MethodDiagnostics {
+    crate::fills! {
+        method MethodDiagnostics, kit;
+        fn fill(file: &mut CountingState<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
+            use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
+            crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
+                .write_diagnostics(file.tree, file.file, words, rows);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct NestedFillProbe {
+    events: Arc<AtomicUsize>,
+    expected: instrumentation::PointName,
+}
 
 impl Instruments for NestedFillProbe {
     type Start = instrumentation::PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
-        let event = self.0.fetch_add(1, Ordering::SeqCst);
+        let event = self.events.fetch_add(1, Ordering::SeqCst);
         if point == instrumentation::point_literal(b"language.diagnostics.rows") {
             assert_eq!(event, 1, "diagnostics must enter inside the provider item");
         } else {
             assert_eq!(event, 0, "the item must enter first");
+            assert_eq!(point, self.expected);
         }
         point
     }
     fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
-        let event = self.0.fetch_add(1, Ordering::SeqCst);
+        let event = self.events.fetch_add(1, Ordering::SeqCst);
         if start == instrumentation::point_literal(b"language.diagnostics.rows") {
             assert_eq!(event, 2);
             let [count] = counts else {
@@ -464,7 +481,13 @@ impl Instruments for NestedFillProbe {
 
 #[test]
 fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
-    let kit = NestedFillProbe::default();
+    let kit = NestedFillProbe {
+        events: Arc::default(),
+        expected: instrumentation::PointName::from(concat!(
+            module_path!(),
+            "::CountingDiagnostics.fill"
+        )),
+    };
     let mut tree = FileTree::default();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(2));
     writer.enter_node(KindBits::from(1), NO_FIELD, Offset::from(0));
@@ -484,7 +507,31 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         &mut rows,
     );
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
-    assert_eq!(kit.0.load(Ordering::SeqCst), 4, "exactly one nested batch");
+    assert_eq!(
+        kit.events.load(Ordering::SeqCst),
+        4,
+        "exactly one nested batch"
+    );
+
+    let method_kit = NestedFillProbe {
+        events: Arc::default(),
+        expected: instrumentation::PointName::from(concat!(
+            module_path!(),
+            "::MethodDiagnostics.fill"
+        )),
+    };
+    let mut method_rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
+    MethodDiagnostics::fill(&method_kit, &mut file, &mut words, &mut method_rows);
+    assert_eq!(
+        method_kit.events.load(Ordering::SeqCst),
+        4,
+        "one nested method batch"
+    );
+    assert_ne!(
+        method_rows,
+        crate::connection::concepts::project_rows::types::ProjectFileRows::new()
+    );
+    assert_eq!(method_rows, rows);
 }
 
 #[derive(Clone, Default)]

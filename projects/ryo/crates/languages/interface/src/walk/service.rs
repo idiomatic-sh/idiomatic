@@ -16,13 +16,15 @@ impl super::interface::WalkScratch for () {
 /// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
 /// against `<Relation as RelationsItem>::KEYS`. The `method` form instruments a provider-local
 /// fill trait over its own borrowed file view using the same composition-root kit and point identity.
+/// Use `method Item, kit;` to borrow that kit inside the method body.
 #[macro_export]
 macro_rules! fills {
     (
-        method $item:ident;
+        method $item:ident $(, $worker:ident)?;
         fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
     ) => {
         fn $method(instruments: &impl $crate::Instruments, $( $arg: $ty ),*) {
+            $(let $worker = instruments;)?
             $crate::fills!(@measure instruments, $item.$method, $body)
         }
     };
