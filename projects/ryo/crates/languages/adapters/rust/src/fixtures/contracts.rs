@@ -90,9 +90,12 @@ pub(crate) fn walk() -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, Quie
 
 /// The production walk with a kit supplied by the unit test.
 #[must_use = "builds the Rust walk with the caller's instruments"]
-pub(crate) fn walk_with<I: Instruments>(
+pub(crate) fn walk_with<I>(
     instruments: I,
-) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>> {
+) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+where
+    I: Instruments,
+{
     RustWalk {
         ports: WalkPorts {
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS)),
