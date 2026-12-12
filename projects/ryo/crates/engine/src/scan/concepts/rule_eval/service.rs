@@ -25,7 +25,7 @@ use crate::scan::types::{ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
-use ryo_language::{FactSource, NumberedFile, Symbols};
+
 use ryo_operators::{
     BoundSource, FieldWords, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName,
     PlanNodeId, PreparedProgram, Run,
@@ -38,37 +38,6 @@ use ryo_table::{
 };
 use ryo_tree::{FileTree, Line, LineColumn, Presence, TreeRead as _};
 use std::cell::RefCell;
-
-impl<'a, F> LentFile<'a, F>
-where
-    F: FactSource,
-{
-    /// Unpacks a lent `NumberedFile` and its `Symbols` arena into a [`LentFile`].
-    #[must_use = "Pass LentFile into EvaluationService::evaluate_file_body."]
-    pub(crate) fn from_numbered(file: NumberedFile<'a, F>, symbols: &'a mut Symbols) -> Self {
-        let NumberedFile {
-            tree,
-            words,
-            fact_words,
-            named_words,
-            fields,
-            completeness,
-            notes,
-            facts,
-        } = file;
-        Self {
-            tree,
-            words,
-            fact_words,
-            named_words,
-            fields,
-            completeness,
-            notes,
-            facts,
-            symbols,
-        }
-    }
-}
 
 impl<'a, F> LentFile<'a, F>
 where

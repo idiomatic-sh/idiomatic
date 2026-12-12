@@ -42,6 +42,8 @@ pub(super) struct VisitConsumer<'a, 's, Pass, Runner, Op, I, S, L, H, P, O>
 where
     S: Tables,
 {
+    /// Recorder bound to the lent fact source.
+    pub(super) instruments: &'a I,
     /// Borrowed per-file evaluation service.
     pub(super) eval: &'a EvaluationService<Pass, Runner, Op, L, I>,
     /// File request being scanned.

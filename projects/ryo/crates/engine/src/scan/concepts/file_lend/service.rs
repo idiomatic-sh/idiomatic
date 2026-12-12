@@ -5,6 +5,7 @@ use super::types::{VisitConsumer, WorkerFile};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{SinkCallback, SinkEvent};
 use crate::scan::concepts::evaluation::service::EvaluationService;
+use crate::scan::concepts::fact_access::service::BoundFacts;
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
@@ -112,10 +113,22 @@ where
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
         if usize::from(self.delivered) == 1_usize {
+            let mut facts = BoundFacts::new(file.facts, self.instruments);
+            let lent = LentFile {
+                tree: file.tree,
+                words: file.words,
+                fact_words: file.fact_words,
+                named_words: file.named_words,
+                fields: file.fields,
+                completeness: file.completeness,
+                notes: file.notes,
+                facts: &mut facts,
+                symbols,
+            };
             self.result = Some(self.eval.evaluate_file_body(
                 self.file,
                 self.demand,
-                Some(LentFile::from_numbered(file, symbols)),
+                Some(lent),
                 self.scratch,
                 self.findings,
                 self.sink,
@@ -263,6 +276,7 @@ where
 
         let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
+            instruments: &self.instruments,
             eval: &self.eval,
             file: &file,
             demand,

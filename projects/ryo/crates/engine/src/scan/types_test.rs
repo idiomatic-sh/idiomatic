@@ -125,6 +125,7 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::RuleCoverage, b"execute.rule.coverage"),
         (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),
         (ScanPoint::RuleFrontier, b"execute.rule.frontier"),
+        (ScanPoint::FactFill, b"execute.facts.fill"),
         (ScanPoint::RuleCarry, b"execute.rule.carry"),
         (ScanPoint::CarryGather, b"execute.carry.gather"),
         (ScanPoint::RuleLocate, b"execute.rule.locate"),

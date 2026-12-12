@@ -63,6 +63,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<dispatch::ResolveDemand>(&dir)?;
     suite.run_corpus_matrix::<dispatch::PublishFrontier>(&dir)?;
     suite.run_corpus_matrix::<dispatch::RuleCoverage>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::FillCatalog>(&dir)?;
     suite.run_corpus_matrix::<dispatch::OpenWorker>(&dir)?;
     suite.run_corpus_matrix::<dispatch::JoinRequests>(&dir)?;
     suite.run_corpus_matrix::<dispatch::JoinHandovers>(&dir)?;

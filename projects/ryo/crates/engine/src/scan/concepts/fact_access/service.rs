@@ -181,3 +181,74 @@ impl<F: FactAccess> RenderRows for StepRenderer<'_, '_, F> {
         Ok(())
     }
 }
+
+/// A single file's fact source bound to the scan recorder for the duration of its lend.
+pub(crate) struct BoundFacts<'a, F, I> {
+    /// Typed source borrowed directly from the walk.
+    source: &'a mut F,
+    /// Recorder shared with file delivery.
+    instruments: &'a I,
+}
+
+impl<'a, F, I> BoundFacts<'a, F, I> {
+    /// Bind the source before any lazy or eager catalog reads.
+    pub(crate) fn new(source: &'a mut F, instruments: &'a I) -> Self {
+        Self {
+            source,
+            instruments,
+        }
+    }
+}
+
+impl<F, I> FactAccess for BoundFacts<'_, F, I>
+where
+    F: FactAccess,
+    I: instrumentation::Instruments,
+{
+    fn completeness(&self) -> FileCompleteness {
+        self.source.completeness()
+    }
+
+    fn fill<W>(
+        &mut self,
+        relation: Relation,
+        demand: &Demand,
+        words: &mut Dictionary,
+        out: &mut W,
+    ) -> FactAnswer
+    where
+        W: TableFill,
+    {
+        self.instruments
+            .measure(crate::scan::types::ScanPoint::FactFill.into(), || {
+                self.source.fill(relation, demand, words, out)
+            })
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        self.source.fills_are_complete()
+    }
+
+    fn named<W>(
+        &mut self,
+        request: NamedRequest<'_, '_>,
+        fillers: &mut [W],
+    ) -> Vec<Result<FileRows, WalkError>>
+    where
+        W: TableFill,
+    {
+        self.source.named(request, fillers)
+    }
+
+    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+        self.source.notes(tree, bytes, out);
+    }
+
+    fn render(
+        &mut self,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        self.source.render(request, words)
+    }
+}
