@@ -8,6 +8,13 @@ use ryo_language::{Count, Position};
 
 /// Operations for inspecting non-trivia siblings of a walked Go syntax tree element.
 pub(crate) trait Siblings {
+    /// Reader for declaration siblings.
+    type Reader<'i, I: ryo_language::Instruments + 'i>: ReadDeclarations;
+    /// Borrow the field classifier’s kit.
+    fn declarations<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Classifies `each` as trivia or significant.
     fn triviality(&self, each: Kind) -> Triviality;
     /// Classifies whether `each` matches `wanted`.
@@ -32,4 +39,10 @@ pub(crate) trait Siblings {
     fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
     /// Returns the opening delimiter token of a field list, if any.
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
+}
+
+/// Reads the prefix before a declaration's optional initializer.
+pub(crate) trait ReadDeclarations {
+    /// Distinguish each name from a type following the name list.
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> super::types::DeclarationPart;
 }

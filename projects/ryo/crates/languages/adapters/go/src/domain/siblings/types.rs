@@ -42,3 +42,19 @@ pub(crate) enum Standing {
     /// It does not.
     Inside,
 }
+
+/// A child of a value specification before the initializer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeclarationPart {
+    /// A binding at the head or after a comma.
+    Name,
+    /// The type following the name list.
+    Type,
+}
+
+/// Read value declaration siblings on the field classifier's worker.
+#[derive(Debug)]
+pub(crate) struct DeclarationReader<'i, I> {
+    /// The linked provider's kit.
+    pub(crate) instruments: &'i I,
+}

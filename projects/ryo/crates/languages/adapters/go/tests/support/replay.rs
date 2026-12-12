@@ -234,5 +234,8 @@ fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayEr
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Defines at "ryo_go::domain::statements::service::StatementsService.type_switch" => ("syntax.type_switch", "defines", "input.go"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::siblings::service::DeclarationReader.name_or_type" => ("fields.declaration", "syntax_child", "input.go"),
+    );
     Ok(())
 }

@@ -516,31 +516,51 @@ fn check_literals() -> Result<(), String> {
     check_batches(b"package p\nvar n=3\n", literals, [0])
 }
 
-/// The three projections run only on their own constructs during discovery.
+/// Discovery and field classification visit only their own matching constructs.
 fn check_shape_productions() -> Result<(), String> {
     const PASS: &str = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into";
+    const CLASSIFY: &str = "ryo_go::domain::roles::service::RoleClassifier.classify";
+    const PART: &str = "ryo_go::domain::siblings::service::DeclarationReader.name_or_type";
     const FUNCTION: &str = "ryo_go::domain::declarations::service::DeclarationsService.function";
     const INTERFACE: &str = "ryo_go::domain::expressions::service::ExpressionsService.interface";
     const SWITCH: &str = "ryo_go::domain::statements::service::StatementsService.type_switch";
     let log = PointLog::default();
     let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
     let mut worker = linked.walk().open();
-    for source in [
-        &b"package p\nvar x = 3\n"[..],
+    let sources = [
+        &b"package p\nvar x, /* second */ y int = 3, 4\n"[..],
         &b"package p\ntype I interface{ M() }\nfunc (r T) F(x any){switch t:=x.(type){case int: _=t}}\nfunc G(){}\n"[..]
-    ]{
-        let request=VisitRequest{
-            request:WalkRequest{path:SourcePath::from("shapes.go"),file:FileId::from(0_u32),source:ByteSlice::from(source),fields:FieldRequest::Wanted},
-            naming:LanguageNaming::Detected,notes:NoteRequest::Unwanted,words:WordRequest::Unwanted,
+    ];
+    for source in sources {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("shapes.go"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
         };
-        worker.visit(request,&mut FileTree::default(),&mut Symbols::default(),&mut |_,_|{}).map_err(|err|format!("shape walk failed {err:?}"))?;
+        worker
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |_, _| {},
+            )
+            .map_err(|err| format!("shape walk failed {err:?}"))?;
     }
     let events = log
         .snapshot()?
         .into_iter()
         .filter(|event| {
             let (Event::Enter(name) | Event::Leave(name, _)) = event;
-            matches!(*name, PASS | FUNCTION | INTERFACE | SWITCH)
+            matches!(
+                *name,
+                PASS | FUNCTION | INTERFACE | SWITCH | CLASSIFY | PART
+            )
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -548,6 +568,14 @@ fn check_shape_productions() -> Result<(), String> {
         [
             Event::Enter(PASS),
             Event::Leave(PASS, 0),
+            Event::Enter(CLASSIFY),
+            Event::Enter(PART),
+            Event::Leave(PART, 0),
+            Event::Enter(PART),
+            Event::Leave(PART, 0),
+            Event::Enter(PART),
+            Event::Leave(PART, 0),
+            Event::Leave(CLASSIFY, 0),
             Event::Enter(PASS),
             Event::Enter(INTERFACE),
             Event::Leave(INTERFACE, 0),
@@ -558,8 +586,10 @@ fn check_shape_productions() -> Result<(), String> {
             Event::Enter(FUNCTION),
             Event::Leave(FUNCTION, 0),
             Event::Leave(PASS, 0),
+            Event::Enter(CLASSIFY),
+            Event::Leave(CLASSIFY, 0),
         ],
-        "each shape must be projected once per matching construct during discovery"
+        "two names and a type before the initializers, then only the matching syntax constructs"
     );
     Ok(())
 }

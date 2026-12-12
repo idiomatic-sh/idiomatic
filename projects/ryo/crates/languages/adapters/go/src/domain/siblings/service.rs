@@ -1,7 +1,9 @@
 //! Implementation of `Siblings`.
 
 use super::interface::Siblings;
-use super::types::{Match, Standing, Triviality, WantedSibling};
+use super::types::{
+    DeclarationPart, DeclarationReader, Match, Standing, Triviality, WantedSibling,
+};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::service::{children, is_token, kind, parent};
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -13,6 +15,14 @@ use ryo_language::{Count, Position};
 pub(crate) struct SiblingsService;
 
 impl Siblings for SiblingsService {
+    type Reader<'i, I: ryo_language::Instruments + 'i> = DeclarationReader<'i, I>;
+    fn declarations<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        DeclarationReader { instruments }
+    }
+
     fn triviality(&self, each: Kind) -> Triviality {
         if matches!(each, Kind::Token(Token::Comment) | Kind::Extra(_)) {
             Triviality::Trivia
@@ -115,5 +125,26 @@ impl Siblings for SiblingsService {
             Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => Some(spelled),
             Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ReadDeclarations for DeclarationReader<'_, I> {
+    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DeclarationReader.name_or_type)
+            )));
+        let part = if usize::from(SiblingsService.before(tree, at, WantedSibling::Node)) == 0
+            || SiblingsService.previous(tree, at) == Some(Kind::Token(Token::Comma))
+        {
+            DeclarationPart::Name
+        } else {
+            DeclarationPart::Type
+        };
+        self.instruments.leave(start, &[]);
+        part
     }
 }
