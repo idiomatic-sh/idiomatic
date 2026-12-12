@@ -1,0 +1,4 @@
+syntax-path-desugared	desugared.ryoql	-
+syntax-path-handwritten	handwritten.ryoql	-
+syntax-path-fragment	fragment.ryoql	fragments.list
+syntax-path-chained	chained.ryoql	-

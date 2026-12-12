@@ -1,14 +1,17 @@
-//! Reproduce the original unlocated parser refusal by truncating the captured E902 assignment.
+//! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
 use super::check::{Environment, checker};
 use crate::fixtures::text;
-use instrumentation::{Instruments, Off};
+use instrumentation::Instruments;
+use ryo_operators::SourceAlias;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::syntax::service::{
-    query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_relation_text};
 use ryo_ryoql::{
     Check as _, CheckError, CheckService, CheckedQuery, QueryRequest, Syntax as _, SyntaxError,
     SyntaxService, WrittenProgram,
+};
+use ryo_ryoql::{
+    ColumnReference, Columns, Condition, Expression, Joining, Linking, QuerySource, Renaming,
+    SelectedValue, SourceReference, StepIdentified, StepName, WrittenOperand, WrittenTest,
 };
 use std::marker::PhantomData;
 /// Truncated root and parser with instrumentation retained before timing.
@@ -76,146 +79,220 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
     }
 }
 
-/// Prepared `syntax_path(...)` desugaring, fragment-parameter, and shadowing workloads.
-pub(crate) struct SyntaxPathWorkload {
-    /// Real front checker over zero-cost instrumentation (no capture points are registered for `ryoql.syntax_path`).
-    checker: CheckService<Environment<Off>>,
-    /// Root query using `syntax_path(...)` with a repeated kind step.
-    desugared: QueryRequest,
-    /// Equivalent hand-written `syntax-child` chain sharing the repeated kind filter.
-    handwritten: QueryRequest,
-    /// Root query importing a fragment that uses `syntax_path(from=$source, ...)`.
-    fragment_caller: QueryRequest,
-    /// Root query using `from="syntax-tree"` and self-shadowing `let x = syntax_path(from=x, ...)`.
-    shadowed: QueryRequest,
+/// Serialize linked identities and joins without depending on generated step spellings or source offsets.
+fn identity(step: &StepName) -> Result<u64, ReplayError> {
+    match step.1 {
+        StepIdentified::Assigned(id) => Ok(u64::from(id)),
+        StepIdentified::Unassigned => Err(ReplayError::new("unlinked syntax path step")),
+    }
 }
 
-/// Checked results produced by [`SyntaxPathReplay`].
-pub(crate) struct SyntaxPathOutput {
-    /// Checked `syntax_path(...)` query.
-    desugared: Result<CheckedQuery, CheckError>,
-    /// Checked hand-written `syntax-child` equivalent.
-    handwritten: Result<CheckedQuery, CheckError>,
-    /// Checked fragment-parameter `syntax_path(from=$source, ...)` caller.
-    fragment_caller: Result<CheckedQuery, CheckError>,
-    /// Checked text-source and self-shadowing `syntax_path(...)` query.
-    shadowed: Result<CheckedQuery, CheckError>,
+/// Preserve the source identity and any alias used by a join.
+fn source_label(source: &QuerySource) -> Result<String, ReplayError> {
+    let name = match &source.reference {
+        SourceReference::Relation(relation) => {
+            <&str>::from(written_relation_text(relation)).to_owned()
+        }
+        SourceReference::Step(step) => format!("#{}", identity(step)?),
+    };
+    Ok(match &source.alias {
+        SourceAlias::Unwritten => name,
+        SourceAlias::Written(alias) => format!("{name}:{}", alias.as_ref()),
+    })
 }
 
-/// Replay `syntax_path(...)` desugaring equivalence, fragment parameters, and self-shadowing.
+/// Include the qualifier to distinguish identically named columns.
+fn column_label(column: &ColumnReference) -> String {
+    let name = column.column.as_ref();
+    match &column.alias {
+        SourceAlias::Unwritten => name.to_owned(),
+        SourceAlias::Written(alias) => format!("{}.{name}", alias.as_ref()),
+    }
+}
+
+/// These fixtures contain only explicit projections, one-key joins and simple kind tests.
+fn describe_step(step: &ryo_ryoql::LetStep) -> Result<String, ReplayError> {
+    let Expression::Select(select) = &step.expression else {
+        return Err(ReplayError::new("unexpanded syntax path"));
+    };
+    let Columns::Listed(columns) = &select.columns else {
+        return Err(ReplayError::new("missing explicit projection"));
+    };
+    let mut names = Vec::new();
+    for item in columns {
+        let SelectedValue::Column(column) = &item.column else {
+            return Err(ReplayError::new("computed path column"));
+        };
+        let name = column_label(column);
+        names.push(match &item.rename {
+            Renaming::Unchanged => name,
+            Renaming::Renamed(alias) => format!("{name}:{}", alias.as_ref()),
+        });
+    }
+    let clause = match (&select.join, select.filters.as_slice()) {
+        (Joining::Alone, [Condition::Test(test)]) => {
+            let (WrittenOperand::Column(column), WrittenTest::Equal, WrittenOperand::Text(value)) =
+                (&test.left, test.test, &test.right)
+            else {
+                return Err(ReplayError::new("unexpected path filter"));
+            };
+            format!(
+                "where {}={}",
+                column_label(column),
+                <&str>::from(written_literal_text(value))
+            )
+        }
+        (Joining::Joined(join), []) => {
+            let [key] = join.on.as_slice() else {
+                return Err(ReplayError::new("wrong path join keys"));
+            };
+            format!(
+                "join {} on {}={}",
+                source_label(&join.source)?,
+                column_label(&key.left),
+                column_label(&key.right)
+            )
+        }
+        _ => return Err(ReplayError::new("unexpected path conditions")),
+    };
+    Ok(format!(
+        "{} {} {clause} -> {}",
+        identity(&step.name)?,
+        source_label(&select.from)?,
+        names.join(",")
+    ))
+}
+
+/// Match a checked program to an independently written plan after the timed checker call.
+fn verify_plan(
+    source_id: &str,
+    output: Result<CheckedQuery, CheckError>,
+    expected: &str,
+) -> Result<(), ReplayError> {
+    let query = output.map_err(|err| ReplayError::new(err.to_string()))?;
+    if <&str>::from(ryo_ryoql::syntax::service::query_source_id_text(
+        &query.source,
+    )) != source_id
+    {
+        return Err(ReplayError::new(format!(
+            "expected {source_id}, got {}",
+            query.source
+        )));
+    }
+    let program = query.linked;
+    if program.linked != Linking::Linked {
+        return Err(ReplayError::new("expected linked syntax path"));
+    }
+    let mut lines = program
+        .steps
+        .iter()
+        .map(describe_step)
+        .collect::<Result<Vec<_>, _>>()?;
+    for contract in &program.fragment_contracts {
+        let signature = contract
+            .output
+            .columns
+            .iter()
+            .map(|col| {
+                format!(
+                    "{}:{}",
+                    col.name.as_ref(),
+                    <&str>::from(type_name_text(&col.kind))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        lines.push(format!(
+            "contract #{} #{} {signature}",
+            u64::from(contract.first),
+            u64::from(contract.result)
+        ));
+    }
+    let emit = program.emit;
+    let keys = emit
+        .key
+        .iter()
+        .map(AsRef::as_ref)
+        .collect::<Vec<&str>>()
+        .join(",");
+    lines.push(format!(
+        "emit #{} {} {keys}",
+        identity(&emit.step)?,
+        emit.subject.as_ref()
+    ));
+    if !lines.iter().map(String::as_str).eq(expected.lines()) {
+        return Err(ReplayError::new(format!(
+            "{} linked plan differs from the pinned answer: {}",
+            query.source,
+            lines.join("; ")
+        )));
+    }
+    Ok(())
+}
+
+/// Four checked roots share three pinned answers. The first pair must agree on the full expansion.
 pub(crate) struct SyntaxPathReplay<I>(PhantomData<I>);
-
 impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax_path");
-    type Prepared = SyntaxPathWorkload;
-    type Expected = usize;
-    type Output<'a> = SyntaxPathOutput;
+    type Prepared = (CheckService<Environment<I>>, [QueryRequest; 4]);
+    type Expected = [String; 3];
+    type Output<'a> = [Result<CheckedQuery, CheckError>; 4];
 
     fn prepare(
-        _capture: &Capture,
-        _kit: I,
+        capture: &Capture,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let empty = query_module_catalog_try_new([])
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-        let desugared_src = "\
-let roots = select id, file, span from \"syntax-tree\" where kind = \"function\";
-let hits = syntax_path(from=roots, kinds=[\"path-type\", \"path\", \"path-type\"]);
-emit hits subject \"file\" key(\"span\");";
-        let handwritten_src = "\
-let roots = select id, file, span from \"syntax-tree\" where kind = \"function\";
-let k0 = select id, file, span from \"syntax-tree\" where kind = \"path-type\";
-let h0 = select e.parent as parent, e.child as child from \"syntax-child\" as e join roots as r on e.parent = r.id;
-let n0 = select k.id as id from h0 as h join k0 as k on h.child = k.id;
-let k1 = select id from \"syntax-tree\" where kind = \"path\";
-let h1 = select e.parent as parent, e.child as child from \"syntax-child\" as e join n0 as r on e.parent = r.id;
-let n1 = select k.id as id from h1 as h join k1 as k on h.child = k.id;
-let h2 = select e.parent as parent, e.child as child from \"syntax-child\" as e join n1 as r on e.parent = r.id;
-let hits = select k.id as id, k.file as file, k.span as span from h2 as h join k0 as k on h.child = k.id;
-emit hits subject \"file\" key(\"span\");";
-        let frag_src = "\
-param source: string;
-output relation<id: node, file: file, span: span>;
-let hits = syntax_path(from=$source, kinds=[\"path-type\"]);
-return hits;";
-        let frag_catalog = query_module_catalog_try_new([query_module_source_try_new(
-            "path-frag".into(),
-            frag_src.into(),
-        )
-        .map_err(|error| ReplayError::new(error.to_string()))?])
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-        let caller_src = "\
-import pf from \"path-frag\";
-let hits = pf(source=\"syntax-tree\");
-emit hits subject \"file\" key(\"span\");";
-        let shadowed_src = "\
-let a = syntax_path(from=\"syntax-tree\", kinds=[\"path-type\"]);
-let b = syntax_path(from=a, kinds=[\"path\"]);
-emit b subject \"file\" key(\"span\");";
-        let make_req = |id: &str, src: &str, catalog: &ryo_ryoql::QueryModuleCatalog| {
-            let text = with_modules(id.into(), src.into(), catalog)
-                .map_err(|error| ReplayError::new(error.to_string()))?;
-            Ok::<QueryRequest, ReplayError>(QueryRequest {
-                text,
-                named: Vec::new(),
-                hosted: Vec::new(),
-                observations: Vec::new(),
-            })
-        };
+        let documents = crate::fixtures::documents(capture)?;
+        let requests: [QueryRequest; 4] =
+            documents.try_into().map_err(|roots: Vec<QueryRequest>| {
+                ReplayError::new(format!(
+                    "expected four syntax path roots, found {}",
+                    roots.len()
+                ))
+            })?;
+        if capture.operation_count(Self::OPERATION)? != 4 {
+            return Err(ReplayError::new(
+                "syntax path operation count must match the four captured roots",
+            ));
+        }
         Ok(Preparation {
-            prepared: SyntaxPathWorkload {
-                checker: checker(Off),
-                desugared: make_req("syntax-path-desugared", desugared_src, &empty)?,
-                handwritten: make_req("syntax-path-handwritten", handwritten_src, &empty)?,
-                fragment_caller: make_req("syntax-path-fragment", caller_src, &frag_catalog)?,
-                shadowed: make_req("syntax-path-shadowed", shadowed_src, &empty)?,
-            },
-            expected: 9,
+            prepared: (checker(kit), requests),
+            expected: [
+                text(capture, "repeated.plan")?.to_owned(),
+                text(capture, "fragment.plan")?.to_owned(),
+                text(capture, "chained.plan")?.to_owned(),
+            ],
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        SyntaxPathOutput {
-            desugared: state.checker.check(state.desugared.clone()),
-            handwritten: state.checker.check(state.handwritten.clone()),
-            fragment_caller: state.checker.check(state.fragment_caller.clone()),
-            shadowed: state.checker.check(state.shadowed.clone()),
-        }
+        state
+            .1
+            .each_ref()
+            .map(|request| state.0.check(request.clone()))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let equivalence = match (actual.desugared, actual.handwritten) {
-            (Ok(desugared), Ok(handwritten)) => {
-                if desugared.linked.steps.len() == *expected
-                    && handwritten.linked.steps.len() == *expected
-                {
-                    Ok(())
-                } else {
-                    Err(ReplayError::new(format!(
-                        "expected {expected} deduplicated steps, got desugared={} handwritten={}",
-                        desugared.linked.steps.len(),
-                        handwritten.linked.steps.len()
-                    )))
-                }
-            }
-            (Err(error), _) | (_, Err(error)) => Err(ReplayError::new(error.to_string())),
-        };
-        checks.check("syntax-path-desugaring-equivalence", equivalence);
+        let [desugared, handwritten, fragment, chained] = actual;
+        let [repeated, parameter, chain] = expected;
+        checks.check(
+            "syntax-path-desugaring-equivalence",
+            verify_plan("syntax-path-desugared", desugared, repeated).and(verify_plan(
+                "syntax-path-handwritten",
+                handwritten,
+                repeated,
+            )),
+        );
         checks.check(
             "syntax-path-fragment-parameter",
-            actual
-                .fragment_caller
-                .map(|_| ())
-                .map_err(|error| ReplayError::new(error.to_string())),
+            verify_plan("syntax-path-fragment", fragment, parameter),
         );
         checks.check(
             "syntax-path-text-source-and-chaining",
-            actual
-                .shadowed
-                .map(|_| ())
-                .map_err(|error| ReplayError::new(error.to_string())),
+            verify_plan("syntax-path-chained", chained, chain),
         );
     }
 }

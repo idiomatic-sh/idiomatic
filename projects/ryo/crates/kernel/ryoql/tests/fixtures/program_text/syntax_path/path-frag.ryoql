@@ -1,0 +1,4 @@
+param source: string;
+output relation<id: node, file: file, span: span>;
+let hits = syntax_path(from=$source, kinds=["path-type"]);
+return hits;
