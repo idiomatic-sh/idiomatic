@@ -33,6 +33,9 @@ pub(crate) enum Destination {
     Console,
     /// Collect redirected plain text in the caller’s buffer.
     Captured(Held),
+    /// A zero-capacity destination for checking how renderers handle refused writes.
+    #[cfg(test)]
+    Full,
 }
 
 impl Destination {
@@ -42,6 +45,8 @@ impl Destination {
         body: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         match self {
+            #[cfg(test)]
+            Self::Full => body(&mut std::io::Cursor::new([])),
             Self::Console => body(&mut anstream::stdout().lock()),
             Self::Captured(buffer) => {
                 let mut held = buffer.clone();
@@ -57,6 +62,8 @@ impl Destination {
     /// Stream a command's rows to a buffered writer.
     pub(crate) fn stream(&self, body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>) {
         match self {
+            #[cfg(test)]
+            Self::Full => body(Box::new(std::io::Cursor::new([]))),
             Self::Console => body(Box::new(std::io::BufWriter::new(anstream::stdout()))),
             Self::Captured(buffer) => {
                 let sink: Box<dyn std::io::Write + Send> = Box::new(buffer.clone());

@@ -25,6 +25,7 @@ class Contract:
 
     checker: str
     module: str
+    shape: str
 
 
 def base_specs(root, revision):
@@ -61,8 +62,12 @@ def placements(root, directories, specs, previous=()):
     for spec in contract_specs(specs):
         checker = spec["params"]["checker"]
         entry = spec["params"]["entry"]
-        if not re.fullmatch(r"crate(?:::\w+)+", checker) or not re.fullmatch(
-            r"\w+", entry
+        shape = spec["params"].get("shape")
+        if (
+            shape not in ("function", "method")
+            or not re.fullmatch(r"crate(?:::\w+)+", checker)
+            or (shape == "method" and checker.count("::") < 2)
+            or not re.fullmatch(r"\w+", entry)
         ):
             raise ValueError(f"invalid collection contract {spec}")
         for pattern in spec["include"]:
@@ -86,7 +91,7 @@ def placements(root, directories, specs, previous=()):
                     if test in tests:
                         raise ValueError(f"duplicate contract for {test}")
                     tests[test] = Contract(
-                        checker.removeprefix("crate::"), f"{module}::{path.stem}"
+                        checker.removeprefix("crate::"), f"{module}::{path.stem}", shape
                     )
     # Apply the old patterns to the current sources. A deleted member owes no test.
     dropped = {
@@ -115,20 +120,21 @@ def verify(library, expected, stdout, stderr):
         if test not in missing or test not in passed:
             raise ValueError(f"expected one receipt from a passing member test: {test}")
         contract = expected[test]
-        # Render adapters carry the concrete kit selected by their test root.
-        # Parse only a single qualified type argument on the production adapter.
-        # Keep the full subject in the instantiated checker comparison below.
+        # A concrete member may carry a qualified kit type. Keep the full
+        # subject when matching the checker, including its type argument.
         outer, separator, argument = subject.partition("<")
         module, _, member = outer.rpartition("::")
-        if separator and (
-            not contract.module.endswith("::adapter")
-            or not re.fullmatch(r"\w+(?:::\w+)+>", argument)
-        ):
+        if separator and not re.fullmatch(r"\w+(?:::\w+)+>", argument):
             raise ValueError(f"{test}: unexpected generic subject {subject}")
+        if contract.shape == "method":
+            owner, _, method = contract.checker.rpartition("::")
+            instantiated = f"{library}::{owner}<{subject}>::{method}"
+        else:
+            instantiated = f"{library}::{contract.checker}<{subject}>"
         if (
             module != f"{library}::{contract.module}"
             or not re.fullmatch(r"\w+", member)
-            or checker != f"{library}::{contract.checker}<{subject}>"
+            or checker != instantiated
         ):
             raise ValueError(f"{test}: unexpected {checker} on {subject}")
         missing.remove(test)

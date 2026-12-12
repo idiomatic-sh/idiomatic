@@ -116,14 +116,19 @@ params = { required = [
 [[specs]]
 spec = "idiomatic.ryo/collection-contracts"
 include = ["crates/kernel/operators/src/operator_catalog/collections/operators"]
-params = { checker = "crate::cases::check_operator", entry = "operator_contract" }
+params = { shape = "function", checker = "crate::cases::check_operator", entry = "operator_contract" }
 
 [[specs]]
 spec = "idiomatic.ryo/collection-contracts"
 include = ["crates/kernel/operators/src/compare/collections/functions"]
-params = { checker = "crate::cases::check_function", entry = "function_contract" }
+params = { shape = "function", checker = "crate::cases::check_function", entry = "function_contract" }
 
 [[specs]]
 spec = "idiomatic.ryo/collection-contracts"
 include = ["crates/languages/adapters/rust/src/domain/links/collections/links"]
-params = { checker = "crate::fixtures::project::check_links", entry = "succeeds" }
+params = { shape = "function", checker = "crate::fixtures::project::check_links", entry = "succeeds" }
+
+[[specs]]
+spec = "idiomatic.ryo/collection-contracts"
+include = ["crates/edges/cli/src/output/render/adapters"]
+params = { shape = "method", checker = "crate::output::render::contract::RenderContractCase::check", entry = "render_contract" }

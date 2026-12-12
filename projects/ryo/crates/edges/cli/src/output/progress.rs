@@ -51,6 +51,13 @@ impl ProgressSlot {
             .set_message(message);
     }
 
+    /// Mark the line active without drawing on the test process's terminal.
+    #[cfg(test)]
+    pub(super) fn mark_active(&self) {
+        *self.line.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(indicatif::ProgressBar::hidden());
+    }
+
     /// Asserts that no progress bar is currently drawn (used in unit tests).
     #[cfg(test)]
     pub(super) fn assert_no_bar(&self) {

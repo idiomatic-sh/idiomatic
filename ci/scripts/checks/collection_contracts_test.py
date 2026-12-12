@@ -8,12 +8,16 @@ BASE = "catalog::collections::operators"
 TEST = f"{BASE}::group_min::item_test::shared"
 SUBJECT = f"demo::{BASE}::group_min::item::GroupMin"
 CHECKER = "demo::cases::exercise"
-EXPECTED = {TEST: Contract("cases::exercise", f"{BASE}::group_min::item")}
+EXPECTED = {TEST: Contract("cases::exercise", f"{BASE}::group_min::item", "function")}
 PASSED = f"test {TEST} ... ok"
 SPEC = {
     "spec": "idiomatic.ryo/collection-contracts",
     "include": ["crates/demo/src/catalog/collections/operators"],
-    "params": {"checker": "crate::cases::exercise", "entry": "shared"},
+    "params": {
+        "shape": "function",
+        "checker": "crate::cases::exercise",
+        "entry": "shared",
+    },
 }
 
 
@@ -105,7 +109,13 @@ def test_surviving_collection_cannot_lose_its_spec(tmp_path):
 
 def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_path):
     directory = tmp_path / "crates/demo"
-    spec = dict(SPEC, include=["crates/demo/src/output/render/adapters"])
+    spec = dict(
+        SPEC,
+        include=["crates/demo/src/output/render/adapters"],
+        params=dict(
+            SPEC["params"], shape="method", checker="crate::cases::Subject::check"
+        ),
+    )
     root = tmp_path / spec["include"][0]
     member = root / "text"
     member.mkdir(parents=True)
@@ -115,10 +125,15 @@ def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_p
     subject = f"demo::{module}::adapter::TextRender<instrumentation::Recorder>"
     passed = f"test {test} ... ok"
     expected = placements(tmp_path, [directory], [spec])[directory]
-    assert expected == {test: Contract("cases::exercise", f"{module}::adapter")}
-    evidence = receipt(test=test, subject=subject)
+    assert expected == {
+        test: Contract("cases::Subject::check", f"{module}::adapter", "method")
+    }
+    evidence = f"CONTRACT\t{test}\tdemo::cases::Subject<{subject}>::check\t{subject}\n"
     verify("demo", expected, passed, evidence)
     for wrong in (
+        receipt(test=test, checker="demo::cases::Subject::check", subject=subject),
+        evidence.replace("::Subject<", "::Other<"),
+        evidence.replace("::check", "::unchecked"),
         evidence.replace("::text::adapter::", "::other::adapter::"),
         evidence.replace("::adapter::", "::adapter_test::"),
         evidence.replace("::Recorder>", "::Recorder>::Other"),
@@ -138,3 +153,40 @@ def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_p
             passed,
             evidence,
         )
+
+
+@pytest.mark.parametrize("role", ["adapter", "item"])
+@pytest.mark.parametrize("shape", ["function", "method"])
+def test_checker_shape_is_independent_of_member_role(tmp_path, role, shape):
+    directory = tmp_path / "crates/demo"
+    member = tmp_path / SPEC["include"][0] / "one"
+    member.mkdir(parents=True)
+    (member / f"{role}.rs").touch()
+    checker = "crate::cases::Subject::check"
+    spec = dict(SPEC, params=dict(SPEC["params"], shape=shape, checker=checker))
+    expected = placements(tmp_path, [directory], [spec])[directory]
+    test = f"{BASE}::one::{role}_test::shared"
+    passed = f"test {test} ... ok"
+    for suffix in ("", "<instrumentation::Recorder>"):
+        subject = f"demo::{BASE}::one::{role}::One{suffix}"
+        for actual, path in (
+            ("function", f"demo::cases::Subject::check<{subject}>"),
+            ("method", f"demo::cases::Subject<{subject}>::check"),
+        ):
+            evidence = f"CONTRACT\t{test}\t{path}\t{subject}\n"
+            if actual == shape:
+                verify("demo", expected, passed, evidence)
+            else:
+                with pytest.raises(ValueError, match="unexpected"):
+                    verify("demo", expected, passed, evidence)
+
+
+@pytest.mark.parametrize("shape", [None, "unknown", "method"])
+def test_invalid_shape_or_method_missing_its_owner_fails(tmp_path, shape):
+    params = dict(SPEC["params"], checker="crate::check")
+    if shape is None:
+        del params["shape"]
+    else:
+        params["shape"] = shape
+    with pytest.raises(ValueError, match="invalid collection contract"):
+        placements(tmp_path, [], [dict(SPEC, params=params)])
