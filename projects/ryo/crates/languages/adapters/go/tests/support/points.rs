@@ -58,19 +58,20 @@ impl Instruments for PointLog {
 
 /// Verifies strict LIFO nesting and that every `GoPoint` variant was entered and left in pairs.
 fn assert_all_points_paired(events: &[Event]) {
+    const GRAMMAR: &str = "ryo_go::domain::grammar::service::GrammarAssembler.assemble";
     const DISCOVER: &str = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into";
     const ORDER: &str = "ryo_go::domain::pieces::service::PieceArranger.arrange";
     let passes: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            Event::Enter(name) if *name == DISCOVER || *name == ORDER => Some(*name),
+            Event::Enter(name) if matches!(*name, GRAMMAR | DISCOVER | ORDER) => Some(*name),
             Event::Enter(_) | Event::Leave(..) => None,
         })
         .collect();
     assert_eq!(
         passes,
-        [DISCOVER, ORDER, DISCOVER, ORDER],
-        "one discovery and ordering per Go source, none for manifests or declined paths"
+        [GRAMMAR, DISCOVER, ORDER, GRAMMAR, DISCOVER, ORDER],
+        "one grammar assembly, discovery and ordering per Go source, none for manifests or declined paths"
     );
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {

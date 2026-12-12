@@ -33,6 +33,14 @@ const fn index_of(link: NodeLink) -> Index {
 }
 
 impl Grammar for GrammarService {
+    type Assembler<'i, I: ryo_language::Instruments + 'i> = super::types::GrammarAssembler<'i, I>;
+    fn assembler<'i, I>(&self, instruments: &'i I) -> Self::Assembler<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::GrammarAssembler { instruments }
+    }
+
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
         let place = usize::try_from(at.0).unwrap_or(usize::MAX);
         tree.nodes
@@ -158,5 +166,54 @@ impl Grammar for GrammarService {
         let from = usize::try_from(self.start(tree, at).0).unwrap_or(usize::MAX);
         let to = usize::try_from(self.stop(tree, at).0).unwrap_or(usize::MAX);
         GoText(tree.text.0.get(from..to).unwrap_or_default())
+    }
+}
+
+/// Resolve a compact parent or sibling link in the assembled prefix.
+fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
+    nodes.get_mut(usize::try_from(index_of(link).0).unwrap_or(usize::MAX))
+}
+
+impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
+    for super::types::GrammarAssembler<'_, I>
+{
+    fn assemble<'t>(
+        &self,
+        text: GoText<'t>,
+        nodes: &mut Vec<Raw>,
+        mut next: impl FnMut(Index) -> Option<Raw>,
+    ) -> Concrete<'t> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(GrammarAssembler.assemble)
+            )));
+        nodes.clear();
+        loop {
+            let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
+            let Some(mut raw) = next(at) else {
+                break;
+            };
+            let link = std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
+            if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
+                raw.previous = parent.last;
+                parent.last = link;
+                if raw.previous.is_none() {
+                    parent.first = link;
+                }
+            }
+            if let Some(before) = raw.previous.and_then(|each| linked_node(nodes, each)) {
+                before.next = link;
+            }
+            nodes.push(raw);
+        }
+        let tree = Concrete {
+            nodes: std::mem::take(nodes),
+            text,
+        };
+        self.instruments.leave(mark, &[]);
+        tree
     }
 }

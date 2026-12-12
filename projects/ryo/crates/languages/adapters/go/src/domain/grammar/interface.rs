@@ -6,6 +6,13 @@ use ryo_language::Count;
 
 /// Operations for navigating the parser library's concrete Go tree.
 pub(crate) trait Grammar {
+    /// File-level grammar assembly over a stream of parser records.
+    type Assembler<'i, I: ryo_language::Instruments + 'i>: AssembleGrammar;
+    /// Bind the concrete grammar builder to one parser worker.
+    fn assembler<'i, I>(&self, instruments: &'i I) -> Self::Assembler<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Returns the node at `at`.
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw;
     /// Returns what the node at `at` is in Go.
@@ -44,4 +51,15 @@ pub(crate) trait Grammar {
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex;
     /// Returns the source slice written for `at`.
     fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a>;
+}
+
+/// Link parser records in preorder using the worker's reusable node storage.
+pub(crate) trait AssembleGrammar {
+    /// Request each next record at its final table index and complete the sibling chains.
+    fn assemble<'t>(
+        &self,
+        text: GoText<'t>,
+        nodes: &mut Vec<Raw>,
+        next: impl FnMut(Index) -> Option<Raw>,
+    ) -> Concrete<'t>;
 }

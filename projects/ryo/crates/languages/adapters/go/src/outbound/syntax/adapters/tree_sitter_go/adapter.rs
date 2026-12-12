@@ -10,11 +10,13 @@
 use ryo_language::{
     ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, Trees as _,
 };
-use tree_sitter::{Node as Library, Parser, TreeCursor};
+use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
+use crate::domain::grammar::interface::{AssembleGrammar as _, Grammar as _};
+use crate::domain::grammar::service::GrammarService;
 use crate::domain::grammar::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
+    ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
@@ -62,11 +64,6 @@ fn link_of(at: Index) -> Option<NodeLink> {
     std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink)
 }
 
-/// Decodes a compact 1-based `NodeLink` into a slice position.
-fn link_pos(link: NodeLink) -> Count {
-    Count::from(usize::try_from(link.0.get().saturating_sub(1_u32)).unwrap_or(usize::MAX))
-}
-
 /// A parser for Go.
 ///
 /// # Errors
@@ -111,86 +108,55 @@ fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
     Some(Report { start, end, said })
 }
 
-/// Puts the node `node` of the library, which the cursor is at, in the table of nodes, under `parent`.
-fn push(
-    nodes: &mut Vec<Raw>,
-    cursor: &TreeCursor<'_>,
-    parent: Option<Index>,
-    form: GrammarForm,
-) -> Index {
-    let node = cursor.node();
-    let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
-    let at_link = link_of(at);
-    let parent_link = parent.and_then(link_of);
-    let previous = parent.and_then(|each| {
-        let up = nodes.get(usize::try_from(each.0).unwrap_or(usize::MAX))?;
-        up.last
-    });
-    nodes.push(Raw {
-        form,
-        role: role_of(cursor.field_name().map(NameText::from)),
-        naming: if node.is_named() {
-            Naming::Named
-        } else {
-            Naming::Anonymous
-        },
-        presence: if node.is_missing() {
-            NodePresence::Missing
-        } else {
-            NodePresence::Read
-        },
-        start: byte_index(Count::from(node.start_byte())),
-        end: byte_index(Count::from(node.end_byte())),
-        parent: parent_link,
-        first: None,
-        last: None,
-        next: None,
-        previous,
-    });
-    if let Some(up) =
-        parent.and_then(|each| nodes.get_mut(usize::try_from(each.0).unwrap_or(usize::MAX)))
-    {
-        up.last = at_link;
-        if previous.is_none() {
-            up.first = at_link;
-        }
-    }
-    if let Some(before) = previous.and_then(|each| nodes.get_mut(usize::from(link_pos(each)))) {
-        before.next = at_link;
-    }
-    at
-}
-
-/// Fills reusable `nodes` and `open` buffers from the library's tree, returning a `Concrete` view
-/// over `text` and appending library reports into `reports`.
-fn concrete_into<'t>(
-    tree: &tree_sitter::Tree,
-    text: GoText<'t>,
-    nodes: &mut Vec<Raw>,
-    open: &mut Vec<Index>,
-    reports: &mut Vec<Report>,
-) -> Concrete<'t> {
-    nodes.clear();
+/// Adapt the library cursor to preorder grammar records, without a second tree allocation.
+fn records<'a>(
+    tree: &'a tree_sitter::Tree,
+    open: &'a mut Vec<Index>,
+    reports: &'a mut Vec<Report>,
+) -> impl FnMut(Index) -> Option<Raw> + 'a {
     open.clear();
     let mut cursor = tree.walk();
-    loop {
+    let mut complete = false;
+    move |at| {
+        if complete {
+            return None;
+        }
         let node = cursor.node();
         let form = form_of(&node);
-        let at = push(nodes, &cursor, open.last().copied(), form);
+        let record = Raw {
+            form,
+            role: role_of(cursor.field_name().map(NameText::from)),
+            naming: if node.is_named() {
+                Naming::Named
+            } else {
+                Naming::Anonymous
+            },
+            presence: if node.is_missing() {
+                NodePresence::Missing
+            } else {
+                NodePresence::Read
+            },
+            start: byte_index(Count::from(node.start_byte())),
+            end: byte_index(Count::from(node.end_byte())),
+            parent: open.last().copied().and_then(link_of),
+            first: None,
+            last: None,
+            next: None,
+            previous: None,
+        };
         reports.extend(report(&node, form));
-        // A string holds its content and its escapes in the token of its own.
+        // A string holds its content and escapes in its own token.
         if form != GrammarForm::Text && cursor.goto_first_child() {
             open.push(at);
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if open.pop().is_none() || !cursor.goto_parent() {
-                return Concrete {
-                    nodes: std::mem::take(nodes),
-                    text,
-                };
+        } else {
+            while !cursor.goto_next_sibling() {
+                if open.pop().is_none() || !cursor.goto_parent() {
+                    complete = true;
+                    break;
+                }
             }
         }
+        Some(record)
     }
 }
 
@@ -200,10 +166,12 @@ pub(super) fn concrete<'t>(
     tree: &tree_sitter::Tree,
     text: GoText<'t>,
     reports: &mut Vec<Report>,
-) -> Concrete<'t> {
+) -> crate::domain::grammar::types::Concrete<'t> {
     let mut nodes = Vec::new();
     let mut open = Vec::new();
-    concrete_into(tree, text, &mut nodes, &mut open, reports)
+    GrammarService
+        .assembler(&crate::fixtures::contract::QuietKit)
+        .assemble(text, &mut nodes, records(tree, &mut open, reports))
 }
 
 /// Writes the text between two tokens: white space, or text the library could not read, as the tokens it is made of.
@@ -497,12 +465,10 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
         if let Some(go_parser) = scratch.parser.as_mut()
             && let Some(tree) = go_parser.parse(content, None)
         {
-            let concrete = concrete_into(
-                &tree,
+            let concrete = GrammarService.assembler(&self.instruments).assemble(
                 GoText(content),
                 &mut scratch.nodes,
-                &mut scratch.open_concrete,
-                &mut scratch.reports,
+                records(&tree, &mut scratch.open_concrete, &mut scratch.reports),
             );
             drop(tree);
             self.shapes

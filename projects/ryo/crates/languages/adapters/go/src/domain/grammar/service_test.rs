@@ -12,6 +12,8 @@ use crate::domain::tokens::types::Token;
 /// What a row asks of the small tree below.
 #[derive(Clone, Copy, Debug)]
 enum Question {
+    /// Recreate every sibling and child link from parent-only preorder records.
+    Assemble,
     /// The children of the root, in order and backwards.
     Children,
     /// How many children the root has, and how many are named and not comments.
@@ -35,6 +37,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parent_records_rebuild_both_sibling_directions_and_discard_old_nodes"),
+        word: Word::Succeeds,
+        input: || Question::Assemble,
+        expect: Expect::Value("8"),
+    },
     Case {
         name: CaseName("the_children_of_a_node_are_met_in_order_and_back"),
         word: Word::Succeeds,
@@ -212,6 +220,23 @@ fn answer(question: Input) -> String {
             .join(" ")
     };
     match question {
+        Question::Assemble => {
+            use super::interface::AssembleGrammar as _;
+            let mut scratch = tree.nodes.clone();
+            let assembler = GrammarService.assembler(&crate::fixtures::contract::QuietKit);
+            let rebuilt = assembler.assemble(tree.text, &mut scratch, |index| {
+                let raw = *tree.nodes.get(usize::try_from(index.0).ok()?)?;
+                Some(Raw {
+                    first: None,
+                    last: None,
+                    previous: None,
+                    next: None,
+                    ..raw
+                })
+            });
+            assert_eq!(rebuilt, tree);
+            rebuilt.nodes.len().to_string()
+        }
         Question::Children => format!(
             "{} | {}",
             places(GrammarService.children(&tree, Index(1)).collect()),

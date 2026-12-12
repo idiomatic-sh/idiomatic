@@ -183,3 +183,10 @@ pub(crate) struct Concrete<'a> {
     /// The text the nodes span.
     pub text: GoText<'a>,
 }
+
+/// Rebuilds the concrete grammar links once per parsed file.
+#[derive(Debug)]
+pub(crate) struct GrammarAssembler<'i, I> {
+    /// Kit borrowed from the parsing worker.
+    pub(crate) instruments: &'i I,
+}

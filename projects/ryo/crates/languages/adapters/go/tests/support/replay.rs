@@ -82,15 +82,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
     );
     register_file_rows(&mut suite, &root)?;
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        SyntaxChild at "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into" => ("syntax.shapes", "syntax_child", "input.go"),
-    );
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        SyntaxChild at "ryo_go::domain::pieces::service::PieceArranger.arrange" => ("syntax.arrange", "syntax_child", "input.go"),
-    );
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        SyntaxChild at "ryo_go::domain::roles::service::RoleClassifier.classify" => ("fields.classify", "syntax_child", "input.go"),
-    );
+    register_syntax_passes(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Entry at "ryo_go::domain::modfile::service::ModfileService.read" => ("modfile.read", "entry", "input.go.mod", "entry/go.mod"),
     );
@@ -214,6 +206,23 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
         Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),
         Provider,
         "ryo_go::domain::language::service::LanguageService.recognizes",
+    );
+    Ok(())
+}
+
+/// Time each pass against the same independently specified child edges and fields.
+fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::grammar::service::GrammarAssembler.assemble" => ("syntax.grammar", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into" => ("syntax.shapes", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::pieces::service::PieceArranger.arrange" => ("syntax.arrange", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::roles::service::RoleClassifier.classify" => ("fields.classify", "syntax_child", "input.go"),
     );
     Ok(())
 }
