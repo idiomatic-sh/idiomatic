@@ -30,13 +30,16 @@ use ryo_language::{
     Position, ReferenceRow, ResolvesRow, Rows, ScopeRow, TextId,
 };
 
-/// Borrows the UTF-8 text stored at `key` in `words`, or empty text when absent.
-fn key_text(words: &Dictionary, key: CellWord) -> NameText<'_> {
+/// Borrows the UTF-8 text stored at `key` in `words`, when it names a readable word.
+fn key_text(words: &Dictionary, key: CellWord) -> Option<NameText<'_>> {
     let Ok(id) = u32::try_from(u64::from(key)) else {
-        return NameText::from(crate::domain::language::constants::EMPTY);
+        return None;
     };
     let bytes = words.text(TextId::from(id));
-    NameText::from(std::str::from_utf8(<&[u8]>::from(bytes)).unwrap_or_default())
+    match std::str::from_utf8(<&[u8]>::from(bytes)) {
+        Ok(spelling) => Some(NameText::from(spelling)),
+        Err(_invalid_utf8) => None,
+    }
 }
 
 /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
@@ -125,7 +128,9 @@ impl KeyedRows for KeyedRowsService {
         let Some(read) = BindingFactsService.flow_read(file, ModelPart::ReadsByName, rows) else {
             return;
         };
-        let Some(name) = ModelNamesService.find(&read.model.names, key_text(words, key)) else {
+        let Some(name) =
+            key_text(words, key).and_then(|text| ModelNamesService.find(&read.model.names, text))
+        else {
             return;
         };
         let mut known = read.model.words.borrow_mut();

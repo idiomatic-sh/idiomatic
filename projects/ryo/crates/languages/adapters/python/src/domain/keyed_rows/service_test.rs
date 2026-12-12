@@ -7,15 +7,15 @@ use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
-    CellWord, Cells as _, CellsService, FileId, Missing, Position, ReportText, Rows, ScopeRow,
+    BindingReadRow, CellWord, Cells as _, CellsService, FileId, FrozenDictionary, Intern as _,
+    Missing, Position, ReportText, Rows, ScopeRow, TextBytes, layer,
 };
 
-/// Minimal row collector for `ScopeRow`.
-#[derive(Default)]
-struct ScopeSink(Vec<ScopeRow>);
+/// Minimal collector for keyed rows.
+struct KeyedSink<T>(Vec<T>);
 
-impl Rows<ScopeRow> for ScopeSink {
-    fn write(&mut self, row: ScopeRow) {
+impl<T> Rows<T> for KeyedSink<T> {
+    fn write(&mut self, row: T) {
         self.0.push(row);
     }
 
@@ -45,7 +45,7 @@ fn subject(source: Input) -> usize {
         let key = CellWord::from(u64::from(
             CellsService.node_id(file_id, Position::from(0_u32)),
         ));
-        let mut sink = ScopeSink::default();
+        let mut sink = KeyedSink::<ScopeRow>(Vec::new());
         KeyedRowsService.scope_rows_of(view, key, &mut sink);
         count = sink.0.len();
     });
@@ -55,4 +55,20 @@ fn subject(source: Input) -> usize {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    viewed(
+        &mut ModelFixture::default(),
+        "x = 1\ny = x\n",
+        FileId::from(0_u32),
+        &mut |view| {
+            let mut words = layer(&FrozenDictionary::default());
+            let key = |id: ryo_language::TextId| CellWord::from(u64::from(u32::from(id)));
+            let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
+            let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
+            for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
+                let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
+                KeyedRowsService.binding_read_rows_of(view, &mut words, text, &mut rows);
+                assert_eq!(rows.0.len(), expected);
+            }
+        },
+    );
 }

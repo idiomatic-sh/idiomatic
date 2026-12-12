@@ -65,9 +65,6 @@ pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[
     },
 ];
 
-/// Empty string constant shared where no text is present.
-pub(crate) const EMPTY: &str = "";
-
 /// All manifest basenames claimed across the five Python package manager adapters.
 pub(crate) const PYTHON_MANIFESTS: &[ryo_language::ManifestName] = &[
     ryo_language::ManifestName::literal(b"pyproject.toml"),
