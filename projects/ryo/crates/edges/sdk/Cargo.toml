@@ -50,6 +50,7 @@ thiserror.workspace = true
 [dev-dependencies]
 dhat.workspace = true
 divan.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
 tempfile.workspace = true
 
 [lints]

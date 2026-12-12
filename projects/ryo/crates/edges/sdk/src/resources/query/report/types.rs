@@ -52,3 +52,18 @@ impl<I: Instruments, R: SessionReportPort> SessionReportPort for NodeCountersEve
         self.inner.round(tally);
     }
 }
+
+/// SDK operations on the retained session history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReportPoint {
+    /// Write the caller-visible report.
+    Write,
+}
+
+impl From<ReportPoint> for instrumentation::PointName {
+    fn from(point: ReportPoint) -> Self {
+        match point {
+            ReportPoint::Write => const { instrumentation::point_literal(super::constants::WRITE) },
+        }
+    }
+}

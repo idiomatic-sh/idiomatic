@@ -6,7 +6,6 @@ use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, R
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_query::{RoundTally, SessionReportPort};
-use std::io::{self, Write};
 
 impl<I: Instruments> SessionReportPort for CheckSessionLineReport<I> {
     fn round(&self, tally: &RoundTally) {
@@ -18,20 +17,6 @@ impl<I: Instruments> SessionReportPort for CheckSessionLineReport<I> {
             self.instruments.clone(),
         )
         .round(tally);
-    }
-}
-
-impl<I: Instruments> CheckSessionLineReport<I> {
-    /// Formats the recorded `CHECK_SESSION live` summary lines into `writer`.
-    ///
-    /// # Errors
-    ///
-    /// Returns any I/O error raised by `writer`.
-    pub fn write<W>(&self, writer: &mut W) -> io::Result<()>
-    where
-        W: Write,
-    {
-        self.connection.write(writer)
     }
 }
 

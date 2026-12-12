@@ -114,6 +114,92 @@ fn query_validate_files(bencher: Bencher<'_, '_>) {
     });
 }
 
-fn main() {
-    divan::main();
+use ryo::query::report::{self, RoundTally, SessionReportPort as _};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError, Suite,
+};
+use ryo_table::Count;
+
+/// Write a bounded session history that has already received two rounds.
+struct ReportReplay;
+
+impl ReplayCase<RecordingKit> for ReportReplay {
+    const OPERATION: OperationId = OperationId::new("sdk.report.write");
+    type Prepared = report::CheckSessionLineReport<ComponentKit>;
+    type Expected = Vec<u8>;
+    type Output<'a> = std::io::Result<Vec<u8>>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let report = report::check_session_line_with(kit.at_point("sdk.report.write"));
+        let data = str::from_utf8(capture.file("rounds.tsv")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        for line in data.lines() {
+            let fields = line
+                .split('\t')
+                .map(str::parse::<usize>)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| ReplayError::new(err.to_string()))?;
+            let &[calls, requests, files, productive, reused] = fields.as_slice() else {
+                return Err(ReplayError::new("expected five tally fields"));
+            };
+            report.round(&RoundTally {
+                calls: Count::from(calls),
+                requests: Count::from(requests),
+                files: Count::from(files),
+                productive: Count::from(productive),
+                reused_binding_entries: Count::from(reused),
+                ..RoundTally::default()
+            });
+        }
+        Ok(Preparation {
+            prepared: report,
+            expected: capture.file("report.expected")?.to_vec(),
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let mut bytes = Vec::new();
+        state.write(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "session-report-bytes",
+            actual.map_err(ReplayError::from).and_then(|bytes| {
+                if bytes == *expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new(format!(
+                        "unexpected report output {}",
+                        String::from_utf8_lossy(&bytes)
+                    )))
+                }
+            }),
+        );
+    }
+}
+
+/// Run replay selectors independently of generated Divan growth workloads.
+fn replay() -> Result<(), ReplayError> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
+    suite.finish()
+}
+
+fn main() -> std::io::Result<()> {
+    if let Some("--case" | "--list" | "--samples") = std::env::args().nth(1).as_deref() {
+        replay().map_err(std::io::Error::other)
+    } else {
+        divan::main();
+        Ok(())
+    }
 }

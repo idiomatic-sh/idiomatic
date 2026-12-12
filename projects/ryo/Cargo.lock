@@ -1657,6 +1657,7 @@ dependencies = [
  "idiomatic-sh-ryo-programs",
  "idiomatic-sh-ryo-query",
  "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-replay",
  "idiomatic-sh-ryo-ryoql",
  "idiomatic-sh-ryo-store",
  "idiomatic-sh-ryo-table",
