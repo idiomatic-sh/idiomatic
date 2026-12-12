@@ -523,6 +523,8 @@ fn check_line_index_lifetime() -> Result<(), String> {
     use super::contract::all_columns;
     use super::tables_fake::ColumnSink;
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
+    const ADOPT: &str =
+        "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill";
     let log = PointLog::default();
@@ -535,6 +537,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
         (1_u32, "fn unused() {}", Relation::Function),
         (2, "fn f() {}\r\n", Relation::SourceLocation),
         (3, "", Relation::SourceLocation),
+        (4, "m!(inner!(a)); n!(b);", Relation::SourceLocation),
     ] {
         let request = VisitRequest {
             request: WalkRequest {
@@ -567,6 +570,12 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
             })
             .map_err(|err| format!("line index walk: {err:?}"))?;
+        // Three hydrated hosts on the first request only, including the nested macro.
+        if id == 4 {
+            for _ in 0_usize..3 {
+                expected.extend([(ADOPT, true), (ADOPT, false)]);
+            }
+        }
         if relation == Relation::SourceLocation {
             expected.extend([
                 (ITEM, true),
@@ -584,7 +593,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
                 Event::Enter(name) => (*name, true),
                 Event::Leave(name, _) => (*name, false),
             })
-            .filter(|(name, _)| matches!(*name, ITEM | INDEX))
+            .filter(|(name, _)| matches!(*name, ITEM | INDEX | ADOPT))
             .collect();
         assert_eq!(actual, expected, "file {id}");
     }

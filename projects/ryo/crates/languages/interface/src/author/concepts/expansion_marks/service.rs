@@ -1,4 +1,4 @@
-//! Stateless service implementing `ExpansionMarks` and test-only embedded traversal helpers.
+//! Services implementing `ExpansionMarks` and test-only embedded traversal helpers.
 
 use super::interface::ExpansionMarks;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
@@ -69,6 +69,49 @@ impl ExpansionMarks for ExpansionMarksService {
         inner.ordinal.added = added;
         inner.field.added = added;
         inner.text.added = added;
+    }
+}
+
+/// Adopt a closed node for an expansion on the current walk.
+#[derive(Debug)]
+pub struct ExpansionAdoptionService<'i, I: instrumentation::Instruments> {
+    /// The worker kit used to observe adoption independently of hydration.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> ExpansionAdoptionService<'i, I> {
+    /// Borrow the current walk's kit for this expansion.
+    #[must_use = "use the bound service to adopt an expansion host"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: instrumentation::Instruments> ExpansionMarks for ExpansionAdoptionService<'_, I> {
+    fn adopt(&self, builder: &mut TableBuilder<'_>, host: Position) {
+        let mark = self
+            .instruments
+            .enter(instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ExpansionAdoptionService.adopt)
+            )));
+        ExpansionMarksService.adopt(builder, host);
+        self.instruments.leave(mark, &[]);
+    }
+
+    fn mark_expansion(
+        &self,
+        builder: &mut TableBuilder<'_>,
+        element: Position,
+        call_site: Position,
+        expansion: ExpansionId,
+    ) {
+        ExpansionMarksService.mark_expansion(builder, element, call_site, expansion);
+    }
+
+    fn release(&self, builder: &mut TableBuilder<'_>) {
+        ExpansionMarksService.release(builder);
     }
 }
 

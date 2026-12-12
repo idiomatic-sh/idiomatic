@@ -3,7 +3,7 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{WalkFile, WalkNotes, WalkPorts, ensure_elements};
+use super::use_case::{WalkFile, WalkNotes, WalkPorts};
 use crate::domain::fact_extraction::interface::ExtractNote as _;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -47,7 +47,7 @@ macro_rules! written {
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                ensure_elements(file);
+                file.ensure_elements();
                 FileViewService.fill_relation::<$item>(instruments, &mut file.view, words, rows);
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
@@ -298,7 +298,7 @@ where
                         return Err(WalkError::Unsupported);
                     };
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
-                        ensure_elements(file);
+                        file.ensure_elements();
                         Ok(file.mentions.fill(&mut file.view, request.words, *sink))
                     } else {
                         Err(WalkError::Unsupported)
@@ -310,7 +310,7 @@ where
 
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
-            ensure_elements(file);
+            file.ensure_elements();
             let notes = file.notes;
             let FileParts { tree, .. } = FileViewService.split(&mut file.view);
             notes.codec.write(&notes.facts.note_of(&tree), out);

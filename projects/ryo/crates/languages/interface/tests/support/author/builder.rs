@@ -126,3 +126,109 @@ impl ReplayCase<RecordingKit> for NoteReplay {
         );
     }
 }
+
+use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
+use ryo_language::{
+    Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
+    ExpansionMarks as _, KindBits, Offset, Position, TableBuilder,
+};
+
+/// Host 1 has a nested token under child 2, then two direct tokens. The outer root is 0.
+fn authored_host<'a>(
+    elements: &'a mut Elements,
+    symbols: &'a mut Symbols,
+    source: &'a [u8; 3],
+) -> TableBuilder<'a> {
+    let mut builder =
+        BuildersService.table_builder(elements, symbols, ByteSlice::from(source.as_slice()));
+    for kind in [1_u16, 2, 3] {
+        BuildersService.enter_node(&mut builder, KindBits::from(kind), Offset::from(0_u32));
+    }
+    let token = KindBits::from(4_u16);
+    BuildersService.token(
+        &mut builder,
+        token,
+        Offset::from(0_u32),
+        Offset::from(1_u32),
+    );
+    BuildersService.leave_node(&mut builder, Offset::from(1_u32));
+    BuildersService.token(
+        &mut builder,
+        token,
+        Offset::from(1_u32),
+        Offset::from(2_u32),
+    );
+    BuildersService.token(
+        &mut builder,
+        token,
+        Offset::from(2_u32),
+        Offset::from(3_u32),
+    );
+    BuildersService.leave_node(&mut builder, Offset::from(3_u32));
+    BuildersService.leave_node(&mut builder, Offset::from(3_u32));
+    builder
+}
+
+/// Only adoption is timed. The subsequent write exposes the parent and next child ordinal.
+pub(crate) struct AdoptionReplay;
+
+impl ReplayCase<RecordingKit> for AdoptionReplay {
+    const OPERATION: OperationId = OperationId::new("language.expansion.adopt");
+    type Prepared = (Elements, Symbols, [u8; 3], ComponentKit);
+    type Expected = [u8; 4];
+    type Output<'a> = &'a Elements;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let source = capture
+            .file("source.txt")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
+        let expected = capture.file("child.bin")?.try_into().map_err(|error| {
+            ReplayError::new(format!("expected parent, ordinal and counts {error}"))
+        })?;
+        let kit = kit.at_point("ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt");
+        Ok(Preparation {
+            prepared: (Elements::default(), Symbols::default(), source, kit),
+            expected,
+        })
+    }
+
+    fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut builder = authored_host(elements, symbols, source);
+        let marks = ExpansionAdoptionService::new(kit);
+        marks.adopt(&mut builder, Position::from(1_u32));
+        BuildersService.token(
+            &mut builder,
+            KindBits::from(5_u16),
+            Offset::from(0_u32),
+            Offset::from(3_u32),
+        );
+        marks.release(&mut builder);
+        elements
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let child = Position::from(6_u32);
+        let observed = [
+            u32::from(ElementReadsService.parent_at(actual, child)),
+            u32::from(ElementReadsService.ordinal_at(actual, child)),
+            u32::try_from(ElementReadsService.positions(actual).count()).unwrap_or(u32::MAX),
+            u32::from(ElementReadsService.end_of(actual)),
+        ];
+        checks.check(
+            "adopted-child",
+            (observed == expected.map(u32::from))
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new(format!("observed parent, ordinal and counts {observed:?}"))
+                }),
+        );
+    }
+}

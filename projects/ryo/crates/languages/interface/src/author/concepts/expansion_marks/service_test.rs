@@ -35,7 +35,8 @@ fn adopted_elements_are_marked_and_are_not_the_files_own() {
         Offset::from(2_u32),
     );
     BuildersService.leave_node(&mut builder, Offset::from(2_u32));
-    ExpansionMarksService.adopt(&mut builder, Position::from(0_u32));
+    super::service::ExpansionAdoptionService::new(&instrumentation::Off)
+        .adopt(&mut builder, Position::from(0_u32));
     BuildersService.token(
         &mut builder,
         KindBits::from(3_u16),
@@ -50,6 +51,10 @@ fn adopted_elements_are_marked_and_are_not_the_files_own() {
     );
     ExpansionMarksService.release(&mut builder);
 
+    assert_eq!(
+        u32::from(ElementReadsService.ordinal_at(&elements, Position::from(3_u32))),
+        2
+    );
     assert_eq!(
         ElementReadsService.end_of(&elements),
         Position::from(4_u32),

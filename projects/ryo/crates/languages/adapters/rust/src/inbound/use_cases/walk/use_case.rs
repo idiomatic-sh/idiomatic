@@ -115,6 +115,8 @@ impl WalkScratch for RustScratch {
 /// buffers and the injected notes codec.
 #[derive(Debug)]
 pub(crate) struct WalkFile<'f, N, I> {
+    /// The worker's kit follows the file into deferred expansion hydration.
+    pub(crate) instruments: &'f I,
     /// Finished syntax tree written during the walk.
     pub(crate) tree: &'f FileTree,
     /// Bitset marking which positions in `tree` were emitted as tokens.
@@ -301,65 +303,75 @@ fn hydrate_segment(
     }
 }
 
-/// Lazily hydrates `file.view.elements` and `file.view.symbols` from `file.tree` on the first
-/// semantic fill, named relation fill, or note request for the current file.
-pub(super) fn ensure_elements<N, I>(file: &mut WalkFile<'_, N, I>) {
-    if file.elements_ready == Flag::Raised {
-        return;
-    }
-    let mut table_builder =
-        BuildersService.table_builder(file.view.elements, file.view.symbols, file.view.source);
-    for diagnostic in file.tree.diagnostics() {
-        BuildersService.diagnose(
-            &mut table_builder,
-            ReportText::from(<&str>::from(diagnostic.message)),
-            diagnostic.start,
-            diagnostic.end,
+impl<N, I> WalkFile<'_, N, I>
+where
+    I: Instruments,
+{
+    /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
+    /// semantic fill, named relation fill, or note request for the current file.
+    pub(super) fn ensure_elements(&mut self) {
+        if self.elements_ready == Flag::Raised {
+            return;
+        }
+        let mut table_builder =
+            BuildersService.table_builder(self.view.elements, self.view.symbols, self.view.source);
+        for diagnostic in self.tree.diagnostics() {
+            BuildersService.diagnose(
+                &mut table_builder,
+                ReportText::from(<&str>::from(diagnostic.message)),
+                diagnostic.start,
+                diagnostic.end,
+            );
+        }
+        let total = Position::from(
+            u32::try_from(usize::from(self.tree.element_count())).unwrap_or(u32::MAX),
         );
-    }
-    let total =
-        Position::from(u32::try_from(usize::from(file.tree.element_count())).unwrap_or(u32::MAX));
-    let own_end = file
-        .tree
-        .embedded_segments()
-        .next()
-        .map_or(total, |seg| seg.root);
-    hydrate_segment(
-        file.tree,
-        file.token_bits,
-        file.hydrate_open,
-        &mut table_builder,
-        Position::from(0_u32),
-        own_end,
-        None,
-    );
-    let mut exp_number = 0_u32;
-    let mut last_host: Option<Position> = None;
-    for seg in file.tree.embedded_segments() {
-        let exp_id = if last_host == Some(seg.host) {
-            ExpansionId::from(exp_number.saturating_sub(1_u32))
-        } else {
-            let id = ExpansionId::from(exp_number);
-            exp_number = exp_number.saturating_add(1_u32);
-            last_host = Some(seg.host);
-            id
-        };
-        ExpansionMarksService.adopt(&mut table_builder, seg.host);
+        let own_end = self
+            .tree
+            .embedded_segments()
+            .next()
+            .map_or(total, |seg| seg.root);
         hydrate_segment(
-            file.tree,
-            file.token_bits,
-            file.hydrate_open,
+            self.tree,
+            self.token_bits,
+            self.hydrate_open,
             &mut table_builder,
-            seg.root,
-            seg.end,
-            Some(ExpansionOrigin {
-                host: seg.host,
-                id: exp_id,
-            }),
+            Position::from(0_u32),
+            own_end,
+            None,
         );
-        ExpansionMarksService.release(&mut table_builder);
+        let marks =
+            ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService::new(
+                self.instruments,
+            );
+        let mut exp_number = 0_u32;
+        let mut last_host: Option<Position> = None;
+        for seg in self.tree.embedded_segments() {
+            let exp_id = if last_host == Some(seg.host) {
+                ExpansionId::from(exp_number.saturating_sub(1_u32))
+            } else {
+                let id = ExpansionId::from(exp_number);
+                exp_number = exp_number.saturating_add(1_u32);
+                last_host = Some(seg.host);
+                id
+            };
+            marks.adopt(&mut table_builder, seg.host);
+            hydrate_segment(
+                self.tree,
+                self.token_bits,
+                self.hydrate_open,
+                &mut table_builder,
+                seg.root,
+                seg.end,
+                Some(ExpansionOrigin {
+                    host: seg.host,
+                    id: exp_id,
+                }),
+            );
+            marks.release(&mut table_builder);
+        }
+        self.elements_ready = Flag::Raised;
     }
-    file.elements_ready = Flag::Raised;
 }
 
 /// Collaborators lent together when the visitor requests project notes.
@@ -586,6 +598,7 @@ where
         };
         ModelService.clear(&mut scratch.model);
         let mut file = WalkFile {
+            instruments: &self.ports.instruments,
             tree: finished_tree,
             token_bits: &scratch.token_bits,
             hydrate_open: &mut scratch.hydrate_open,
