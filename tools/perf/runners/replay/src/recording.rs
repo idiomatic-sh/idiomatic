@@ -358,9 +358,9 @@ impl Observations {
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
-        // A scoped lending replay only produces clocks after exactly one dispatch.
-        // Ordinary replays can measure a batch with its own declared operation count.
-        if self.component_elapsed.is_some() {
+        // A production clock prices one dispatch, whether selected automatically,
+        // named as an enclosing span, or lent to a callback. Batch clocks stay separate.
+        if self.measured_component(capture, operation).is_some() {
             let result = match capture.operation_count(operation) {
                 Ok(1) => Ok(()),
                 Ok(count) => Err(ReplayError::new(format!(
