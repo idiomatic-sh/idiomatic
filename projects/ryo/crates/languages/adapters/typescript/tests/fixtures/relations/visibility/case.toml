@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "048c1181422c96cfcf2bca2b6439b147743a7637d46614a8fed7009399a8ba34"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "4597e3d716c52e57fd979f9b84774dc1aa8d094bd919f2fa723912406b2c306e"
+
+[components]
+"fill.visibility" = "src/domain/relations/collections/relations/visibility/item.rs"
+
+[operations]
+"fill.visibility" = 1
+
+[[points]]
+operation = "fill.visibility"
+point = "ryo_typescript::domain::relations::collections::relations::visibility::item::VisibilityItem.fill"
+calls = 1
+counts = {}

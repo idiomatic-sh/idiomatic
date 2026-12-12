@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "3a05af4ac0a76f55e9414786c28f21d2bb4c45d2e52169259820c11317d0c148"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "9d41bf9aa35b9d83cc1a39cbca52815a2277dd3aea8a30d02d8801eab4e23005"
+
+[components]
+"fill.qualified_name" = "src/domain/relations/collections/relations/qualified_name/item.rs"
+
+[operations]
+"fill.qualified_name" = 1
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem.fill"
+calls = 1
+counts = {}

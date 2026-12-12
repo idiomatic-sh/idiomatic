@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "706bc14fdfff74fe82b352b96da57a675d0e2bf47dc72cdf6d275abbc51740c0"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "2e3ea659dcbbc0deb5355fe8cf90e07a6ba15be27ad10b3590bbd75f399df846"
+
+[components]
+"fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
+
+[operations]
+"fill.syntax_error" = 1
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_go::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
+calls = 1
+counts = {}

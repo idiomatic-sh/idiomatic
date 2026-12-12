@@ -1,0 +1,155 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.c2.py"
+roles = ["input"]
+sha256 = "2bebb87ff7d44d824875e2c065885791df113456dc5a2b15ddeb8c3c6e9401d5"
+
+[[files]]
+path = "input.c3-conditional-delete.py"
+roles = ["input"]
+sha256 = "4fe66be26c3574496cdac200e6008df90b462457f4728d2f7b27ba382f70958f"
+
+[[files]]
+path = "input.c3-delete.py"
+roles = ["input"]
+sha256 = "d8dcc7799d708aadda1e13ce1572557110701422557fe84d5228e906177f984d"
+
+[[files]]
+path = "input.c3-routed.py"
+roles = ["input"]
+sha256 = "029db6aae51c85b083b6ca1142daa480d5eab8d38436219c4e245ab48ca2bba1"
+
+[[files]]
+path = "input.c3.py"
+roles = ["input"]
+sha256 = "2392e2505dc7e2d2061addbbcaeb39ad32b67654fb1987376c35e7710f1d2a30"
+
+[[files]]
+path = "input.c5-method.py"
+roles = ["input"]
+sha256 = "49d94204e2d2f5b6315f76147f12526591bdae3b9d08c4bffd28c88104b8a856"
+
+[[files]]
+path = "input.c5-outside.py"
+roles = ["input"]
+sha256 = "1f07392820af31e70bf8c2180a07dfbc602c495bd720d1856a274af2df67959d"
+
+[[files]]
+path = "input.c6.py"
+roles = ["input"]
+sha256 = "8b39d6fc5a217d929d97d3c5cd31f2c2eb6f9d74275263b9582f26a3c743d4a2"
+
+[[files]]
+path = "input.c8.py"
+roles = ["input"]
+sha256 = "34792e1ae6c6e1b94496c389c27a8016dd469ffd9e31c8606855566f887a77a8"
+
+[[files]]
+path = "input.c9.py"
+roles = ["input"]
+sha256 = "c8f3c87fc834674751ecdebc0fcfc643a9ed6b753538b0ea6abdc092d1e843df"
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "b57b15abd25d295dd989d02976133cf761c9f7688cf86db6596f1183b74ff01e"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "6c5422ff73eb85843feff67206eb78411a177057a0bd15c930d55fa7c9775043"
+
+[components]
+"fill.binding_resolution.c2.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c3-conditional-delete.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c3-delete.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c3-routed.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c3.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c5-method.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c5-outside.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c6.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c8.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.c9.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+"fill.binding_resolution.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
+
+[operations]
+"fill.binding_resolution.c2.py" = 1
+"fill.binding_resolution.c3-conditional-delete.py" = 1
+"fill.binding_resolution.c3-delete.py" = 1
+"fill.binding_resolution.c3-routed.py" = 1
+"fill.binding_resolution.c3.py" = 1
+"fill.binding_resolution.c5-method.py" = 1
+"fill.binding_resolution.c5-outside.py" = 1
+"fill.binding_resolution.c6.py" = 1
+"fill.binding_resolution.c8.py" = 1
+"fill.binding_resolution.c9.py" = 1
+"fill.binding_resolution.py" = 1
+
+[[points]]
+operation = "fill.binding_resolution.c2.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-conditional-delete.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-delete.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-routed.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-method.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-outside.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c6.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c8.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c9.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.py"
+point = "ryo_python::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem.fill"
+calls = 1
+counts = {}

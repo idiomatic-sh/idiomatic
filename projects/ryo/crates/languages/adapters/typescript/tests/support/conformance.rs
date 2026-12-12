@@ -217,7 +217,7 @@ fn project_tree_relation(view: &TreeView<'_>, which: NativeTreeRelation) -> Vec<
 }
 
 /// Walks one fixture input file and decodes all rows of `relation`, remapping node ids to DFS order.
-fn read_relation_file(
+pub(super) fn read_relation_file(
     linked: &LanguageConnection,
     relation: Relation,
     shown: &str,

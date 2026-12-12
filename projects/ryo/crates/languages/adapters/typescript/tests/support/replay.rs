@@ -1,0 +1,93 @@
+//! Independent component selections for the provider's existing typed conformance fixtures.
+use super::{conformance::read_relation_file, contract::Cell, relations::catalog_fixtures};
+use ryo_language::{LanguageConnection, Relation};
+use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
+use std::{collections::BTreeSet, path::Path};
+
+/// Compose the real provider and use its conformance row decoder for one requested relation.
+struct Provider;
+impl RowProvider for Provider {
+    type Selection = Relation;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        ryo_typescript::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        let mut rows = catalog_fixtures()
+            .into_iter()
+            .find(|(relation, _, _)| *relation == selection)
+            .map(|(_, _, expected)| expected.rows)
+            .ok_or_else(|| ReplayError::new("missing relation oracle"))?;
+        if let Some(file) = file {
+            if rows
+                .iter()
+                .any(|row| !row.iter().any(|cell| matches!(cell, Cell::File(_))))
+            {
+                return Err(ReplayError::new(
+                    "a grouped reference row is missing its fixture file",
+                ));
+            }
+            rows.retain(|row| {
+                row.iter()
+                    .any(|cell| matches!(cell, Cell::File(path) if path == file))
+            });
+        }
+        Ok(rows)
+    }
+    fn read(
+        port: &LanguageConnection,
+        selection: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        read_relation_file(port, selection, shown, bytes, &mut BTreeSet::new())
+            .map_err(ReplayError::new)
+    }
+}
+
+/// Register each independently selectable fixture with the verified replay suite.
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Annotates => ("fill.annotates", "annotates", "input.ts"),
+        Assigns => ("fill.assigns", "assigns", "input.ts"),
+        BindingRead => ("fill.binding_read", "binding_read", "input.ts"),
+        BindingUse => ("fill.binding_use", "binding_use", "input.ts"),
+        CallArgument => ("fill.call_argument", "call_argument", "input.ts"),
+        Decorates => ("fill.decorates", "decorates", "input.ts"),
+        Defines => ("fill.defines", "defines", "input.ts"),
+        Directive => ("fill.directive", "directive", "input.ts"),
+        ExpressionShape => ("fill.expression_shape", "expression_shape", "input.ts"),
+        FlowEdge => ("fill.flow_edge", "flow_edge", "input.ts"),
+        FlowMember => ("fill.flow_member", "flow_member", "input.ts"),
+        FlowStep => ("fill.flow_step", "flow_step", "input.ts"),
+        Function => ("fill.function", "function", "input.tsx"),
+        Inherits => ("fill.inherits", "inherits", "input.ts"),
+        NumericLiteral => ("fill.numeric_literal", "numeric_literal", "input.ts"),
+        Parameter => ("fill.parameter", "parameter", "input.ts"),
+        PatternChild => ("fill.pattern_child", "pattern_child", "input.ts"),
+        PatternParse => ("fill.pattern_parse", "pattern_parse", "input.ts"),
+        PatternSyntax => ("fill.pattern_syntax", "pattern_syntax", "input.ts"),
+        Reference => ("fill.reference", "reference", "input.ts"),
+        Resolves => ("fill.resolves", "resolves", "input.ts"),
+        Scope => ("fill.scope", "scope", "input.ts"),
+        StaticCall => ("fill.static_call", "static_call", "input.ts"),
+        StaticImport => ("fill.static_import", "static_import", "input.ts"),
+        StringLiteral => ("fill.string_literal", "string_literal", "input.ts"),
+        SyntaxError => ("fill.syntax_error", "syntax_error", "input.ts"),
+        Visibility => ("fill.visibility", "visibility", "input.ts"),
+        CommentJs as Comment => ("fill.comment.js", "comment", "input.js"),
+        CommentMts as Comment => ("fill.comment.mts", "comment", "input.mts"),
+        CommentTs as Comment => ("fill.comment.ts", "comment", "input.ts"),
+        CompilerFeatureCjs as CompilerFeature => ("fill.compiler_feature.cjs", "compiler_feature", "input.cjs"),
+        CompilerFeatureJs as CompilerFeature => ("fill.compiler_feature.js", "compiler_feature", "input.js"),
+        CompilerFeatureJsx as CompilerFeature => ("fill.compiler_feature.jsx", "compiler_feature", "input.jsx"),
+        CompilerFeatureMjs as CompilerFeature => ("fill.compiler_feature.mjs", "compiler_feature", "input.mjs"),
+        CompilerFeatureTs as CompilerFeature => ("fill.compiler_feature.ts", "compiler_feature", "input.ts"),
+        FlowBlockJs as FlowBlock => ("fill.flow_block.js", "flow_block", "input.js"),
+        FlowBlockTs as FlowBlock => ("fill.flow_block.ts", "flow_block", "input.ts"),
+    );
+    suite.finish()
+}

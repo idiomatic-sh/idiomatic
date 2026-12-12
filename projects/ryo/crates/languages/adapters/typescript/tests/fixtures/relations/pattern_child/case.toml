@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "3ca20a31d9b264257f14e3cb813d28409333e616f63bb12e8dde8c2bf9a315ea"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "e4e7bfb75bcde88d77dcc39232940321bb017252c8a50f444b50437072b3dc26"
+
+[components]
+"fill.pattern_child" = "src/domain/relations/collections/relations/pattern_child/item.rs"
+
+[operations]
+"fill.pattern_child" = 1
+
+[[points]]
+operation = "fill.pattern_child"
+point = "ryo_typescript::domain::relations::collections::relations::pattern_child::item::PatternChildItem.fill"
+calls = 1
+counts = {}

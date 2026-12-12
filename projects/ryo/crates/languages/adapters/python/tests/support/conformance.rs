@@ -439,23 +439,26 @@ fn check_one_catalog_relation(
             "walk failed for {relation:?} ({shown}): {visited:?}"
         );
     }
-    actual_raw.sort();
-    actual_dfs.sort();
     let mut expected_rows = item.expected.rows;
-    if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
-        canonicalize_representative_column(&mut actual_raw, 1_usize);
-        canonicalize_representative_column(&mut actual_dfs, 1_usize);
-        canonicalize_representative_column(&mut expected_rows, 1_usize);
-    }
-    let actual = if relation == Relation::AnnotationEvaluation {
+    normalize_rows(relation, &mut expected_rows);
+    let mut actual = if relation == Relation::AnnotationEvaluation {
         actual_raw
     } else {
         actual_dfs
     };
+    normalize_rows(relation, &mut actual);
     assert_eq!(
         actual, expected_rows,
         "conformance mismatch for {relation:?} ({folder_name})"
     );
+}
+
+/// Put decoded and authored rows in the order and representative numbering of conformance.
+pub(super) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
+    rows.sort();
+    if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
+        canonicalize_representative_column(rows, 1_usize);
+    }
 }
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.

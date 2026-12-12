@@ -1,0 +1,61 @@
+//! Independent component selections for the provider's existing typed conformance fixtures.
+use super::{conformance::FixtureReader, contract::Cell, relations::catalog_fixtures};
+use ryo_language::{LanguageConnection, Relation};
+use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
+use std::{collections::BTreeSet, path::Path};
+
+/// Compose the real provider and use its conformance row decoder for one requested relation.
+struct Provider;
+impl RowProvider for Provider {
+    type Selection = Relation;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        ryo_go::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        catalog_fixtures()
+            .into_iter()
+            .find(|fixture| fixture.relation == selection)
+            .map(|fixture| fixture.expected.rows)
+            .ok_or_else(|| ReplayError::new("missing relation oracle"))
+    }
+    fn read(
+        port: &LanguageConnection,
+        selection: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        FixtureReader::new(port)
+            .read(port, selection, shown, bytes, &mut BTreeSet::new())
+            .map_err(ReplayError::new)
+    }
+}
+
+/// Register each independently selectable fixture with the verified replay suite.
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Annotates => ("fill.annotates", "annotates", "input.go"),
+        Assigns => ("fill.assigns", "assigns", "input.go"),
+        CallArgument => ("fill.call_argument", "call_argument", "input.go"),
+        Comment => ("fill.comment", "comment", "input.go"),
+        Defines => ("fill.defines", "defines", "input.go"),
+        Directive => ("fill.directive", "directive", "input.go"),
+        Entry => ("fill.entry", "entry", "input.go.mod", "entry/go.mod"),
+        Function => ("fill.function", "function", "input.go"),
+        Inherits => ("fill.inherits", "inherits", "input.go"),
+        Mapping => ("fill.mapping", "mapping", "input.go.mod", "mapping/go.mod"),
+        Parameter => ("fill.parameter", "parameter", "input.go"),
+        Reference => ("fill.reference", "reference", "input.go"),
+        Resolves => ("fill.resolves", "resolves", "input.go"),
+        Scope => ("fill.scope", "scope", "input.go"),
+        SourceLocation => ("fill.source_location", "source_location", "input.go"),
+        StaticCall => ("fill.static_call", "static_call", "input.go"),
+        StaticImport => ("fill.static_import", "static_import", "input.go"),
+        StringLiteral => ("fill.string_literal", "string_literal", "input.go"),
+        SyntaxError => ("fill.syntax_error", "syntax_error", "input.go"),
+    );
+    suite.finish()
+}

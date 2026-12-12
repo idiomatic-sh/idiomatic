@@ -7,6 +7,7 @@ mod growth;
 mod numbered;
 mod points;
 mod relations;
+mod replay;
 mod routes;
 mod tables_fake;
 
@@ -21,6 +22,7 @@ pub(crate) struct ManifestDir(pub(crate) &'static str);
 /// Returns a descriptive failure message if any integration check fails.
 pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String> {
     match target {
+        "replay" => replay::run(manifest_dir.0).map_err(|err| err.to_string()),
         "allocation" => allocation::check_allocations(manifest_dir.0),
         "conformance" => conformance::run(manifest_dir.0),
         "growth" => growth::run(manifest_dir.0),

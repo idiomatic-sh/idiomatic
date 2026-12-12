@@ -1,0 +1,38 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.distinct.py"
+roles = ["input"]
+sha256 = "8353afe579a16d27abc038055bf713459ba6ef418c65b143b526a09dd529e500"
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "2c46fd837b90f3171c7b960332e57fdeb4b91f22400755983e6f6deee444ff9d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "d5cf5a706ac1c6979612c2dccbd6a177f4da3c7564cfa6ccdba2cf102db7d0d5"
+
+[components]
+"fill.binding_shadow.distinct.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
+"fill.binding_shadow.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
+
+[operations]
+"fill.binding_shadow.distinct.py" = 1
+"fill.binding_shadow.py" = 1
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem.fill"
+calls = 1
+counts = {}

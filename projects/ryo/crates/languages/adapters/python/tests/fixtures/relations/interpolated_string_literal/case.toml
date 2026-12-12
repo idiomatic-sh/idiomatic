@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "dc0eb170e3ebcd797f73220f13fc725683d58a57875a3963730235f3e1f68dcd"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "043a817806f0b3b5866394261c9e4633c5ec3d24f93f69b319547ff94b9b8698"
+
+[components]
+"fill.interpolated_string_literal" = "src/domain/relations/collections/relations/interpolated_string_literal/item.rs"
+
+[operations]
+"fill.interpolated_string_literal" = 1
+
+[[points]]
+operation = "fill.interpolated_string_literal"
+point = "ryo_python::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem.fill"
+calls = 1
+counts = {}

@@ -22,7 +22,10 @@ pub trait RowProvider {
     ///
     /// # Errors
     /// Returns a missing independently authored reference.
-    fn expected(selection: Self::Selection) -> Result<Vec<Vec<Self::Cell>>, ReplayError>;
+    fn expected(
+        selection: Self::Selection,
+        file: Option<&str>,
+    ) -> Result<Vec<Vec<Self::Cell>>, ReplayError>;
     /// Run the selected production component on the supplied fixture and decode its actual rows.
     ///
     /// # Errors
@@ -47,6 +50,8 @@ pub trait RowSelection {
     const INPUT: &'static str;
     /// Fixture-visible path used in result cells.
     const SHOWN: &'static str;
+    /// Select rows belonging to this file from a multi-file reference artifact.
+    const GROUPED: bool = false;
     /// Rust source compiled into the fixture's independent row oracle.
     const EXPECTED_SOURCE: &'static [u8];
 }
@@ -77,7 +82,7 @@ impl<S: RowSelection> ReplayCase<RecordingKit> for CapturedRows<S> {
                 S::Provider::open(kit.component())?,
                 capture.file(S::INPUT)?.to_vec(),
             ),
-            expected: S::Provider::expected(S::SELECTION)?,
+            expected: S::Provider::expected(S::SELECTION, S::GROUPED.then_some(S::SHOWN))?,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -107,15 +112,22 @@ impl<S: RowSelection> ReplayCase<RecordingKit> for CapturedRows<S> {
 /// must match the digest-checked capture.
 #[macro_export]
 macro_rules! row_cases {
-    ($suite:expr, $root:expr, $provider:ty, $selection:ident; $( $case:ident => ($op:literal, $folder:literal, $file:literal) ),+ $(,)?) => { {
+    (@relation $selection:ident, $case:ident) => { $selection::$case };
+    (@relation $selection:ident, $case:ident, $variant:ident) => { $selection::$variant };
+    (@grouped) => { false };
+    (@grouped $variant:ident) => { true };
+    (@shown $folder:literal, $file:literal, $shown:literal) => { $shown };
+    (@shown $folder:literal, $file:literal) => { concat!($folder, "/", $file) };
+    ($suite:expr, $root:expr, $provider:ty, $selection:ident; $( $case:ident $(as $variant:ident)? => ($op:literal, $folder:literal, $file:literal $(, $shown:literal)?) ),+ $(,)?) => { {
         $(
             struct $case;
             impl $crate::rows::RowSelection for $case {
                 type Provider = $provider;
                 const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
-                const SELECTION: <$provider as $crate::rows::RowProvider>::Selection = $selection::$case;
+                const SELECTION: <$provider as $crate::rows::RowProvider>::Selection = $crate::row_cases!(@relation $selection, $case $(, $variant)?);
+                const GROUPED: bool = $crate::row_cases!(@grouped $($variant)?);
                 const INPUT: &'static str = $file;
-                const SHOWN: &'static str = concat!($folder, "/", $file);
+                const SHOWN: &'static str = $crate::row_cases!(@shown $folder, $file $(, $shown)?);
                 const EXPECTED_SOURCE: &'static [u8] = include_bytes!(concat!("../fixtures/relations/", $folder, "/expected.rs"));
             }
             $suite.run::<$crate::rows::CapturedRows<$case>>($root.join($folder).join("case.toml"))?;

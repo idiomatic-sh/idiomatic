@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "3b0db99660a0671bc255f80b99d5595881f66c05e334ba51206bc94ee3403063"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "0ad7e55397928d15c7ed68ffd60904b22712c9abdb15add4391da9eaf8ec67b7"
+
+[components]
+"fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
+
+[operations]
+"fill.static_import" = 1
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_go::domain::relations::collections::relations::static_import::item::StaticImportItem.fill"
+calls = 1
+counts = {}
