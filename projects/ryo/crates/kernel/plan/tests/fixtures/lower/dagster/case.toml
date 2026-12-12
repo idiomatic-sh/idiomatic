@@ -12,6 +12,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.classify-scopes" = "src/partition/concepts/locality/service.rs"
 # The first kind predicate in primary rule expansion order is in fragments/calls.ryoql line 2.
 "plan.unknown-kind" = "src/kind_check/service.rs"
 "plan.check-kinds" = "src/kind_check/service.rs"
@@ -25,6 +26,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.classify-scopes" = 1
 "plan.unknown-kind" = 1
 "plan.check-kinds" = 1
 "plan.partition-rule" = 1
@@ -519,7 +521,38 @@ point = "plan.kind_check"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.classify-scopes"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
+calls = 3
+counts = {}
+
 [expected_outputs]
+"plan.classify-scopes" = ["primary-rule", "primary-partition"]
 "plan.unknown-kind" = ["first-unrecognized-kind"]
 "plan.check-kinds" = ["primary-rule", "primary-partition"]
 "plan.partition-rule" = ["primary-rule", "primary-partition"]

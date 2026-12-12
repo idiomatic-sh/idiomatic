@@ -11,7 +11,7 @@ use crate::partition::concepts::anchors::types::{
 use crate::partition::concepts::columns::service::{locality_at, shape_columns, step_inputs_of};
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::compute_rule_cut;
-use crate::partition::concepts::locality::service::compute_local_steps;
+use crate::partition::concepts::locality::service::{RuleLocality, compute_local_steps};
 use crate::partition::constants::FILE_SUBJECT;
 use crate::partition::interface::Partition;
 use crate::partition::types::{
@@ -26,6 +26,8 @@ use ryo_table::{CellKind, NameText};
 /// Concrete [`Partition`] service deciding cuts and slices from expanded [`Steps`].
 #[derive(Debug)]
 pub struct PartitionService<I> {
+    /// Classify ordinary step locality and convert it to worker scopes.
+    locality: RuleLocality<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -37,7 +39,10 @@ impl<I> PartitionService<I> {
     where
         I: Instruments,
     {
-        Self { instruments }
+        Self {
+            locality: RuleLocality::new(instruments.clone()),
+            instruments,
+        }
     }
 }
 
@@ -72,7 +77,7 @@ impl<'a> From<ryo_symbols::TextBytes<'a>> for KeyBytes {
 impl<I: Instruments> Partition for PartitionService<I> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let start = self.instruments.enter(PlanPoint::Partition.into());
-        let answer = partition_rule(steps, rule);
+        let answer = self.partition_rule(steps, rule);
         let crossing_count = match &answer.as_ref().cut {
             RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
             RuleCut::Split(cut) => cut.crossing.len(),
@@ -94,20 +99,15 @@ impl<I: Instruments> Partition for PartitionService<I> {
     }
 }
 
-/// Compute the full [`PartitionedRule`] for one rule over expanded steps.
-fn partition_rule(steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-    let held = project_catalog_relations(steps);
-    let local = compute_local_steps(steps, rule, AnchorMode::Ordinary, &[]);
-    let scopes: Vec<StepScope> = local
-        .iter()
-        .map(|&loc| match loc {
-            Locality::Local => StepScope::PerFile,
-            Locality::Wide => StepScope::CrossFile,
-        })
-        .collect();
-    let slice = compute_file_slice(steps, rule, &held);
-    let cut = compute_rule_cut(steps, rule, &local, &scopes);
-    partitioned_rule(cut, slice, scopes)
+impl<I: Instruments> PartitionService<I> {
+    /// Compute the full [`PartitionedRule`] for one rule over expanded steps.
+    fn partition_rule(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
+        let held = project_catalog_relations(steps);
+        let ordinary = self.locality.classify_scopes(steps, rule);
+        let slice = compute_file_slice(steps, rule, &held);
+        let cut = compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
+        partitioned_rule(cut, slice, ordinary.scopes)
+    }
 }
 
 /// Collect distinct project-scoped catalog relations in step encounter order.
