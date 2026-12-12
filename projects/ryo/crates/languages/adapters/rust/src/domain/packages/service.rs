@@ -3,10 +3,12 @@
 
 use crate::domain::dependencies::interface::Dependencies as _;
 use crate::domain::dependencies::service::DependenciesService;
+use crate::domain::dependencies::types::Dependency;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use crate::domain::rust_targets::interface::RustTargets as _;
 use crate::domain::rust_targets::service::RustTargetsService;
+use crate::domain::rust_targets::types::Library;
 use crate::domain::workspaces::interface::Workspaces as _;
 use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::Exclusion;
@@ -15,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
 use super::types::{
-    Analysis, Cause, Dependency, Diagnosed, Library, PackageReader, PackageRefusal, Packages,
-    Stage, WorkspacePackageMembership,
+    Analysis, Cause, Diagnosed, PackageReader, PackageRefusal, Packages, Stage,
+    WorkspacePackageMembership,
 };
 
 use crate::domain::dependencies::types::{DeclaredDependency, Shared};

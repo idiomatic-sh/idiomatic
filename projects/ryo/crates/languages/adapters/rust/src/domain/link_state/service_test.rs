@@ -1,5 +1,6 @@
 //! The `link_state` service's cases, on values alone.
 
+use crate::domain::dependencies::types::Dependency;
 use crate::domain::link_state::interface::LinkState as _;
 use crate::domain::link_state::service::LinkStateService;
 use crate::domain::paths::types::Section;
@@ -8,7 +9,7 @@ use std::collections::BTreeSet;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::packages::types::{Dependency, Packages, WorkspacePackageMembership};
+use crate::domain::packages::types::{Packages, WorkspacePackageMembership};
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::types::BindingName;
 use crate::domain::rust_targets::types::PackageName;

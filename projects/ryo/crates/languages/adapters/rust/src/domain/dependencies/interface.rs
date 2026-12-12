@@ -6,10 +6,18 @@ use crate::domain::paths::types::{Asked, RepoPath, Section};
 use crate::domain::rust_targets::types::{
     Inheritance, Manifest, Platform, Replacement, Revision, Version,
 };
+use crate::domain::rust_targets::types::{Library, TargetName};
 use ryo_language::{Flag, NameText};
 
 /// Operations provided by the `dependencies` domain concept.
 pub(crate) trait Dependencies {
+    /// The batch operation bound to one worker.
+    type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
+    /// Bind the project operation to the requesting worker.
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
     fn declared_of(
         &self,
@@ -35,4 +43,15 @@ pub(crate) trait Dependencies {
     /// Whether a Cargo version requirement admits one version only: one of the comparators it joins with commas is `=` with a major, a
     /// minor and a patch (`=1.2.3`, `=1.2.3-rc.1`). A bare `1.2.3` is Cargo's caret, a range; `=1.2` admits every `1.2.x`.
     fn exactness(&self, requirement: &Section<Version>) -> Flag;
+}
+
+/// Perform the file-wide dependencies operation.
+pub(crate) trait Batch {
+    /// Emit the bindings of local, non-self library dependencies, including their insertion into the caller's index.
+    fn visit_externs(
+        &self,
+        dependencies: &[super::types::Dependency],
+        libraries: &std::collections::BTreeMap<RepoPath, Library>,
+        emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
+    );
 }

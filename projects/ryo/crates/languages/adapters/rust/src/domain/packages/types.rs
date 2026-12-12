@@ -1,19 +1,10 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::rust_targets::types::Replacement;
-use std::collections::{BTreeMap, BTreeSet};
-
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
-
-use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::dependencies::types::Dependency;
 use crate::domain::paths::types::RepoPath;
-use crate::domain::paths::types::Section;
-use crate::domain::rust_targets::types::BindingName;
-use crate::domain::rust_targets::types::Checkout;
-use crate::domain::rust_targets::types::Inheritance;
-use crate::domain::rust_targets::types::PackageName;
-use crate::domain::rust_targets::types::Version;
+use crate::domain::rust_targets::types::Library;
 use crate::domain::workspaces::types::Reason;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A package that belongs to a workspace, each by its manifest, relative to the repository root.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,45 +13,6 @@ pub(crate) struct WorkspacePackageMembership {
     pub workspace: RepoPath,
     /// The member package's manifest.
     pub package: RepoPath,
-}
-
-/// A dependency of a package, on another package of the repository or on one outside it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Dependency {
-    /// The depending package's manifest.
-    pub source: RepoPath,
-    /// The manifest of the package depended on; none when the repository does not hold it.
-    pub target: Option<RepoPath>,
-    /// Where the manifest says the package comes from.
-    pub origin: DependencyOrigin,
-    /// The name the dependency is bound to.
-    pub binding: BindingName,
-    /// The name of the package depended on.
-    pub package: PackageName,
-    /// How it is depended on.
-    pub kind: DependencyKind,
-    /// The platform condition, empty when there is none.
-    pub condition: PlatformCondition,
-    /// Whether it is needed only when asked for.
-    pub optional: Optionality,
-    /// The version it asks for, as the manifest writes it; absent when it asks for none.
-    pub requirement: Section<Version>,
-    /// The revision of a git repository it names (the workspace's entry's for one taken from the workspace).
-    pub checkout: Checkout,
-    /// Whether it takes its requirement from the workspace's `[workspace.dependencies]` (`workspace = true`).
-    pub inheritance: Inheritance,
-    /// Where the root manifest's `[patch]` or `[replace]` takes its package from, a directory or a git repository, as written; absent
-    /// when none does.
-    pub replacement: Section<Replacement>,
-}
-
-/// The library of a package: its root file, and the name the code of a dependent that does not rename it writes for it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Library {
-    /// The library's root file, relative to the repository root.
-    pub root: RepoPath,
-    /// The name its dependents' code writes for it.
-    pub name: crate::domain::rust_targets::types::TargetName,
 }
 
 /// A manifest that cannot be read as Cargo reads it.

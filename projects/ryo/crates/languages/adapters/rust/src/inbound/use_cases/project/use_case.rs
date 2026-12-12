@@ -197,7 +197,8 @@ impl<E: ProjectPorts> ProjectContract<E> {
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
-        let externs = LinksService.externs_in(packages);
+        let merger = self.env.merger();
+        let externs = merger.externs_in(packages);
         let names: BTreeSet<ModuleSegment> = declared
             .into_iter()
             .flatten()
@@ -209,7 +210,6 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     .flat_map(|each| each.keys().cloned()),
             )
             .collect();
-        let merger = self.env.merger();
         let facts = self
             .spread(request.notes, &|_, raw| {
                 if <&[u8]>::from(*raw).is_empty() {

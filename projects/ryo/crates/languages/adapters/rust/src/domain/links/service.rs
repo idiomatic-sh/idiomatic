@@ -2,6 +2,8 @@
 //! the paths each file writes are resolved against the trees, with no IO and no ports. How the work spreads over the machine is the use
 //! case's: each function here works on one package, one file or one note.
 
+use crate::domain::dependencies::interface::{Batch as _, Dependencies as _};
+use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::module_tree::interface::{BuildTree as _, ModuleTree as _};
 use crate::domain::module_tree::service::ModuleTreeService;
@@ -11,8 +13,6 @@ use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
@@ -33,7 +33,6 @@ use crate::domain::paths::constants::SEPARATOR;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::constants::{BENCHES, BUILD, EXAMPLES, TESTS};
 
-use crate::domain::rust_targets::types::PackageName;
 use ryo_language::FilePath;
 
 /// The place of a file among the repository's, as the number the rows hold it by.
@@ -116,45 +115,6 @@ fn merged(run: LinkRun<'_>, gaps: Vec<Unfollowed>, examined: Vec<Examination>) -
         linked.analyzed.extend(examination.analyzed);
     }
     linked
-}
-
-/// The libraries of the repository each package depends on, by the name its code writes for each: the binding when the manifest
-/// renames the package, and the library's own name when it does not, each with the kind it is depended on as. A package's
-/// dependency on itself names nothing new.
-#[must_use = "discarding the returned value drops computed data"]
-fn externs_in(packages: &Packages) -> Externs {
-    let mut externs = Externs::default();
-    for dependency in &packages.dependencies {
-        let Some(target) = dependency
-            .target
-            .as_ref()
-            .filter(|target| **target != dependency.source)
-        else {
-            continue;
-        };
-        let Some(library) = packages.libraries.get(target) else {
-            continue;
-        };
-        let name = if dependency.binding.0 == dependency.package.0 {
-            library.name.0.clone()
-        } else {
-            RustTargetsService
-                .crate_name(&PackageName(dependency.binding.0.clone()))
-                .0
-        };
-        externs
-            .by_package
-            .entry(PathsService.directory_of(&dependency.source))
-            .or_default()
-            .entry(ModuleSegment(name))
-            .or_default()
-            .push(ExternCrate {
-                directory: PathsService.directory_of(target),
-                root: library.root.clone(),
-                kind: dependency.kind,
-            });
-    }
-    externs
 }
 
 /// The role of the crate root `tree` is drawn from: its root file, relative to its package's directory, under `tests`, `benches` or
@@ -447,10 +407,6 @@ impl super::interface::Links for LinksService {
         gaps_in(trees)
     }
 
-    fn externs_in(&self, packages: &Packages) -> Externs {
-        externs_in(packages)
-    }
-
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
         declared_in(note)
     }
@@ -473,6 +429,28 @@ impl super::interface::Links for LinksService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::MergeLinks for LinkMerger<I> {
+    fn externs_in(&self, packages: &Packages) -> Externs {
+        let mut externs = Externs::default();
+        DependenciesService.batch(&self.instruments).visit_externs(
+            &packages.dependencies,
+            &packages.libraries,
+            |dependency, target, library, name| {
+                externs
+                    .by_package
+                    .entry(PathsService.directory_of(&dependency.source))
+                    .or_default()
+                    .entry(ModuleSegment(name.0))
+                    .or_default()
+                    .push(ExternCrate {
+                        directory: PathsService.directory_of(target),
+                        root: library.root.clone(),
+                        kind: dependency.kind,
+                    });
+            },
+        );
+        externs
+    }
+
     fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
         self.notes.facts_of(note, &|first| {
             if names.contains(first) {

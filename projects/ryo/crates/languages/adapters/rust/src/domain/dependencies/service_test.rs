@@ -27,6 +27,8 @@ use crate::domain::workspaces::fixtures::answering;
 /// What a row of the cases does.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Local bindings with and without renames, alongside absent, missing-library and self targets.
+    Externs,
     /// A dependency by path, renamed, optional, for a platform.
     ByPath,
     /// A dependency that takes its path from the workspace, under another name.
@@ -99,6 +101,9 @@ fn shared_fixtures() -> ([WorkspaceDependency; 1], [Patch; 3]) {
 
 /// Evaluates one dependency scenario.
 fn subject(scenario: Input) -> Value {
+    if let Scenario::Externs = scenario {
+        return externs();
+    }
     if let Scenario::Requirement(written) = scenario {
         let requirement = if written.is_empty() {
             Section::Absent
@@ -137,7 +142,7 @@ fn subject(scenario: Input) -> Value {
                 version: Section::Present(Version("1".into())),
                 ..dependency("fromgit")
             },
-            Scenario::Patched | Scenario::Requirement(_) => DependencySection {
+            Scenario::Externs | Scenario::Patched | Scenario::Requirement(_) => DependencySection {
                 version: Section::Present(Version("1".into())),
                 ..dependency("patched")
             },
@@ -183,6 +188,12 @@ fn subject(scenario: Input) -> Value {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("externs_skip_absent_self_and_missing_library_and_keep_aliases_in_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Externs,
+        expect: Expect::Value("library, renamed_crate"),
+    },
     Case {
         name: CaseName(
             "a_dependency_by_path_names_the_manifest_its_kind_its_platform_and_its_optionality",
@@ -270,4 +281,62 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Both the current package and its neighbor have a library, but only the neighbor is external.
+fn externs() -> Value {
+    use super::interface::Batch as _;
+    use super::types::Dependency;
+    use crate::domain::conditions::types::PlatformCondition;
+    use crate::domain::rust_targets::types::{Library, TargetName};
+    let source = RepoPath("app/Cargo.toml".into());
+    let target = RepoPath("dep/Cargo.toml".into());
+    let library = Library {
+        root: RepoPath("dep/src/lib.rs".into()),
+        name: TargetName("library".into()),
+    };
+    let libraries = std::collections::BTreeMap::from([
+        (source.clone(), library.clone()),
+        (target.clone(), library),
+    ]);
+    let local = Dependency {
+        source: source.clone(),
+        target: Some(target),
+        origin: DependencyOrigin::Path,
+        binding: BindingName("dep".into()),
+        package: PackageName("dep".into()),
+        kind: DependencyKind::Normal,
+        condition: PlatformCondition(Box::default()),
+        optional: Optionality::Required,
+        requirement: Section::Absent,
+        checkout: Checkout::default(),
+        inheritance: Inheritance::Own,
+        replacement: Section::Absent,
+    };
+    let dependencies = [
+        Dependency {
+            target: None,
+            ..local.clone()
+        },
+        Dependency {
+            target: Some(source),
+            ..local.clone()
+        },
+        local.clone(),
+        Dependency {
+            target: Some(RepoPath("bin/Cargo.toml".into())),
+            ..local.clone()
+        },
+        Dependency {
+            binding: BindingName("renamed-crate".into()),
+            ..local
+        },
+    ];
+    let mut actual = Vec::new();
+    DependenciesService
+        .batch(&crate::fixtures::contract::QuietKit)
+        .visit_externs(&dependencies, &libraries, |_, _, _, name| {
+            actual.push(name.0);
+        });
+    Box::leak(actual.join(", ").into_boxed_str())
 }

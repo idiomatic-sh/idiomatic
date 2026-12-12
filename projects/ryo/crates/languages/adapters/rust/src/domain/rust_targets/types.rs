@@ -339,3 +339,12 @@ pub(crate) enum SourcePresence {
     /// It is not.
     Missing,
 }
+
+/// The library of a package: its root file, and the name the code of a dependent that does not rename it writes for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Library {
+    /// The library's root file, relative to the repository root.
+    pub root: crate::domain::paths::types::RepoPath,
+    /// The name its dependents' code writes for it.
+    pub name: TargetName,
+}

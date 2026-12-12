@@ -7,6 +7,9 @@ use crate::domain::conditions::service::ConditionsService;
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
+use crate::domain::rust_targets::interface::RustTargets as _;
+use crate::domain::rust_targets::service::RustTargetsService;
+use crate::domain::rust_targets::types::{Library, TargetName};
 
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
@@ -176,6 +179,14 @@ fn exactness(requirement: &Section<Version>) -> Flag {
 pub(crate) struct DependenciesService;
 
 impl super::interface::Dependencies for DependenciesService {
+    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::DependencyBatch<'i, I>;
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::DependencyBatch { instruments }
+    }
+
     fn declared_of(
         &self,
         directory: &RepoPath,
@@ -204,5 +215,44 @@ impl super::interface::Dependencies for DependenciesService {
 
     fn exactness(&self, requirement: &Section<Version>) -> Flag {
         exactness(requirement)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Batch
+    for super::types::DependencyBatch<'_, I>
+{
+    fn visit_externs(
+        &self,
+        dependencies: &[super::types::Dependency],
+        libraries: &std::collections::BTreeMap<RepoPath, Library>,
+        mut emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
+    ) {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DependencyBatch.visit_externs)
+            )),
+            || {
+                for dependency in dependencies {
+                    let Some(target) = dependency
+                        .target
+                        .as_ref()
+                        .filter(|target| **target != dependency.source)
+                    else {
+                        continue;
+                    };
+                    let Some(library) = libraries.get(target) else {
+                        continue;
+                    };
+                    let name = if dependency.binding.0 == dependency.package.0 {
+                        library.name.clone()
+                    } else {
+                        RustTargetsService.crate_name(&PackageName(dependency.binding.0.clone()))
+                    };
+                    emit(dependency, target, library, name);
+                }
+            },
+        );
     }
 }

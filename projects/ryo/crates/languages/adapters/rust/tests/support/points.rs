@@ -603,6 +603,7 @@ fn assert_project_link(out: &Collect) {
 
 /// An absent manifest stops before linking demand is inspected. A package-only read skips the link index.
 fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
+    const EXTERNS: &str = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs";
     const LOCATED: &str = "ryo_rust::domain::link_state::service::LinkStateService.located_of";
     const CONDITIONS: &str = "ryo_rust::domain::conditions::service::PlatformBatch.resolve";
     const CANDIDATES: &str = "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates";
@@ -642,7 +643,7 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         (
             request.manifests,
             request.wanted,
-            &[SUPPLY, CANDIDATES, LINKING, INDEX][..],
+            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS][..],
             Some(Relation::SourceDependency),
         ),
     ] {
@@ -684,7 +685,7 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             .filter(|(name, _)| {
                 matches!(
                     *name,
-                    SUPPLY | CANDIDATES | CONDITIONS | LINKING | INDEX | LOCATED
+                    SUPPLY | CANDIDATES | CONDITIONS | LINKING | INDEX | LOCATED | EXTERNS
                 )
             })
             .collect();

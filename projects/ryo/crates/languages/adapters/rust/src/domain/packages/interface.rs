@@ -1,10 +1,11 @@
 //! Contract for the `packages` domain concept.
 
+use crate::domain::dependencies::types::Dependency;
 use std::collections::BTreeMap;
 
 #[cfg(test)]
 use super::errors::PackagesError;
-use super::types::{Analysis, Cause, Dependency, Diagnosed, PackageRefusal};
+use super::types::{Analysis, Cause, Diagnosed, PackageRefusal};
 use crate::domain::paths::types::RepoPath;
 #[cfg(test)]
 use crate::domain::rust_targets::types::Manifest;
