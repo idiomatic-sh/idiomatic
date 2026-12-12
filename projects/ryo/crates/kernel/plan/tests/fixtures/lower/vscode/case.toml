@@ -12,6 +12,8 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
+"plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.classify-scopes" = "src/partition/concepts/locality/service.rs"
 # The first kind predicate in primary rule expansion order is in rule.ryoql line 4.
 "plan.unknown-kind" = "src/kind_check/service.rs"
@@ -26,6 +28,8 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.dependency-cut" = 1
+"plan.rule-cut" = 1
 "plan.classify-scopes" = 1
 "plan.unknown-kind" = 1
 "plan.check-kinds" = 1
@@ -45,6 +49,11 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.typing" = 3
 
 [[files]]
+path = "controls/dependency.ryoql"
+roles = ["input"]
+sha256 = "b31eb688012cfa39e45645609c27800dc342fa7a1b39ba7106931b92c9bc24db"
+
+[[files]]
 path = "controls/eslint.no-debugger.ryoql"
 roles = ["input"]
 sha256 = "4cf42afb7fd6aa7c4a2fec41623facfdc4d29f6d96d302cac255cbe121e81ea1"
@@ -57,7 +66,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "09bd616d5ea661b8d16be07e2d5131489360a159f661dcae353b8d82bf84b433"
+sha256 = "3252ce6d0746eb5b10c6306877702efd8a488d8283faf4913ecf08ddd6b2b36e"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -506,7 +515,46 @@ point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.rule-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.dependency-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+# The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.dependency-cut" = ["dependency-crossing"]
+"plan.rule-cut" = ["primary-rule", "primary-partition"]
 "plan.classify-scopes" = ["primary-rule", "primary-partition"]
 "plan.unknown-kind" = ["first-unrecognized-kind"]
 "plan.check-kinds" = ["primary-rule", "primary-partition"]

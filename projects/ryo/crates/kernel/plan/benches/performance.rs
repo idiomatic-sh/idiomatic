@@ -77,6 +77,10 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::ClassifyScopes>>(
         &subject_dir,
     )?;
+    suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::RuleCut>>(
+        &subject_dir,
+    )?;
+    suite.run_corpus_matrix::<suites::lower::CrossingReplay>(&subject_dir)?;
     suite.finish()
 }
 

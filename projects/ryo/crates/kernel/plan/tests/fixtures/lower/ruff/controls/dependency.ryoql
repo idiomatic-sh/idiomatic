@@ -1,0 +1,11 @@
+import binary_operands from "rust/clippy/binary-operands";
+import eq_expr_value from "rust/clippy/eq-expr-value";
+import lint_attributes from "rust/clippy/lint-attributes";
+let binaries = binary_operands();
+let assignments = select id, left, right, file, span from binaries where op = "=";
+let same = eq_expr_value(pairs=assignments);
+let candidates = select id, file, span from same;
+let violations = lint_attributes(candidates=candidates, names="(?:^|,)\s*(?:clippy::(?:self_assignment|correctness|all))\s*(?:,|$)");
+let dependencies = select source, target from "source-dependency";
+let joined = select l.file as file, l.span as span, r.target as target from violations as l join dependencies as r on l.file = r.source;
+emit joined subject file key(span);

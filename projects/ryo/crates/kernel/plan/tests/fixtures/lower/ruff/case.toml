@@ -12,6 +12,8 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
+"plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.classify-scopes" = "src/partition/concepts/locality/service.rs"
 # The first kind predicate in primary rule expansion order is in fragments/binary-operands.ryoql line 2.
 "plan.unknown-kind" = "src/kind_check/service.rs"
@@ -26,6 +28,8 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.dependency-cut" = 1
+"plan.rule-cut" = 1
 "plan.classify-scopes" = 1
 "plan.unknown-kind" = 1
 "plan.check-kinds" = 1
@@ -45,6 +49,11 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.typing" = 3
 
 [[files]]
+path = "controls/dependency.ryoql"
+roles = ["input"]
+sha256 = "692d387f45ecb577e6757a32950351b211545cbcd8054714000278db8fa047ff"
+
+[[files]]
 path = "controls/deprecated_cfg_attr.ryoql"
 roles = ["input"]
 sha256 = "ea3607421ab22c5b64d5d12a76be8c00f71b7593993ac0f934f62505e960929a"
@@ -57,7 +66,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "9cfc19f64a000fb173833f9d408521b527b1f1f968407dde868bd4e54cf819f4"
+sha256 = "48abecc36ba2aaf0d5574a82f0783111d4779fe578dc9173b907b23a505fb6f9"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -521,7 +530,46 @@ point = "ryo_plan::partition::concepts::locality::service::classify_scopes"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.rule-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.dependency-cut"
+point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
+calls = 1
+counts = {}
+
+# The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.dependency-cut" = ["dependency-crossing"]
+"plan.rule-cut" = ["primary-rule", "primary-partition"]
 "plan.classify-scopes" = ["primary-rule", "primary-partition"]
 "plan.unknown-kind" = ["first-unrecognized-kind"]
 "plan.check-kinds" = ["primary-rule", "primary-partition"]

@@ -170,6 +170,20 @@ emit joined subject \"file\" key(\"span\");";
         panic!("expected Split cut");
     };
     assert_eq!(cut.steps.len(), plan.rules[0].steps.len());
+    let [frontier] = cut.crossing.as_slice() else {
+        panic!("expected one file-local crossing");
+    };
+    assert_eq!(
+        frontier.columns.0.as_ref(),
+        &[
+            ryo_table::ColumnNumber::from(1_u32),
+            ryo_table::ColumnNumber::from(2_u32)
+        ]
+    );
+    assert!(
+        matches!(frontier.subject, ryo_operators::SubjectScope::AdmittedBy(column) if u32::from(column) == 1)
+    );
+    assert_eq!(frontier.bound, CrossingBound::All);
     for crossing in &cut.crossing {
         assert!(!crossing.columns.0.is_empty());
         for key in &crossing.keys {

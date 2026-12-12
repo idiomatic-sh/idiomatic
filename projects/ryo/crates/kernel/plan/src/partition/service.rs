@@ -10,7 +10,7 @@ use crate::partition::concepts::anchors::types::{
 };
 use crate::partition::concepts::columns::service::{locality_at, shape_columns, step_inputs_of};
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::crossings::service::compute_rule_cut;
+use crate::partition::concepts::crossings::service::RuleCuts;
 use crate::partition::concepts::locality::service::{RuleLocality, compute_local_steps};
 use crate::partition::constants::FILE_SUBJECT;
 use crate::partition::interface::Partition;
@@ -28,6 +28,8 @@ use ryo_table::{CellKind, NameText};
 pub struct PartitionService<I> {
     /// Classify ordinary step locality and convert it to worker scopes.
     locality: RuleLocality<I>,
+    /// Determine the cut and the dependencies that cross the file boundary.
+    cuts: RuleCuts<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -41,6 +43,7 @@ impl<I> PartitionService<I> {
     {
         Self {
             locality: RuleLocality::new(instruments.clone()),
+            cuts: RuleCuts::new(instruments.clone()),
             instruments,
         }
     }
@@ -105,7 +108,9 @@ impl<I: Instruments> PartitionService<I> {
         let held = project_catalog_relations(steps);
         let ordinary = self.locality.classify_scopes(steps, rule);
         let slice = compute_file_slice(steps, rule, &held);
-        let cut = compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
+        let cut = self
+            .cuts
+            .compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
         partitioned_rule(cut, slice, ordinary.scopes)
     }
 }
