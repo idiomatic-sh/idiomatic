@@ -7,13 +7,12 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileFacts, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
-    LanguageNaming, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation, ReportText, RowNumber,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
-    TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
+    FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing,
+    NO_FIELD, NameText, NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation,
+    ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
     TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary, WordRequest,
 };
@@ -134,6 +133,13 @@ impl Fillers for PooledFillWalk {
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_pooled);
 
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
+    }
+
     compact_methods! {
         fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ConnectionService.filled::<PooledFunctionItem>(instruments, file, words, demand, rows)
@@ -149,9 +155,6 @@ impl Fillers for PooledFillWalk {
         }
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.extra_partials.is_some() { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
-        }
-        fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
-            request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
         }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
         fn spells(kind: KindBits) -> TextCarriage {

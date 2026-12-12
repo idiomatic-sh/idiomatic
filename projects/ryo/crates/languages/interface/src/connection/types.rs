@@ -203,7 +203,7 @@ pub struct WalkRequest<'a> {
     pub fields: FieldRequest,
 }
 
-/// Request passed to `FactSource::named` and `Fillers::named`.
+/// Request passed to `FactSource::named` and the provider selected by `Fillers::named`.
 pub struct NamedRequest<'a, 'w> {
     /// Surviving named schemas requested in name order.
     pub relations: &'a [&'a FileRelation],

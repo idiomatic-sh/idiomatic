@@ -8,13 +8,12 @@ use crate::subject::{
     Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileFacts, FileId,
     FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
-    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NamedRequest, NodeId,
-    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
+    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries,
+    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow,
-    TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _,
+    TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -257,37 +256,38 @@ impl Fillers for FixtureWalk {
             }
         }
     }
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        let (tokens, expected_name) = (token_positions(file.tree), fixture_tag().name);
-        let mut replies = Vec::with_capacity(request.relations.len());
-        for (index, schema) in request.relations.iter().enumerate() {
-            let Some(sink) = out.get_mut(index).filter(|_| schema.name == expected_name) else {
-                replies.push(Err(WalkError::Unsupported));
-                continue;
-            };
-            let (mut col_nodes, mut col_labels) = (sink.take(), sink.take());
-            let label = request.words.intern(TextBytes::from(&b"tag"[..]));
-            for &at in &tokens {
-                col_nodes.push(CellWord::from(u64::from(
-                    CellsService.node_id(file.file, at),
-                )));
-                col_labels.push(CellWord::from(u64::from(u32::from(label))));
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            let (tokens, expected_name) = (token_positions(file.tree), fixture_tag().name);
+            let mut replies = Vec::with_capacity(request.relations.len());
+            for (index, schema) in request.relations.iter().enumerate() {
+                let Some(sink) = out.get_mut(index).filter(|_| schema.name == expected_name) else {
+                    replies.push(Err(WalkError::Unsupported));
+                    continue;
+                };
+                let (mut col_nodes, mut col_labels) = (sink.take(), sink.take());
+                let label = request.words.intern(TextBytes::from(&b"tag"[..]));
+                for &at in &tokens {
+                    col_nodes.push(CellWord::from(u64::from(
+                        CellsService.node_id(file.file, at),
+                    )));
+                    col_labels.push(CellWord::from(u64::from(u32::from(label))));
+                }
+                sink.column(col_nodes);
+                sink.column(col_labels);
+                if file.mark_partial {
+                    replies.push(Ok(FileRows::Partial(ToolMessage::from(
+                        "partial tag".to_owned(),
+                    ))));
+                } else {
+                    replies.push(Ok(FileRows::Complete));
+                }
             }
-            sink.column(col_nodes);
-            sink.column(col_labels);
-            if file.mark_partial {
-                replies.push(Ok(FileRows::Partial(ToolMessage::from(
-                    "partial tag".to_owned(),
-                ))));
-            } else {
-                replies.push(Ok(FileRows::Complete));
-            }
-        }
-        replies
+            replies
+        })
     }
 }
 

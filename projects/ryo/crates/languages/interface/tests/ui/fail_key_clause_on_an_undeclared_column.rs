@@ -1,9 +1,9 @@
 //! key_clause_on_an_undeclared_column: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Column, Coverage, FileCompleteness, FileRows, FillCompleteness,
-    Fillers, KindBits, NamedRequest, Relation, SyntaxCompleteness, TableFill, TextCarriage,
-    TokenLink, TokenLinkColumn, WalkError, WalkVocabulary,
+    AbsenceCause, ByteSlice, Bytes, Column, Coverage, FileCompleteness, FillCompleteness, Fillers,
+    KindBits, Relation, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn,
+    WalkVocabulary,
 };
 
 struct BadKeyWalk;
@@ -29,12 +29,11 @@ impl Fillers for BadKeyWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

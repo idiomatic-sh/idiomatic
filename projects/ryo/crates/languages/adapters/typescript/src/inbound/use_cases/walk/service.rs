@@ -20,10 +20,10 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, Instruments, KindBits, NameText, NamedRequest, NoSyntaxRenderer, Position,
-    Relation, RelationsItem, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeRead as _,
-    TreeText as _, Trees as _, TreesService, WalkError, WalkKinds, WalkVocabulary,
+    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers,
+    FixedNames, Instruments, KindBits, NameText, NoSyntaxRenderer, Position, Relation,
+    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeRead as _, TreeText as _,
+    Trees as _, TreesService, WalkKinds, WalkVocabulary,
 };
 
 /// Whether a file contains a regex carrier requiring lazy pattern parsing.
@@ -669,17 +669,11 @@ impl Fillers for TypeScriptWalk<()> {
         fills_are_complete_of(file.table)
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - ryo_language::Fillers::named trait boundary
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(
@@ -734,17 +728,11 @@ where
         fills_are_complete_of(file.table)
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - ryo_language::Fillers::named trait boundary
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {

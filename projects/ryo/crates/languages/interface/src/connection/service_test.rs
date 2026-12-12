@@ -33,7 +33,7 @@ use ryo_relations::{
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, Position,
-    RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns as _, TableFill, Tables as _,
+    RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns as _, Tables as _,
 };
 use ryo_tree::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, TreeImpact,
@@ -268,6 +268,20 @@ compact_methods! {
         assert_eq!(probe.counts(), (6_usize, 6_usize), "3 takes and 3 cols");
         state.short_named = true;
         assert_eq!(run_named(&mut state), vec![Err(WalkError::Library), Err(WalkError::Library)], "short reply refuses every schema");
+        probe.reset();
+        let kit = instrumentation::recording::Recorder::default();
+        let mut file = ();
+        let mut unsupported = ConnectionService.file_source::<UnrenderedWalk, _>(&mut file, &kit);
+        let mut sink = store.write_filled(&prepared);
+        let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
+        assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
+        assert_eq!(probe.counts(), (0, 0), "unsupported requests leave sinks untouched");
+        let snapshot = kit.snapshot().expect("named dispatch completed");
+        let point = &snapshot.threads[&std::thread::current().id()].points["language.named"];
+        assert_eq!(point.calls, 1);
+        assert_eq!(point.counts["relations"], 2);
+        let empty = NamedRequest { relations: &[], words: &mut named_words };
+        assert_eq!(unsupported.named(empty, &mut []), Vec::new());
     }
 }
 
@@ -329,6 +343,43 @@ impl Fillers for MockWalk {
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Provider(|file, request, out| {
+            if file.short_named {
+                return vec![Ok(FileRows::Complete)];
+            }
+            let mut results = Vec::with_capacity(request.relations.len());
+            for (idx, (schema, sink)) in request.relations.iter().zip(out.iter_mut()).enumerate() {
+                let word = request
+                    .words
+                    .intern(TextBytes::from(<&str>::from(schema.name).as_bytes()));
+                for column in schema.columns {
+                    let mut cells = sink.take();
+                    cells.clear();
+                    cells.push(match column.kind {
+                        CellKind::Symbol => CellWord::from(u64::from(u32::from(word))),
+                        CellKind::File => CellWord::from(u64::from(u32::from(file.file))),
+                        CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
+                            CellWord::from(u64::try_from(idx).unwrap_or(0_u64))
+                        }
+                    });
+                    sink.column(cells);
+                }
+                results.push(if idx == 1_usize {
+                    Ok(FileRows::Partial(ToolMessage::from(
+                        "incomplete named".to_owned(),
+                    )))
+                } else {
+                    Ok(FileRows::Complete)
+                });
+            }
+            results
+        })
+    }
+
     compact_methods! {
         fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ConnectionService.filled_keyed::<TokenLinkFill<Off>>(instruments, file, words, demand, rows)
@@ -343,23 +394,6 @@ impl Fillers for MockWalk {
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
-        fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
-            if file.short_named { return vec![Ok(FileRows::Complete)]; }
-            request.relations.iter().zip(out.iter_mut()).enumerate().map(|(idx, (schema, sink))| {
-                let word = request.words.intern(TextBytes::from(<&str>::from(schema.name).as_bytes()));
-                for column in schema.columns {
-                    let mut cells = sink.take();
-                    cells.clear();
-                    cells.push(match column.kind {
-                        CellKind::Symbol => CellWord::from(u64::from(u32::from(word))),
-                        CellKind::File => CellWord::from(u64::from(u32::from(file.file))),
-                        CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => CellWord::from(u64::try_from(idx).unwrap_or(0_u64)),
-                    });
-                    sink.column(cells);
-                }
-                if idx == 1_usize { Ok(FileRows::Partial(ToolMessage::from("incomplete named".to_owned()))) } else { Ok(FileRows::Complete) }
-            }).collect()
-        }
     }
 }
 
@@ -419,13 +453,19 @@ impl Fillers for UnrenderedWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Unsupported
+    }
+
     compact_methods! {
         fn completeness((): &()) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(_: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
-        fn named((): &mut (), _: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> { Vec::new() }
         fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }

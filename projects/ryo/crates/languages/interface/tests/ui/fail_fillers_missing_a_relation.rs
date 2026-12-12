@@ -1,9 +1,8 @@
 //! fillers_missing_a_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, FileCompleteness, FileRows, FillCompleteness,
-    Fillers, KindBits, NamedRequest, SyntaxCompleteness, TableFill, TextCarriage, WalkError,
-    WalkVocabulary,
+    AbsenceCause, ByteSlice, Bytes, Coverage, FileCompleteness, FillCompleteness, Fillers,
+    KindBits, SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 macro_rules! all_but_function_entry {
@@ -42,12 +41,11 @@ impl Fillers for Missing {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

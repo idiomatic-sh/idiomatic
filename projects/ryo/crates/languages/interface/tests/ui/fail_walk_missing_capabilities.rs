@@ -3,10 +3,9 @@
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FileCompleteness, FileRelation,
-    FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, NamedRequest,
-    ParseConfigurationIdentity, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
-    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary,
+    FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity,
+    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 
 struct MissingCapabilities;
@@ -32,12 +31,11 @@ impl Fillers for MissingCapabilities {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

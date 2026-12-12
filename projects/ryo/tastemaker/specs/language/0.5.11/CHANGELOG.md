@@ -1,3 +1,7 @@
+# 0.5.11
+
+Require an explicit named relation capability. Providers declaring a named relation must dispatch it and reject unknown names.
+
 # 0.5.10
 
 Require the language concept to own path recognition behind its interface. Bind the measuring kit at construction and accept only the path at recognition time. The other five fixed vocabularies retain their free-function rules.

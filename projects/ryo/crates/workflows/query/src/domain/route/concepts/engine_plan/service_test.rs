@@ -20,16 +20,16 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
+    FilePath, FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
     LanguageBuild, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName,
-    LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest, NumberedWalk,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService, SyntaxCompleteness,
-    TableFill, TextBytes, TextCarriage, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName,
-    UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
+    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
+    ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage,
+    ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -325,16 +325,11 @@ impl Fillers for ExtWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(

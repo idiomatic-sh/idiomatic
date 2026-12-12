@@ -37,10 +37,10 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness,
-    FillExtent, Fillers, Flag, Instruments, Intern as _, KindBits, NamedRequest, Relation,
-    RelationsItem, RenderOutcome, RenderReason, RenderRequest, Rows, SyntaxCompleteness, TableFill,
-    TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
+    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, FillExtent,
+    Fillers, Flag, Instruments, Intern as _, KindBits, Relation, RelationsItem, RenderOutcome,
+    RenderReason, RenderRequest, Rows, SyntaxCompleteness, TextBytes, TextCarriage, WalkError,
+    WalkKinds, WalkVocabulary,
 };
 
 impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
@@ -530,31 +530,31 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         fills_are_complete_of(file.syntax.completeness, file.target)
     }
 
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - ryo_language::Fillers::named trait boundary
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        let mut results = Vec::with_capacity(request.relations.len());
-        for (idx, relation) in request.relations.iter().enumerate() {
-            if **relation == INDENT_REGION {
-                if let Some(sink) = out.get_mut(idx) {
-                    results.push(Ok(file.indentation.fill(
-                        &file.syntax,
-                        &mut file.buffers.regions,
-                        &mut file.buffers.open_regions,
-                        request.words,
-                        *sink,
-                    )));
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            let mut results = Vec::with_capacity(request.relations.len());
+            for (idx, relation) in request.relations.iter().enumerate() {
+                if **relation == INDENT_REGION {
+                    if let Some(sink) = out.get_mut(idx) {
+                        results.push(Ok(file.indentation.fill(
+                            &file.syntax,
+                            &mut file.buffers.regions,
+                            &mut file.buffers.open_regions,
+                            request.words,
+                            *sink,
+                        )));
+                    } else {
+                        results.push(Err(WalkError::Unsupported));
+                    }
                 } else {
                     results.push(Err(WalkError::Unsupported));
                 }
-            } else {
-                results.push(Err(WalkError::Unsupported));
             }
-        }
-        results
+            results
+        })
     }
 
     fn notes(
@@ -738,40 +738,40 @@ where
         fills_are_complete_of(file.ast.completeness, file.target)
     }
 
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - ryo_language::Fillers::named trait boundary
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
-            return request
-                .relations
-                .iter()
-                .map(|_| Err(WalkError::Unsupported))
-                .collect();
-        }
-        let indentation = file.indentation;
-        with_python_file(file, |target| {
-            let mut results = Vec::with_capacity(request.relations.len());
-            for (idx, relation) in request.relations.iter().enumerate() {
-                if **relation == INDENT_REGION {
-                    if let Some(sink) = out.get_mut(idx) {
-                        results.push(Ok(indentation.fill(
-                            &target.syntax,
-                            &mut target.buffers.regions,
-                            &mut target.buffers.open_regions,
-                            request.words,
-                            *sink,
-                        )));
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            if !request.relations.iter().any(|rel| **rel == INDENT_REGION) {
+                return request
+                    .relations
+                    .iter()
+                    .map(|_| Err(WalkError::Unsupported))
+                    .collect();
+            }
+            let indentation = file.indentation;
+            with_python_file(file, |target| {
+                let mut results = Vec::with_capacity(request.relations.len());
+                for (idx, relation) in request.relations.iter().enumerate() {
+                    if **relation == INDENT_REGION {
+                        if let Some(sink) = out.get_mut(idx) {
+                            results.push(Ok(indentation.fill(
+                                &target.syntax,
+                                &mut target.buffers.regions,
+                                &mut target.buffers.open_regions,
+                                request.words,
+                                *sink,
+                            )));
+                        } else {
+                            results.push(Err(WalkError::Unsupported));
+                        }
                     } else {
                         results.push(Err(WalkError::Unsupported));
                     }
-                } else {
-                    results.push(Err(WalkError::Unsupported));
                 }
-            }
-            results
+                results
+            })
         })
     }
 

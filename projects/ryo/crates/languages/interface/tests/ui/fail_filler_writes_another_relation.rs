@@ -1,9 +1,9 @@
 //! filler_writes_another_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, FileCompleteness, FileId, FileRows,
-    FillCompleteness, Fillers, Function, KindBits, NamedRequest, NodeId, Offset, Relation, Rows,
-    ScopeRow, SyntaxCompleteness, TableFill, TextCarriage, WalkError, WalkVocabulary,
+    AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, FileCompleteness, FileId, FillCompleteness,
+    Fillers, Function, KindBits, NodeId, Offset, Relation, Rows, ScopeRow, SyntaxCompleteness,
+    TextCarriage, WalkVocabulary,
 };
 
 fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
@@ -33,12 +33,11 @@ impl Fillers for WrongWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

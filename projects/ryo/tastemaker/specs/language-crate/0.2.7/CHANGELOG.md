@@ -1,3 +1,7 @@
+# 0.2.7
+
+Use the language spec with explicit named relation capabilities.
+
 # 0.2.6
 
 Apply the language service ownership contract at provider composition.

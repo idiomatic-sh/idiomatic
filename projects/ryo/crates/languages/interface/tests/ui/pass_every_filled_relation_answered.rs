@@ -4,13 +4,12 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage, Demand,
-    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileRows, FileTree,
+    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTree,
     FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow, KindBits,
-    ManifestName, ManifestReader, NamedRequest, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
-    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Support,
-    SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary, absent,
+    ManifestName, ManifestReader, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
+    ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage,
+    UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
 };
 
 macro_rules! all_but_function_entry {
@@ -83,12 +82,11 @@ impl Fillers for CompleteLanguage {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

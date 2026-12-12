@@ -20,15 +20,14 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
-    LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest,
-    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TableFill, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
+    Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
+    LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NumberedWalk,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
+    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
+    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -1024,16 +1023,11 @@ impl Fillers for MiniWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(
@@ -1216,16 +1210,11 @@ macro_rules! impl_named_stub_walk {
             fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named(
-                _file: &mut Self::File<'_>,
-                request: NamedRequest<'_, '_>,
-                _out: &mut [&mut dyn TableFill],
-            ) -> Vec<Result<FileRows, WalkError>> {
-                request
-                    .relations
-                    .iter()
-                    .map(|_| Err(WalkError::Unsupported))
-                    .collect()
+            fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+            where
+                Sink: ryo_language::TableFill + ?Sized,
+            {
+                ryo_language::NamedFills::Unsupported
             }
             fn notes(
                 _file: &mut Self::File<'_>,

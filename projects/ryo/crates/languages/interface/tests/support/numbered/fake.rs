@@ -7,10 +7,10 @@ use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKind
 use ryo_language::{
     AbsenceCause, ByteSlice, ByteSpan, Bytes, Cells as _, CellsService, Connection as _,
     ConnectionService, Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
-    FileCompleteness, FileId, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem,
-    Fillers, FixedNames, KindBits, NO_FIELD, NameText, NamedRequest, Offset, Position, Relation,
-    Rows, Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkRow, TreeImpact,
-    TreeWrite as _, WalkError, WalkVocabulary,
+    FileCompleteness, FileId, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers,
+    FixedNames, KindBits, NO_FIELD, NameText, Offset, Position, Relation, Rows, Symbol,
+    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeWrite as _,
+    WalkVocabulary,
 };
 use ryo_symbols::Dictionary;
 
@@ -115,16 +115,11 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {

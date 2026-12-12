@@ -5,7 +5,8 @@ use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoi
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NoSyntaxRenderer, SyntaxRenderer,
+    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NamedFills, NoSyntaxRenderer,
+    SyntaxRenderer,
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -266,7 +267,10 @@ macro_rules! file_source_answers {
                 let point = PointName::from(LanguagePoint::Named);
                 let start = self.instruments.enter(point);
                 let expected = request.relations.len();
-                let raw_replies = W::named(self.file, request, out);
+                let raw_replies = match W::named() {
+                    NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
+                    NamedFills::Provider(fill) => fill(self.file, request, out),
+                };
                 let replies = if raw_replies.len() == expected {
                     raw_replies
                 } else {

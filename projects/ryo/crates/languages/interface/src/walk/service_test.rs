@@ -26,9 +26,9 @@ use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 use crate::connection::service::ConnectionService;
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
-    Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill,
-    FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
-    Recognition, VisitRequest, WalkRequest, WordRequest,
+    Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness,
+    FillExtent, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
@@ -40,7 +40,7 @@ use ryo_relations::{
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{
-    CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoredRead as _, TableFill, Tables as _,
+    CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoredRead as _, Tables as _,
 };
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::Arc;
@@ -91,6 +91,13 @@ impl Fillers for CountingWalk {
             Demand::Key { .. } => FillExtent::Whole,
         })
     }
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Unsupported
+    }
+
     compact_methods! {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -101,9 +108,6 @@ impl Fillers for CountingWalk {
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
-            request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
-        }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {
             out.as_mut_vec().extend_from_slice(b"note");
         }

@@ -11,8 +11,8 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
-    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, NamedRequest, ProjectUse,
-    Recognition, WalkRequest,
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
@@ -20,7 +20,7 @@ use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_symbols::FrozenDictionary;
-use ryo_table::{Count, TableFill};
+use ryo_table::Count;
 use ryo_tree::{FileTree, FileTreeWriter, KindBits};
 
 struct StubWalk;
@@ -41,12 +41,11 @@ impl Fillers for StubWalk {
     fn fills_are_complete(_file: &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named(
-        _file: &mut (),
-        _: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Unsupported
     }
     fn notes(_file: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn spells(_: KindBits) -> TextCarriage {

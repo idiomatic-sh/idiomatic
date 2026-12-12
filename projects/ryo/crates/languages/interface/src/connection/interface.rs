@@ -102,6 +102,23 @@ pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoSyntaxRenderer;
 
+/// Writes the requested relations in order and returns one answer per relation.
+pub type NamedWriter<W, Sink> = fn(
+    &mut <W as Fillers>::File<'_>,
+    NamedRequest<'_, '_>,
+    &mut [&mut Sink],
+) -> Vec<Result<FileRows, WalkError>>;
+
+/// A walk either has no named relations or supplies their ordered batch writer.
+/// The connection owns refusal for walks without named relations.
+#[derive(Debug)]
+pub enum NamedFills<W: Fillers + ?Sized, Sink: TableFill + ?Sized> {
+    /// Refuse every requested relation without touching file state or output sinks.
+    Unsupported,
+    /// Dispatch to the walk's named relation writer.
+    Provider(NamedWriter<W, Sink>),
+}
+
 /// Per-relation fills and per-file metadata implemented by every language walk.
 pub trait Fillers: Send + Sync + 'static {
     /// Language's per-file state lent for the duration of a file visit.
@@ -127,13 +144,10 @@ pub trait Fillers: Send + Sync + 'static {
     /// `rows.partial(...)` / `FactAnswer::Partial` when that specific relation is actually filled.
     fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness;
 
-    /// Fills each ordered named relation into its corresponding sink.
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>>;
+    /// Chooses the named-relation capability once for this walk type.
+    fn named<Sink>() -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized;
 
     /// Appends per-file project notes into `out`.
     fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);

@@ -24,7 +24,7 @@ use crate::connection_fake::{ConnFileState, ConnProject, ConnWalk, MANIFEST_NAME
 use crate::connection_fake::{ConnTokenLinkFill, STATIC_FIXED_NAMES};
 use ryo_language::{
     AbsenceCause, ByteSlice, Coverage, FileCompleteness, Fill, FillCompleteness, Fillers,
-    SyntaxCompleteness, TableFill, TextCarriage, TokenLinkRow, WalkError, WalkVocabulary,
+    SyntaxCompleteness, TextCarriage, TokenLinkRow, WalkVocabulary,
 };
 use ryo_symbols::{Intern as _, TextBytes};
 /// Generates absent filler bodies for every relation except `token_link`.
@@ -77,37 +77,38 @@ impl Fillers for ConnWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        let mut replies = Vec::with_capacity(request.relations.len());
-        let file_word = CellWord::from(u64::from(u32::from(file.file)));
-        for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
-            let label_word = request
-                .words
-                .intern(TextBytes::from(<&str>::from(schema.name).as_bytes()));
-            let label_cell = CellWord::from(u64::from(u32::from(label_word)));
-            for column in schema.columns {
-                let mut cells = sink.take();
-                cells.clear();
-                cells.reserve(file.named_rows);
-                for row_idx in 0_usize..file.named_rows {
-                    let cell = match column.kind {
-                        CellKind::Symbol => label_cell,
-                        CellKind::File => file_word,
-                        CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
-                            CellWord::from(u64::try_from(row_idx).unwrap_or(u64::MAX))
-                        }
-                    };
-                    cells.push(cell);
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            let mut replies = Vec::with_capacity(request.relations.len());
+            let file_word = CellWord::from(u64::from(u32::from(file.file)));
+            for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
+                let label_word = request
+                    .words
+                    .intern(TextBytes::from(<&str>::from(schema.name).as_bytes()));
+                let label_cell = CellWord::from(u64::from(u32::from(label_word)));
+                for column in schema.columns {
+                    let mut cells = sink.take();
+                    cells.clear();
+                    cells.reserve(file.named_rows);
+                    for row_idx in 0_usize..file.named_rows {
+                        let cell = match column.kind {
+                            CellKind::Symbol => label_cell,
+                            CellKind::File => file_word,
+                            CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
+                                CellWord::from(u64::try_from(row_idx).unwrap_or(u64::MAX))
+                            }
+                        };
+                        cells.push(cell);
+                    }
+                    sink.column(cells);
                 }
-                sink.column(cells);
+                replies.push(Ok(FileRows::Complete));
             }
-            replies.push(Ok(FileRows::Complete));
-        }
-        replies
+            replies
+        })
     }
 
     fn notes(

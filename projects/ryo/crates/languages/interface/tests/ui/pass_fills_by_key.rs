@@ -3,10 +3,9 @@
 use ryo_language::{
     AbsenceCause, ByteSlice, ByteSpan, Bytes, CellWord, Cells as _, CellsService, Column,
     ColumnNumber, Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId,
-    FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers, FrozenDictionary,
-    KeyedFillItem, KindBits, Missing, NamedRequest, NodeId, Offset, Position, Relation, ReportText,
-    Rows, Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
-    TokenLinkRow, WalkError, WalkVocabulary,
+    FileTree, Fill, FillCompleteness, FillExtent, Fillers, FrozenDictionary, KeyedFillItem,
+    KindBits, Missing, NodeId, Offset, Position, Relation, ReportText, Rows, Symbol,
+    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, WalkVocabulary,
 };
 
 struct KeyedWalk;
@@ -72,12 +71,11 @@ impl Fillers for KeyedWalk {
         FillCompleteness::Complete
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

@@ -29,9 +29,9 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Coverage, Demand, Dictionary, FieldNames, FileCompleteness,
-    FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, KindBits,
-    NameText, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness,
-    TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds, WalkVocabulary,
+    FileTree, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText,
+    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    TreeText as _, WalkError, WalkKinds, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
@@ -285,28 +285,28 @@ where
         }
     }
 
-    fn named(
-        file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - Fillers::named upstream trait signature takes &mut [&mut dyn TableFill]
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        let mut sinks = out.iter_mut();
-        request
-            .relations
-            .iter()
-            .map(|relation| {
-                let Some(sink) = sinks.next() else {
-                    return Err(WalkError::Unsupported);
-                };
-                if relation.name == MENTION.name && relation.columns == MENTION.columns {
-                    ensure_elements(file);
-                    Ok(file.mentions.fill(&mut file.view, request.words, *sink))
-                } else {
-                    Err(WalkError::Unsupported)
-                }
-            })
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            let mut sinks = out.iter_mut();
+            request
+                .relations
+                .iter()
+                .map(|relation| {
+                    let Some(sink) = sinks.next() else {
+                        return Err(WalkError::Unsupported);
+                    };
+                    if relation.name == MENTION.name && relation.columns == MENTION.columns {
+                        ensure_elements(file);
+                        Ok(file.mentions.fill(&mut file.view, request.words, *sink))
+                    } else {
+                        Err(WalkError::Unsupported)
+                    }
+                })
+                .collect()
+        })
     }
 
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {

@@ -17,16 +17,15 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 use crate::connection::service::ConnectionService;
 use crate::connection::types::{
-    Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, FillCompleteness,
-    LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
-    WordRequest,
+    Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, LanguageNaming,
+    NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
-use ryo_table::{Count, NameText, Offset, Position, TableFill};
+use ryo_table::{Count, NameText, Offset, Position};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
     Arc,
@@ -53,16 +52,11 @@ macro_rules! stub_walk {
             fn fills_are_complete(_: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named(
-                _: &mut (),
-                request: NamedRequest<'_, '_>,
-                _: &mut [&mut dyn TableFill],
-            ) -> Vec<Result<FileRows, WalkError>> {
-                request
-                    .relations
-                    .iter()
-                    .map(|_| Err(WalkError::Unsupported))
-                    .collect()
+            fn named<Sink>() -> crate::NamedFills<Self, Sink>
+            where
+                Sink: crate::TableFill + ?Sized,
+            {
+                crate::NamedFills::Unsupported
             }
             fn notes(_: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
             fn spells(kind: KindBits) -> TextCarriage {
@@ -322,16 +316,11 @@ impl Fillers for GatedWalk {
     fn fills_are_complete((): &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named(
-        (): &mut (),
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Unsupported
     }
     fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn spells(_: KindBits) -> TextCarriage {

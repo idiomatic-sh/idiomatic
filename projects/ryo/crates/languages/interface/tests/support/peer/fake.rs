@@ -3,12 +3,11 @@
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileRows,
-    FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
-    NameText, NamedRequest, Offset, OptionalCapability, ParseConfigurationIdentity, ProjectUse,
-    ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTree,
+    FileTreeWriter, FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD, NameText,
+    Offset, OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition,
+    Relation, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TextCarriage,
+    TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use instrumentation::Off;
@@ -54,16 +53,11 @@ impl Fillers for SecondWalk {
     fn fills_are_complete(&(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named(
-        &mut (): &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
     fn notes(&mut (): &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn spells(_: KindBits) -> TextCarriage {

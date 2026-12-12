@@ -11,7 +11,9 @@ let owned = select id from refs where ($lang = "python" and glob_any(target, "{I
 let owners = select * from names where $lang = "python" or $lang = "rust";
 let missing = antijoin(left=owners, right=owned, left-on=["id"], right-on=["id"]);
 let refusal = select id from refs where glob_any(target, "{WalkError::Unsupported,**::WalkError::Unsupported}");
-let silent = antijoin(left=names, right=refusal, left-on=["id"], right-on=["id"]);
+let unsupported = select id from refs where $lang != "python" and $lang != "rust" and glob_any(target, "{NamedFills::Unsupported,**::NamedFills::Unsupported}");
+let refuses = union(left=refusal, right=unsupported);
+let silent = antijoin(left=names, right=refuses, left-on=["id"], right-on=["id"]);
 let findings = union(left=missing, right=silent);
 emit findings subject "file" key("span");
 '''
@@ -59,4 +61,24 @@ id = "html-refused"
 scenario = "html named fill dispatch."
 given.params = { lang = "html" }
 given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { Ok(FileRows::Complete) }'
+then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "no-named-relations"
+scenario = "An unsupported walk delegates refusal to the shared dispatcher."
+given.params = { lang = "html" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named() -> NamedFills<Self> { ryo_language::NamedFills::Unsupported }'
+
+[[scenarios]]
+id = "declared-provider-cannot-opt-out"
+scenario = "A provider with declared relations must supply its writer."
+given.params = { lang = "python" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named() -> NamedFills<Self> { ryo_language::NamedFills::Unsupported }'
+then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "writer-must-refuse"
+scenario = "A writer still refuses unknown names."
+given.params = { lang = "rust" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named() -> NamedFills<Self> { NamedFills::Provider(|_, request, _| fill(request, MENTION)) }'
 then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]

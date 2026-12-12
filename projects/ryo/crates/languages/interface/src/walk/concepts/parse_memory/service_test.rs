@@ -31,8 +31,8 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 use crate::connection::service::ConnectionService;
 use crate::connection::types::{
-    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, NamedRequest, ProjectUse,
-    Recognition, RenderSupport, WalkRequest,
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    RenderSupport, WalkRequest,
 };
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
 use crate::project::service::absent;
@@ -41,7 +41,7 @@ use crate::walk::interface::WalkUseCase;
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
-use ryo_table::{Count, NameText, Offset, TableFill};
+use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 
 /// Configurable stub walk for exercising every contract branch in `check_parse_memory_multiplier`.
@@ -85,16 +85,11 @@ impl Fillers for FakeWalk {
         file.fills
     }
 
-    fn named(
-        _: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        _: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    where
+        Sink: crate::TableFill + ?Sized,
+    {
+        crate::NamedFills::Unsupported
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}

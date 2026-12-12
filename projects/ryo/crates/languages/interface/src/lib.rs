@@ -95,7 +95,8 @@ pub use connection::concepts::vocabulary::types::{
 pub use connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
-    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NoSyntaxRenderer, SyntaxRenderer,
+    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NamedFills, NamedWriter,
+    NoSyntaxRenderer, SyntaxRenderer,
 };
 pub use connection::service::ConnectionService;
 pub use connection::types::{

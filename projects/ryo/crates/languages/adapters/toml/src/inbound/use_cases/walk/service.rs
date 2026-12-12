@@ -12,10 +12,9 @@ use crate::domain::syntax::service::{field_name, fields, kind_name, kind_of, kin
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows,
-    SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
-    WalkVocabulary,
+    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers,
+    FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TextCarriage, TreeText as _, WalkKinds, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService::filled`.
@@ -264,17 +263,11 @@ where
         }
     }
 
-    fn named(
-        _file: &mut Self::File<'_>,
-        request: NamedRequest<'_, '_>,
-        // ignore: idiomatic.arch/no-dyn-trait - Fillers::named upstream trait signature takes &mut [&mut dyn TableFill]
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        request
-            .relations
-            .iter()
-            .map(|_| Err(WalkError::Unsupported))
-            .collect()
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
     }
 
     fn notes(
