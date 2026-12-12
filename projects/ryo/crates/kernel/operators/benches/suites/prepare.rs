@@ -679,103 +679,112 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     }
 }
 
+/// Pair one syntax operation with its exact point and fixture.
+macro_rules! syntax_case {
+    ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
+        struct $case;
+        impl PrefixTarget for $case {
+            const OPERATION: OperationId = OperationId::new($op);
+            const POINT: &'static str = $point;
+        }
+        $suite.run::<$replay<$case>>(&$manifest)?;
+    };
+}
+
 /// Register each syntax entry with the capture and preparation phase it needs.
 pub(crate) fn syntax_replays(
     suite: &mut ryo_replay::Suite,
     directory: &std::path::Path,
 ) -> Result<(), ReplayError> {
-    macro_rules! register {
-        ($replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
-            struct $case;
-            impl PrefixTarget for $case {
-                const OPERATION: OperationId = OperationId::new($op);
-                const POINT: &'static str = $point;
-            }
-            suite.run::<$replay<$case>>(&$manifest)?;
-        };
-    }
     let aliases = Capture::manifest(&directory.join("prefix-aliases"));
     let union = Capture::manifest(&directory.join("prefix-union"));
     let edge = Capture::manifest(&directory.join("prefix-edge"));
     let sibling = Capture::manifest(&directory.join("prefix-sibling"));
-    register!(
+    syntax_case!(suite;
+        PrefixReplay,
+        BindSibling,
+        sibling,
+        "prepare.bind-sibling",
+        "ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"
+    );
+    syntax_case!(suite;
         PrefixReplay,
         UnifyProbe,
         sibling,
         "prepare.unify-probe",
         "ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"
     );
-    register!(
+    syntax_case!(suite;
         HitReplay,
         EvaluatePattern,
         edge,
         "run.evaluate-pattern",
         "ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         BindNodes,
         edge,
         "prepare.bind-nodes",
         "ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         ResolvePattern,
         edge,
         "prepare.resolve-pattern",
         "ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         JoinPrefix,
         edge,
         "prepare.join-prefix",
         "ryo_operators::prepare::concepts::prefix_joins::service::compile_select_pair"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         CompilePrefix,
         aliases,
         "prepare.compile-prefix",
         "ryo_operators::prepare::concepts::prefix::service::compile_program"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         BindKinds,
         aliases,
         "prepare.bind-kinds",
         "ryo_operators::prepare::concepts::prefix_predicates::service::bind_kinds"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         IndexPrefix,
         aliases,
         "prepare.index-prefix",
         "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
     );
-    register!(
+    syntax_case!(suite;
         PrefixReplay,
         RegisterUnion,
         union,
         "prepare.register-union",
         "ryo_operators::prepare::concepts::prefix_expand::service::register_union_matcher"
     );
-    register!(
+    syntax_case!(suite;
         HitReplay,
         WriteHits,
         aliases,
         "run.write-prefix-hits",
         "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples"
     );
-    register!(
+    syntax_case!(suite;
         HitReplay,
         DispatchHits,
         aliases,
         "run.materialize-prefix",
         "ryo_operators::run::concepts::prefix::service::try_materialize"
     );
-    register!(
+    syntax_case!(suite;
         HitReplay,
         UnionHits,
         union,

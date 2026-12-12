@@ -18,9 +18,9 @@ use crate::prepare::concepts::prefix_patterns::service::{
     apply_one_conjunct, finalize_multiplicity, resolve_out_col,
 };
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kinds};
-use crate::prepare::concepts::prefix_probes::service::{
-    chain_to_existential_check, try_probed_sibling_check,
-};
+use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
+use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
+use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
 use ryo_symbols::Lookup;
 use ryo_tree::Presence;
 
@@ -327,14 +327,18 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         }
 
         if !split.cross.is_empty() {
-            let check = try_probed_sibling_check(
-                &next,
-                &probed_copy,
-                split.host_reg,
-                split.probed_anchor,
+            let check = self.bind_sibling(
+                SiblingSide {
+                    chain: &next,
+                    parent: split.host_reg,
+                    columns: kept_map,
+                },
+                SiblingSide {
+                    chain: &probed_copy,
+                    parent: split.probed_anchor,
+                    columns: probed_map,
+                },
                 &split.cross,
-                kept_map,
-                probed_map,
             )?;
             record_probed_upstream_buckets(&mut next, &probed_copy, spec.probed_direct);
             next.checks.push(check);

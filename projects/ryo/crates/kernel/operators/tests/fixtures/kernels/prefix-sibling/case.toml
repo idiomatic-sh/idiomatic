@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "6e05c580178b84de8e86e8b2054b4dfd41e3b9842dc2f96d4eca5774345a28dc"
 
 [components]
+"prepare.bind-sibling" = "src/prepare/concepts/prefix_probes/service.rs"
 "prepare.unify-probe" = "src/prepare/concepts/prefix_semijoins/service.rs"
 
 [operations]
+"prepare.bind-sibling" = 1
 "prepare.unify-probe" = 1
 
 [[points]]
@@ -28,5 +30,13 @@ calls = 1
 counts = {}
 outcomes = { Unified = 1 }
 
+[[points]]
+operation = "prepare.bind-sibling"
+point = "ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"
+calls = 1
+counts = {}
+outcomes = { Bound = 1 }
+
 [expected_outputs]
+"prepare.bind-sibling" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.unify-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
