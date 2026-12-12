@@ -1,14 +1,14 @@
-// ignore: idiomatic.arch/file-length - Cohesive owner preparation and worker opening service combining FileVisitService::share, FileVisitService::open_core, ScanScratch lifecycle, WorkerLocator helpers, and file demand resolution.
+// ignore: idiomatic.arch/file-length - Cohesive owner preparation and worker opening service combining FileVisitService::share, FileVisitService::open_core, ScanScratch lifecycle, and WorkerLocator helpers.
 
 //! Owner call preparation (`FileVisitService::share`), worker opening
-//! (`FileVisitService::open_core`), worker scratch lifecycle, locator helpers, and demand resolution.
+//! (`FileVisitService::open_core`), worker scratch lifecycle, and locator helpers.
 
 use super::types::{
-    FileDemand, FrozenScan, GroupKey, GroupSharedHosts, GroupWorkerState, InitialRefusal,
-    LazyGroupOpener, PreparedGroup, ReleaseSchedule, ScanScratch, ScanScratchCore,
-    ScanScratchSplit, SelectionKey, SharedHostTable, SharedHostTables, SharedScan, WorkerLocator,
+    FrozenScan, GroupKey, GroupSharedHosts, GroupWorkerState, LazyGroupOpener, PreparedGroup,
+    ReleaseSchedule, ScanScratch, ScanScratchCore, ScanScratchSplit, SharedHostTable,
+    SharedHostTables, SharedScan, WorkerLocator,
 };
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
 use crate::scan::concepts::crossing_origins::service::CrossingRegistrar;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
@@ -21,22 +21,18 @@ use crate::scan::concepts::file_relations::types::{
 };
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
 use crate::scan::concepts::upfront_fill::service::UpfrontIndexer;
-use crate::scan::constants::{
-    MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
-};
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
-    EnabledRules, FileBytes, FileLanguage, HostSource, JobRules, ScanBinding, ScanInputs,
-    ScanLanguage, ScanPoint,
+    FileBytes, FileLanguage, HostSource, JobRules, ScanBinding, ScanInputs, ScanLanguage, ScanPoint,
 };
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Coverage, FileRelation};
+use ryo_language::Coverage;
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
-use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
+use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
 use ryo_relations::{Catalog, Expansions, NameRef, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{
@@ -179,7 +175,7 @@ where
     S: Tables,
 {
     /// Constructs a new worker scratch from core state, counters, opened workers, and instruments,
-    /// materializing any pending lazy language groups recorded during `resolve_file_demand`.
+    /// materializing any pending lazy language groups recorded during demand resolution.
     pub(crate) fn from_parts(
         mut core: Option<ScanScratchCore<'s, S, L, H>>,
         open_counters: OpenCounters,
@@ -1284,177 +1280,6 @@ fn collect_job_host_metadata<P, H>(
     }
 }
 
-/// Mutable accumulator passed while folding runnable binding demands for one file selection.
-struct DemandAccumulator {
-    /// Named schemas declared by the active language, keyed by relation name.
-    named_by_name: BTreeMap<AnswerText, &'static FileRelation>,
-    /// Named schemas declared only by other registered languages, keyed by relation name.
-    absent_by_name: BTreeMap<AnswerText, &'static FileRelation>,
-    /// Output per-file demand under construction.
-    demand: FileDemand,
-}
-
-/// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
-fn accumulate_binding_demand<H>(
-    shared: &FrozenScan<'_, H>,
-    group: &PreparedGroup,
-    binding_num: BindingNumber,
-    lang_decls: &'static [FileRelation],
-    accum: &mut DemandAccumulator,
-) -> Result<(), BindingRefusal> {
-    let reads = ryo_programs::reads(&group.bound, binding_num)
-        .map_err(|err| BindingRefusal::from(err.to_string()))?;
-    accum.demand.has_plan = Presence::Present;
-    if matches!(
-        ryo_programs::bound_cut(&group.bound, binding_num),
-        RuleCut::Split(_)
-    ) {
-        accum.demand.has_cut = Presence::Present;
-    }
-    for decl_name in &reads.declared {
-        if let Some(schema) = lang_decls
-            .iter()
-            .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
-        {
-            let key = AnswerText::from(<&str>::from(schema.name).to_owned());
-            let _old = accum.named_by_name.insert(key, schema);
-            accum.demand.needs_native = Presence::Present;
-        } else if let Some(schema) = shared
-            .state()
-            .languages
-            .iter()
-            .flat_map(|lang| lang.connection.walk().named_declarations())
-            .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
-        {
-            let key = AnswerText::from(<&str>::from(schema.name).to_owned());
-            let _old = accum.absent_by_name.insert(key, schema);
-        } else {
-            // Declared relation is unknown to all registered languages; nothing to materialize.
-        }
-    }
-    for &need in &reads.tree {
-        match need {
-            TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
-            TreeNeed::Render => accum.demand.needs_native = Presence::Present,
-            TreeNeed::Words => {}
-        }
-    }
-    let gate_tree = ryo_programs::gate_reads(&group.bound, binding_num)
-        .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
-    for &need in gate_tree
-        .iter()
-        .chain(group.screens.tree_needs(binding_num).iter())
-    {
-        match need {
-            TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
-            TreeNeed::Words => accum.demand.needs_words = Presence::Present,
-            TreeNeed::Render => accum.demand.needs_native = Presence::Present,
-        }
-    }
-    Ok(())
-}
-
-/// Resolved prepared group and dense binding ordinal for demand accumulation.
-struct ResolvedBinding<'s> {
-    /// Owning prepared group.
-    group: &'s PreparedGroup,
-    /// Dense per-group binding ordinal.
-    binding: BindingNumber,
-}
-
-/// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
-fn resolve_binding_for_demand<'s, H>(
-    shared: &'s FrozenScan<'s, H>,
-    host_refusals: &BTreeMap<HostSource, FileRefusal>,
-    language: FileLanguage,
-    binding: BindingPlace,
-) -> Result<ResolvedBinding<'s>, FileRefusal> {
-    let binding_spec = shared
-        .state()
-        .bindings
-        .get(usize::from(binding.0))
-        .ok_or_else(|| {
-            FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_OUT_OF_RANGE.to_owned()))
-        })?;
-    if let Some(refusal) = binding_spec
-        .hosted
-        .iter()
-        .find_map(|src| host_refusals.get(src).cloned())
-    {
-        return Err(refusal);
-    }
-    let group_key = GroupKey {
-        load: binding_spec.load,
-        language,
-    };
-    let group = shared.state().groups.get(&group_key).ok_or_else(|| {
-        FileRefusal::Unbound(BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))
-    })?;
-    if let Some(refusal) = group.refusals.get(&binding) {
-        return Err(FileRefusal::Unbound(refusal.clone()));
-    }
-    let &binding_num = group.place_to_binding.get(&binding).ok_or_else(|| {
-        FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_MISSING.to_owned()))
-    })?;
-    Ok(ResolvedBinding {
-        group,
-        binding: binding_num,
-    })
-}
-
-/// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
-#[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-pub(crate) fn compute_file_demand<H>(
-    shared: &FrozenScan<'_, H>,
-    host_refusals: &BTreeMap<HostSource, FileRefusal>,
-    language: FileLanguage,
-    rules: EnabledRules<'_>,
-) -> FileDemand {
-    let mut accum = DemandAccumulator {
-        named_by_name: BTreeMap::new(),
-        absent_by_name: BTreeMap::new(),
-        demand: FileDemand::default(),
-    };
-    let lang_decls: &'static [FileRelation] = match language {
-        FileLanguage::Claimed(lang_num) => shared
-            .state()
-            .languages
-            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-            .map_or(&[], |lang| lang.connection.walk().named_declarations()),
-        FileLanguage::Unclaimed => &[],
-    };
-
-    for (rule_idx, enabled) in rules.rules.iter().enumerate() {
-        let is_cut = if shared.state().cut_bindings.contains(&enabled.binding) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let resolved = resolve_binding_for_demand(shared, host_refusals, language, enabled.binding)
-            .and_then(|found| {
-                accumulate_binding_demand(
-                    shared,
-                    found.group,
-                    found.binding,
-                    lang_decls,
-                    &mut accum,
-                )
-                .map_err(FileRefusal::Unbound)
-            });
-        if let Err(refusal) = resolved {
-            accum.demand.initial_refusals.push(InitialRefusal {
-                rule_index: Count::from(rule_idx),
-                binding: enabled.binding,
-                is_cut,
-                refusal,
-            });
-        }
-    }
-    accum.demand.named = accum.named_by_name.into_values().collect();
-    accum.demand.absent_named = accum.absent_by_name.into_values().collect();
-    accum.demand
-}
-
 /// Recursively collects step ordinals referenced by a [`NodeDemand`] tree.
 fn collect_demand_nodes(
     bound: &ryo_programs::BoundPrograms,
@@ -1690,26 +1515,4 @@ fn pack_release_schedule(
         offsets: offsets.into_boxed_slice(),
         coloring,
     }
-}
-
-/// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
-/// cloning on cache hit, and records `language` so lazy per-language worker groups open before scan.
-#[must_use = "Use the borrowed FileDemand to drive the file visit."]
-pub(crate) fn resolve_file_demand<'a, S, L, H>(
-    common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-    core: &ScanScratchCore<'_, S, L, H>,
-    language: FileLanguage,
-    rules: EnabledRules<'_>,
-) -> &'a FileDemand
-where
-    S: Tables,
-{
-    core.pending_language.set(Some(language));
-    let key = SelectionKey {
-        language,
-        selection: rules.selection,
-    };
-    common_demands
-        .entry(key)
-        .or_insert_with(|| compute_file_demand(core.shared, &core.host_refusals, language, rules))
 }

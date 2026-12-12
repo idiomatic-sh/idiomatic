@@ -1,8 +1,9 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
 
-use super::service::{FileVisitService, compute_file_demand, resolve_file_demand};
+use super::service::FileVisitService;
 use super::types::{FrozenScan, GroupKey, ScanScratch};
 use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
+use crate::scan::concepts::demand::service::{FileDemandService, compute_file_demand};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
@@ -185,14 +186,16 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
         rules: enabled,
     };
     let mut common_demands = FxHashMap::default();
-    let first_ptr = core::ptr::from_ref(resolve_file_demand(
+    let kit = instrumentation::recording::Recorder::default();
+    let resolver = FileDemandService::new(kit.clone());
+    let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
         &mut common_demands,
         core,
         FileLanguage::Unclaimed,
         common_rules,
     ));
     assert_eq!(common_demands.len(), 1_usize);
-    let second = resolve_file_demand(
+    let second = resolver.resolve_file_demand(
         &mut common_demands,
         core,
         FileLanguage::Unclaimed,
@@ -201,7 +204,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     assert_eq!(second.has_plan, Presence::Absent);
     assert_eq!(second.initial_refusals.len(), 1_usize);
     assert_eq!(core::ptr::from_ref(second), first_ptr);
-    let third = resolve_file_demand(
+    let third = resolver.resolve_file_demand(
         &mut common_demands,
         core,
         FileLanguage::Unclaimed,
@@ -212,6 +215,16 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     );
     assert_eq!(third.initial_refusals.len(), 1_usize);
     assert_eq!(common_demands.len(), 2_usize);
+    let snapshot = kit.snapshot().expect("balanced demand resolution");
+    let point = &snapshot
+        .threads
+        .values()
+        .next()
+        .expect("this thread")
+        .points["execute.scan.demand"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes.get("computed"), Some(&2));
+    assert_eq!(point.outcomes.get("reused"), Some(&1));
 }
 
 #[test]
@@ -766,7 +779,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     );
     assert!(core.groups.is_empty());
     let mut demands = FxHashMap::default();
-    let _demand = resolve_file_demand(
+    let _demand = FileDemandService::new(Off).resolve_file_demand(
         &mut demands,
         &core,
         lang1,
