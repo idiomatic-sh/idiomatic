@@ -12,6 +12,7 @@ use crate::lower::errors::RuleIdSchemaError;
 use crate::lower::types::{
     DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleIdText, RuleRole, WrittenText,
 };
+use instrumentation::Instruments;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
@@ -21,39 +22,58 @@ use ryo_table::Shape;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Build the synthetic single-rule pack and declared shapes used when lowering a standalone checked query.
-pub(crate) fn build_judge_pack(query: &CheckedQuery) -> JudgePack {
-    let rule_id = RuleId::from(RuleIdText::from(SYNTHETIC_QUERY.to_owned()));
-    let mut params = BTreeMap::new();
-    for param in &query.parameters {
-        drop(params.insert(param.name.clone(), placeholder_value(param.kind)));
+/// Assemble the declarations, parameters and program of a standalone query.
+#[derive(Debug)]
+pub(crate) struct QueryPacks<I> {
+    /// Shared with the lowering service.
+    instruments: I,
+}
+
+impl<I: Instruments> QueryPacks<I> {
+    /// Bind the measuring adapter once at planner construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let mut parameters = BTreeMap::new();
-    drop(parameters.insert(rule_id.clone(), params));
-    let pack = PackPrograms {
-        rules: vec![PackRule {
-            ordinal: RuleOrdinal::from(0_u32),
-            role: RuleRole::Emits,
-            rule: rule_id,
-            source: query.source.clone(),
-            program: RuleProgram::Parsed(SharedProgram::from(query.root.clone())),
-            context: RuleContext {
-                parameters,
-                tables: Vec::new(),
-                observations: Vec::new(),
+
+    /// Build the synthetic single-rule pack and declared shapes used when lowering a standalone checked query.
+    pub(crate) fn build_judge_pack(&self, query: &CheckedQuery) -> JudgePack {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::build_judge_pack)).into(),
+            || {
+                let rule_id = RuleId::from(RuleIdText::from(SYNTHETIC_QUERY.to_owned()));
+                let mut params = BTreeMap::new();
+                for param in &query.parameters {
+                    drop(params.insert(param.name.clone(), placeholder_value(param.kind)));
+                }
+                let mut parameters = BTreeMap::new();
+                drop(parameters.insert(rule_id.clone(), params));
+                let pack = PackPrograms {
+                    rules: vec![PackRule {
+                        ordinal: RuleOrdinal::from(0_u32),
+                        role: RuleRole::Emits,
+                        rule: rule_id,
+                        source: query.source.clone(),
+                        program: RuleProgram::Parsed(SharedProgram::from(query.root.clone())),
+                        context: RuleContext {
+                            parameters,
+                            tables: Vec::new(),
+                            observations: Vec::new(),
+                        },
+                    }],
+                    fragments: query.modules.clone(),
+                };
+                let declared: Vec<DeclaredShape> = query
+                    .named
+                    .iter()
+                    .map(|named| DeclaredShape {
+                        name: named.name.clone(),
+                        shape: Shape::from(named.columns.clone()),
+                    })
+                    .collect();
+                JudgePack { pack, declared }
             },
-        }],
-        fragments: query.modules.clone(),
-    };
-    let declared: Vec<DeclaredShape> = query
-        .named
-        .iter()
-        .map(|named| DeclaredShape {
-            name: named.name.clone(),
-            shape: Shape::from(named.columns.clone()),
-        })
-        .collect();
-    JudgePack { pack, declared }
+        )
+    }
 }
 
 impl From<PlanPoint> for PointName {
