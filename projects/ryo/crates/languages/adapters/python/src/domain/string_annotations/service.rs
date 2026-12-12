@@ -1,4 +1,4 @@
-//! The `string_annotations` service: free functions over the parser's own nodes. A string literal is a type expression where
+//! The `string_annotations` service classifies strings over the parser's own nodes. A string literal is a type expression where
 //! the language evaluates it as one: in an annotation, as a type operand of a generic class or of `Annotated`, as a type
 //! argument of `cast`, `NewType` or `TypeVar`, or as the value of a `TypeAlias`; never as an operand of `Literal`, as metadata of
 //! `Annotated`, in a slice, or as an argument of any other call. Which form a name is comes from the model's static resolution;
@@ -208,10 +208,21 @@ fn callee(tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
 }
 
 /// The `string_annotations` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StringAnnotationsService;
+#[derive(Debug)]
+pub(crate) struct StringAnnotationsService<I> {
+    /// Measuring kit supplied by the composition root.
+    instruments: I,
+}
 
-impl StringAnnotations for StringAnnotationsService {
+impl<I> StringAnnotationsService<I> {
+    /// Bind the provider's kit to whole-batch string classification.
+    #[must_use = "returns the bound annotation reader"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> StringAnnotations for StringAnnotationsService<I> {
     fn form_imports(
         &self,
         tree: TypedTree<'_, '_>,
@@ -320,11 +331,19 @@ impl StringAnnotations for StringAnnotationsService {
         sites: &[StringSite],
         hosts: &mut Vec<Position>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StringAnnotationsService.type_strings)
+            )));
         hosts.clear();
         for site in sites {
-            if StringAnnotationsService.type_position(source, *site) == TypeContext::Type {
+            if self.type_position(source, *site) == TypeContext::Type {
                 hosts.push(site.at);
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

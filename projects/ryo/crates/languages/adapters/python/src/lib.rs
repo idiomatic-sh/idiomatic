@@ -119,6 +119,9 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            annotations: domain::string_annotations::service::StringAnnotationsService::new(
+                instruments.clone(),
+            ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
@@ -180,6 +183,9 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            annotations: domain::string_annotations::service::StringAnnotationsService::new(
+                instruments.clone(),
+            ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),

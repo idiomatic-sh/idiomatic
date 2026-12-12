@@ -84,6 +84,9 @@ pub(crate) fn walk() -> PythonWalk<
     let settings = PythonParserSettings::default();
     PythonWalk {
         ports: WalkPorts {
+            annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
+                QuietKit,
+            ),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             settings,
             syntax: ruff_python_parser(settings, QuietKit),

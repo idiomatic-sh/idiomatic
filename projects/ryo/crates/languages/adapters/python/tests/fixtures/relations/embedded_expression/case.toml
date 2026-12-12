@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "a8ef3645cf1266d4dc31d47bcf40bc69179ba2304ab96d685f0edeec15c3261e"
 
 [components]
+"strings.classify" = "src/domain/string_annotations/service.rs"
 "fill.embedded_expression" = "src/domain/relations/collections/relations/embedded_expression/item.rs"
 
 [operations]
+"strings.classify" = 1
 "fill.embedded_expression" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"strings.classify" = ["decoded-rows"]
 "fill.embedded_expression" = ["decoded-rows"]
+
+[entry_clocks]
+"strings.classify" = "ryo_python::domain::string_annotations::service::StringAnnotationsService.type_strings"
+
+[[points]]
+operation = "strings.classify"
+point = "ryo_python::domain::string_annotations::service::StringAnnotationsService.type_strings"
+calls = 1
+counts = {}

@@ -104,6 +104,8 @@ pub(crate) struct WalkNotes<N, I> {
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
+    /// Classifies type expressions for each batch of string hosts.
+    pub(crate) annotations: StringAnnotationsService<I>,
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.
@@ -538,8 +540,10 @@ where
             annotations: tree.annotations,
             declarations: tree.declarations,
         };
-        StringAnnotationsService.form_imports(typed, &tree.imports, &mut scratch.forms);
-        StringAnnotationsService.type_strings(
+        self.ports
+            .annotations
+            .form_imports(typed, &tree.imports, &mut scratch.forms);
+        self.ports.annotations.type_strings(
             &mut FormSource {
                 tree: typed,
                 imports: &scratch.forms,

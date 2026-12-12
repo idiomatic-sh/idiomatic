@@ -10,7 +10,6 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::{AnnotationSeed, StringSite};
-use crate::domain::semantic_syntax::types::TypeContext;
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::Position;
@@ -73,7 +72,8 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        StringAnnotationsService.form_imports(file.tree, &aliases, &mut imports);
+        let annotations = StringAnnotationsService::new(crate::fixtures::contract::QuietKit);
+        annotations.form_imports(file.tree, &aliases, &mut imports);
         let (mut model, mut built) = (SemanticModel::default(), Built::default());
         let mut path = QualifiedPath::default();
         let mut source = FormSource {
@@ -83,18 +83,19 @@ fn subject(asked: Input) -> &'static str {
             built: &mut built,
             path: &mut path,
         };
-        for each in NodeService.typed_nodes(file) {
-            if matches!(each.node, AnyNodeRef::ExprStringLiteral(_))
-                && StringAnnotationsService.type_position(
-                    &mut source,
-                    StringSite {
-                        at: each.id,
-                        seed: asked.1,
-                    },
-                ) == TypeContext::Type
-            {
-                shown.push(<&str>::from(NodeService.written(file, each.id)).to_owned());
-            }
+        let sites = NodeService
+            .typed_nodes(file)
+            .filter(|each| matches!(each.node, AnyNodeRef::ExprStringLiteral(_)))
+            .map(|each| StringSite {
+                at: each.id,
+                seed: asked.1,
+            })
+            .collect::<Vec<_>>();
+        // A reused output must lose the previous batch's host, even for an empty result.
+        let mut hosts = vec![Position::from(0_u32)];
+        annotations.type_strings(&mut source, &sites, &mut hosts);
+        for host in hosts {
+            shown.push(<&str>::from(NodeService.written(file, host)).to_owned());
         }
         shown.push(format!("model built: {}", built != Built::default()));
     });
