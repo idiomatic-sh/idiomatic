@@ -59,7 +59,13 @@ impl FileView for FileViewService {
         F: RustFill,
         CatalogMembership: From<[F::Relation; 0]>,
     {
+        let start = instruments.enter(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.fill_relation)
+        )));
         F::fill(instruments, file, words, rows);
+        instruments.leave(start, &[]);
     }
 }
 
