@@ -233,22 +233,14 @@ pub(crate) fn validate_fill(
     sink: &ColumnSink,
     width: usize,
 ) -> Result<(), String> {
-    if *answer != ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked) {
-        return Err(format!(
-            "{relation:?}: complete answer for the requested columns, observed {answer:?}"
-        ));
-    }
-    if sink.columns.len() != width {
-        return Err(format!(
-            "{relation:?}: expected {width} columns, observed {}",
-            sink.columns.len()
-        ));
-    }
-    let rows = sink.columns.first().map_or(0, Vec::len);
-    if sink.columns.iter().any(|column| column.len() != rows) {
-        return Err(format!("{relation:?}: column lengths differ"));
-    }
-    Ok(())
+    ryo_replay::rows::validate_fill(
+        relation,
+        answer,
+        &ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+        &sink.columns,
+        width,
+    )
+    .map_err(|err| err.to_string())
 }
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,

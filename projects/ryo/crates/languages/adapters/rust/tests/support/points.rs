@@ -13,23 +13,23 @@ use std::sync::{Arc, Mutex};
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]
-pub(crate) enum Event {
+enum Event {
     /// Entered `point`.
-    Enter(&'static str, &'static str),
+    Enter(&'static str),
     /// Left `point` with recorded count total.
-    Leave((&'static str, &'static str), usize),
+    Leave(&'static str, usize),
 }
 
 /// Thread-safe `Instruments` recorder capturing point enter/leave events.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PointLog {
+struct PointLog {
     /// Shared event log.
     events: Arc<Mutex<Vec<Event>>>,
 }
 
 impl PointLog {
     /// Returns a snapshot of recorded events.
-    pub(crate) fn snapshot(&self) -> Result<Vec<Event>, String> {
+    fn snapshot(&self) -> Result<Vec<Event>, String> {
         self.events
             .lock()
             .map(|guard| guard.clone())
@@ -38,15 +38,14 @@ impl PointLog {
 }
 
 impl Instruments for PointLog {
-    type Start = (&'static str, &'static str);
+    type Start = &'static str;
 
     fn enter(&self, point: PointName) -> Self::Start {
         let name = <&str>::from(point);
-        let file = std::panic::Location::caller().file();
         if let Ok(mut guard) = self.events.lock() {
-            guard.push(Event::Enter(name, file));
+            guard.push(Event::Enter(name));
         }
-        (name, file)
+        name
     }
 
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
@@ -67,23 +66,24 @@ fn assert_all_points_paired(events: &[Event]) {
         RustPoint::ProjectSpread,
     ] {
         let name = <&str>::from(PointName::from(point));
-        let mut enters = Vec::new();
-        let mut leaves = Vec::new();
-        for event in events {
-            match event {
-                Event::Enter(recorded, file) if *recorded == name => enters.push(file),
-                Event::Leave((recorded, file), count)
-                    if *recorded == name && *count < usize::MAX =>
-                {
-                    leaves.push(file);
-                }
-                Event::Enter(..) | Event::Leave(..) => {}
-            }
-        }
-        assert!(!enters.is_empty(), "expected at least one entry for {name}");
-        enters.sort_unstable();
-        leaves.sort_unstable();
-        assert_eq!(enters, leaves, "{name}: unbalanced spans at their sources");
+        let enters = events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Enter(recorded) if *recorded == name))
+            .count();
+        let leaves = events
+            .iter()
+            .filter(|ev| {
+                matches!(ev, Event::Leave(recorded, count) if *recorded == name && *count < usize::MAX)
+            })
+            .count();
+        assert!(
+            enters > 0,
+            "expected point {name} to be entered at least once"
+        );
+        assert_eq!(
+            enters, leaves,
+            "point {name} had {enters} enters vs {leaves} leaves"
+        );
     }
 }
 

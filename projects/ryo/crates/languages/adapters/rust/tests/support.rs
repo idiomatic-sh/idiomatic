@@ -5,9 +5,9 @@ pub(crate) mod conformance;
 pub(crate) mod contract;
 mod growth;
 mod numbered;
-pub(crate) mod points;
+mod points;
 pub(crate) mod relations;
-mod replay;
+pub(crate) mod replay;
 mod routes;
 pub(crate) mod tables_fake;
 

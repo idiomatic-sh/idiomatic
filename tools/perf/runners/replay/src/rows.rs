@@ -3,7 +3,14 @@ use crate::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-use std::{fmt::Debug, marker::PhantomData};
+use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
+    fmt::{Debug, Display},
+    fs,
+    marker::PhantomData,
+    path::{Path, PathBuf},
+};
 
 /// Typed ports and row decoding owned by one fixture family.
 pub trait RowProvider {
@@ -133,4 +140,125 @@ macro_rules! row_cases {
             $suite.run::<$crate::rows::CapturedRows<$case>>($root.join($folder).join("case.toml"))?;
         )+
     } };
+}
+
+/// Check the provider's declared outcome, catalog width and all column lengths before decoding.
+///
+/// # Errors
+/// Returns the observed mismatch when a partial outcome or malformed table would lose information.
+pub fn validate_fill<A: Debug + PartialEq, T>(
+    relation: impl Debug,
+    answer: &A,
+    expected: &A,
+    columns: &[Vec<T>],
+    width: usize,
+) -> Result<(), ReplayError> {
+    if answer != expected {
+        return Err(ReplayError::new(format!(
+            "{relation:?}: expected {expected:?} for the requested columns, observed {answer:?}"
+        )));
+    }
+    if columns.len() != width {
+        return Err(ReplayError::new(format!(
+            "{relation:?}: expected {width} columns, observed {}",
+            columns.len()
+        )));
+    }
+    let rows = columns.first().map_or(0, Vec::len);
+    if columns.iter().any(|column| column.len() != rows) {
+        return Err(ReplayError::new(format!(
+            "{relation:?}: column lengths differ"
+        )));
+    }
+    Ok(())
+}
+
+/// Paths and decoder-visible file names for all sources of a single authored reference.
+fn inputs(directory: &Path, member: &str) -> Result<Vec<(PathBuf, String)>, ReplayError> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory.join(member))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(rest) = name.strip_prefix("input.") else {
+            continue;
+        };
+        let shown = if rest.contains('.') { rest } else { name };
+        files.push((entry.path(), format!("{member}/{shown}")));
+    }
+    if files.is_empty() {
+        return Err(ReplayError::new(format!("{member}: no input files")));
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Check one complete typed fixture per placed member. Each input opens its own linked provider
+/// and root recorder. A multi-file fixture compares the combined, independently authored rows.
+///
+/// # Errors
+/// Reports an unregistered, absent or repeated implementation, missing input, wrong child, broken
+/// instrumentation span or different decoded answer.
+pub fn check_item_contracts<F, S: Copy, C: Debug + Ord, P, E: Display>(
+    cases: Vec<F>,
+    manifest: &str,
+    parts: impl Fn(F) -> (&'static str, S, Vec<Vec<C>>),
+    open: impl Fn(ComponentKit) -> Result<P, E>,
+    read: impl Fn(&P, S, &str, &[u8]) -> Result<Vec<Vec<C>>, ReplayError>,
+) -> Result<(), ReplayError> {
+    let root = Path::new(manifest);
+    let collection = Path::new("src/domain/relations/collections/relations");
+    let mut remaining = BTreeSet::new();
+    for entry in fs::read_dir(root.join(collection))? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.path().join("item.rs").is_file() {
+            let _inserted = remaining.insert(entry.file_name());
+        }
+    }
+    if cases.is_empty() {
+        return Err(ReplayError::new("collection has no registered unit cases"));
+    }
+    for case in cases {
+        let (member, selection, mut expected) = parts(case);
+        if !remaining.remove(OsStr::new(member)) {
+            return Err(ReplayError::new(format!(
+                "{member}: duplicate case or missing production item"
+            )));
+        }
+        let source = collection.join(member).join("item.rs");
+        let mut actual = Vec::new();
+        for (path, shown) in inputs(&root.join("tests/fixtures/relations"), member)? {
+            let bytes = fs::read(path)?;
+            let root_kit = RecordingKit::default();
+            let port =
+                open(root_kit.component()).map_err(|err| ReplayError::new(err.to_string()))?;
+            root_kit.begin_sample();
+            actual.extend(read(&port, selection, &shown, &bytes)?);
+            let observed = root_kit.observations().map_err(|err| ReplayError::new(format!("{member}: expected one production item entry on the root kit for {shown}: {err}")))?;
+            if observed.component_elapsed.is_none()
+                || !observed
+                    .first_entry
+                    .is_some_and(|file| Path::new(file).ends_with(&source))
+            {
+                return Err(ReplayError::new(format!(
+                    "{member}: expected one production item entry on the root kit for {shown}, observed {:?}",
+                    observed.first_entry
+                )));
+            }
+        }
+        actual.sort();
+        expected.sort();
+        if expected.is_empty() || actual != expected {
+            return Err(ReplayError::new(format!(
+                "{member}: decoded rows {actual:?}, expected {expected:?}"
+            )));
+        }
+    }
+    if remaining.is_empty() {
+        Ok(())
+    } else {
+        Err(ReplayError::new(format!(
+            "production items without a unit contract: {remaining:?}"
+        )))
+    }
 }
