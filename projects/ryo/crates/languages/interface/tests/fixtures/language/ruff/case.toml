@@ -296,6 +296,12 @@ point = "language.project.candidates"
 calls = 1
 counts = { entries = 5 }
 
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.linked_vocabularies"
+calls = 1
+counts = { languages = 1 }
+
 [expected_outputs]
 "language.project.candidates" = ["distinct-sorted-paths"]
 "language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]

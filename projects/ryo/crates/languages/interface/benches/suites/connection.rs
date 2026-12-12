@@ -1,25 +1,22 @@
 //! Replay and synthetic growth workloads for `connection`.
 
-use crate::language_capture::{
-    FixtureEvent, LanguageFixture, check_operation_count, decode_capture,
-};
+use crate::language_capture::{LanguageFixture, check_operation_count, decode_capture};
 use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
-    ConnectionService, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FactAnswer,
-    FactSource as _, FileId, FileNote, FilePath, FileRows, FileTree, FixedNames, FixedWord,
-    GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _, LanguagePortService,
-    Languages, ManifestFile, ManifestReading, ManifestText, Missing, NO_FIELD, NameText,
-    NamedRequest, ObservedEntries, Offset, Position, ProjectFileRows, ProjectSearchScope,
-    ProjectToRead, Relation, RenderContext, RenderOutcome, RenderRequest, ReportText, Repository,
-    RootPath, Rows, Symbols, SyntaxErrorRow, TreeImpact, TreeWrite as _, link,
+    ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote, FilePath, FileRows,
+    FileTree, FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber,
+    LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
+    NameText, NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope,
+    ProjectToRead, Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath,
+    Rows, Symbols, link,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
-use ryo_table::{Count, Shape, ShapeColumn, StoredRead as _, Tables as _};
-use ryo_tree::tree_write;
+use ryo_table::{StoredRead as _, Tables as _};
+
 use std::hint::black_box;
 
 use crate::connection_fake::{ConnFileState, ConnProject, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA};
@@ -130,83 +127,9 @@ impl Fillers for ConnWalk {
     }
 }
 
-/// Sink counting `SyntaxErrorRow` emissions from `ConnectionService::syntax_error_rows`.
-#[derive(Default)]
-struct SyntaxErrorCounter {
-    /// Total diagnostic rows written.
-    count: u64,
-}
-
-impl Rows<SyntaxErrorRow> for SyntaxErrorCounter {
-    fn write(&mut self, _row: SyntaxErrorRow) {
-        self.count = self.count.saturating_add(1_u64);
-    }
-
-    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
-
-    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
-}
-
-/// Build the owned shape once from the ordered field declarations.
-fn columns(fields: &[(&str, CellKind)]) -> Shape {
-    Shape::from(
-        fields
-            .iter()
-            .map(|&(name, kind)| ShapeColumn {
-                name: name.to_owned().into(),
-                kind,
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-/// Builds the 5-column shape matching `TokenLinkRow`.
-fn token_link_shape() -> Shape {
-    columns(&[
-        ("source", CellKind::Node),
-        ("target", CellKind::Node),
-        ("link_kind", CellKind::Symbol),
-        ("file", CellKind::File),
-        ("span", CellKind::Span),
-    ])
-}
-/// Builds the 3-column shape matching `NAMED_SCHEMA`.
-fn named_shape() -> Shape {
-    columns(&[
-        ("label", CellKind::Symbol),
-        ("file", CellKind::File),
-        ("rank", CellKind::Number),
-    ])
-}
-
-/// Builds a `FileTree` holding all diagnostics recorded in `events`.
-fn build_diagnostic_tree(events: &[FixtureEvent], vocab_kinds: u16) -> FileTree {
-    let mut tree = FileTree::default();
-    let kind_count = usize::from(vocab_kinds).max(2_usize);
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(kind_count));
-    writer.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
-    for event in events {
-        if let FixtureEvent::Diagnose {
-            start,
-            end,
-            message,
-        } = event
-        {
-            writer.diagnose_with_metadata(
-                Offset::from(*start),
-                Offset::from(*end),
-                NameText::from(message.as_str()),
-                DiagnosticMetadata {
-                    phase: DiagnosticPhase::Parse,
-                    impact: TreeImpact::Incomplete,
-                    code: DiagnosticCode::from("P001"),
-                },
-            );
-        }
-    }
-    writer.leave_node(Offset::from(1_u32));
-    let _finished = tree_write::service::finished(&mut writer);
-    tree
-}
+use crate::connection_fake::{
+    SyntaxErrorCounter, build_diagnostic_tree, named_shape, token_link_shape,
+};
 
 /// Prepared state for one `ConnectionReplay` iteration.
 pub(crate) struct ConnectionPrepared<I> {
@@ -772,6 +695,7 @@ fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
     let walk = connection.walk();
     let path = ryo_language::SourcePath::from("Cargo.toml");
     walk.vocabulary() == WalkVocabulary::default()
+        && usize::from(walk.kind_count()) == 4
         && walk.spells(KindBits::from(1)) == TextCarriage::Carries
         && walk.configuration_identity() == ryo_language::ParseConfigurationIdentity::default()
         && walk.includes_expansions(Relation::TokenLink) == ryo_language::Expansions::Excluded
@@ -785,4 +709,69 @@ fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
             .capabilities()
             .contains(&ryo_language::OptionalCapability::Identifier)
         && connection.project().primary_role(path) == ryo_language::PrimaryFileRole::Configuration
+}
+
+/// Export the linked grammars once for a pinned registration, independent of file contents.
+pub(crate) struct LinkedVocabularyReplay;
+impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
+    const OPERATION: OperationId = OperationId::new("language.linked_vocabularies");
+    type Prepared = LanguagePortService<ComponentKit>;
+    type Expected = String;
+    type Output<'a> = ryo_relations::KindVocabularies;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let names = str::from_utf8(capture.file("registrations.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines()
+            .collect::<Vec<_>>();
+        let [tree, facts] = names.as_slice() else {
+            return Err(ReplayError::new(
+                "expected a tree registration and a file-facts registration",
+            ));
+        };
+        let kit = kit.at_point("language.linked_vocabularies");
+        let numbered=link!(tree,walk:crate::numbered_fake::BatchWalk{files:std::collections::HashMap::new(),instruments:kit.clone()},project:ConnProject,instruments:kit.clone()).map_err(|error|ReplayError::new(error.to_string()))?;
+        let connection = link!(facts,walk:ConnWalk,project:ConnProject,instruments:kit.clone())
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let expected = str::from_utf8(capture.file("grammar.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .to_owned();
+        Ok(Preparation {
+            prepared: LanguagePortService::new(Languages(vec![numbered, connection]), kit),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.kind_vocabularies()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut lines = Vec::new();
+        for grammar in actual.0 {
+            lines.push(format!("language {:?}", String::from(grammar.language)));
+            for kind in grammar.kinds {
+                lines.push(format!("kind {:?}", String::from(kind)));
+            }
+            for field in grammar.fields {
+                lines.push(format!("field {:?}", String::from(field)));
+            }
+            for fixed in grammar.fixed {
+                lines.push(format!("fixed {:?}", String::from(fixed)));
+            }
+        }
+        checks.check(
+            "ordered-grammars",
+            lines
+                .iter()
+                .map(String::as_str)
+                .eq(expected.lines())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("linked grammar order or slots differ")),
+        );
+    }
 }

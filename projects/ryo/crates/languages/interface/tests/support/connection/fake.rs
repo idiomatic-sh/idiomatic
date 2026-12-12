@@ -304,3 +304,88 @@ pub(crate) const STATIC_FIXED_NAMES: [&str; 32] = [
     "mod",
     "use",
 ];
+
+use crate::language_capture::FixtureEvent;
+use ryo_language::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, Missing, NO_FIELD,
+    NameText, ReportText, Rows, SyntaxErrorRow, TreeImpact, TreeWrite as _,
+};
+use ryo_table::{Shape, ShapeColumn};
+use ryo_tree::tree_write;
+/// Sink counting `SyntaxErrorRow` emissions from `ConnectionService::syntax_error_rows`.
+#[derive(Default)]
+pub(crate) struct SyntaxErrorCounter {
+    /// Total diagnostic rows written.
+    pub(crate) count: u64,
+}
+
+impl Rows<SyntaxErrorRow> for SyntaxErrorCounter {
+    fn write(&mut self, _row: SyntaxErrorRow) {
+        self.count = self.count.saturating_add(1_u64);
+    }
+
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+/// Build the owned shape once from the ordered field declarations.
+fn columns(fields: &[(&str, CellKind)]) -> Shape {
+    Shape::from(
+        fields
+            .iter()
+            .map(|&(name, kind)| ShapeColumn {
+                name: name.to_owned().into(),
+                kind,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+/// Builds the 5-column shape matching `TokenLinkRow`.
+pub(crate) fn token_link_shape() -> Shape {
+    columns(&[
+        ("source", CellKind::Node),
+        ("target", CellKind::Node),
+        ("link_kind", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+    ])
+}
+/// Builds the 3-column shape matching `NAMED_SCHEMA`.
+pub(crate) fn named_shape() -> Shape {
+    columns(&[
+        ("label", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("rank", CellKind::Number),
+    ])
+}
+
+/// Builds a `FileTree` holding all diagnostics recorded in `events`.
+pub(crate) fn build_diagnostic_tree(events: &[FixtureEvent], vocab_kinds: u16) -> FileTree {
+    let mut tree = FileTree::default();
+    let kind_count = usize::from(vocab_kinds).max(2_usize);
+    let mut writer = tree_write::service::writer(&mut tree, Count::from(kind_count));
+    writer.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+    for event in events {
+        if let FixtureEvent::Diagnose {
+            start,
+            end,
+            message,
+        } = event
+        {
+            writer.diagnose_with_metadata(
+                Offset::from(*start),
+                Offset::from(*end),
+                NameText::from(message.as_str()),
+                DiagnosticMetadata {
+                    phase: DiagnosticPhase::Parse,
+                    impact: TreeImpact::Incomplete,
+                    code: DiagnosticCode::from("P001"),
+                },
+            );
+        }
+    }
+    writer.leave_node(Offset::from(1_u32));
+    let _finished = tree_write::service::finished(&mut writer);
+    tree
+}

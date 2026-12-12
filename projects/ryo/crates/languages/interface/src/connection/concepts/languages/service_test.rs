@@ -100,7 +100,12 @@ impl WalkEngine for ExtWalk {
         ProjectUse::Ignores
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
+        WalkVocabulary {
+            kinds: crate::connection::concepts::vocabulary::types::WalkKinds(vec![
+                ryo_table::NameText::from(self.extension),
+            ]),
+            ..WalkVocabulary::default()
+        }
     }
 }
 
@@ -215,6 +220,20 @@ fn reads_and_skipped_over_linked_languages() {
     );
 
     let port = LanguagePortService::new(languages, Off);
+    let actual = port.kind_vocabularies();
+    let [foo, bar] = actual.0.as_slice() else {
+        panic!("expected two linked grammars")
+    };
+    assert_eq!(foo.language, name_first);
+    assert_eq!(bar.language, name_second);
+    assert_eq!(
+        foo.kinds,
+        [ryo_relations::KindWord::from(".foo".to_owned())]
+    );
+    assert_eq!(
+        bar.kinds,
+        [ryo_relations::KindWord::from(".bar".to_owned())]
+    );
     let port_ref = &port;
     assert_eq!(
         port_ref.connections().len(),

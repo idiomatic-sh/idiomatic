@@ -2,6 +2,9 @@
 
 use ryo_relations::Relation;
 
+/// Wire name for `LanguagePoint::LinkedVocabularies`.
+pub(super) const POINT_LINKED_VOCABULARIES: &[u8] = b"language.linked_vocabularies";
+
 /// Wire name for `LanguagePoint::Vocabulary`.
 pub(super) const POINT_VOCABULARY: &[u8] = b"language.vocabulary";
 
@@ -90,6 +93,9 @@ pub(super) const POINT_PROJECT_MANIFEST: &[u8] = b"language.project.manifest";
 /// Wire name for `LanguagePoint::ProjectSpread`.
 #[cfg(test)]
 pub(super) const POINT_PROJECT_SPREAD: &[u8] = b"language.project.spread";
+
+/// Wire name for `LanguageCount::Languages`.
+pub(super) const COUNT_LANGUAGES: &[u8] = b"languages";
 
 /// Wire name for `LanguageCount::Consulted`.
 pub(super) const COUNT_CONSULTED: &[u8] = b"consulted";

@@ -20,6 +20,8 @@ use ryo_relations::Relation;
 pub(crate) enum LanguagePoint {
     /// Reading a walk's static vocabulary once at link.
     Vocabulary,
+    /// Exporting kind, field, and fixed names from the linked languages.
+    LinkedVocabularies,
     /// Freezing a walk's base fixed-name dictionary.
     VocabularyFreeze,
     /// Opening one worker's reader.
@@ -110,6 +112,9 @@ impl From<LanguagePoint> for PointName {
         }
         ryo_relations::each_relation!(relation_point_fns);
         match point {
+            LanguagePoint::LinkedVocabularies => {
+                const { point_literal(constants::POINT_LINKED_VOCABULARIES) }
+            }
             LanguagePoint::Vocabulary => const { point_literal(constants::POINT_VOCABULARY) },
             LanguagePoint::VocabularyFreeze => {
                 const { point_literal(constants::POINT_VOCABULARY_FREEZE) }
@@ -181,6 +186,8 @@ impl From<LanguagePoint> for PointName {
 pub(crate) enum LanguageCount {
     /// Consulted project dependencies.
     Consulted,
+    /// Linked languages contributing a vocabulary.
+    Languages,
     /// Collected or appended candidate project entries.
     Entries,
     /// Written rows of a catalog relation fill.
@@ -198,6 +205,7 @@ pub(crate) enum LanguageCount {
 impl From<LanguageCount> for CountName {
     fn from(count: LanguageCount) -> Self {
         match count {
+            LanguageCount::Languages => const { count_literal(constants::COUNT_LANGUAGES) },
             LanguageCount::Consulted => const { count_literal(constants::COUNT_CONSULTED) },
             LanguageCount::Entries => const { count_literal(constants::COUNT_ENTRIES) },
             LanguageCount::Rows => const { count_literal(constants::COUNT_ROWS) },

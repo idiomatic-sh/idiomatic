@@ -15,6 +15,7 @@ use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::languages::service::LinkedVocabularies;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -23,9 +24,7 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
-};
+use ryo_relations::{KindVocabularies, RowWriter, UnknownName};
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -206,36 +205,7 @@ where
     }
 
     fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(
-            self.languages
-                .0
-                .iter()
-                .map(|connection| {
-                    let names = connection.walk().vocabulary();
-                    KindVocabulary {
-                        language: connection.name().clone(),
-                        kinds: names
-                            .kinds
-                            .0
-                            .into_iter()
-                            .map(|name| KindWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fields: names
-                            .fields
-                            .0
-                            .into_iter()
-                            .map(|name| FieldWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fixed: names
-                            .fixed
-                            .0
-                            .into_iter()
-                            .map(|name| FixedName::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                    }
-                })
-                .collect(),
-        )
+        LinkedVocabularies::new(&self.instruments).collect(&self.languages)
     }
 
     fn linked(&self) -> LinkedNames {

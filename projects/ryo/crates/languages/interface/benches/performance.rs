@@ -52,6 +52,10 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/language");
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
+    suite.run::<connection::LinkedVocabularyReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/linked/vocabularies/case.toml"),
+    )?;
     suite.run_corpus_matrix::<connection::ConnectionReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<connection::FillReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<connection::ColumnReplay>(&subject_dir)?;
