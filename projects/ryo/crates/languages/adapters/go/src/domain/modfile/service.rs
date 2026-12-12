@@ -30,9 +30,20 @@ impl Output for GoTreeWriter<'_, '_> {
     }
 }
 
-/// Stateless service implementing `Modfile`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModfileService;
+/// Reads a module file with one measurement covering the complete syntax output.
+#[derive(Debug)]
+pub(crate) struct ModfileService<I> {
+    /// Measuring kit selected at provider construction.
+    instruments: I,
+}
+
+impl<I> ModfileService<I> {
+    /// Binds the provider's measuring kit.
+    #[must_use = "returns a module reader"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The kind of an extra.
 const fn extra(kind: Extra) -> Kind {
@@ -175,8 +186,15 @@ fn tokens(out: &mut impl Output, pieces: &[Piece]) {
     }
 }
 
-impl Modfile for ModfileService {
+impl<I: ryo_language::Instruments> Modfile for ModfileService<I> {
     fn read(&self, text: ByteSlice<'_>, out: &mut impl Output) {
+        let measurement = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModfileService.read)
+            )));
         let bytes = <&[u8]>::from(text);
         let end = offset(byte_index(Count::from(bytes.len())));
         out.enter(extra(Extra::ModFile), Offset::from(0_u32));
@@ -201,5 +219,6 @@ impl Modfile for ModfileService {
             out.diagnose(NameText::from(UNCLOSED), opened_at, end);
         }
         out.leave(end);
+        self.instruments.leave(measurement, &[]);
     }
 }

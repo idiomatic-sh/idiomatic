@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "61677f32252a24ce74f865df08d58f84d4922b7bc67859bd0f9fab2ef30e3a2b"
 
 [components]
+"modfile.read" = "src/domain/modfile/service.rs"
 "fill.entry" = "src/domain/relations/collections/relations/entry/item.rs"
 
 [operations]
+"modfile.read" = 1
 "fill.entry" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"modfile.read" = ["decoded-rows"]
 "fill.entry" = ["decoded-rows"]
+
+[entry_clocks]
+"modfile.read" = "ryo_go::domain::modfile::service::ModfileService.read"
+
+[[points]]
+operation = "modfile.read"
+point = "ryo_go::domain::modfile::service::ModfileService.read"
+calls = 1
+counts = {}
