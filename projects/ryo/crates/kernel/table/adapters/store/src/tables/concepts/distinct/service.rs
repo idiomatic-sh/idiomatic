@@ -11,8 +11,8 @@ use crate::tables::concepts::worker_table::types::{
 };
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
-use core::cmp::Ordering;
 use instrumentation::Instruments;
+use ryo_table::row_key::service::RowGrouping;
 use ryo_table::table::service::{columns, run_word};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, Shape};
 use std::cell::RefCell;
@@ -55,13 +55,15 @@ impl DistinctKeys {
 pub(crate) struct DistinctService<P, I> {
     /// Shared worker context supplying pool, room scratch, and population materialization.
     context: Rc<WorkerContext<P, I>>,
+    /// Select first occurrences for multi-column keys.
+    grouping: RowGrouping<I>,
 }
 
 impl<P, I> DistinctService<P, I> {
     /// Constructs a distinct service over a shared worker context.
     #[must_use = "discarding the distinct service drops its worker context handle"]
-    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>) -> Self {
-        Self { context }
+    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>, grouping: RowGrouping<I>) -> Self {
+        Self { context, grouping }
     }
 }
 
@@ -173,37 +175,9 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
             }
             return core::mem::take(&mut scratch.kept);
         }
-        scratch.order.clear();
-        scratch.order.extend(
-            (0..row_len).map(|row| RowNumber::from(u32::try_from(row).unwrap_or(u32::MAX))),
-        );
-        scratch.order.sort_unstable_by(|&left_row, &right_row| {
-            for col in 0..col_len {
-                let col_num = ColumnNumber::from(u32::try_from(col).unwrap_or(u32::MAX));
-                match cell(col_num, left_row).cmp(&cell(col_num, right_row)) {
-                    Ordering::Equal => {}
-                    Ordering::Less => return Ordering::Less,
-                    Ordering::Greater => return Ordering::Greater,
-                }
-            }
-            left_row.cmp(&right_row)
-        });
-        let mut prev: Option<RowNumber> = None;
-        let order = core::mem::take(&mut scratch.order);
-        for &row in &order {
-            let same = prev.is_some_and(|prior| {
-                (0..col_len).all(|col| {
-                    let col_num = ColumnNumber::from(u32::try_from(col).unwrap_or(u32::MAX));
-                    cell(col_num, prior) == cell(col_num, row)
-                })
-            });
-            if !same {
-                scratch.kept.push(row);
-                prev = Some(row);
-            }
-        }
-        scratch.order = order;
-        scratch.kept.sort_unstable();
+        let scratch = &mut *scratch;
+        self.grouping
+            .first_rows(width, rows, cell, &mut scratch.order, &mut scratch.kept);
         core::mem::take(&mut scratch.kept)
     }
 

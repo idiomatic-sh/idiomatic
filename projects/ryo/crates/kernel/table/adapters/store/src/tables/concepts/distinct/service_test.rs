@@ -21,7 +21,8 @@ fn distinct_table_and_keys_deduplicate_in_order() {
     let room = Rc::new(WorkerRoom::default());
     let context = Rc::new(WorkerContext::new(pool, Off, room));
     let tables = TableService::new(Rc::clone(&context));
-    let distinct = DistinctService::new(context);
+    let distinct =
+        DistinctService::new(context, ryo_table::row_key::service::RowGrouping::new(Off));
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),

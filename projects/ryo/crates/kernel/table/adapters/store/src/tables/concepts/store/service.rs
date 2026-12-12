@@ -56,7 +56,10 @@ impl<P: ColumnPool, I> Store<P, I> {
     {
         let context = Rc::new(WorkerContext::new(pool, instruments, room));
         let tables = TableService::new(Rc::clone(&context));
-        let distinct = DistinctService::new(Rc::clone(&context));
+        let distinct = DistinctService::new(
+            Rc::clone(&context),
+            ryo_table::row_key::service::RowGrouping::new(context.instruments.clone()),
+        );
         let writers = WriterService::new(Rc::clone(&context));
         let packs = PackService::new(
             words_service::WordEncoder::new(context.instruments.clone()),

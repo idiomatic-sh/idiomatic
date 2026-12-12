@@ -34,6 +34,7 @@ fn replay() -> Result<(), ReplayError> {
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/table/word-translation"),
     ))?;
+    suite.run_corpus_matrix::<row_key::FirstRowsReplay>(&subject_dir)?;
     suite.finish()
 }
 

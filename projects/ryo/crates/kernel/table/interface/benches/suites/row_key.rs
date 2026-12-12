@@ -100,3 +100,107 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
         );
     }
 }
+
+/// Group all recorded keys matching the first multi-column width in this capture.
+pub(crate) struct FirstRowsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for FirstRowsReplay {
+    const OPERATION: OperationId = OperationId::new("table.row_key.first_rows");
+    type Prepared = (
+        row_key::RowGrouping<ryo_replay::ComponentKit>,
+        usize,
+        Vec<Vec<CellWord>>,
+        Vec<ryo_table::RowNumber>,
+        Vec<ryo_table::RowNumber>,
+    );
+    type Expected = Vec<u32>;
+    type Output<'a> = (&'a [ryo_table::RowNumber], bool);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_count(capture, Self::OPERATION, 1)?;
+        let keys = fixture::<Fixture>(capture)?.row_keys;
+        let width = keys
+            .iter()
+            .map(|(input, _)| input.len())
+            .find(|&n| n > 1)
+            .ok_or_else(|| ReplayError::new("no composite row keys"))?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut expected = Vec::new();
+        let mut data = Vec::new();
+        for (row, (input, reference)) in
+            (0_u32..).zip(keys.into_iter().filter(|(input, _)| input.len() == width))
+        {
+            if reference.len() != width {
+                return Err(ReplayError::new("wrong reference width"));
+            }
+            if seen.insert(reference) {
+                expected.push(row);
+            }
+            data.push(input.into_iter().map(CellWord::from).collect());
+        }
+        Ok(Preparation {
+            prepared: (
+                row_key::RowGrouping::new(kit.at_point("table.row_key.first_rows")),
+                width,
+                data,
+                Vec::new(),
+                Vec::new(),
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (grouping, width, keys, order, kept) = state;
+        let valid = std::cell::Cell::new(true);
+        grouping.first_rows(
+            (*width).into(),
+            keys.len().into(),
+            |col, row| {
+                keys.get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
+                    .and_then(|cells| {
+                        cells.get(usize::try_from(u32::from(col)).unwrap_or(usize::MAX))
+                    })
+                    .copied()
+                    .unwrap_or_else(|| {
+                        valid.set(false);
+                        CellWord::from(u64::MAX)
+                    })
+            },
+            order,
+            kept,
+        );
+        (kept, valid.get())
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let (actual, valid) = actual;
+        checks.check(
+            "in-range-access",
+            valid
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("invalid key coordinate")),
+        );
+        checks.check(
+            "distinct-count",
+            (actual.len() == expected.len())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong distinct count")),
+        );
+        checks.check(
+            "ordered-first-rows",
+            actual
+                .iter()
+                .copied()
+                .map(u32::from)
+                .eq(expected.iter().copied())
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong retained rows")),
+        );
+    }
+}

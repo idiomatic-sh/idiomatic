@@ -78,3 +78,31 @@ fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
         );
     }
 }
+
+#[test]
+fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
+    use crate::{ColumnNumber, RowNumber};
+    let recorder = instrumentation::recording::Recorder::default();
+    let grouping = row_key::RowGrouping::new(recorder.clone());
+    let mut order = vec![RowNumber::from(99)];
+    let mut kept = order.clone();
+    let cell = |column: ColumnNumber, row: RowNumber| {
+        let value = match (u32::from(column), u32::from(row)) {
+            (0, 1) => 1_u64,
+            (0, _) => 2,
+            (1, 3) => 7,
+            _ => 4,
+        };
+        CellWord::from(value)
+    };
+    grouping.first_rows(2.into(), 5.into(), cell, &mut order, &mut kept);
+    assert_eq!(kept, [0_u32, 1, 3].map(RowNumber::from));
+    grouping.first_rows(2.into(), 0.into(), cell, &mut order, &mut kept);
+    assert_eq!(kept, Vec::<RowNumber>::new());
+    assert_eq!(order, Vec::<RowNumber>::new());
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["table.row_key.first_rows"].calls,
+        1
+    );
+}
