@@ -181,3 +181,10 @@ pub(crate) struct KeyClass {
 /// A text a filler builds for one row and reuses for the next.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextBuffer(pub String);
+
+/// Preflight for a single demand with the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct KeyTablePreparer<'i, I> {
+    /// Provider kit for the current demand.
+    pub(crate) instruments: &'i I,
+}

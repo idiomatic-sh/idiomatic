@@ -658,6 +658,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         StandardLibraryImport at "ryo_python::domain::standard_library::service::StandardImportWriter.standard_library_import_rows" => ("rows.standard_library_import", "standard_library_import", "input.py"),
         Identifier at "ryo_python::domain::node::service::IdentifierWriter.identifier_rows" => ("rows.identifier", "identifier", "input.py"),
         NumericLiteral at "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows" => ("rows.numeric_literal", "numeric_literal", "input.py"),
+        ConstantKey at "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table" => ("model.prepare_key_table", "constant_key", "input.py"),
         BytesLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows" => ("rows.bytes_literal", "bytes_literal", "input.py"),
         BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),

@@ -837,18 +837,23 @@ fn exercise_expression_passes(language: &ryo_language::LanguageConnection, log: 
     let mut visits = 0_usize;
     let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
         visits += 1;
-        for (relation, point) in [
+        let preparation = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table";
+        assert_eq!(log.scope_count(preparation), 0, "unused key tables");
+        for (relation, point, tables) in [
             (
                 Relation::ConstantKey,
                 "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+                1,
             ),
             (
                 Relation::ExpressionType,
                 "ryo_python::domain::type_facts::service::TypeFactsService.resolutions",
+                1,
             ),
             (
                 Relation::ExpressionShape,
                 "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
+                2,
             ),
         ] {
             assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
@@ -862,6 +867,11 @@ fn exercise_expression_passes(language: &ryo_language::LanguageConnection, log: 
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "whole {relation:?}: {answer:?}"
+            );
+            assert_eq!(
+                log.scope_count(preparation),
+                tables,
+                "table for {relation:?}"
             );
             assert_eq!(log.scope_count(point), 1, "first {relation:?}");
             assert_eq!(
@@ -883,6 +893,11 @@ fn exercise_expression_passes(language: &ryo_language::LanguageConnection, log: 
                     "keyed {relation:?}: {keyed:?}"
                 );
                 assert_eq!(all.columns, selected.columns, "same node for {relation:?}");
+                assert_eq!(
+                    log.scope_count(preparation),
+                    tables,
+                    "reused table for {relation:?}"
+                );
                 assert_eq!(log.scope_count(point), 1, "reused {relation:?}");
             }
         }

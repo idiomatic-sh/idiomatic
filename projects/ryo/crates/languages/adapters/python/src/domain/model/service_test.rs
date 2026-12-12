@@ -1,6 +1,6 @@
 //! Unit tests for the `model` concept service.
 
-use super::interface::Model as _;
+use super::interface::{Model as _, PrepareKeyTable as _};
 use super::service::ModelService;
 use super::types::{KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -53,14 +53,18 @@ fn subject(input: Input) -> usize {
         .push(KeyWord::Literal(LiteralKind::Null, None));
     if matches!(input, Scenario::Oversized) {
         assert_eq!(
-            ModelService.prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
+            ModelService
+                .preparer(&crate::fixtures::contract::QuietKit)
+                .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
         assert_eq!(
-            ModelService.prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
+            ModelService
+                .preparer(&crate::fixtures::contract::QuietKit)
+                .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
             KeyTableState::Whole
         );
         assert_eq!(table.classes, [None, None]);

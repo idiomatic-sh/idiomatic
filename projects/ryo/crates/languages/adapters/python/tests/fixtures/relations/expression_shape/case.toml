@@ -64,3 +64,15 @@ operation = "fill.expression_shape"
 point = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape.key"
+point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
+calls = 1
+counts = {}

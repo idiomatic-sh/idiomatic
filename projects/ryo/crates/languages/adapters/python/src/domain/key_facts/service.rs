@@ -7,7 +7,7 @@ use super::interface::KeyFacts;
 use super::types::{KeyBuild, KeyOutcome};
 use crate::domain::constant_numbers::interface::ConstantNumbers as _;
 use crate::domain::constant_numbers::service::ConstantNumbersService;
-use crate::domain::model::interface::Model as _;
+use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{KeyClass, KeyWord, LiteralKind};
 use crate::domain::node::interface::Node as _;
@@ -260,7 +260,9 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
                 stringify!(KeyFactsService.keyed)
             )));
         KeysService.clear_keys(&mut build.index.index);
-        if ModelService.prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
+        if ModelService
+            .preparer(&self.instruments)
+            .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
             == KeyTableState::Partial
         {
             self.instruments.leave(mark, &[]);

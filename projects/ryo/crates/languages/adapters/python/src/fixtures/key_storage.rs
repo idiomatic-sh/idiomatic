@@ -37,6 +37,7 @@ impl KeyReservations {
 #[derive(Clone, Debug)]
 pub(crate) struct KeyObservation {
     point: PointName,
+    preparation: PointName,
     events: Arc<AtomicUsize>,
 }
 
@@ -44,25 +45,31 @@ impl KeyObservation {
     pub(crate) fn new(point: PointName) -> Self {
         Self {
             point,
+            preparation: PointName::from(
+                "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table",
+            ),
             events: Arc::default(),
         }
     }
     pub(crate) fn check(&self) {
-        assert_eq!(self.events.load(Ordering::SeqCst), 2);
+        assert_eq!(self.events.load(Ordering::SeqCst), 4);
     }
 }
 
 impl Instruments for KeyObservation {
     type Start = PointName;
     fn enter(&self, point: PointName) -> Self::Start {
-        assert_eq!(point, self.point);
-        assert_eq!(self.events.fetch_add(1, Ordering::SeqCst), 0);
+        let slot = self.events.fetch_add(1, Ordering::SeqCst);
+        assert_eq!([self.point, self.preparation].get(slot), Some(&point));
         point
     }
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        assert_eq!(start, self.point);
+        let slot = self.events.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            [None, None, Some(self.preparation), Some(self.point)].get(slot),
+            Some(&Some(start))
+        );
         assert_eq!(counts.len(), 0);
-        assert_eq!(self.events.fetch_add(1, Ordering::SeqCst), 1);
     }
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }

@@ -10,7 +10,7 @@ use crate::domain::expression_shapes::interface::ExpressionShapes as _;
 use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
-use crate::domain::model::interface::Model as _;
+use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
 use crate::domain::node::interface::Node as _;
@@ -326,7 +326,7 @@ impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
                 stringify!(ShapeFactsService.shapes)
             )));
         KeysService.clear_keys(&mut build.index.index);
-        if ModelService.prepare_key_table(
+        if ModelService.preparer(&self.instruments).prepare_key_table(
             build.index,
             ryo_language::Count::from(file.tree.nodes.len()),
         ) == KeyTableState::Partial
