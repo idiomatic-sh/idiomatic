@@ -31,13 +31,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let partition = ryo_replay::Capture::manifest(&kernels_dir.join("heavy-partition"));
     suite.run::<run::PartitionReplay<false>>(&partition)?;
     suite.run::<run::PartitionReplay<true>>(&partition)?;
-    let aliases = ryo_replay::Capture::manifest(&kernels_dir.join("prefix-aliases"));
-    suite.run::<prepare::PrefixReplay<false>>(&aliases)?;
-    suite.run::<prepare::PrefixReplay<true>>(&aliases)?;
-    suite.run::<prepare::HitReplay<prepare::WriteHits>>(&aliases)?;
-    suite.run::<prepare::HitReplay<prepare::DispatchHits>>(&aliases)?;
-    let union = ryo_replay::Capture::manifest(&kernels_dir.join("prefix-union"));
-    suite.run::<prepare::HitReplay<prepare::UnionHits>>(&union)?;
+    prepare::syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
     suite.run::<run::KindReplay<false>>(&native_kind)?;
     suite.run::<run::KindReplay<true>>(&native_kind)?;
