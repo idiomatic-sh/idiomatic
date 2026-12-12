@@ -1,4 +1,5 @@
 //! Original Unicode width, tab stop, newline and invalid-source cases.
+use super::super::interface::FitsRenderedKernel as _;
 use super::item::{LineFit, LineWidth, fits};
 use crate::OperatorFault;
 
@@ -114,7 +115,11 @@ fn source_not_text_before_rows() {
         tab_width: 4.into(),
     };
     let mut writer = crate::test_tables::TestWriter::new(&shape);
-    let actual = super::item::run(
+    let worker = crate::KernelsService::new(
+        crate::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let actual = worker.fits_rendered(
         &arguments,
         &source.reader(),
         &shape,

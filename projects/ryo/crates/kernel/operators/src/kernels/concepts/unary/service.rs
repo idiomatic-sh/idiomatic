@@ -1,4 +1,4 @@
-//! Run single-input operations that do not require kernel instrumentation.
+//! Run single-input operations with the worker’s bound instrumentation.
 use super::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::kernels::concepts::traversal::service as graph;
@@ -10,6 +10,11 @@ use crate::operator_catalog::collections::operators::interface::ProjectKernel as
 use crate::operator_catalog::collections::operators::interface::{
     ExtendKernel as _, OrderKernel as _, ReplaceKernel as _, SpanBetweenKernel as _,
     SpanBoundsKernel as _,
+};
+use crate::operator_catalog::collections::operators::interface::{
+    FitsRenderedKernel as _, GroupCountKernel as _, GroupDigestKernel as _,
+    GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _, SourceMatchesKernel as _,
+    WordsKernel as _,
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
@@ -309,7 +314,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
             )
             .map_err(graph::graph_fault),
             Call::GroupCount(arguments) => {
-                operators::group_count::item::run(source, shape, arguments, ctx.file_domain, out)
+                self.group_count(source, shape, arguments, ctx.file_domain, out)
             }
             Call::GroupMin(arguments) | Call::GroupMax(arguments) => {
                 operators::group_min::item::run(
@@ -325,10 +330,8 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
                     out,
                 )
             }
-            Call::GroupOrdinal(arguments) => {
-                operators::group_ordinal::item::run(source, shape, arguments, out)
-            }
-            Call::GroupDigest(arguments) => operators::group_digest::item::run(
+            Call::GroupOrdinal(arguments) => self.group_ordinal(source, shape, arguments, out),
+            Call::GroupDigest(arguments) => self.group_digest(
                 source,
                 shape,
                 arguments,
@@ -397,24 +400,18 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
             }
             Call::SourceMatches(arguments) => {
                 let pattern = pattern(&step.data)?;
-                operators::source_matches::item::run(
-                    arguments, pattern, source, shape, resources, out,
-                )
+                self.source_matches(arguments, pattern, source, shape, resources, out)
             }
-            Call::Words(arguments) => {
-                operators::words::item::run(arguments, source, shape, resources, out)
-            }
-            Call::Prefixes(arguments) => {
-                operators::prefixes::item::run(arguments, source, shape, resources, out)
-            }
+            Call::Words(arguments) => self.words(arguments, source, shape, resources, out),
+            Call::Prefixes(arguments) => self.prefixes(arguments, source, shape, resources, out),
             Call::Rank(arguments) => {
                 let BoundOperation::Ranks(ranks) = &step.data else {
                     return Err(OperatorFault::Unbound);
                 };
-                operators::rank::item::run(arguments, ranks, source, shape, resources, out)
+                self.rank(arguments, ranks, source, shape, resources, out)
             }
             Call::FitsRendered(arguments) => {
-                operators::fits_rendered::item::run(arguments, source, shape, resources, out)
+                self.fits_rendered(arguments, source, shape, resources, out)
             }
             Call::Antijoin(_)
             | Call::AsOf(_)

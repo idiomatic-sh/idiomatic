@@ -33,49 +33,63 @@ pub(crate) fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shap
     Ok(append(source, [field(&arguments.output, CellKind::Number)]))
 }
 
-/// Publish rows with a known spelling and append their first matching rank.
-pub(crate) fn run(
-    arguments: &RankArguments,
-    ranks: &Result<RankLayers, OperatorFault>,
-    input: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    resources: &mut impl Resources,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_symbols::Lookup as _;
-    use ryo_table::ColumnRead as _;
-    let output_columns = all_columns(input)?;
-    let id = ordinal(shape, &arguments.column)?;
-    let column = input.column(id);
-    let kind = input.kind(id);
-    for at in row_numbers(input.rows())? {
-        let ranks = ranks.as_ref().map_err(Clone::clone)?;
-        let cell = column.at(at);
-        if u64::from(cell) == u64::MAX {
-            continue;
-        }
-        let bytes = match kind {
-            CellKind::File => resources.path(cell),
-            CellKind::Symbol => resources.symbols().text(
-                u32::try_from(u64::from(cell))
-                    .map_err(|_cause| OperatorFault::ShapeMismatch)?
-                    .into(),
-            ),
-            CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => continue,
-        };
-        if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                writer,
-                input,
-                &output_columns,
-                at,
-                CellKind::Number,
-                rank,
-            );
-        }
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::RankKernel for Owner
+{
+    type Arguments = RankArguments;
+    /// Publish rows with a known spelling and append their first matching rank.
+    fn rank(
+        &self,
+        arguments: &RankArguments,
+        ranks: &Result<RankLayers, OperatorFault>,
+        input: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use crate::operator_catalog::concepts::columns::service::{
+                    all_columns, ordinal, row_numbers,
+                };
+                use ryo_symbols::Lookup as _;
+                use ryo_table::ColumnRead as _;
+                let output_columns = all_columns(input)?;
+                let id = ordinal(shape, &arguments.column)?;
+                let column = input.column(id);
+                let kind = input.kind(id);
+                for at in row_numbers(input.rows())? {
+                    let ranks = ranks.as_ref().map_err(Clone::clone)?;
+                    let cell = column.at(at);
+                    if u64::from(cell) == u64::MAX {
+                        continue;
+                    }
+                    let bytes = match kind {
+                        CellKind::File => resources.path(cell),
+                        CellKind::Symbol => resources.symbols().text(
+                            u32::try_from(u64::from(cell))
+                                .map_err(|_cause| OperatorFault::ShapeMismatch)?
+                                .into(),
+                        ),
+                        CellKind::Span | CellKind::Node | CellKind::Number | CellKind::Flag => {
+                            continue;
+                        }
+                    };
+                    if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
+                        crate::operator_catalog::concepts::columns::service::with_field(
+                            writer,
+                            input,
+                            &output_columns,
+                            at,
+                            CellKind::Number,
+                            rank,
+                        );
+                    }
+                }
+                Ok(())
+            })
     }
-    Ok(())
 }
 
 item!(Rank, RankArguments, |arguments: &RankArguments, _, _| {
