@@ -1,0 +1,23 @@
+//! Materialized hierarchy traversal over table readers.
+use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::interface::PlanInputs;
+use ryo_table::{Shape, Tables};
+
+/// Walk edges without materializing an intermediate graph.
+pub(crate) trait MaterializedAxis {
+    /// Execute an axis kernel over a materialized edge relation reader.
+    fn run_filled<S, P>(
+        &self,
+        args: &AxisArguments,
+        shapes: &[Shape],
+        source: &S::Reader<'_>,
+        domain: &S::Reader<'_>,
+        edge_rows: S::Reader<'_>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        P: PlanInputs<S>;
+}

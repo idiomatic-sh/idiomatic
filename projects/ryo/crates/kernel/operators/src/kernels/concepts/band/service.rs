@@ -2797,27 +2797,37 @@ where
     }
 }
 
-/// Dispatch an eligible two-source select through sorted-band join or pushdown equijoin.
-pub(crate) fn run_pair<S, E>(
-    select: &Selection,
-    args_probe: &ProbeMark,
-    inputs: &[S],
-    ctx: PairContext<'_, S::Cursor<'_>>,
-    eval: &mut E,
-    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
-) -> Result<BandHandled, OperatorFault>
-where
-    S: TableRead,
-    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PairKernel for Owner
 {
-    let [lhs, rhs] = inputs else {
-        return Ok(BandHandled::Fallback);
-    };
-    match try_run_band(select, args_probe, inputs, ctx, eval, emit)? {
-        BandHandled::Handled => Ok(BandHandled::Handled),
-        BandHandled::Fallback => {
-            run_pair_pushed(select, args_probe, lhs, rhs, ctx, eval, emit)?;
-            Ok(BandHandled::Handled)
-        }
+    fn run_pair<S, E>(
+        &self,
+        select: &Selection,
+        args_probe: &ProbeMark,
+        inputs: &[S],
+        ctx: PairContext<'_, S::Cursor<'_>>,
+        eval: &mut E,
+        emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+    ) -> Result<BandHandled, OperatorFault>
+    where
+        S: TableRead,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::run_pair)).into(),
+            || {
+                let [lhs, rhs] = inputs else {
+                    return Ok(BandHandled::Fallback);
+                };
+                match try_run_band(select, args_probe, inputs, ctx, eval, emit)? {
+                    BandHandled::Handled => Ok(BandHandled::Handled),
+                    BandHandled::Fallback => {
+                        run_pair_pushed(select, args_probe, lhs, rhs, ctx, eval, emit)?;
+                        Ok(BandHandled::Handled)
+                    }
+                }
+            },
+        )
     }
 }

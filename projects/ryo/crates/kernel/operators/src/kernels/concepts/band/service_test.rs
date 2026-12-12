@@ -669,3 +669,71 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
         want_semi
     );
 }
+
+#[test]
+fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
+    use super::interface::PairKernel as _;
+    use super::schema::{BandHandled, PairContext, PairPhase};
+    use crate::OperatorFault;
+    use crate::compare::types::Scalar;
+    use crate::operator_catalog::collections::operators::select::types::{
+        Candidates, Multiplicity, Selection,
+    };
+    use ryo_table::{KeyReach, TableColumns as _};
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(kit.clone());
+    let shape = schema(&[("n", CellKind::Number)]);
+    let table = TestTable::from_rows(&shape, &[&[3]]);
+    let readers = [table.reader(), table.reader()];
+    let columns = readers
+        .each_ref()
+        .map(|reader| vec![reader.column(0.into())]);
+    let run = |count, condition| {
+        let select = Selection {
+            admission: None,
+            candidates: Candidates::All,
+            multiplicity: Multiplicity::All,
+            condition,
+            values: Vec::new(),
+        };
+        let ctx = PairContext {
+            columns: &columns,
+            bucketed: [None, None],
+            phase: PairPhase::CrossFile,
+            reaches: [KeyReach::EveryPiece; 2],
+        };
+        kernels.run_pair(
+            &select,
+            &ProbeMark::Unmarked,
+            &readers[..count],
+            ctx,
+            &mut |term, _| {
+                if let Scalar::Value(CellKind::Flag, word) = term {
+                    Ok(crate::compare::schema::ScalarCell(CellKind::Flag, *word))
+                } else {
+                    Err(OperatorFault::SourceNotText)
+                }
+            },
+            &mut |_, _| Err(OperatorFault::NotRun),
+        )
+    };
+    let constant = Scalar::Value(CellKind::Flag, 1_u64.into());
+    assert_eq!(
+        run(1, Scalar::Value(CellKind::Number, 0_u64.into())),
+        Ok(BandHandled::Fallback)
+    );
+    assert_eq!(
+        run(2, Scalar::Column(64.into(), 0.into(), CellKind::Number)),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        run(2, Scalar::Value(CellKind::Number, 0_u64.into())),
+        Err(OperatorFault::SourceNotText)
+    );
+    assert_eq!(run(2, constant), Err(OperatorFault::NotRun));
+    let snapshot = kit.snapshot().expect("all pair calls closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::band::service::run_pair"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 3);
+}

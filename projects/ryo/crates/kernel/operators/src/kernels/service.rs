@@ -8,6 +8,7 @@ use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
+use crate::kernels::concepts::band::interface::PairKernel as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::StandardKernels as _;
 use crate::kernels::concepts::execute::schema::{
@@ -682,7 +683,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             phase: spec.phase,
             reaches: spec.reaches,
         };
-        let outcome = crate::kernels::concepts::band::service::run_pair(
+        let outcome = self.run_pair(
             select,
             &spec.args.probe,
             inputs,
@@ -788,7 +789,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             phase: spec.phase,
             reaches: spec.reaches,
         };
-        let outcome = crate::kernels::concepts::band::service::run_pair(
+        let outcome = self.run_pair(
             select,
             &spec.args.probe,
             inputs,

@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "6ac996205d7abd6c4132bb6a0d30b7c9aea460eafd540734dba9bd9c957326fa"
 
 [components]
+"kernel.run-filled" = "src/kernels/concepts/axis/service.rs"
 "item.axis" = "src/operator_catalog/collections/operators/axis/item.rs"
 
 [operations]
+"kernel.run-filled" = 1
 "item.axis" = 1
 axis = 1
 
@@ -56,6 +58,27 @@ counts = {}
 [[points]]
 operation = "axis"
 point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.run-filled"
+point = "ryo_operators::kernels::concepts::axis::service::run_filled"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "axis"
+point = "ryo_operators::kernels::concepts::axis::service::run_filled"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.axis"
+point = "ryo_operators::kernels::concepts::axis::service::run_filled"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
