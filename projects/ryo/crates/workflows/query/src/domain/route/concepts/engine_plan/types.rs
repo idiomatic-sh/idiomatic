@@ -3,7 +3,8 @@
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, Shard};
 use core::fmt;
 use ryo_engine::{
-    BindingPlace, ClosedRule, EnabledRule, RelationOffer, ScanBinding, SelectionNumber,
+    BindingPlace, ClosedRule, EnabledRule, FileLanguage, RelationOffer, ScanBinding,
+    SelectionNumber,
 };
 use ryo_language::LanguageBuild;
 use ryo_operators::RuleOrdinal;
@@ -117,3 +118,22 @@ impl fmt::Debug for SlotExecutionPlan {
 /// Per-file byte length fed into [`super::service::build_routed_shards`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteFileLength(pub ByteLength);
+
+/// Whether cross-file project notes require opening readers for present languages with zero enabled rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotesRequirement {
+    /// No cross-file rules require project notes; omit languages with zero enabled rules.
+    Unwanted,
+    /// Cross-file rules require project notes; retain present languages even with zero enabled rules.
+    Wanted,
+}
+
+/// Owned per-language scan target carrying only the sorted, deduplicated [`BindingPlace`]s
+/// actually enabled on at least one file of `language`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedScanTarget {
+    /// Target language or unclaimed marker.
+    pub language: FileLanguage,
+    /// Sorted, deduplicated bindings enabled on at least one file of `language`.
+    pub bindings: Vec<BindingPlace>,
+}

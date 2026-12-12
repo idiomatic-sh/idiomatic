@@ -1,15 +1,14 @@
-//! Worker-local prepared step shape and its reusable fill columns.
+//! Worker-local prepared step shape.
 
-use ryo_table::{CellWord, Shape};
-use std::cell::RefCell;
+use ryo_table::Shape;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
-/// A step's prepared shape: a clone of the shared `Shape` and its reusable fill spare columns.
-/// Not `Send` because the fill spare lives on one worker thread.
+/// A step's prepared shape: a clone of the shared `Shape`, bound to one worker thread (`!Send`).
 #[derive(Debug)]
 pub struct PreparedShape {
     /// Cloned shared shape handle for this step.
     pub(super) shape: Shape,
-    /// Worker-local reusable fill columns returned on drop.
-    pub(super) spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
+    /// Marker preventing `PreparedShape` from crossing worker threads.
+    pub(super) _not_send: PhantomData<Rc<()>>,
 }

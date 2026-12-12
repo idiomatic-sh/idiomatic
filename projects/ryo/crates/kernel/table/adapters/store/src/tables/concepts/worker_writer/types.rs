@@ -2,11 +2,9 @@
 
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::prepared_shape::service::return_spare;
 use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape};
-use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Lifecycle state of a `WorkerWriter` so `Drop` returns columns only on unfinished writers.
@@ -58,46 +56,35 @@ impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
 pub(crate) struct FillerParts {
     /// Declared shape of the fill.
     pub shape: Shape,
-    /// Per-shape spare column list.
-    pub spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
     /// Columns submitted by the language provider.
     pub submitted: Vec<Vec<CellWord>>,
 }
 
-/// Internal RAII guard returning unused spare columns to `PreparedShape` when a `WorkerFiller` drops.
+/// A language's fill being written column by column using columns from the worker's bounded `ColumnPool`.
 #[derive(Debug)]
-pub(super) struct FillerBuffers {
-    /// Per-shape spare column pool.
-    pub spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
-    /// Spare columns popped and ready for `TableFill::take` (reversed for O(1) pop).
-    pub available: Vec<Vec<CellWord>>,
+pub struct WorkerFiller<P: ColumnPool, I> {
+    /// Declared shape being filled.
+    pub(super) shape: Shape,
+    /// Reusable columns popped and ready for `TableFill::take` (reversed for O(1) pop).
+    pub(super) available: Vec<Vec<CellWord>>,
     /// Columns submitted via `TableFill::column`.
-    pub submitted: Vec<Vec<CellWord>>,
+    pub(super) submitted: Vec<Vec<CellWord>>,
+    /// Shared worker context holding the bounded pool and measuring adapter.
+    pub(super) context: Rc<WorkerContext<P, I>>,
 }
 
-impl Drop for FillerBuffers {
+impl<P: ColumnPool, I> Drop for WorkerFiller<P, I> {
     fn drop(&mut self) {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            return_spare(&self.spare, unused);
+            self.context.return_fill_columns(unused);
         }
         let unsubmitted = core::mem::take(&mut self.submitted);
         if !unsubmitted.is_empty() {
-            return_spare(&self.spare, unsubmitted);
+            self.context.return_fill_columns(unsubmitted);
         }
     }
-}
-
-/// A language's fill being written column by column over a `PreparedShape`'s spare.
-#[derive(Debug)]
-pub struct WorkerFiller<P, I> {
-    /// Declared shape being filled.
-    pub(super) shape: Shape,
-    /// Owned spare and submitted column buffers with automatic spare return on drop.
-    pub(super) buffers: FillerBuffers,
-    /// Shared worker context holding the measuring adapter for fill operations.
-    pub(super) context: Rc<WorkerContext<P, I>>,
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
@@ -114,6 +101,17 @@ impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
         Self {
             inner: Rc::clone(&self.inner),
             context: Rc::clone(&self.context),
+        }
+    }
+}
+
+impl<P: ColumnPool, I> Drop for ValidatedFill<P, I> {
+    fn drop(&mut self) {
+        if let Some(filled) = Rc::get_mut(&mut self.inner) {
+            let columns = core::mem::take(&mut filled.columns);
+            if !columns.is_empty() {
+                self.context.return_fill_columns(columns);
+            }
         }
     }
 }

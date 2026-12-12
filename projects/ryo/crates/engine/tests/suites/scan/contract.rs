@@ -1375,6 +1375,7 @@ fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
         paths: &paths,
     };
     with_scan_worker(&log, &spec, |session| {
+        assert!(session.places.len() > 1_usize);
         let r_syntax = enabled_rule(
             session.places[0],
             SyntaxGate::AcceptedOnly,

@@ -1,8 +1,8 @@
 //! Pure domain helpers building language metadata, rule packs, slot plans, and weighted shards.
 
 use super::types::{
-    OwnedLanguageConfig, OwnedRulePack, PreparedLanguage, RouteFileLength, RoutedShards,
-    SelectedRuleFiles, SlotExecutionPlan,
+    NotesRequirement, OwnedLanguageConfig, OwnedRulePack, OwnedScanTarget, PreparedLanguage,
+    RouteFileLength, RoutedShards, SelectedRuleFiles, SlotExecutionPlan,
 };
 use crate::domain::admit::service::parameter_value_to_constant;
 use crate::domain::admit::types::{
@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
     Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
-    ScanCounters, ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
+    ScanCounters, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
 use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
@@ -438,22 +438,30 @@ pub(crate) fn build_routed_shards_with_keeping(
     }
 }
 
-/// Phase-shifts multi-worker shards by moving a small cumulative-weight prefix of trailing small
-/// files to the front of shards `1..W` so workers do not open the `W` largest files at `t = 0`.
-/// Keeps every shard's largest file inside the first third of total shard weight to avoid tail skew.
-fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
+/// Phase-shifts multi-worker shards using a deterministic Van der Corput bit-reversed prefix
+/// rotation and strided shard interleaving so initial workers do not open the `W` largest files
+/// in the repository at the same instant while keeping the heaviest shards in early waves.
+fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
+    const PHASE_SLOTS: [u128; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
+    const STRIDE: usize = 8_usize;
+
     let shard_count = shards.len();
     if shard_count <= 1_usize {
         return;
     }
-    let denom = u128::try_from(shard_count.saturating_sub(1_usize)).unwrap_or(1_u128);
     for (shard_idx, shard) in shards.iter_mut().enumerate() {
-        if shard_idx == 0_usize || shard.files.len() < 8_usize {
+        if shard.files.len() < 4_usize {
             continue;
         }
-        let max_prefix_weight = u128::from(shard.total_weight.0) / 3_u128;
-        let target_weight =
-            max_prefix_weight.saturating_mul(u128::try_from(shard_idx).unwrap_or(0_u128)) / denom;
+        let phase = PHASE_SLOTS
+            .get(shard_idx % PHASE_SLOTS.len())
+            .copied()
+            .unwrap_or(0_u128);
+        if phase == 0_u128 {
+            continue;
+        }
+        let max_prefix_weight = u128::from(shard.total_weight.0).saturating_mul(2_u128) / 3_u128;
+        let target_weight = max_prefix_weight.saturating_mul(phase) / 8_u128;
         if target_weight == 0_u128 {
             continue;
         }
@@ -478,6 +486,18 @@ fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
             shard.files.rotate_right(prefix_files);
         }
     }
+    if shard_count > STRIDE {
+        let mut slots: Vec<Option<Shard>> = shards.drain(..).map(Some).collect();
+        for offset in 0..STRIDE {
+            let mut idx = offset;
+            while idx < shard_count {
+                if let Some(shard) = slots.get_mut(idx).and_then(Option::take) {
+                    shards.push(shard);
+                }
+                idx = idx.saturating_add(STRIDE);
+            }
+        }
+    }
 }
 
 /// Builds per-language [`ScreenLanguage`] views for `Scan::share`.
@@ -500,19 +520,66 @@ pub fn build_screen_languages<'a>(
         .collect()
 }
 
-/// Builds [`ScanTarget`] entries in deterministic order ONLY for [`FileLanguage`] targets
-/// actually present among the slot's routed files.
-#[must_use = "pass scan targets into ScanInputs"]
-pub fn build_scan_targets<'a>(
+/// Distinct `(language, selection)` pair used to deduplicate per-language binding unions.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct LanguageSelection {
+    /// File's recognized language.
+    language: FileLanguage,
+    /// File's interned enabled-rule selection ordinal.
+    selection: SelectionNumber,
+}
+
+/// Builds per-language [`OwnedScanTarget`] entries in deterministic order, binding ONLY the
+/// sorted, deduplicated union of [`BindingPlace`]s actually enabled on at least one file of each
+/// present [`FileLanguage`].
+///
+/// When `notes` is [`NotesRequirement::Wanted`], present languages with zero enabled rules are
+/// still emitted with an empty binding slice so project notes can be collected without binding
+/// unused rules.
+#[must_use = "pass borrowed ScanTarget slices into ScanInputs"]
+pub fn build_scan_targets(
     present_languages: &[FileLanguage],
-    all_places: &'a [BindingPlace],
-) -> Vec<ScanTarget<'a>> {
-    let distinct: BTreeSet<FileLanguage> = present_languages.iter().copied().collect();
-    distinct
-        .into_iter()
-        .map(|language| ScanTarget {
+    selection_per_file: &[SelectionNumber],
+    selections: &[Vec<EnabledRule>],
+    notes: NotesRequirement,
+) -> Vec<OwnedScanTarget> {
+    debug_assert_eq!(
+        present_languages.len(),
+        selection_per_file.len(),
+        "present_languages and selection_per_file must align 1-to-1 per file"
+    );
+    let mut seen: rustc_hash::FxHashSet<LanguageSelection> = rustc_hash::FxHashSet::default();
+    let mut by_lang: BTreeMap<FileLanguage, BTreeSet<BindingPlace>> = BTreeMap::new();
+    for (&language, &selection) in present_languages.iter().zip(selection_per_file.iter()) {
+        if notes == NotesRequirement::Wanted {
+            let _entry = by_lang.entry(language).or_default();
+        }
+        if !seen.insert(LanguageSelection {
             language,
-            bindings: all_places,
+            selection,
+        }) {
+            continue;
+        }
+        let sel_idx = usize::try_from(u32::from(selection)).unwrap_or(usize::MAX);
+        debug_assert!(
+            sel_idx < selections.len(),
+            "selection ordinal {sel_idx} out of range for {} selections",
+            selections.len()
+        );
+        if let Some(enabled) = selections.get(sel_idx)
+            && !enabled.is_empty()
+        {
+            let places = by_lang.entry(language).or_default();
+            for rule in enabled {
+                let _inserted = places.insert(rule.binding);
+            }
+        }
+    }
+    by_lang
+        .into_iter()
+        .map(|(language, places)| OwnedScanTarget {
+            language,
+            bindings: places.into_iter().collect(),
         })
         .collect()
 }

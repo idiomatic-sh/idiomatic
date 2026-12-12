@@ -143,6 +143,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         hosted: &[],
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups: BTreeMap::new(),
+        target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     };

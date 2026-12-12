@@ -99,8 +99,8 @@ impl ScreenFile for MockWitnessFile {
             words: ProjectionCoverage::Complete,
         }
     }
-    fn read_in_part(&self) -> &[Relation] {
-        &self.partials
+    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
+        std::borrow::Cow::Borrowed(&self.partials)
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         RowsKnown::Unknown
@@ -223,8 +223,8 @@ impl ScreenFile for FactFile {
     fn complete(&self) -> Completeness {
         self.complete
     }
-    fn read_in_part(&self) -> &[Relation] {
-        &[]
+    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
+        std::borrow::Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         RowsKnown::Unknown

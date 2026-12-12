@@ -398,3 +398,247 @@ mod ordered_existence;
 
 #[cfg(test)]
 mod worker_contract;
+
+#[test]
+fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
+    use crate::prepare::types::{PlanNodeId, StepScope};
+    use crate::run::service::{ended, install, release_frame_nodes, rows, set_coloring};
+    use crate::run::types::{
+        ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
+    };
+    use std::sync::Arc;
+
+    let mut work = projections(&[]);
+    let buffers = &mut work.worker;
+    let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(1_u64),
+        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
+        slot_count: ryo_table::Count::from(2_usize),
+    }));
+    set_coloring(buffers, coloring.clone());
+    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    let table_a = TestTable::from_rows(&shape, &[&[1]]);
+    let table_b = TestTable::from_rows(&shape, &[&[2]]);
+
+    // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
+    install(
+        buffers,
+        PlanNodeId::from(0_u32),
+        NodeTable::Empty,
+        StepScope::PerFile,
+    );
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(0_u32)),
+        NodeRows::Empty
+    ));
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Absent
+    ));
+
+    // Releasing node 0 clears Empty from FrameSlot(0); node 1 then populates FrameSlot(0).
+    release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(0_u32)),
+        NodeRows::Absent
+    ));
+    install(
+        buffers,
+        PlanNodeId::from(1_u32),
+        NodeTable::Materialized(TableHandle::Owned(table_b)),
+        StepScope::PerFile,
+    );
+    install(
+        buffers,
+        PlanNodeId::from(2_u32),
+        NodeTable::Materialized(TableHandle::Owned(table_a)),
+        StepScope::PerFile,
+    );
+    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Materialized(_)
+    ));
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(2_u32)),
+        NodeRows::Materialized(_)
+    ));
+
+    // Reinstalling the identical Arc coloring is a no-op; switching to Identity clears frame.
+    set_coloring(buffers, coloring);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Materialized(_)
+    ));
+    ended(buffers);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Absent
+    ));
+    set_coloring(buffers, FrameColoring::Identity);
+    assert_eq!(buffers.as_ref().frame.len(), 0_usize);
+}
+
+#[test]
+fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
+    use crate::prepare::types::{PlanNodeId, StepScope};
+    use crate::run::service::{
+        ended, install, protect, release_frame_nodes, rows, set_coloring, table,
+    };
+    use crate::run::types::{
+        ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
+    };
+    use std::sync::Arc;
+
+    let mut work = projections(&[]);
+    let buffers = &mut work.worker;
+    // Nodes 0 and 1 share physical FrameSlot(0).
+    let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(7_u64),
+        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32)]),
+        slot_count: ryo_table::Count::from(1_usize),
+    }));
+    set_coloring(buffers, coloring_a);
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+
+    // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
+    protect(buffers, &[PlanNodeId::from(0_u32)]);
+    install(
+        buffers,
+        PlanNodeId::from(0_u32),
+        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[11]]))),
+        StepScope::PerFile,
+    );
+    release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
+    install(
+        buffers,
+        PlanNodeId::from(1_u32),
+        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[22]]))),
+        StepScope::PerFile,
+    );
+    let NodeTable::Materialized(n0) = table(buffers, PlanNodeId::from(0_u32)) else {
+        panic!("protected node 0 was evicted by slot-mate node 1")
+    };
+    let NodeTable::Materialized(n1) = table(buffers, PlanNodeId::from(1_u32)) else {
+        panic!("slot-mate node 1 missing")
+    };
+    assert_eq!(n0.rows_as_words(), [vec![11]]);
+    assert_eq!(n1.rows_as_words(), [vec![22]]);
+
+    // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
+    let dirty_before = buffers.as_ref().frame_dirty.len();
+    release_frame_nodes(buffers, &[PlanNodeId::from(1_u32)]);
+    ended(buffers);
+    assert_eq!(buffers.as_ref().frame_dirty.len(), 0_usize);
+    assert!(dirty_before <= 2_usize);
+
+    // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
+    request_ended(buffers);
+    install(
+        buffers,
+        PlanNodeId::from(1_u32),
+        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[33]]))),
+        StepScope::PerFile,
+    );
+    protect(buffers, &[PlanNodeId::from(1_u32)]);
+    install(
+        buffers,
+        PlanNodeId::from(0_u32),
+        NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[44]]))),
+        StepScope::PerFile,
+    );
+    let NodeTable::Materialized(n1_after) = table(buffers, PlanNodeId::from(1_u32)) else {
+        panic!("post-install protected node 1 was evicted")
+    };
+    assert_eq!(n1_after.rows_as_words(), [vec![33]]);
+
+    // Case 3: switching to a coloring with colliding fingerprint + slot_count but different
+    // node_to_slot must NOT be treated as unchanged.
+    let coloring_b = FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(7_u64),
+        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(u32::MAX)]),
+        slot_count: ryo_table::Count::from(1_usize),
+    }));
+    set_coloring(buffers, coloring_b);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(0_u32)),
+        NodeRows::Absent
+    ));
+}
+
+#[test]
+fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
+    let shape_one = Shape::from(vec![ShapeColumn {
+        name: String::from("a").into(),
+        kind: CellKind::Node,
+    }]);
+    let shape_two = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("a").into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: String::from("b").into(),
+            kind: CellKind::File,
+        },
+    ]);
+    let project_one = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec![String::from("a").into()],
+    });
+    let project_two = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec![String::from("a").into(), String::from("b").into()],
+    });
+    let mut work_one = builder::restore(
+        &project_one,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape_one),
+        vec![TestTable::from_rows(&shape_one, &[&[10]])],
+        Off,
+    )
+    .unwrap();
+    let mut work_two = builder::restore(
+        &project_two,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape_two),
+        vec![TestTable::from_rows(&shape_two, &[&[20, 99]])],
+        Off,
+    )
+    .unwrap();
+
+    // Run program 1 (1-column PlanNodeId(0)) on shared FileBuffers.
+    let NodeTable::Materialized(res_one) = builder::execute(&mut work_one).unwrap() else {
+        panic!("missing program 1 output")
+    };
+    assert_eq!(res_one.rows_as_words(), [vec![10]]);
+    assert_eq!(work_one.worker.as_ref().prepared_shapes.len(), 1_usize);
+
+    // Move the same FileBuffers to program 2 (2-column PlanNodeId(0)) across request_ended.
+    ended(&mut work_one.worker);
+    request_ended(&mut work_one.worker);
+    work_two.worker = work_one.worker;
+    let NodeTable::Materialized(res_two) = builder::execute(&mut work_two).unwrap() else {
+        panic!("missing program 2 output")
+    };
+    assert_eq!(res_two.rows_as_words(), [vec![20, 99]]);
+    assert_eq!(work_two.worker.as_ref().prepared_shapes.len(), 2_usize);
+
+    // Re-running program 2 after request_ended reuses cached prepared_shapes without adding duplicates.
+    ended(&mut work_two.worker);
+    request_ended(&mut work_two.worker);
+    let NodeTable::Materialized(res_two_again) = builder::execute(&mut work_two).unwrap() else {
+        panic!("missing second program 2 output")
+    };
+    assert_eq!(res_two_again.rows_as_words(), [vec![20, 99]]);
+    assert_eq!(work_two.worker.as_ref().prepared_shapes.len(), 2_usize);
+}

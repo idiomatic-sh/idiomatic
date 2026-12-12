@@ -252,6 +252,11 @@ pub struct StampedEntry {
     pub stamp: Stamp,
 }
 
+/// Private owned byte buffer stored behind `Arc` inside [`OwnedFileBytes`] so unique ownership
+/// converts back into [`Bytes`] without copying and avoids `clippy::rc_buffer`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+struct FileBytesBuf(Vec<u8>);
+
 /// Immutable shared source bytes whose `Clone` shares the underlying allocation without copying.
 ///
 /// The backing allocation is intentionally private so callers cannot expose reference-counted
@@ -263,33 +268,44 @@ pub struct StampedEntry {
 /// let _ = &bytes.0;
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct OwnedFileBytes(Arc<[u8]>);
+pub struct OwnedFileBytes(Arc<FileBytesBuf>);
 
 impl From<Vec<u8>> for OwnedFileBytes {
     #[inline]
     fn from(value: Vec<u8>) -> Self {
-        Self(Arc::from(value))
+        Self(Arc::new(FileBytesBuf(value)))
     }
 }
 
 impl From<&[u8]> for OwnedFileBytes {
     #[inline]
     fn from(value: &[u8]) -> Self {
-        Self(Arc::from(value))
+        Self(Arc::new(FileBytesBuf(value.to_vec())))
     }
 }
 
 impl From<Bytes> for OwnedFileBytes {
     #[inline]
     fn from(value: Bytes) -> Self {
-        Self(Arc::from(Vec::from(value)))
+        Self(Arc::new(FileBytesBuf(Vec::from(value))))
+    }
+}
+
+impl From<OwnedFileBytes> for Bytes {
+    #[inline]
+    fn from(value: OwnedFileBytes) -> Self {
+        let vec = match Arc::try_unwrap(value.0) {
+            Ok(buf) => buf.0,
+            Err(shared) => shared.0.clone(),
+        };
+        Self::from(vec)
     }
 }
 
 impl AsRef<[u8]> for OwnedFileBytes {
     #[inline]
     fn as_ref(&self) -> &[u8] {
-        self.0.as_ref()
+        self.0.0.as_slice()
     }
 }
 

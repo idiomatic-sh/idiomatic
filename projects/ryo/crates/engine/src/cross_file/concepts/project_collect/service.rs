@@ -90,7 +90,7 @@ impl DigestState {
                 ByteSlice::from(inv_path.as_ref().as_bytes()),
             );
             match inventory_files.get(idx) {
-                Some(RequestFile::Read { file, .. }) => {
+                Some(RequestFile::Read { file, .. } | RequestFile::OnDisk { file, .. }) => {
                     state.mix(DigestTag::Read, ByteSlice::default());
                     if let Some(entry) = joined.notes.get(file) {
                         let lang_bytes = u32::from(entry.language).to_le_bytes();
@@ -775,7 +775,7 @@ where
         let mut extra_refused = Vec::new();
         for (idx, inv_path) in req.inputs.inventory.iter().enumerate() {
             match req.inventory_files.get(idx) {
-                Some(RequestFile::Read { file, .. }) => {
+                Some(RequestFile::Read { file, .. } | RequestFile::OnDisk { file, .. }) => {
                     if let Some(entry) = req.joined.notes.get(file) {
                         notes.push(FileNote::Written {
                             language: entry.language,

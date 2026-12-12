@@ -471,11 +471,13 @@ where
         let share_start = self.instruments.enter(ScanPoint::Share.into());
         let snapshot = CatalogSnapshot::capture(&self.catalog);
         let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
+        let mut target_languages: FxHashSet<FileLanguage> = FxHashSet::default();
         let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
         let mut total_bindings = 0_usize;
         let mut total_programs = 0_usize;
 
         for target in inputs.targets {
+            let _inserted = target_languages.insert(target.language);
             let mut by_load: BTreeMap<Count, Vec<BindingPlace>> = BTreeMap::new();
             for &place in target.bindings {
                 let idx = usize::from(place.0);
@@ -505,6 +507,7 @@ where
             hosted: inputs.hosted,
             catalog: snapshot,
             groups,
+            target_languages,
             cut_bindings,
             open_counters: OpenCounters {
                 requirement_bindings: Count::from(total_bindings),
@@ -940,7 +943,9 @@ fn collect_demand_nodes(
     }
 }
 
-/// Precomputes the static last-consumer `BindingNumber` turn for every per-file plan node in `bound`.
+/// Precomputes the static `[first_turn..=last_turn]` liveness intervals, CSR release schedule,
+/// and deterministic linear-scan [`ryo_operators::SlotColoring`] for every per-file plan node in
+/// `bound`.
 fn build_release_schedule(
     bound: &ryo_programs::BoundPrograms,
     binding_count: Count,
@@ -952,6 +957,7 @@ fn build_release_schedule(
         return ReleaseSchedule::default();
     }
 
+    let mut first_turn: Vec<Option<super::types::ReleaseTurn>> = vec![None; total_nodes];
     let mut last_turn: Vec<Option<super::types::ReleaseTurn>> = vec![None; total_nodes];
     let mut visited_turn: Vec<usize> = vec![usize::MAX; total_nodes];
     let mut stack: Vec<PlanNodeId> = Vec::new();
@@ -995,6 +1001,11 @@ fn build_release_schedule(
             } else {
                 continue;
             }
+            if let Some(slot) = first_turn.get_mut(idx)
+                && slot.is_none()
+            {
+                *slot = Some(super::types::ReleaseTurn(turn));
+            }
             if let Some(slot) = last_turn.get_mut(idx) {
                 *slot = Some(super::types::ReleaseTurn(turn));
             }
@@ -1009,7 +1020,75 @@ fn build_release_schedule(
         }
     }
 
-    pack_release_schedule(plan, &last_turn, binding_count)
+    let coloring = compute_slot_coloring(plan, &first_turn, &last_turn);
+    pack_release_schedule(plan, &last_turn, binding_count, coloring)
+}
+
+/// Deterministic O(N log N) linear-scan register allocator assigning reusable physical
+/// [`ryo_operators::FrameSlot`]s to per-file plan nodes with disjoint `[first_turn..=last_turn]`
+/// intervals.
+fn compute_slot_coloring(
+    plan: &ryo_operators::PreparedProgram,
+    first_turn: &[Option<super::types::ReleaseTurn>],
+    last_turn: &[Option<super::types::ReleaseTurn>],
+) -> ryo_operators::FrameColoring {
+    use core::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    let total_nodes = last_turn.len();
+    let mut intervals: Vec<(usize, usize, usize)> = Vec::new();
+    for idx in 0..total_nodes {
+        if let (Some(Some(first)), Some(Some(last))) = (first_turn.get(idx), last_turn.get(idx))
+            && let Ok(raw) = u32::try_from(idx)
+            && ryo_operators::prepare::service::scope(plan, PlanNodeId::from(raw))
+                == StepScope::PerFile
+        {
+            intervals.push((first.0, last.0, idx));
+        }
+    }
+    if intervals.is_empty() {
+        return ryo_operators::FrameColoring::Identity;
+    }
+    intervals.sort_unstable();
+
+    let mut node_to_slot = vec![ryo_operators::FrameSlot(u32::MAX); total_nodes];
+    let mut active: BinaryHeap<Reverse<(usize, u32)>> = BinaryHeap::new();
+    let mut free_slots: BinaryHeap<Reverse<u32>> = BinaryHeap::new();
+    let mut next_slot = 0_u32;
+
+    for (first, last, node_idx) in intervals {
+        while let Some(&Reverse((end_turn, freed))) = active.peek() {
+            if end_turn < first {
+                let _popped = active.pop();
+                free_slots.push(Reverse(freed));
+            } else {
+                break;
+            }
+        }
+        let assigned = if let Some(Reverse(reused)) = free_slots.pop() {
+            reused
+        } else {
+            let fresh = next_slot;
+            next_slot = next_slot.saturating_add(1_u32);
+            fresh
+        };
+        if let Some(slot) = node_to_slot.get_mut(node_idx) {
+            *slot = ryo_operators::FrameSlot(assigned);
+        }
+        active.push(Reverse((last, assigned)));
+    }
+
+    let slot_count = Count::from(usize::try_from(next_slot).unwrap_or(total_nodes));
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ u64::from(next_slot);
+    for slot in &node_to_slot {
+        hash ^= u64::from(slot.0);
+        hash = hash.wrapping_mul(0x0100_0000_01b3_u64);
+    }
+    ryo_operators::FrameColoring::Colored(std::sync::Arc::new(ryo_operators::SlotColoring {
+        fingerprint: ryo_operators::ColoringFingerprint(hash),
+        node_to_slot: node_to_slot.into_boxed_slice(),
+        slot_count,
+    }))
 }
 
 /// Packs per-node final consumer turns into a compact CSR [`ReleaseSchedule`].
@@ -1017,6 +1096,7 @@ fn pack_release_schedule(
     plan: &ryo_operators::PreparedProgram,
     last_turn: &[Option<super::types::ReleaseTurn>],
     binding_count: Count,
+    coloring: ryo_operators::FrameColoring,
 ) -> ReleaseSchedule {
     let count = usize::from(binding_count);
     let mut counts = vec![0_usize; count];
@@ -1034,7 +1114,11 @@ fn pack_release_schedule(
         }
     }
     if scheduled_total == 0_usize {
-        return ReleaseSchedule::default();
+        return ReleaseSchedule {
+            nodes: Box::new([]),
+            offsets: Box::new([]),
+            coloring,
+        };
     }
 
     let mut offsets = Vec::with_capacity(count + 1_usize);
@@ -1070,6 +1154,7 @@ fn pack_release_schedule(
     ReleaseSchedule {
         nodes: nodes.into_boxed_slice(),
         offsets: offsets.into_boxed_slice(),
+        coloring,
     }
 }
 

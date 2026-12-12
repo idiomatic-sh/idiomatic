@@ -2,9 +2,12 @@
 
 use super::service::{ReadinessService, resolve_admitted_paths};
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
+use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
+use crate::cross_file::concepts::source_read::interface::CrossFileSource;
+use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
 use crate::cross_file::types::{PartialPlace, RequestFile};
 use crate::scan::concepts::outcomes::types::BindingPlace;
@@ -13,7 +16,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, SourcePath};
+use ryo_language::{Bytes, FilePath, SourcePath};
 use ryo_operators::{OperatorCatalogService, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
@@ -29,9 +32,33 @@ use ryo_table::{
     TableWrite as _, WorkerShare,
 };
 use ryo_tree::{Line, LineColumn, LocateService};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 type TestStore = Store;
+
+struct LazyReadObserver {
+    reads: AtomicUsize,
+}
+
+impl LazyReadObserver {
+    fn new() -> Self {
+        Self {
+            reads: AtomicUsize::new(0_usize),
+        }
+    }
+}
+
+impl CrossFileSource for LazyReadObserver {
+    fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
+        let _prev = self.reads.fetch_add(1_usize, Ordering::SeqCst);
+        if path.as_ref() == "lazy.py" {
+            ProjectSource::Bytes(Bytes::from(b"ab\ncd".to_vec()))
+        } else {
+            ProjectSource::Unavailable
+        }
+    }
+}
 
 #[test]
 fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
@@ -98,8 +125,20 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         key: Box::from([ColumnNumber::from(1_u32), ColumnNumber::from(2_u32)]),
     };
 
-    let mut bytes_map = FxHashMap::default();
-    let _prev = bytes_map.insert(FileId::from(0_u32), FileBytes::from(&b"ab\ncd"[..]));
+    let mut sources_map = FxHashMap::default();
+    let _prev_0 = sources_map.insert(
+        FileId::from(0_u32),
+        FileSource::Resident(FileBytes::from(&b"ab\ncd"[..])),
+    );
+    let _prev_1 = sources_map.insert(
+        FileId::from(1_u32),
+        FileSource::OnDisk(SourcePath::from("lazy.py")),
+    );
+    let _prev_2 = sources_map.insert(
+        FileId::from(2_u32),
+        FileSource::OnDisk(SourcePath::from("untouched.py")),
+    );
+    let observer = LazyReadObserver::new();
     let mut cache = LocateCache::new(LocateService::new(Off), Off);
 
     // Reversed span (start=4, end=2) is rejected.
@@ -112,7 +151,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     ]);
     let t_rev = w_rev.finish();
     let rev_err = cache
-        .locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &bytes_map)
+        .locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &sources_map, &observer)
         .err();
     assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
 
@@ -125,11 +164,43 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     ]);
     let t_fb = w_fb.finish();
     let places = cache
-        .locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &bytes_map)
+        .locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &sources_map, &observer)
         .expect("locates");
     assert_eq!(places.len(), 1_usize);
     assert_eq!(places[0].line, Line::from(2_u32));
     assert_eq!(places[0].column, LineColumn::from(1_u32));
+    assert_eq!(observer.reads.load(Ordering::SeqCst), 0_usize);
+
+    // OnDisk file is read lazily once and cached across multiple rows; untouched OnDisk files are never read.
+    let mut w_lazy =
+        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(2_usize));
+    w_lazy.row(&[
+        CellWord::from(1_u64),
+        CellWord::from((3_u64 << 32_u32) | 5_u64),
+        CellWord::from(0_u64),
+    ]);
+    w_lazy.row(&[
+        CellWord::from(1_u64),
+        CellWord::from(2_u64),
+        CellWord::from(0_u64),
+    ]);
+    let t_lazy = w_lazy.finish();
+    let lazy_places = cache
+        .locate_emit_candidates(
+            &mut buffers,
+            &t_lazy,
+            &shape,
+            &emit,
+            &sources_map,
+            &observer,
+        )
+        .expect("locates on-disk lazily");
+    assert_eq!(lazy_places.len(), 2_usize);
+    assert_eq!(lazy_places[0].line, Line::from(2_u32));
+    assert_eq!(lazy_places[0].column, LineColumn::from(1_u32));
+    assert_eq!(lazy_places[1].line, Line::from(1_u32));
+    assert_eq!(lazy_places[1].column, LineColumn::from(1_u32));
+    assert_eq!(observer.reads.load(Ordering::SeqCst), 1_usize);
 }
 
 fn dummy_programs(rule: RuleOrdinal) -> ryo_programs::Programs {
@@ -276,4 +347,72 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         }
         ReadinessVerdict::Withheld { .. } => panic!("expected Ready"),
     }
+}
+
+#[test]
+fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let mut writer =
+        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(4_usize));
+    let span_ok = CellWord::from((3_u64 << 32_u32) | 4_u64);
+    // Two rows for missing file (FileId 1), then two distinct present files (FileId 2, FileId 3)
+    // each 5 bytes long ("ab\ncd") against a 6-byte budget so FileId 3 evicts FileId 2.
+    writer.row(&[CellWord::from(1_u64), span_ok]);
+    writer.row(&[CellWord::from(1_u64), span_ok]);
+    writer.row(&[CellWord::from(2_u64), span_ok]);
+    writer.row(&[CellWord::from(3_u64), span_ok]);
+    let tbl = writer.finish();
+
+    let mut sources = FxHashMap::default();
+    let _prev_1 = sources.insert(
+        FileId::from(1_u32),
+        FileSource::OnDisk(SourcePath::from("missing.py")),
+    );
+    let _prev_2 = sources.insert(
+        FileId::from(2_u32),
+        FileSource::OnDisk(SourcePath::from("lazy.py")),
+    );
+    let _prev_3 = sources.insert(
+        FileId::from(3_u32),
+        FileSource::OnDisk(SourcePath::from("lazy.py")),
+    );
+
+    let emit = BoundEmit {
+        node: PlanNodeId::from(0_u32),
+        key: Box::from([ColumnNumber::from(1_u32)]),
+        subject: ColumnNumber::from(0_u32),
+    };
+    let observer = LazyReadObserver::new();
+    let mut cache =
+        LocateCache::with_byte_budget(LocateService::new(Off), Off, Count::from(6_usize));
+    let places = cache
+        .locate_emit_candidates(&mut buffers, &tbl, &shape, &emit, &sources, &observer)
+        .expect("locate");
+    assert_eq!(places.len(), 4_usize);
+    // Row 0 & 1 (missing.py) must both resolve to (0,0) with only ONE read_bytes call.
+    assert_eq!(places[0].line, Line::from(0_u32));
+    assert_eq!(places[1].line, Line::from(0_u32));
+    // Row 2 & 3 (lazy.py, offset 3 = line 2 col 1) must both locate properly.
+    assert_eq!(places[2].line, Line::from(2_u32));
+    assert_eq!(places[3].line, Line::from(2_u32));
+    // Total reads: 1 for FileId 1 (negatively cached), 1 for FileId 2, 1 for FileId 3 = 3 reads!
+    assert_eq!(observer.reads.load(Ordering::SeqCst), 3_usize);
+    // FileId 2 was evicted when FileId 3 arrived under the 6-byte budget; FileId 1 tombstone stays.
+    assert!(!cache.on_disk_bytes.contains_key(&FileId::from(2_u32)));
+    assert!(cache.on_disk_bytes.contains_key(&FileId::from(3_u32)));
+    assert!(cache.on_disk_bytes.contains_key(&FileId::from(1_u32)));
+    assert_eq!(usize::from(cache.on_disk_bytes_total), 5_usize);
 }

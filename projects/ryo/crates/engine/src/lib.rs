@@ -14,6 +14,8 @@ pub use cross_file::concepts::budget::service::UnboundedBudget;
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
 pub use cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulation};
+pub use cross_file::concepts::source_read::interface::CrossFileSource;
+pub use cross_file::concepts::source_read::types::ProjectSource;
 pub use cross_file::concepts::spread::interface::CrossFileSpread;
 pub use cross_file::concepts::spread::service::SerialSpread;
 pub use cross_file::concepts::spread::types::{CrossFileJobs, JobAnswers};

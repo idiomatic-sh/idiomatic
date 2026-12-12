@@ -118,6 +118,9 @@ pub(crate) const REUSE_NODE_CELL_LIMIT: usize = 128;
 /// Maximum number of retained closed project populations kept in `ClosedPopulations`.
 pub(crate) const CLOSED_POPULATION_LIMIT: usize = 64;
 
+/// Maximum retained on-disk source bytes kept per shard in `LocateCache` before FIFO eviction.
+pub(crate) const LOCATE_DISK_BYTE_BUDGET: usize = 16_usize * 1024_usize * 1024_usize;
+
 /// Sentinel cell word representing a null cell across all table encodings.
 pub(crate) const NULL_WORD: u64 = u64::MAX;
 

@@ -9,8 +9,8 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
 use crate::run::types::{
-    FactRows, FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, SourceSlot, TableHandle,
-    WriterSlot,
+    FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, NativeExtent,
+    NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
 };
 use ryo_table::{RowCount, StoredRead as _, Tables};
 
@@ -24,6 +24,41 @@ pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
     Node(PlanNodeId),
 }
 
+/// Construct an empty [`FrameSlotEntry`] with sentinel owner.
+pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
+    FrameSlotEntry {
+        owner: PlanNodeId::from(u32::MAX),
+        value: NodeTable::Absent,
+        dirty: SlotDirty::Clean,
+    }
+}
+
+/// Resolve the physical [`FrameSlot`] for `node` under `coloring`, routing protected nodes into
+/// dedicated non-aliased slots so later slot-mates can never evict a protected table.
+pub(crate) fn frame_slot_of(
+    coloring: &FrameColoring,
+    protected: &rustc_hash::FxHashSet<PlanNodeId>,
+    node: PlanNodeId,
+) -> FrameSlot {
+    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+    let slot_usize = match coloring {
+        FrameColoring::Identity => ordinal,
+        FrameColoring::Colored(table) => {
+            if !protected.is_empty() && protected.contains(&node) {
+                usize::from(table.slot_count).saturating_add(ordinal)
+            } else {
+                match table.node_to_slot.get(ordinal).copied() {
+                    Some(FrameSlot(slot)) if slot != u32::MAX => {
+                        usize::try_from(slot).unwrap_or(ordinal)
+                    }
+                    _ => usize::from(table.slot_count).saturating_add(ordinal),
+                }
+            }
+        }
+    };
+    FrameSlot(u32::try_from(slot_usize).unwrap_or(u32::MAX))
+}
+
 /// Read the active frame first, then the constant memo.
 pub(crate) fn stored<S>(
     buffers: &FileBuffers<S>,
@@ -32,15 +67,16 @@ pub(crate) fn stored<S>(
 where
     S: Tables,
 {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    match buffers.as_ref().frame.get(ordinal) {
-        None | Some(NodeTable::Absent) => buffers
-            .as_ref()
-            .constants
-            .get(ordinal)
-            .unwrap_or(&NodeTable::Absent),
-        Some(value) => value,
+    let state = buffers.as_ref();
+    let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
+        .unwrap_or(usize::MAX);
+    if let Some(entry) = state.frame.get(slot_idx)
+        && entry.owner == node
+        && !matches!(entry.value, NodeTable::Absent)
+    {
+        return &entry.value;
     }
+    state.constants.get(&node).unwrap_or(&NodeTable::Absent)
 }
 
 /// An actual empty population and a known-empty evaluation both stop downstream work.
@@ -241,10 +277,7 @@ where
                         writer: if matches!(bound.call, OperatorCall::Base(_)) {
                             WriterSlot::Output(owner)
                         } else {
-                            WriterSlot::Source(SourceSlot {
-                                node: owner,
-                                input: ordinal,
-                            })
+                            WriterSlot::Source
                         },
                         shape,
                         form: *form,
@@ -290,6 +323,13 @@ where
     else {
         return Err(OperatorFault::NotRun);
     };
+    #[cfg(debug_assertions)]
+    if matches!(run.buffers.as_ref().coloring, FrameColoring::Colored(_)) {
+        debug_assert!(
+            !run.buffers.as_ref().released_nodes.contains(&producer),
+            "reading PlanNodeId({producer:?}) after static release in same file"
+        );
+    }
     let result = match stored(run.buffers, producer) {
         NodeTable::Materialized(value) => value.as_ref().clone(),
         NodeTable::Absent => return Err(OperatorFault::NotRun),

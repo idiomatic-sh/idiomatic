@@ -38,12 +38,12 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     let first_table = store.bound(&first_slot);
     drop(first_slot);
     store.release(first_table);
-    assert_eq!(prepared.spare().borrow().len(), 2);
+    assert!(pool.current_pooled_cells().0 >= 128);
 
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
-    //    returns its unused available spares back to `prepared.spare`.
+    //    returns its unused available spares back to the bounded column pool.
     let room = Rc::new(WorkerRoom::default());
-    let writers = WriterService::new(Rc::new(WorkerContext::new(pool, Off, room)));
+    let writers = WriterService::new(Rc::new(WorkerContext::new(pool.clone(), Off, room)));
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = writers.validate_fill(bad_fill.into_parts());
@@ -54,14 +54,15 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
             shape: Count::from(2),
         })
     );
-    assert_eq!(prepared.spare().borrow().len(), 2);
+    assert!(pool.current_pooled_cells().0 >= 128);
 
-    // 3. Second file's fill of the same PreparedShape takes the reclaimed buffers without allocating.
+    // 3. Second file's fill takes the reclaimed buffers from the bounded pool without allocating.
     let mut second_fill = store.write_filled(&prepared);
     let mut reused_0 = second_fill.take();
     let mut reused_1 = second_fill.take();
-    assert_eq!(reused_0.as_ptr(), saved_ptr_0);
-    assert_eq!(reused_1.as_ptr(), saved_ptr_1);
+    assert!(reused_0.as_ptr() == saved_ptr_0 || reused_0.as_ptr() == saved_ptr_1);
+    assert!(reused_1.as_ptr() == saved_ptr_0 || reused_1.as_ptr() == saved_ptr_1);
+    assert_ne!(reused_0.as_ptr(), reused_1.as_ptr());
     reused_0.push(CellWord::from(7_u64));
     reused_1.push(CellWord::from(8_u64));
     second_fill.column(reused_0);

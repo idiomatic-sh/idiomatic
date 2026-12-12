@@ -37,12 +37,7 @@ where
     if step.as_ref().name != identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
-    if !buffers
-        .as_ref()
-        .prepared
-        .get(index)
-        .is_some_and(Option::is_some)
-    {
+    if !buffers.as_ref().prepared.contains_key(&node_id) {
         return Err(OperatorFault::NotRun);
     }
     Ok(node)
@@ -653,7 +648,7 @@ where
     P: PlanInputs<S>,
 {
     let result = {
-        let mut out = writer(run.buffers, run.node, source.rows())?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         if usize::from(source.rows()) > 0 {
             if let Some(domain) = domain {
                 if usize::from(domain.rows()) > 0 {

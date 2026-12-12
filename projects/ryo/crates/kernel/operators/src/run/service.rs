@@ -1,8 +1,13 @@
 //! Lifetime and access of a worker's table handles.
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::prepare::types::{PlanNodeId, StepScope};
-use crate::run::concepts::inputs::service::stored;
-use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunCounts, TableHandle};
+use crate::run::concepts::inputs::service::{
+    absent_slot_entry, clear_known, frame_slot_of, stored,
+};
+use crate::run::types::{
+    FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, NodeTable, RunCounts,
+    SlotDirty, TableHandle,
+};
 
 use ryo_table::{
     CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
@@ -56,13 +61,45 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
-    replace(
+    clear_known(&mut state.known, &mut state.known_epoch);
+    let _replaced = replace_constant(
         &mut state.store,
         &mut state.constants,
         node,
         NodeTable::Materialized(TableHandle::Owned(value)),
     );
+}
+/// Install or switch the active [`FrameColoring`] for file-local frame slots.
+/// When an equivalent coloring is already installed, this is a no-op.
+pub fn set_coloring<S>(buffers: &mut FileBuffers<S>, coloring: FrameColoring)
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    let unchanged = match (&state.coloring, &coloring) {
+        (FrameColoring::Identity, FrameColoring::Identity) => true,
+        (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
+            current.fingerprint == next.fingerprint
+                && current.slot_count == next.slot_count
+                && current.node_to_slot == next.node_to_slot
+        }
+        _ => false,
+    };
+    if unchanged {
+        return;
+    }
+    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    #[cfg(debug_assertions)]
+    state.released_nodes.clear();
+    clear_known(&mut state.known, &mut state.known_epoch);
+    let target_len = match &coloring {
+        FrameColoring::Identity => 0_usize,
+        FrameColoring::Colored(table) => usize::from(table.slot_count),
+    };
+    state.frame.clear();
+    state.frame.shrink_to(target_len);
+    state.frame.resize_with(target_len, absent_slot_entry);
+    state.coloring = coloring;
 }
 /// Release only file-local rows. Worker allocations and request-wide constants survive.
 pub fn ended<S>(buffers: &mut FileBuffers<S>)
@@ -71,9 +108,11 @@ where
 {
     let state = buffers.as_mut();
     clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    #[cfg(debug_assertions)]
+    state.released_nodes.clear();
     state.fills.clear();
     state.lines.clear();
-    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
+    clear_known(&mut state.known, &mut state.known_epoch);
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
@@ -87,17 +126,22 @@ where
 {
     let state = buffers.as_mut();
     clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    #[cfg(debug_assertions)]
+    state.released_nodes.clear();
     state.fills.clear();
-    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
+    clear_known(&mut state.known, &mut state.known_epoch);
 }
-/// Release request-wide seeded and constant results.
+/// Release request-wide seeded and constant results, plus per-program node bindings.
+/// Deduplicated `prepared_shapes` and `shape_index` stay cached across requests.
 pub fn request_ended<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
 {
     let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.constants);
+    clear_constants(&mut state.store, &mut state.constants);
     state.protected.clear();
+    state.prepared.clear();
+    state.steps.clear();
     crate::compare::service::clear_local(&mut state.answers);
 }
 /// Protect carried nodes before deciding any keyed shortcuts.
@@ -106,36 +150,58 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    for node in nodes {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(*node).0;
-        if let Some(protected) = state.protected.get_mut(ordinal) {
-            *protected = super::types::Retention::Complete;
-        } else {
-            state
-                .protected
-                .resize(ordinal, super::types::Retention::Unrestricted);
-            state.protected.push(super::types::Retention::Complete);
+    for &node in nodes {
+        let old_slot = frame_slot_of(&state.coloring, &state.protected, node);
+        if !state.protected.insert(node) {
+            continue;
+        }
+        let new_slot = frame_slot_of(&state.coloring, &state.protected, node);
+        if old_slot != new_slot {
+            let old_idx = usize::try_from(old_slot.0).unwrap_or(usize::MAX);
+            if let Some(entry) = state.frame.get_mut(old_idx)
+                && entry.owner == node
+                && !matches!(entry.value, NodeTable::Absent)
+            {
+                entry.owner = PlanNodeId::from(u32::MAX);
+                let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
+                let _replaced = replace_frame(
+                    &mut state.store,
+                    &mut state.frame,
+                    &mut state.frame_dirty,
+                    new_slot,
+                    node,
+                    moved,
+                );
+            }
         }
     }
 }
-/// Release materialized file-local node tables whose static final consumer turn has finished.
-/// Protected nodes, empty markers, and request-wide constants are preserved.
+/// Release file-local node slots whose static final consumer turn has finished.
+/// Protected nodes and request-wide constants are preserved.
 pub fn release_frame_nodes<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
 where
     S: Tables,
 {
     let state = buffers.as_mut();
     for &node in nodes {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-        if state.protected.get(ordinal) == Some(&super::types::Retention::Complete) {
+        if state.protected.contains(&node) {
             continue;
         }
-        if let Some(slot) = state.frame.get_mut(ordinal)
-            && matches!(slot, NodeTable::Materialized(_))
-            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
-            && let TableHandle::Owned(table) = handle
+        let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
+            .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == node
         {
-            state.store.release(table);
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let NodeTable::Materialized(TableHandle::Owned(table)) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
+            {
+                state.store.release(table);
+            }
+        }
+        #[cfg(debug_assertions)]
+        {
+            let _inserted = state.released_nodes.insert(node);
         }
     }
 }
@@ -150,9 +216,11 @@ where
     let state = buffers.as_mut();
     let original = std::mem::take(&mut state.frame);
     let original_dirty = std::mem::take(&mut state.frame_dirty);
+    #[cfg(debug_assertions)]
+    let original_released = std::mem::take(&mut state.released_nodes);
     let known = std::mem::take(&mut state.known);
     let known_epoch = state.known_epoch;
-    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
+    clear_known(&mut state.known, &mut state.known_epoch);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let restored = buffers.as_mut();
     clear_dirty(
@@ -162,6 +230,10 @@ where
     );
     restored.frame = original;
     restored.frame_dirty = original_dirty;
+    #[cfg(debug_assertions)]
+    {
+        restored.released_nodes = original_released;
+    }
     restored.known = known;
     restored.known_epoch = known_epoch;
     match result {
@@ -377,14 +449,18 @@ where
         store,
         frame: Vec::new(),
         frame_dirty: Vec::new(),
+        coloring: FrameColoring::Identity,
+        #[cfg(debug_assertions)]
+        released_nodes: rustc_hash::FxHashSet::default(),
         fills: rustc_hash::FxHashSet::default(),
         known: Vec::new(),
         known_epoch: super::types::StopEpoch(1),
-        constants: Vec::new(),
-        protected: Vec::new(),
+        constants: std::collections::BTreeMap::new(),
+        protected: rustc_hash::FxHashSet::default(),
         made: Vec::new(),
-        prepared: Vec::new(),
-        sources: rustc_hash::FxHashMap::default(),
+        prepared_shapes: Vec::new(),
+        shape_index: rustc_hash::FxHashMap::default(),
+        prepared: rustc_hash::FxHashMap::default(),
         temporaries: Vec::new(),
         worklist:
             crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
@@ -404,33 +480,36 @@ where
     })
 }
 
-/// Advance the `known` epoch in O(1), zeroing stored epochs only on 32-bit wraparound.
-/// Sparsely release only the file-local frame slots written during the current file,
+/// Sparsely release only the physical file-local frame slots written during the current file,
 /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
-fn clear_dirty<S>(
-    store: &mut S,
-    frame: &mut [NodeTable<TableHandle<S::Table>>],
-    dirty: &mut Vec<PlanNodeId>,
-) where
+fn clear_dirty<S>(store: &mut S, frame: &mut [FrameSlotEntry<S::Table>], dirty: &mut Vec<FrameSlot>)
+where
     S: Tables,
 {
-    for node in dirty.drain(..) {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-        if let Some(slot) = frame.get_mut(ordinal)
-            && let NodeTable::Materialized(TableHandle::Owned(value)) =
-                std::mem::replace(slot, NodeTable::Absent)
-        {
-            store.release(value);
+    for slot_id in dirty.drain(..) {
+        let Ok(slot_idx) = usize::try_from(slot_id.0) else {
+            continue;
+        };
+        if let Some(entry) = frame.get_mut(slot_idx) {
+            entry.owner = PlanNodeId::from(u32::MAX);
+            entry.dirty = SlotDirty::Clean;
+            if let NodeTable::Materialized(TableHandle::Owned(value)) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
+            {
+                store.release(value);
+            }
         }
     }
 }
 
-/// Return uniquely owned result storage to this worker.
-pub(super) fn clear<S>(store: &mut S, frame: &mut Vec<NodeTable<TableHandle<S::Table>>>)
-where
+/// Return uniquely owned request-wide constant storage to this worker.
+fn clear_constants<S>(
+    store: &mut S,
+    constants: &mut std::collections::BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
+) where
     S: Tables,
 {
-    for node in frame.drain(..) {
+    for (_, node) in std::mem::take(constants) {
         if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
             store.release(value);
         }
@@ -438,6 +517,7 @@ where
 }
 
 /// Keep the node result in its declared scope.
+/// Overwriting an already-populated slot (e.g. a worklist re-seed) advances `known_epoch` in O(1).
 pub(crate) fn install<S>(
     buffers: &mut FileBuffers<S>,
     node: PlanNodeId,
@@ -447,64 +527,125 @@ pub(crate) fn install<S>(
     S: Tables,
 {
     let state = buffers.as_mut();
-    match scope {
-        StepScope::CrossFile => replace(&mut state.store, &mut state.constants, node, value),
-        StepScope::PerFile => replace_frame(
-            &mut state.store,
-            &mut state.frame,
-            &mut state.frame_dirty,
-            node,
-            value,
-        ),
+    let overwritten = match scope {
+        StepScope::CrossFile => {
+            replace_constant(&mut state.store, &mut state.constants, node, value)
+        }
+        StepScope::PerFile => {
+            #[cfg(debug_assertions)]
+            if matches!(state.coloring, FrameColoring::Colored(_)) {
+                debug_assert!(
+                    !state.released_nodes.contains(&node),
+                    "writing PlanNodeId({node:?}) after static release in same file"
+                );
+            }
+            let slot = frame_slot_of(&state.coloring, &state.protected, node);
+            replace_frame(
+                &mut state.store,
+                &mut state.frame,
+                &mut state.frame_dirty,
+                slot,
+                node,
+                value,
+            )
+        }
+    };
+    if overwritten == SlotReplacement::Overwritten {
+        clear_known(&mut state.known, &mut state.known_epoch);
     }
 }
 
-/// Replace one file-local frame entry and record its node in `dirty` when first populated.
+/// Whether replacing a memo slot overwrote an existing populated entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlotReplacement {
+    /// Slot was previously `Absent` for this node (first population in this file/request).
+    FirstWrite,
+    /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
+    Overwritten,
+}
+
+/// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
 fn replace_frame<S>(
     store: &mut S,
-    frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
-    dirty: &mut Vec<PlanNodeId>,
+    frame: &mut Vec<FrameSlotEntry<S::Table>>,
+    dirty: &mut Vec<FrameSlot>,
+    slot: FrameSlot,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
-) where
+) -> SlotReplacement
+where
     S: Tables,
 {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
     let is_present = !matches!(value, NodeTable::Absent);
-    if let Some(slot) = frame.get_mut(ordinal) {
-        let was_absent = matches!(slot, NodeTable::Absent);
-        if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
+    let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
+    if let Some(entry) = frame.get_mut(slot_idx) {
+        let was_absent = matches!(entry.value, NodeTable::Absent);
+        let same_owner_present = !was_absent && entry.owner == node;
+        if let NodeTable::Materialized(TableHandle::Owned(old)) =
+            std::mem::replace(&mut entry.value, value)
+        {
             store.release(old);
         }
-        if was_absent && is_present {
-            dirty.push(node);
+        entry.owner = if is_present {
+            node
+        } else {
+            PlanNodeId::from(u32::MAX)
+        };
+        if is_present && entry.dirty == SlotDirty::Clean {
+            entry.dirty = SlotDirty::Queued;
+            dirty.push(slot);
+        }
+        if same_owner_present {
+            SlotReplacement::Overwritten
+        } else {
+            SlotReplacement::FirstWrite
         }
     } else {
-        frame.resize_with(ordinal, || NodeTable::Absent);
-        frame.push(value);
+        frame.resize_with(slot_idx, absent_slot_entry);
+        frame.push(FrameSlotEntry {
+            owner: if is_present {
+                node
+            } else {
+                PlanNodeId::from(u32::MAX)
+            },
+            value,
+            dirty: if is_present {
+                SlotDirty::Queued
+            } else {
+                SlotDirty::Clean
+            },
+        });
         if is_present {
-            dirty.push(node);
+            dirty.push(slot);
         }
+        SlotReplacement::FirstWrite
     }
 }
 
-/// Replace one owned result without stranding the previous table in a transient frame.
-pub(super) fn replace<S>(
+/// Replace one request-wide constant without stranding the previous table.
+fn replace_constant<S>(
     store: &mut S,
-    frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
+    constants: &mut std::collections::BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
-) where
+) -> SlotReplacement
+where
     S: Tables,
 {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
-    if let Some(slot) = frame.get_mut(ordinal) {
-        if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
-            store.release(old);
-        }
+    let previous = if matches!(value, NodeTable::Absent) {
+        constants.remove(&node)
     } else {
-        frame.resize_with(ordinal, || NodeTable::Absent);
-        frame.push(value);
+        constants.insert(node, value)
+    };
+    match previous {
+        Some(NodeTable::Materialized(TableHandle::Owned(old))) => {
+            store.release(old);
+            SlotReplacement::Overwritten
+        }
+        Some(NodeTable::Materialized(TableHandle::Lent(_)) | NodeTable::Empty) => {
+            SlotReplacement::Overwritten
+        }
+        None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
     }
 }
 

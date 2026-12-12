@@ -187,6 +187,15 @@ impl FileProject for TestObs {
     }
 }
 
+impl super::concepts::source_read::interface::CrossFileSource for TestObs {
+    fn read_bytes(
+        &self,
+        _path: SourcePath<'_>,
+    ) -> super::concepts::source_read::types::ProjectSource {
+        super::concepts::source_read::types::ProjectSource::Unavailable
+    }
+}
+
 fn make_rule(binding: usize, rule: u32) -> ClosedRule {
     ClosedRule {
         binding: BindingPlace(Count::from(binding)),

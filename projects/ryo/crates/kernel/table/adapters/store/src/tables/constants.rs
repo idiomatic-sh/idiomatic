@@ -8,6 +8,9 @@ pub(crate) const POOL_CELLS: usize = 1 << 22;
 /// Maximum capacity of a single pooled column (`POOL_CELLS / 16`).
 pub(crate) const POOL_COLUMN_CAP: usize = POOL_CELLS / 16;
 
+/// Upper bound on cells retained when returning a filled column to the column pool (256 KiB of 8-byte words).
+pub(crate) const MAX_SPARE_COLUMN_CAP: usize = 32_768;
+
 /// Number of power-of-two size classes (`2^0..2^19` cells).
 pub(crate) const CLASSES: usize = 20;
 
@@ -17,8 +20,8 @@ pub(crate) const KEEP: usize = 1 << 14;
 /// Maximum outer column-list capacity retained in `COLS`.
 pub(crate) const COLUMN_LIST_CAP: usize = 64;
 
-/// Highest size class consulted when opening a column with unknown (`0`) row count.
-pub(crate) const UNKNOWN_ROOM_MAX_CLASS: usize = 8;
+/// Highest size class consulted when opening a column with unknown (`0`) row count (2048 cells = 16 KiB).
+pub(crate) const UNKNOWN_ROOM_MAX_CLASS: usize = 11;
 
 /// Sentinel word representing an absent cell.
 pub(crate) const NULL: u64 = u64::MAX;

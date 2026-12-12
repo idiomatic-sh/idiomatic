@@ -353,7 +353,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
         ],
-        &[schema.clone()],
+        std::slice::from_ref(&schema),
         vec![empty_seed.clone()],
         Off,
     )

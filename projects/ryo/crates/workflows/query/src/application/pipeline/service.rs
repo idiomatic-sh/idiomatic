@@ -4,18 +4,20 @@
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
 
 use super::constants::{
-    CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
-    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE,
-    SESSION_CACHE, UNCLAIMED_LANGUAGE_REASON,
+    CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
+    MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE,
+    NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE,
+    UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
 use super::types::{
     AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
     CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DiskAccess, DiskObservationLog,
-    ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes, HeldFile,
-    HeldReadFailure, ListedSlot, LoadedGroupState, ObservationCompleteness, PendingAdmission, Port,
-    PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport, ReadFailureKind,
-    RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, UnclaimedPolicy, Unread,
+    ExecutedSlotOutputs, ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes,
+    HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
+    PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport,
+    ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, UnclaimedPolicy,
+    Unread, WorkerReadFailure,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
@@ -23,8 +25,8 @@ use crate::domain::admit::service::{
     resolve_source_language, validate_host_relations,
 };
 use crate::domain::admit::types::{
-    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, SlotHosted, SlotIndex,
-    SourceLanguage,
+    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, ResolvedSourceLanguage,
+    SlotHosted, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::concepts::key_inputs::service::{
     build_scope_rules_with, catalog_digest, digest_project_inputs, group_admission_key_from_rules,
@@ -49,7 +51,8 @@ use crate::domain::route::concepts::engine_plan::service::{
     prepare_languages, slice_candidate_ordinals,
 };
 use crate::domain::route::concepts::engine_plan::types::{
-    OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles, SlotExecutionPlan,
+    NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles,
+    SlotExecutionPlan,
 };
 use crate::domain::route::service::merge_overlays;
 use crate::domain::route::types::{
@@ -63,7 +66,8 @@ use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode,
-    FileExecutable, FileOrigin, OwnedCorpusEntry, ReadFailure, RepositorySource, RootState,
+    FileExecutable, FileOrigin, FileStat, FileVersion, OwnedCorpusEntry, ReadFailure,
+    RepositorySource, RootState, Stamp, StampedEntry,
 };
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
@@ -82,15 +86,16 @@ use instrumentation::{
 };
 use ryo_engine::{
     AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,
-    CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
-    FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
-    JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
-    ProjectReach, ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan,
-    ScanBinding, ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers,
-    ScreenRequirements, SelectionNumber, TransferVocabulary, WorkerState as _,
+    CrossFileRun, CrossFileSource, EnabledRule, EnabledRules,
+    ExecutablePermission as EngineExecutable, FileAnswers, FileBytes as EngineFileBytes,
+    FileLanguage, FileRead, Handover, Handovers, InputReadFailure, JobRules, ManifestRole,
+    ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation, ProjectReach, ProjectRoot,
+    ProjectSource, RequestFile, RequestPlace, RowKeeping, RuleAnswer, Scan, ScanBinding,
+    ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
+    SelectionNumber, TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
-    EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
+    Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageNaming, LanguageNumber, LanguagePort, ManifestReading, ObservedEntries,
     ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness, ProjectSearchScope,
     RootPath, SourcePath, ToolMessage,
@@ -337,14 +342,21 @@ impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
     }
 }
 
-/// File-project bridge consulting `CorpusPort::observe_entry` directly for physical collection.
-struct PhysicalProject<'a, C> {
+/// File-project bridge consulting `CorpusPort::observe_entry` directly for physical collection
+/// and lazily reading deferred disk files for cross-file span location.
+pub(super) struct PhysicalProject<'a, C> {
     /// Underlying corpus port.
-    corpus: &'a C,
+    pub(super) corpus: &'a C,
     /// Search scope declared on the request.
-    search_scope: &'a ProjectSearchScope,
-    /// Recorder capturing physical disk observations for hit-time re-validation.
-    observations: &'a DiskObservationLog,
+    pub(super) search_scope: &'a ProjectSearchScope,
+    /// Recorder capturing physical disk observations and lazy read failures.
+    pub(super) observations: &'a DiskObservationLog,
+    /// Admitted slot files sorted by path for stamped lazy reads and digest checks.
+    pub(super) slot_files: &'a [HeldFile],
+    /// Whether physical disk reads are permitted for this slot.
+    pub(super) disk_access: DiskAccess,
+    /// Active cache persistence mode governing admission-to-scan digest verification.
+    pub(super) persistence: CachePersistence,
 }
 
 impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
@@ -368,6 +380,53 @@ impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
 
     fn search_scope(&self) -> &ProjectSearchScope {
         self.search_scope
+    }
+}
+
+impl<C: CorpusPort> CrossFileSource for PhysicalProject<'_, C> {
+    fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
+        if self.disk_access == DiskAccess::GivenOnly {
+            return ProjectSource::Unavailable;
+        }
+        let Ok(file_idx) = self
+            .slot_files
+            .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
+        else {
+            return ProjectSource::Unavailable;
+        };
+        let Some(held) = self.slot_files.get(file_idx) else {
+            return ProjectSource::Unavailable;
+        };
+        let entry_ref = match &held.source {
+            HeldSource::Resident(bytes) => {
+                return ProjectSource::Bytes(Bytes::from(bytes.0.clone()));
+            }
+            HeldSource::OnDisk { entry, .. } => CorpusEntry::from(entry),
+            HeldSource::Unavailable => return ProjectSource::Unavailable,
+        };
+        match self.corpus.read(entry_ref) {
+            Ok(version) => {
+                if self.persistence == CachePersistence::Active
+                    && digest_bytes(EncodedSlice(version.bytes.as_ref())) != held.content
+                {
+                    let failure = HeldReadFailure {
+                        kind: ReadFailureKind::Unstable,
+                        reason: InputReadFailure::from(CHANGED_WHILE_READING_MESSAGE.to_owned()),
+                    };
+                    record_disk_read_failure(self.observations, FileIndex::from(file_idx), failure);
+                    return ProjectSource::Unavailable;
+                }
+                ProjectSource::Bytes(Bytes::from(version.bytes))
+            }
+            Err(err) => {
+                record_disk_read_failure(
+                    self.observations,
+                    FileIndex::from(file_idx),
+                    corpus_error_to_held_failure(err),
+                );
+                ProjectSource::Unavailable
+            }
+        }
     }
 }
 
@@ -435,6 +494,22 @@ struct CrossFileContext<'a, E: PipelineEnv> {
     root_check: ProjectRoot,
     /// Precomputed cross-file request groups.
     cf_groups: &'a [CrossFileGroup],
+    /// Worker-time read failures observed when reading deferred disk files.
+    read_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
+}
+
+/// Mutable per-worker accumulator threaded across files scanned in one worker batch.
+struct WorkerBatchState<S: ryo_table::Tables> {
+    /// Reusable per-file answers scratch buffer.
+    file_answers: FileAnswers<S>,
+    /// Worker-local handover sealed at batch end.
+    handover: Handover<S>,
+    /// Accumulated per-worker scan counters.
+    counters: ScanCounters,
+    /// Number of physical on-disk reads performed by this worker.
+    reads: Count,
+    /// Worker-time read failures observed while reading deferred disk files.
+    read_failures: Vec<WorkerReadFailure>,
 }
 
 /// Looks up a cached [`CachedProgramGroup`] entry in [`SessionCache`], promoting hits to MRU.
@@ -545,6 +620,52 @@ fn record_disk_observation(log: &DiskObservationLog, path: &Path, state: Observe
     } else {
         guard.completeness = ObservationCompleteness::UnrecordableSeen;
     }
+}
+
+/// Records one cross-file lazy on-disk read failure or digest mismatch under the bounded log cap.
+fn record_disk_read_failure(
+    log: &DiskObservationLog,
+    file_index: FileIndex,
+    failure: HeldReadFailure,
+) {
+    let mut guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.read_failures.contains_key(&file_index)
+        || guard.read_failures.len() < DISK_OBSERVATION_LOG
+    {
+        let _inserted = guard.read_failures.entry(file_index).or_insert(failure);
+    } else {
+        guard.completeness = ObservationCompleteness::UnrecordableSeen;
+    }
+}
+
+/// Merges recorded cross-file lazy read failures into `worker_failures` without overwriting
+/// scan-time failures.
+fn merge_disk_read_failures(
+    log: &DiskObservationLog,
+    worker_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
+) {
+    let mut guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    for (file_index, failure) in std::mem::take(&mut guard.read_failures) {
+        let _inserted = worker_failures.entry(file_index).or_insert(failure);
+    }
+}
+
+/// Classifies every admitted slot file's language in slot order.
+fn classify_slot_languages(
+    files: &[HeldFile],
+    source_language: ResolvedSourceLanguage,
+    connections: &[LanguageConnection],
+) -> Vec<FileLanguage> {
+    files
+        .iter()
+        .map(|held| {
+            file_language_for(
+                SourcePath::from(held.path.as_ref()),
+                source_language,
+                connections,
+            )
+        })
+        .collect()
 }
 
 /// Extracts recorded disk observations in deterministic path order.
@@ -943,72 +1064,120 @@ fn order_missing_by_groups(
     ordered
 }
 
-/// Maps a [`HeldFile`] to a [`FileRead`] view for scanning.
+/// Extracts POSIX permission mode bits from a [`Stamp`], defaulting to `0` when unsupported.
+const fn mode_bits_from_stamp(stamp: &Stamp) -> FileModeBits {
+    match stamp.origin {
+        FileOrigin::Disk {
+            mode: DiskMode::Posix(bits),
+            ..
+        } => FileModeBits(bits.0),
+        FileOrigin::Disk {
+            mode: DiskMode::Unsupported,
+            ..
+        }
+        | FileOrigin::Given => FileModeBits(0_u32),
+    }
+}
+
+/// Classifies a [`CorpusError`] into a [`HeldReadFailure`] preserving failure kind and wording.
+fn corpus_error_to_held_failure(err: CorpusError) -> HeldReadFailure {
+    let (kind, reason) = match err {
+        CorpusError::Missing { reason, .. } => {
+            (ReadFailureKind::Missing, InputReadFailure::from(reason))
+        }
+        err @ CorpusError::Unreadable { .. } => (
+            ReadFailureKind::Unreadable,
+            InputReadFailure::from(err.to_string()),
+        ),
+        err @ CorpusError::Unstable { .. } => (
+            ReadFailureKind::Unstable,
+            InputReadFailure::from(err.to_string()),
+        ),
+        err @ CorpusError::TooLarge { .. } => (
+            ReadFailureKind::TooLarge,
+            InputReadFailure::from(err.to_string()),
+        ),
+    };
+    HeldReadFailure { kind, reason }
+}
+
+/// Maps a [`HeldReadFailure`] into its corresponding [`FileRead`] failure variant.
+fn failure_to_file_read(failure: &HeldReadFailure) -> FileRead<'_> {
+    match failure.kind {
+        ReadFailureKind::Missing => FileRead::Missing(&failure.reason),
+        ReadFailureKind::Unreadable | ReadFailureKind::Unstable | ReadFailureKind::TooLarge => {
+            FileRead::Unreadable(&failure.reason)
+        }
+    }
+}
+
+/// Maps a resident or failed [`HeldFile`] (non-`OnDisk`) to a [`FileRead`] view for scanning.
 fn held_file_read(held: &HeldFile) -> FileRead<'_> {
-    match (&held.bytes, &held.failure) {
-        (Some(bytes), _) => FileRead::Available {
+    match (&held.source, &held.failure) {
+        (HeldSource::Resident(bytes), _) => FileRead::Available {
             bytes: EngineFileBytes::from(bytes.0.as_slice()),
             executable: held.executable,
         },
-        (
-            None,
-            Some(HeldReadFailure {
-                kind: ReadFailureKind::Missing,
-                reason,
-            }),
-        ) => FileRead::Missing(reason),
-        (
-            None,
-            Some(HeldReadFailure {
-                kind:
-                    ReadFailureKind::Unreadable | ReadFailureKind::Unstable | ReadFailureKind::TooLarge,
-                reason,
-            }),
-        ) => FileRead::Unreadable(reason),
-        (None, None) => FileRead::Available {
+        (_, Some(failure)) => failure_to_file_read(failure),
+        (HeldSource::OnDisk { .. }, None) => {
+            debug_assert!(
+                false,
+                "OnDisk HeldFile without admission failure must be read via read_shard_file_on_disk"
+            );
+            FileRead::Available {
+                bytes: EngineFileBytes::from(&[][..]),
+                executable: held.executable,
+            }
+        }
+        (HeldSource::Unavailable, None) => FileRead::Available {
             bytes: EngineFileBytes::from(&[][..]),
             executable: held.executable,
         },
     }
 }
 
-/// Maps slot [`HeldFile`]s into [`RequestFile`] entries for cross-file evaluation.
-fn build_request_files(files: &[HeldFile]) -> Vec<RequestFile<'_>> {
+/// Maps slot [`HeldFile`]s and worker-time read failures into [`RequestFile`] entries for cross-file evaluation.
+fn build_request_files<'a>(
+    files: &'a [HeldFile],
+    worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
+) -> Vec<RequestFile<'a>> {
     files
         .iter()
         .enumerate()
         .map(|(idx, held)| {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            match (&held.bytes, &held.failure) {
-                (Some(bytes), _) => RequestFile::Read {
+            let effective_failure = held
+                .failure
+                .as_ref()
+                .or_else(|| worker_failures.get(&FileIndex::from(idx)));
+            if let Some(failure) = effective_failure {
+                return match failure.kind {
+                    ReadFailureKind::Unreadable
+                    | ReadFailureKind::Unstable
+                    | ReadFailureKind::TooLarge => RequestFile::Unread {
+                        file: file_id,
+                        refused: ryo_language::Refused {
+                            path: held.path.clone(),
+                            reason: ToolMessage::from(String::from(failure.reason.clone())),
+                        },
+                    },
+                    ReadFailureKind::Missing => RequestFile::Absent {
+                        file: file_id,
+                        path: SourcePath::from(held.path.as_ref()),
+                    },
+                };
+            }
+            match &held.source {
+                HeldSource::Resident(bytes) => RequestFile::Read {
                     file: file_id,
                     path: SourcePath::from(held.path.as_ref()),
                     bytes: EngineFileBytes::from(bytes.0.as_slice()),
                 },
-                (
-                    None,
-                    Some(HeldReadFailure {
-                        kind:
-                            ReadFailureKind::Unreadable
-                            | ReadFailureKind::Unstable
-                            | ReadFailureKind::TooLarge,
-                        reason,
-                    }),
-                ) => RequestFile::Unread {
+                HeldSource::OnDisk { .. } => RequestFile::OnDisk {
                     file: file_id,
-                    refused: ryo_language::Refused {
-                        path: held.path.clone(),
-                        reason: ToolMessage::from(String::from(reason.clone())),
-                    },
+                    path: SourcePath::from(held.path.as_ref()),
                 },
-                (
-                    None,
-                    Some(HeldReadFailure {
-                        kind: ReadFailureKind::Missing,
-                        ..
-                    })
-                    | None,
-                ) => RequestFile::Absent {
+                HeldSource::Unavailable => RequestFile::Absent {
                     file: file_id,
                     path: SourcePath::from(held.path.as_ref()),
                 },
@@ -1549,7 +1718,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         }
     }
 
-    /// Reads one effective file version from overlay or `CorpusPort` once and digests its bytes when caching is active.
+    /// Admits one effective file version from overlay or `CorpusPort`, keeping only overlays
+    /// resident in RAM and deferring disk file bytes to on-demand worker reads.
     fn read_effective_file(
         &self,
         path: &FilePath,
@@ -1566,7 +1736,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
             return HeldFile {
                 path: path.clone(),
-                bytes: Some(HeldBytes(bytes)),
+                source: HeldSource::Resident(HeldBytes(bytes)),
                 failure: None,
                 executable: overlay.permission,
                 mode_bits: FileModeBits(0_u32),
@@ -1577,7 +1747,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         if listed.disk_access == DiskAccess::GivenOnly {
             return HeldFile {
                 path: path.clone(),
-                bytes: None,
+                source: HeldSource::Unavailable,
                 failure: Some(HeldReadFailure {
                     kind: ReadFailureKind::Missing,
                     reason: InputReadFailure::from(MISSING_SOURCE_MESSAGE.to_owned()),
@@ -1587,6 +1757,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 executable_tag: ExecutableFlagTag(2_u8),
                 content: Self::maybe_digest(EncodedSlice(&[]), persistence),
             };
+        }
+        if persistence == CachePersistence::Discard {
+            return self.admit_on_disk_discard(path, listed);
         }
         let read_start = self
             .parts
@@ -1601,57 +1774,108 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters.reads = Count::from(usize::from(counters.reads).saturating_add(1_usize));
         match read_res {
             Ok(version) => {
-                let bytes = version.bytes.as_ref().to_vec();
-                let content = Self::maybe_digest(EncodedSlice(&bytes), persistence);
-                let mode_bits = match version.stamp.origin {
-                    FileOrigin::Disk {
-                        mode: DiskMode::Posix(bits),
-                        ..
-                    } => FileModeBits(u32::from(bits)),
-                    FileOrigin::Disk {
-                        mode: DiskMode::Unsupported,
-                        ..
-                    }
-                    | FileOrigin::Given => FileModeBits(0_u32),
-                };
+                let content = digest_bytes(EncodedSlice(version.bytes.as_ref()));
+                let stamp = version.stamp;
+                let length = ByteLength::from(
+                    u64::try_from(version.bytes.as_ref().len()).unwrap_or(u64::MAX),
+                );
+                drop(version);
                 HeldFile {
                     path: path.clone(),
-                    bytes: Some(HeldBytes(bytes)),
+                    source: HeldSource::OnDisk {
+                        entry: OwnedCorpusEntry::Stamped(StampedEntry {
+                            path: path.clone(),
+                            stamp,
+                        }),
+                        length,
+                    },
                     failure: None,
-                    executable: to_engine_executable(version.stamp.executable),
-                    mode_bits,
-                    executable_tag: executable_tag(version.stamp.executable),
+                    executable: to_engine_executable(stamp.executable),
+                    mode_bits: mode_bits_from_stamp(&stamp),
+                    executable_tag: executable_tag(stamp.executable),
                     content,
                 }
             }
-            Err(err) => {
-                let (kind, reason) = match err {
-                    CorpusError::Missing { reason, .. } => {
-                        (ReadFailureKind::Missing, InputReadFailure::from(reason))
-                    }
-                    err @ CorpusError::Unreadable { .. } => (
-                        ReadFailureKind::Unreadable,
-                        InputReadFailure::from(err.to_string()),
-                    ),
-                    err @ CorpusError::Unstable { .. } => (
-                        ReadFailureKind::Unstable,
-                        InputReadFailure::from(err.to_string()),
-                    ),
-                    err @ CorpusError::TooLarge { .. } => (
-                        ReadFailureKind::TooLarge,
-                        InputReadFailure::from(err.to_string()),
-                    ),
-                };
+            Err(err) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(corpus_error_to_held_failure(err)),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: digest_bytes(EncodedSlice(&[])),
+            },
+        }
+    }
+
+    /// Admits one disk file without reading bytes when cache persistence is discarded.
+    fn admit_on_disk_discard(&self, path: &FilePath, listed: &ListedSlot) -> HeldFile {
+        if let Some(OwnedCorpusEntry::Stamped(stamped)) = listed.walk_entries.get(path) {
+            return HeldFile {
+                path: path.clone(),
+                source: HeldSource::OnDisk {
+                    entry: OwnedCorpusEntry::Stamped(stamped.clone()),
+                    length: ByteLength::from(u64::from(stamped.stamp.size)),
+                },
+                failure: None,
+                executable: to_engine_executable(stamped.stamp.executable),
+                mode_bits: mode_bits_from_stamp(&stamped.stamp),
+                executable_tag: executable_tag(stamped.stamp.executable),
+                content: ContentDigest::default(),
+            };
+        }
+        match self.parts.corpus.stat(path) {
+            Ok(FileStat::Found(stamped)) => {
+                let length = ByteLength::from(u64::from(stamped.stamp.size));
+                let executable = to_engine_executable(stamped.stamp.executable);
+                let mode_bits = mode_bits_from_stamp(&stamped.stamp);
+                let exec_tag = executable_tag(stamped.stamp.executable);
                 HeldFile {
                     path: path.clone(),
-                    bytes: None,
-                    failure: Some(HeldReadFailure { kind, reason }),
-                    executable: EngineExecutable::NotExecutable,
-                    mode_bits: FileModeBits(0_u32),
-                    executable_tag: ExecutableFlagTag(2_u8),
-                    content: Self::maybe_digest(EncodedSlice(&[]), persistence),
+                    source: HeldSource::OnDisk {
+                        entry: OwnedCorpusEntry::Stamped(stamped),
+                        length,
+                    },
+                    failure: None,
+                    executable,
+                    mode_bits,
+                    executable_tag: exec_tag,
+                    content: ContentDigest::default(),
                 }
             }
+            Ok(FileStat::Missing) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Missing,
+                    reason: InputReadFailure::from(MISSING_SOURCE_MESSAGE.to_owned()),
+                }),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: ContentDigest::default(),
+            },
+            Ok(FileStat::NotAFile(_)) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Unreadable,
+                    reason: InputReadFailure::from(NOT_A_FILE_MESSAGE.to_owned()),
+                }),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: ContentDigest::default(),
+            },
+            Err(err) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(corpus_error_to_held_failure(err)),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: ContentDigest::default(),
+            },
         }
     }
 
@@ -1944,11 +2168,14 @@ impl<E: PipelineEnv> PipelineService<E> {
             .files
             .iter()
             .map(|file| {
-                let len = file
-                    .bytes
-                    .as_ref()
-                    .map_or(0_u64, |buf| u64::try_from(buf.0.len()).unwrap_or(u64::MAX));
-                RouteFileLength(ByteLength::from(len))
+                let len = match &file.source {
+                    HeldSource::Resident(buf) => {
+                        ByteLength::from(u64::try_from(buf.0.len()).unwrap_or(u64::MAX))
+                    }
+                    HeldSource::OnDisk { length, .. } => *length,
+                    HeldSource::Unavailable => ByteLength::from(0_u64),
+                };
+                RouteFileLength(len)
             })
             .collect();
         let routed = build_routed_shards_with_keeping(
@@ -2050,6 +2277,9 @@ impl<E: PipelineEnv> PipelineService<E> {
             corpus: &self.parts.corpus,
             search_scope: &slot.listed.request.project_search_scope,
             observations: &observation_log,
+            slot_files: &slot.files,
+            disk_access: slot.listed.disk_access,
+            persistence: self.parts.cache.persistence(),
         };
         let project_authority = resolve_project_authority(&slot.listed);
         let root_check = self.resolve_root_check(&slot.listed);
@@ -2075,17 +2305,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             plan.scan_bindings.as_slice(),
             &rule_requests,
         );
-        let file_languages: Vec<FileLanguage> = slot
-            .files
-            .iter()
-            .map(|held| {
-                file_language_for(
-                    SourcePath::from(held.path.as_ref()),
-                    slot.source_language,
-                    connections,
-                )
-            })
-            .collect();
+        let file_languages =
+            classify_slot_languages(&slot.files, slot.source_language, connections);
         let project_tables = [population];
         let scan_ctx = ScanRunContext {
             slot,
@@ -2099,7 +2320,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             overlay_project: &overlay_project,
             project_tables: &project_tables,
         };
-        let shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
+        let mut shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
         let closed_answers_list = if cf_groups.is_empty() {
             Vec::new()
         } else {
@@ -2112,14 +2333,20 @@ impl<E: PipelineEnv> PipelineService<E> {
                 project_authority,
                 root_check,
                 cf_groups: &cf_groups,
+                read_failures: &shard_outputs.read_failures,
             };
             self.run_cross_file_phase(&cf_ctx, shard_outputs.handovers)?
+        };
+        merge_disk_read_failures(&observation_log, &mut shard_outputs.read_failures);
+        let slot_outputs = ExecutedSlotOutputs {
+            file_outcomes: &shard_outputs.file_outcomes,
+            closed_answers: &closed_answers_list,
+            worker_failures: &shard_outputs.read_failures,
         };
         self.decode_and_finalize_slot(
             slot,
             &loaded.programs,
-            &shard_outputs.file_outcomes,
-            &closed_answers_list,
+            &slot_outputs,
             &file_languages,
             &observation_log,
         )
@@ -2131,8 +2358,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         loaded_programs: &Programs,
-        file_outcomes: &[FileOutcomes<<E::Scan as ScanWorkers>::Store>],
-        closed_answers_list: &[CrossFileAnswer<<E::Scan as ScanWorkers>::Store>],
+        outputs: &ExecutedSlotOutputs<'_, <E::Scan as ScanWorkers>::Store>,
         file_languages: &[FileLanguage],
         observation_log: &DiskObservationLog,
     ) -> Result<ExecutedSlotReport, PipelineError> {
@@ -2144,8 +2370,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             slot.listed.paths.as_ref(),
             &slot.specs,
             loaded_programs,
-            file_outcomes,
-            closed_answers_list,
+            outputs.file_outcomes,
+            outputs.closed_answers,
         ) {
             Ok(ans) => ans,
             Err(refusal) => {
@@ -2155,7 +2381,12 @@ impl<E: PipelineEnv> PipelineService<E> {
                 });
             }
         };
-        let unread = self.collect_slot_unread(slot, loaded_programs, file_languages);
+        let unread = self.collect_slot_unread(
+            slot,
+            loaded_programs,
+            file_languages,
+            outputs.worker_failures,
+        );
         let report = QueryReport {
             rows: decoded.rows,
             unread,
@@ -2170,11 +2401,17 @@ impl<E: PipelineEnv> PipelineService<E> {
             }],
         );
         let finished_obs = finish_disk_observations(observation_log);
+        let has_worker_divergence = self.parts.cache.persistence() == CachePersistence::Active
+            && !outputs.worker_failures.is_empty();
         let has_unstable_read = slot.files.iter().any(|held| {
             held.failure
                 .as_ref()
                 .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
-        });
+        }) || outputs
+            .worker_failures
+            .values()
+            .any(|failure| failure.kind == ReadFailureKind::Unstable)
+            || has_worker_divergence;
         let eligibility = if has_unstable_read
             || finished_obs.completeness == ObservationCompleteness::UnrecordableSeen
         {
@@ -2197,6 +2434,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         loaded_programs: &Programs,
         file_languages: &[FileLanguage],
+        worker_failures: &BTreeMap<FileIndex, HeldReadFailure>,
     ) -> Vec<Unread> {
         let connections = self.parts.language.connections();
         let needs_language = self.unclaimed_policy == UnclaimedPolicy::Report
@@ -2221,9 +2459,14 @@ impl<E: PipelineEnv> PipelineService<E> {
         let mut unread: Vec<Unread> = slot
             .files
             .iter()
+            .enumerate()
             .zip(file_languages.iter())
-            .filter_map(|(held, file_lang)| {
-                if let Some(failure) = &held.failure {
+            .filter_map(|((file_idx, held), file_lang)| {
+                let effective_failure = held
+                    .failure
+                    .as_ref()
+                    .or_else(|| worker_failures.get(&FileIndex::from(file_idx)));
+                if let Some(failure) = effective_failure {
                     Some(Unread {
                         path: held.path.clone(),
                         reason: ReadFailure::from(failure.reason.clone()),
@@ -2315,7 +2558,24 @@ impl<E: PipelineEnv> PipelineService<E> {
                 screen,
             })
             .collect();
-        let targets = build_scan_targets(ctx.file_languages, &ctx.plan.all_places);
+        let notes_req = if ctx.plan.closed_rules.is_empty() {
+            NotesRequirement::Unwanted
+        } else {
+            NotesRequirement::Wanted
+        };
+        let owned_targets = build_scan_targets(
+            ctx.file_languages,
+            ctx.selection_per_file,
+            ctx.selections,
+            notes_req,
+        );
+        let targets: Vec<ryo_engine::ScanTarget<'_>> = owned_targets
+            .iter()
+            .map(|target| ryo_engine::ScanTarget {
+                language: target.language,
+                bindings: target.bindings.as_slice(),
+            })
+            .collect();
         let source_paths: Vec<SourcePath<'_>> = ctx
             .slot
             .files
@@ -2359,28 +2619,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .map_err(|err| PipelineError::Execution {
                 reason: Message::from(err.to_string()),
             })?;
-        if let Some(first) = spread_result.values.first() {
-            counters.requirement_programs = Count::from(
-                usize::from(counters.requirement_programs)
-                    .saturating_add(usize::from(first.open_counters.requirement_programs)),
-            );
-            counters.requirement_bindings = Count::from(
-                usize::from(counters.requirement_bindings)
-                    .saturating_add(usize::from(first.open_counters.requirement_bindings)),
-            );
-        }
-        let mut all_file_outcomes = Vec::new();
-        let mut handovers = Vec::with_capacity(spread_result.values.len());
-        for worker_res in spread_result.values {
-            merge_scan_counters(counters, worker_res.counters);
-            all_file_outcomes.extend(worker_res.file_outcomes);
-            handovers.push(worker_res.handover);
-        }
-        all_file_outcomes.sort_by_key(|entry| entry.file_index);
-        Ok(ScanShardOutputs {
-            file_outcomes: all_file_outcomes,
-            handovers,
-        })
+        Ok(merge_worker_batch_outputs(spread_result.values, counters))
     }
 
     /// Executes one worker's stolen shard sequence reusing a single `ScanScratch` and `Handover`,
@@ -2399,14 +2638,18 @@ impl<E: PipelineEnv> PipelineService<E> {
             JobRules(ctx.plan.all_places.as_slice()),
         );
         let open_counters = scratch.open_counters();
-        let mut handover: Handover<<E::CrossFile as CrossFile>::Store> = Handover::new(
-            program_symbols(&ctx.loaded.programs),
-            AbsentWord::Known(absent_word(&ctx.loaded.programs)),
-            transfer_vocab,
-        );
-        let mut job_counters = ScanCounters::default();
+        let mut state = WorkerBatchState {
+            file_answers: FileAnswers::default(),
+            handover: Handover::new(
+                program_symbols(&ctx.loaded.programs),
+                AbsentWord::Known(absent_word(&ctx.loaded.programs)),
+                transfer_vocab,
+            ),
+            counters: ScanCounters::default(),
+            reads: Count::from(0_usize),
+            read_failures: Vec::new(),
+        };
         let mut per_file_outcomes = Vec::new();
-        let mut file_answers = FileAnswers::default();
         loop {
             let next_shard = shard_queue
                 .lock()
@@ -2421,14 +2664,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 .enter(PointName::from(QueryPoint::Job));
             let mut shard_files = 0_usize;
             for file_index in batch_shard.files {
-                if let Some(outcome) = self.scan_shard_file(
-                    ctx,
-                    file_index,
-                    &mut scratch,
-                    &mut file_answers,
-                    &mut handover,
-                    &mut job_counters,
-                ) {
+                if let Some(outcome) =
+                    self.scan_shard_file(ctx, file_index, &mut scratch, &mut state)
+                {
                     shard_files = shard_files.saturating_add(1_usize);
                     if !outcome.outcomes.is_empty() {
                         per_file_outcomes.push(outcome);
@@ -2444,12 +2682,14 @@ impl<E: PipelineEnv> PipelineService<E> {
             );
         }
         scratch.close();
-        self.parts.cross_file.receive(&mut handover);
+        self.parts.cross_file.receive(&mut state.handover);
         ShardWorkerResult {
             file_outcomes: per_file_outcomes,
-            handover,
-            counters: job_counters,
+            handover: state.handover,
+            counters: state.counters,
             open_counters,
+            reads: state.reads,
+            read_failures: state.read_failures,
         }
     }
 
@@ -2459,9 +2699,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        file_answers: &mut FileAnswers<<E::CrossFile as CrossFile>::Store>,
-        handover: &mut Handover<<E::CrossFile as CrossFile>::Store>,
-        job_counters: &mut ScanCounters,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
     ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
         let file_idx = usize::from(file_index);
         let held = ctx.slot.files.get(file_idx)?;
@@ -2489,11 +2727,27 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
             ProjectNotes::Wanted { manifest: role }
         };
+        let on_disk_result =
+            self.read_shard_file_on_disk(held, self.parts.cache.persistence(), state);
+        let (file_read, effective_exec) = match &on_disk_result {
+            OnDiskReadOutcome::Read(version) => {
+                let exec = to_engine_executable(version.stamp.executable);
+                (
+                    FileRead::Available {
+                        bytes: EngineFileBytes::from(version.bytes.as_ref()),
+                        executable: exec,
+                    },
+                    exec,
+                )
+            }
+            OnDiskReadOutcome::Failed(failure) => (failure_to_file_read(failure), held.executable),
+            OnDiskReadOutcome::NotNeeded => (held_file_read(held), held.executable),
+        };
         let scan_file = ScanFile {
             file: FileId::from(u32::try_from(file_idx).unwrap_or(u32::MAX)),
             path: source_path,
             language: file_lang,
-            read: held_file_read(held),
+            read: file_read,
             rules: EnabledRules {
                 selection,
                 rules: enabled,
@@ -2505,19 +2759,27 @@ impl<E: PipelineEnv> PipelineService<E> {
             observe: ctx.overlay_project,
             project_tables: ctx.project_tables,
             project: project_notes,
-            executable: Ok(held.executable),
+            executable: Ok(effective_exec),
             root: &ctx.slot.listed.root,
         };
-        file_answers.clear();
-        let mut file_handover = handover.file();
-        let scan_res = self
-            .parts
-            .scan
-            .scan(scan_file, scratch, file_answers, &mut file_handover);
+        state.file_answers.clear();
+        let mut file_handover = state.handover.file();
+        let scan_res = self.parts.scan.scan(
+            scan_file,
+            scratch,
+            &mut state.file_answers,
+            &mut file_handover,
+        );
         drop(file_handover);
-        accumulate_scan_counters(job_counters, scan_res.counters);
+        if let OnDiskReadOutcome::Failed(failure) = on_disk_result {
+            state.read_failures.push(WorkerReadFailure {
+                file_index,
+                failure,
+            });
+        }
+        accumulate_scan_counters(&mut state.counters, scan_res.counters);
         let mut sparse = Vec::new();
-        for outcome in file_answers.rules.drain(..) {
+        for outcome in state.file_answers.rules.drain(..) {
             if matches!(
                 &outcome.answer,
                 RuleAnswer::Empty { partial } if partial.is_empty()
@@ -2532,6 +2794,45 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
+    /// Reads one deferred on-disk file when a worker visits it, counting and timing the read,
+    /// and verifying its content digest against admission when caching is active.
+    fn read_shard_file_on_disk(
+        &self,
+        held: &HeldFile,
+        persistence: CachePersistence,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+    ) -> OnDiskReadOutcome {
+        match (&held.source, &held.failure) {
+            (HeldSource::OnDisk { entry, .. }, None) => {
+                let read_start = self
+                    .parts
+                    .instruments
+                    .enter(PointName::from(QueryPoint::Read));
+                let read_res = self.parts.corpus.read(CorpusEntry::from(entry));
+                self.parts.instruments.leave(read_start, &[]);
+                state.reads = Count::from(usize::from(state.reads).saturating_add(1_usize));
+                match read_res {
+                    Ok(version) => {
+                        if persistence == CachePersistence::Active
+                            && digest_bytes(EncodedSlice(version.bytes.as_ref())) != held.content
+                        {
+                            OnDiskReadOutcome::Failed(HeldReadFailure {
+                                kind: ReadFailureKind::Unstable,
+                                reason: InputReadFailure::from(
+                                    CHANGED_WHILE_READING_MESSAGE.to_owned(),
+                                ),
+                            })
+                        } else {
+                            OnDiskReadOutcome::Read(version)
+                        }
+                    }
+                    Err(err) => OnDiskReadOutcome::Failed(corpus_error_to_held_failure(err)),
+                }
+            }
+            _ => OnDiskReadOutcome::NotNeeded,
+        }
+    }
+
     /// Evaluates cross-file rules across all worker handovers.
     fn run_cross_file_phase(
         &self,
@@ -2542,7 +2843,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .parts
             .instruments
             .enter(PointName::from(QueryPoint::CrossFile));
-        let req_files = build_request_files(&ctx.slot.files);
+        let req_files = build_request_files(&ctx.slot.files, ctx.read_failures);
         let group_file_vecs: Vec<Vec<RequestFile<'_>>> = ctx
             .cf_groups
             .iter()
@@ -2598,6 +2899,55 @@ impl<E: PipelineEnv> PipelineService<E> {
                 reason: Message::from(CROSS_FILE_FAILED_MESSAGE),
             }),
         }
+    }
+}
+
+/// Outcome of attempting an on-demand worker read for a deferred disk source.
+enum OnDiskReadOutcome {
+    /// Source was already resident or failed during admission.
+    NotNeeded,
+    /// Deferred disk source was read and verified at scan time.
+    Read(FileVersion),
+    /// Deferred disk source failed or became unstable at scan time.
+    Failed(HeldReadFailure),
+}
+
+/// Merges per-worker scan batch results into sorted file outcomes, handovers, and batch counters.
+fn merge_worker_batch_outputs<S>(
+    worker_results: Vec<ShardWorkerResult<S>>,
+    counters: &mut BatchCounters,
+) -> ScanShardOutputs<S>
+where
+    S: ryo_table::Tables,
+{
+    if let Some(first) = worker_results.first() {
+        counters.requirement_programs = Count::from(
+            usize::from(counters.requirement_programs)
+                .saturating_add(usize::from(first.open_counters.requirement_programs)),
+        );
+        counters.requirement_bindings = Count::from(
+            usize::from(counters.requirement_bindings)
+                .saturating_add(usize::from(first.open_counters.requirement_bindings)),
+        );
+    }
+    let mut all_file_outcomes = Vec::new();
+    let mut handovers = Vec::with_capacity(worker_results.len());
+    let mut read_failures = BTreeMap::new();
+    for worker_res in worker_results {
+        merge_scan_counters(counters, worker_res.counters);
+        counters.reads =
+            Count::from(usize::from(counters.reads).saturating_add(usize::from(worker_res.reads)));
+        for item in worker_res.read_failures {
+            let _prev = read_failures.insert(item.file_index, item.failure);
+        }
+        all_file_outcomes.extend(worker_res.file_outcomes);
+        handovers.push(worker_res.handover);
+    }
+    all_file_outcomes.sort_by_key(|entry| entry.file_index);
+    ScanShardOutputs {
+        file_outcomes: all_file_outcomes,
+        handovers,
+        read_failures,
     }
 }
 

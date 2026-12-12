@@ -107,8 +107,8 @@ impl ScreenFile for CountingFile<'_> {
     fn complete(&self) -> Completeness {
         self.complete
     }
-    fn read_in_part(&self) -> &[Relation] {
-        &self.partials
+    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
+        std::borrow::Cow::Borrowed(&self.partials)
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
         let _prev = self.rows_known_asked.fetch_add(1_usize, Ordering::SeqCst);

@@ -47,7 +47,8 @@ fn publish_request_holds_bound_emit_and_scope() {
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let file_bytes = FxHashMap::default();
+    let file_sources = FxHashMap::default();
+    let answer_words = crate::scan::concepts::answers::types::AnswerWords::new();
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -64,7 +65,9 @@ fn publish_request_holds_bound_emit_and_scope() {
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &[],
-        file_bytes: &file_bytes,
+        file_sources: &file_sources,
+        words: &dict,
+        answer_words: &answer_words,
     };
     assert_eq!(req.admit_memo, MemoAdmissionGate::Skip);
 }

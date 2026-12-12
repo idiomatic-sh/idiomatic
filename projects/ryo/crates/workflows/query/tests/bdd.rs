@@ -359,7 +359,7 @@ impl CrossFile for BddCrossFile {
         _retained: &mut ClosedPopulations<BddAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),

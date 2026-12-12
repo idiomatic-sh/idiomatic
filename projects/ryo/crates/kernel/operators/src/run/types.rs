@@ -115,17 +115,57 @@ pub enum HeldRows<R> {
     Withheld(WithheldInput),
 }
 
+/// Physical slot index inside a worker's slot-colored [`FileBuffers`] frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FrameSlot(pub u32);
+
+/// Deterministic content fingerprint identifying a [`SlotColoring`] in O(1) without pointer identity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ColoringFingerprint(pub u64);
+
+/// Deterministic static liveness coloring mapping each `PlanNodeId` to a reusable [`FrameSlot`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotColoring {
+    /// Deterministic hash over `slot_count` and `node_to_slot` for O(1) equality checks.
+    pub fingerprint: ColoringFingerprint,
+    /// Dense mapping indexed by `PlanNodeId` ordinal (`u32::MAX` sentinel means uncolored).
+    pub node_to_slot: Box<[FrameSlot]>,
+    /// Number of physical frame slots required across all colored per-file nodes.
+    pub slot_count: ryo_table::Count,
+}
+
+/// Whether a worker frame uses static slot coloring or identity `PlanNodeId` indexing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FrameColoring {
+    /// Identity indexing (`frame[plan_index(node)]`) for uncolored or non-canonical runs.
+    #[default]
+    Identity,
+    /// Shared static liveness slot coloring for canonical binding order.
+    Colored(std::sync::Arc<SlotColoring>),
+}
+
+/// Whether a physical frame slot is already queued in `WorkerStorage::frame_dirty` for the active file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotDirty {
+    /// Slot is not currently listed in `frame_dirty`.
+    Clean,
+    /// Slot is already listed in `frame_dirty` and will be cleared on file reset.
+    Queued,
+}
+
+/// One slot inside a worker's file-local frame tagged with its current owner `PlanNodeId`.
+#[derive(Debug)]
+pub(crate) struct FrameSlotEntry<T> {
+    /// Plan node that last populated this slot (`PlanNodeId::from(u32::MAX)` when empty).
+    pub owner: crate::prepare::concepts::steps::types::PlanNodeId,
+    /// Stored table or empty marker for `owner`.
+    pub value: NodeTable<TableHandle<T>>,
+    /// Whether this physical slot is already tracked in `frame_dirty`.
+    pub dirty: SlotDirty,
+}
+
 /// One worker's tables, request memo and retained per-node shape preparation.
 pub struct FileBuffers<S: ryo_table::Tables>(WorkerStorage<S>);
-
-/// Whether this request requires a complete result for the node.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Retention {
-    /// A single consumer may read only selected rows.
-    Unrestricted,
-    /// The node must retain its whole output for another consumer.
-    Complete,
-}
 
 /// Whether this worker has counted this node before, including earlier files.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,22 +180,13 @@ pub(crate) enum Materialization {
 #[derive(Default)]
 pub(crate) struct SourceSpelling(pub Vec<u8>);
 
-/// A source projection whose physical schema is fixed by the prepared plan.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct SourceSlot {
-    /// Logical consumer that declares this source.
-    pub node: crate::prepare::concepts::steps::types::PlanNodeId,
-    /// Ordinal in the consumer's ordered source list.
-    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
-}
-
 /// Output and input projections may have different names, kinds and column counts.
 #[derive(Clone, Copy)]
 pub(crate) enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
     Output(crate::prepare::concepts::steps::types::PlanNodeId),
-    /// A projection in the consumer's declared input list.
-    Source(SourceSlot),
+    /// A source projection deduplicated by canonical `Shape`.
+    Source,
 }
 
 /// Generation stamp invalidating worker stop-answer entries in O(1).
@@ -171,24 +202,36 @@ pub(crate) struct KnownStop {
     pub answer: crate::stops::types::StopAnswer,
 }
 
+/// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PreparedShapeId(pub usize);
+
 /// Table representation and scratch lent to the active worker operation.
 pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     /// Worker-owned representation and reusable table memory.
     pub store: S,
-    /// Published tables for the open file.
-    pub frame: Vec<NodeTable<TableHandle<S::Table>>>,
-    /// Plan nodes written into `frame` during the current file for sparse reset.
-    pub frame_dirty: Vec<crate::prepare::concepts::steps::types::PlanNodeId>,
+    /// Published tables for the open file, indexed by physical [`FrameSlot`] when colored.
+    pub frame: Vec<FrameSlotEntry<S::Table>>,
+    /// Physical frame slots written during the current file for sparse O(touched) reset.
+    pub frame_dirty: Vec<FrameSlot>,
+    /// Active frame slot coloring (shared `Arc<SlotColoring>` in canonical order, or `Identity`).
+    pub coloring: FrameColoring,
+    /// Debug-only tracker catching any use-after-release of a statically released per-file node.
+    #[cfg(debug_assertions)]
+    pub released_nodes: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::PlanNodeId>,
     /// Epoch-stamped row-free stop answers by plan node.
     pub known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
     pub known_epoch: StopEpoch,
     /// Relations populated for this file.
     pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
-    /// Request-lifetime results kept across file transitions.
-    pub constants: Vec<NodeTable<TableHandle<S::Table>>>,
-    /// Nodes whose consumers require a full materialized result.
-    pub protected: Vec<Retention>,
+    /// Request-lifetime results kept across file transitions (sparse deterministic map).
+    pub constants: std::collections::BTreeMap<
+        crate::prepare::concepts::steps::types::PlanNodeId,
+        NodeTable<TableHandle<S::Table>>,
+    >,
+    /// Nodes whose consumers require a full materialized result (sparse set).
+    pub protected: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::PlanNodeId>,
     /// Observable node and kernel execution totals.
     pub counts: RunCounts,
     /// Nodes counted as produced by this worker, across files.
@@ -211,10 +254,13 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::item::Walk,
     /// Worker-local adjacency and reachability scratch.
     pub graph: crate::kernels::schema::GraphScratch,
-    /// Store-specific prepared writer schemas by plan node.
-    pub prepared: Vec<Option<S::Prepared>>,
-    /// Prepared input projections for this worker, retained across files.
-    pub sources: rustc_hash::FxHashMap<SourceSlot, S::Prepared>,
+    /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
+    pub prepared_shapes: Vec<S::Prepared>,
+    /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
+    pub shape_index: rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
+    /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
+    pub prepared:
+        rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
 }

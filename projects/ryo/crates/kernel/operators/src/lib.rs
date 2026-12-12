@@ -52,9 +52,9 @@ pub use prepare::types::{LogicalProgram, PreparedProgram};
 pub use run::interface::{PlanInputs, RenderRows, Resources, Run};
 pub use run::types::FileBuffers;
 pub use run::types::{
-    AdmittedSubjects, CapturePath, FactRows, FieldWords, HeldRows, NativeExtent, NodeRows,
-    NodeTable, OpenFileBytes, RenderOutcome, RenderRequest, RunCounts, RunPhase, StepCount,
-    TextCarriage,
+    AdmittedSubjects, CapturePath, ColoringFingerprint, FactRows, FieldWords, FrameColoring,
+    FrameSlot, HeldRows, NativeExtent, NodeRows, NodeTable, OpenFileBytes, RenderOutcome,
+    RenderRequest, RunCounts, RunPhase, SlotColoring, StepCount, TextCarriage,
 };
 pub use stops::types::StopAnswer;
 /// Bind and execute operator kernels.

@@ -8,8 +8,10 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{finish, gather_keys, output_shape, temporary_writer};
-use crate::run::types::{FileBuffers, NodeRows, RunPhase, SourceSlot, WriterSlot};
+use crate::run::concepts::writers::service::{
+    ensure_output_slot, finish, gather_keys, temporary_writer,
+};
+use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
 
 /// Resolve a key column through supported producer shapes.
@@ -76,11 +78,7 @@ where
     if producer.consumers != crate::prepare::types::Consumers::Single
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
-        || buffers
-            .as_ref()
-            .protected
-            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-            == Some(&crate::run::types::Retention::Complete)
+        || buffers.as_ref().protected.contains(id)
         || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
     {
         return Ok(None);
@@ -133,31 +131,15 @@ where
     else {
         return Err(OperatorFault::ShapeMismatch);
     };
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        lhs,
-        column,
-        keys.clone(),
-    )?;
-    let result = match gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 1.into(),
-        },
-        right_shape,
-        rhs,
-        right_column,
-        keys,
-    ) {
+    let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
+    let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
         Ok(right) => {
             let state = buffers.as_mut();
-            let combined = output_shape(&mut state.store, &mut state.prepared, id, &node.shape)
+            let slot = ensure_output_slot(state, id, &node.shape);
+            let combined = state
+                .prepared_shapes
+                .get(slot.0)
+                .ok_or(OperatorFault::NotRun)
                 .and_then(|prepared| {
                     let left_read = state.store.read(&left);
                     let right_read = state.store.read(&right);
@@ -182,7 +164,7 @@ where
 /// Gather the restricted left table for a nested antijoin if keys are smaller than `whole`.
 pub(crate) fn gather_anti_left<S>(
     buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
+    _id: PlanNodeId,
     node: &BoundNode,
     column: ColumnNumber,
     keys: S::DistinctKeys,
@@ -198,17 +180,7 @@ where
     let [left_shape, _] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        whole,
-        column,
-        keys,
-    )?;
+    let left = gather_keys(buffers, left_shape, whole, column, keys)?;
     Ok(Some(left))
 }
 
@@ -268,7 +240,7 @@ where
 /// Gather the restricted table for one select input using already-opened readers (zero extra `read`).
 pub(crate) fn gather_select_input<S>(
     buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
+    _id: PlanNodeId,
     node: &BoundNode,
     term: select::types::ProjectedColumn,
     keys: S::DistinctKeys,
@@ -294,18 +266,7 @@ where
     let Some(shape) = node.source_shapes.get(source) else {
         return Err(OperatorFault::MissingInput);
     };
-    gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: term.source,
-        },
-        shape,
-        selected,
-        term.column,
-        keys,
-    )
-    .map(Some)
+    gather_keys(buffers, shape, selected, term.column, keys).map(Some)
 }
 
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.

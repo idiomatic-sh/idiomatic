@@ -22,7 +22,7 @@ fn evaluates_demanded_node_and_records_step_counts() {
         ),
         StepScope::CrossFile
     );
-    let _recipe = cached_recipe(&mut work.worker, work.node, bound).expect("cached recipe lookup");
+    let _recipe = cached_recipe(&mut work.worker, work.node, bound);
     assert_eq!(usize::from(output_rows(&work.worker, &NodeTable::Empty)), 0);
     release_temporaries(&mut work.worker, 0.into());
     work.driver

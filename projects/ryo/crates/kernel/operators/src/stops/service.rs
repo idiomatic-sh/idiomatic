@@ -32,24 +32,6 @@ struct FactProbe<'a> {
     word: ryo_table::CellWord,
 }
 
-/// Whether a `known` stop decision depends only on immutable file facts or on live `stored()` state.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StopStability {
-    /// Derived purely from immutable file facts / syntax / tree witnesses; safe to cache in `known`.
-    Cacheable,
-    /// Derived from mutable live `stored()` node state; must not be cached across re-seeds.
-    Volatile,
-}
-
-/// Stop answer together with whether it may be stored in the per-file `known` memo.
-#[derive(Clone, Copy)]
-struct KnownCheck {
-    /// Early emptiness decision.
-    answer: StopAnswer,
-    /// Whether `answer` is safe to cache in `known`.
-    stability: StopStability,
-}
-
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
 pub struct StopsService<I> {
@@ -62,7 +44,8 @@ impl<I: Instruments> StopsService<I> {
         Self { instruments }
     }
 
-    /// Preceding producers form a DAG. Cache only file facts; live made/seeded tables are never cached.
+    /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
+    /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known<S>(
         program: &PreparedProgram,
         node: PlanNodeId,
@@ -74,32 +57,12 @@ impl<I: Instruments> StopsService<I> {
     where
         S: Tables,
     {
-        Self::known_checked(program, node, file, buffers, inputs, resources).answer
-    }
-
-    /// Evaluates early emptiness while tracking whether any live `stored()` state contributed.
-    fn known_checked<S>(
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        file: ryo_table::CellWord,
-        buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> KnownCheck
-    where
-        S: Tables,
-    {
         let index = crate::prepare::concepts::demands::service::plan_index(node).0;
         let bound = crate::prepare::service::bound_node(program, node);
         match crate::run::concepts::inputs::service::stored(buffers, node) {
-            NodeTable::Empty => {
-                return KnownCheck {
-                    answer: StopAnswer::Empty,
-                    stability: StopStability::Volatile,
-                };
-            }
+            NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
-                let answer = if usize::from(ryo_table::StoredRead::rows(
+                return if usize::from(ryo_table::StoredRead::rows(
                     &buffers.as_ref().store.read(table.as_ref()),
                 )) == 0
                 {
@@ -107,66 +70,52 @@ impl<I: Instruments> StopsService<I> {
                 } else {
                     StopAnswer::Proceed
                 };
-                return KnownCheck {
-                    answer,
-                    stability: StopStability::Volatile,
-                };
             }
             NodeTable::Absent => {}
         }
         if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
-            return KnownCheck {
-                answer: StopAnswer::Proceed,
-                stability: StopStability::Volatile,
-            };
+            return StopAnswer::Proceed;
         }
         let state = buffers.as_ref();
         if let Some(entry) = state.known.get(index)
             && entry.epoch == state.known_epoch
         {
-            return KnownCheck {
-                answer: entry.answer,
-                stability: StopStability::Cacheable,
-            };
+            return entry.answer;
         }
         let select = condition(bound);
-        let static_empty = select.is_some_and(|test| {
+        let known_empty = select.is_some_and(|test| {
             excludes(test, &mut |source, column, word| {
                 absent_kind(program, buffers, bound, inputs, source, column, word)
             }) == StopAnswer::Empty
         }) || select.is_some_and(|test| {
             crate::compare::service::file_rejection(test, file, resources).is_some()
-        }) || Self::empty_from_facts(
-            program, bound, select, buffers, inputs, resources,
-        ) == StopAnswer::Empty;
-        let result = if static_empty {
-            KnownCheck {
-                answer: StopAnswer::Empty,
-                stability: StopStability::Cacheable,
-            }
+        }) || Self::needs_known(program, bound, file, buffers, inputs, resources)
+            == StopAnswer::Empty
+            || Self::empty_from_facts(program, bound, select, buffers, inputs, resources)
+                == StopAnswer::Empty;
+        let decision = if known_empty {
+            StopAnswer::Empty
         } else {
-            Self::needs_known(program, bound, file, buffers, inputs, resources)
+            StopAnswer::Proceed
         };
-        if result.stability == StopStability::Cacheable {
-            let writable = buffers.as_mut();
-            let entry = crate::run::types::KnownStop {
-                epoch: writable.known_epoch,
-                answer: result.answer,
-            };
-            if let Some(slot) = writable.known.get_mut(index) {
-                *slot = entry;
-            } else {
-                writable.known.resize(
-                    index,
-                    crate::run::types::KnownStop {
-                        epoch: crate::run::types::StopEpoch(0),
-                        answer: StopAnswer::Proceed,
-                    },
-                );
-                writable.known.push(entry);
-            }
+        let writable = buffers.as_mut();
+        let entry = crate::run::types::KnownStop {
+            epoch: writable.known_epoch,
+            answer: decision,
+        };
+        if let Some(slot) = writable.known.get_mut(index) {
+            *slot = entry;
+        } else {
+            writable.known.resize(
+                index,
+                crate::run::types::KnownStop {
+                    epoch: crate::run::types::StopEpoch(0),
+                    answer: StopAnswer::Proceed,
+                },
+            );
+            writable.known.push(entry);
         }
-        result
+        decision
     }
 
     /// Check whether required upstream producers are already known empty in this file.
@@ -177,11 +126,10 @@ impl<I: Instruments> StopsService<I> {
         buffers: &mut FileBuffers<S>,
         inputs: &impl PlanInputs<S>,
         resources: &mut impl Resources,
-    ) -> KnownCheck
+    ) -> StopAnswer
     where
         S: Tables,
     {
-        let mut stability = StopStability::Cacheable;
         let empty = if matches!(
             bound.call,
             OperatorCall::Select(_)
@@ -191,38 +139,24 @@ impl<I: Instruments> StopsService<I> {
         ) {
             let mut any_empty = false;
             for source in &bound.producers {
-                if let Producer::Node(id) = source {
-                    let check = Self::known_checked(program, *id, file, buffers, inputs, resources);
-                    if check.stability == StopStability::Volatile {
-                        stability = StopStability::Volatile;
-                    }
-                    if check.answer == StopAnswer::Empty {
-                        any_empty = true;
-                        stability = check.stability;
-                        break;
-                    }
+                if let Producer::Node(id) = source
+                    && Self::known(program, *id, file, buffers, inputs, resources)
+                        == StopAnswer::Empty
+                {
+                    any_empty = true;
+                    break;
                 }
             }
             any_empty
         } else if matches!(bound.call, OperatorCall::Axis(_)) {
-            let mut any_empty = false;
-            for source in [bound.producers.first(), bound.producers.get(2)]
+            [bound.producers.first(), bound.producers.get(2)]
                 .into_iter()
                 .flatten()
-            {
-                if let Producer::Node(id) = source {
-                    let check = Self::known_checked(program, *id, file, buffers, inputs, resources);
-                    if check.stability == StopStability::Volatile {
-                        stability = StopStability::Volatile;
-                    }
-                    if check.answer == StopAnswer::Empty {
-                        any_empty = true;
-                        stability = check.stability;
-                        break;
-                    }
-                }
-            }
-            any_empty
+                .any(|source| {
+                    matches!(source, Producer::Node(id)
+                        if Self::known(program, *id, file, buffers, inputs, resources)
+                            == StopAnswer::Empty)
+                })
         } else if matches!(bound.call, OperatorCall::Union(_)) {
             if bound.producers.is_empty() {
                 false
@@ -231,12 +165,8 @@ impl<I: Instruments> StopsService<I> {
                 for source in &bound.producers {
                     let is_empty = match source {
                         Producer::Node(id) => {
-                            let check =
-                                Self::known_checked(program, *id, file, buffers, inputs, resources);
-                            if check.stability == StopStability::Volatile {
-                                stability = StopStability::Volatile;
-                            }
-                            check.answer == StopAnswer::Empty
+                            Self::known(program, *id, file, buffers, inputs, resources)
+                                == StopAnswer::Empty
                         }
                         Producer::Relation(_)
                         | Producer::Frontier(_)
@@ -252,19 +182,14 @@ impl<I: Instruments> StopsService<I> {
                 all_empty
             }
         } else if let Some(Producer::Node(id)) = required_producer(program, bound) {
-            let check = Self::known_checked(program, *id, file, buffers, inputs, resources);
-            stability = check.stability;
-            check.answer == StopAnswer::Empty
+            Self::known(program, *id, file, buffers, inputs, resources) == StopAnswer::Empty
         } else {
             false
         };
-        KnownCheck {
-            answer: if empty {
-                StopAnswer::Empty
-            } else {
-                StopAnswer::Proceed
-            },
-            stability,
+        if empty {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
         }
     }
 

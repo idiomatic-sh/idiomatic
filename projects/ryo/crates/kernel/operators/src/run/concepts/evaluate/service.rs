@@ -43,7 +43,7 @@ pub(crate) fn cached_recipe<S>(
     buffers: &mut FileBuffers<S>,
     id: PlanNodeId,
     node: &BoundNode,
-) -> Result<Option<Arc<PreparedStep>>, OperatorFault>
+) -> Option<Arc<PreparedStep>>
 where
     S: Tables,
 {
@@ -62,14 +62,10 @@ where
             .map(Arc::clone)
     };
     if found.is_some() {
-        let _prepared = crate::run::concepts::writers::service::output_shape(
-            &mut state.store,
-            &mut state.prepared,
-            id,
-            &node.shape,
-        )?;
+        let _slot =
+            crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
     }
-    Ok(found)
+    found
 }
 
 /// Store a freshly prepared worker-local step recipe and ensure its output shape is prepared.
@@ -100,12 +96,7 @@ where
     };
     let bound = Arc::new(step);
     *slot = Some(Arc::clone(&bound));
-    let _prepared = crate::run::concepts::writers::service::output_shape(
-        &mut state.store,
-        &mut state.prepared,
-        id,
-        &node.shape,
-    )?;
+    let _slot = crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
     Ok(bound)
 }
 
@@ -193,16 +184,29 @@ fn release_single_consumers<S>(
         };
         if producer.consumers != crate::prepare::types::Consumers::Single
             || producer.lifetime != StepScope::PerFile
-            || state.protected.get(ordinal) == Some(&crate::run::types::Retention::Complete)
+            || state.protected.contains(&input)
         {
             continue;
         }
-        if let Some(slot) = state.frame.get_mut(ordinal)
-            && matches!(slot, NodeTable::Materialized(_))
-            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
-            && let TableHandle::Owned(table) = handle
+        let slot_idx = usize::try_from(
+            crate::run::concepts::inputs::service::frame_slot_of(
+                &state.coloring,
+                &state.protected,
+                input,
+            )
+            .0,
+        )
+        .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == input
+            && matches!(entry.value, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
         {
-            state.store.release(table);
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let TableHandle::Owned(table) = handle {
+                state.store.release(table);
+            }
         }
     }
 }
@@ -290,7 +294,7 @@ macro_rules! evaluate_demanded {
             } else {
                 None
             };
-            let step = if let Some(found) = cached_recipe($buffers, $node, bound)? {
+            let step = if let Some(found) = cached_recipe($buffers, $node, bound) {
                 found
             } else {
                 let shapes = bound.source_shapes.iter().collect::<Vec<_>>();

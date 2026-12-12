@@ -536,7 +536,7 @@ pub(crate) fn run_contents_pass_unmeasured<F>(
             plan,
             excluded,
             file.parse(),
-            partials,
+            &partials,
             scratch,
             verdict,
         );
@@ -629,7 +629,7 @@ where
                 plan,
                 excluded,
                 file.parse(),
-                partials,
+                &partials,
                 scratch,
                 verdict,
             ) == Presence::Present

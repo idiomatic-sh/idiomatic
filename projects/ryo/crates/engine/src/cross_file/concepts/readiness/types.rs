@@ -8,11 +8,12 @@ use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::{Bytes, FilePath};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::{Programs, RuleCoverage};
 use ryo_relations::FileId;
-use ryo_table::Tables;
+use ryo_table::{Count, Tables};
+use std::collections::VecDeque;
 
 /// Whether a rule's plan is cut across per-file and cross-file phases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,12 +72,34 @@ where
     pub joined: &'a JoinedHandovers<S>,
 }
 
-/// Per-shard locator cache keeping one `Locate` clone per file ID and calling `next_file` once.
-pub(crate) struct LocateCache<L, I> {
+/// Per-file `Locate` table owning the template locator and measuring adapter.
+pub(crate) struct PerFileLocators<L, I> {
     /// Template locator cloned once per newly seen file.
     pub template: L,
     /// Active per-file locators keyed by joined file ordinal.
     pub per_file: FxHashMap<FileId, L>,
     /// Measuring adapter recording `cross_file.locate.next_file`.
     pub instruments: I,
+}
+
+/// Outcome of lazily reading one on-disk file's bytes for cross-file span location.
+pub(crate) enum CachedDiskSource {
+    /// Source bytes read cleanly and retained within the shard's byte budget.
+    Bytes(Bytes),
+    /// Source bytes could not be read; negatively cached to avoid per-row retry I/O.
+    Unavailable,
+}
+
+/// Per-shard locator cache keeping one `Locate` clone per file ID and byte-budgeted lazy disk bytes.
+pub(crate) struct LocateCache<L, I> {
+    /// Per-file locator table.
+    pub locators: PerFileLocators<L, I>,
+    /// Lazily loaded disk bytes (or negative `Unavailable` tombstones) for files emitting cross-file findings.
+    pub on_disk_bytes: FxHashMap<FileId, CachedDiskSource>,
+    /// FIFO insertion order of resident `CachedDiskSource::Bytes` entries for bounded eviction.
+    pub on_disk_order: VecDeque<FileId>,
+    /// Cumulative byte count of resident `CachedDiskSource::Bytes` entries.
+    pub on_disk_bytes_total: Count,
+    /// Per-shard byte budget above which oldest resident disk byte entries are evicted.
+    pub on_disk_byte_budget: Count,
 }

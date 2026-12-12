@@ -47,7 +47,7 @@ use crate::run::service::{RunService, publish};
 use crate::run::types::NodeTable;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
-use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead, TableRead, TableWrite, Tables};
+use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead as _, TableRead, TableWrite, Tables};
 use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
@@ -591,7 +591,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(None);
         };
         let bound = bound_node(run.program, id)?;
-        let step = if let Some(found) = cached_recipe(run.buffers, id, bound)? {
+        let step = if let Some(found) = cached_recipe(run.buffers, id, bound) {
             found
         } else {
             let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
@@ -608,8 +608,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(filtered);
             return Err(OperatorFault::WrongOperation);
         };
-        let room = run.buffers.as_ref().store.read(&filtered).rows();
-        let result = match writer(run.buffers, id, room) {
+        let result = match writer(run.buffers, id, 0.into()) {
             Ok(mut out) => {
                 let outcome = {
                     let state = run.buffers.as_mut();
@@ -672,11 +671,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 crate::kernels::concepts::band::schema::PairPhase::CrossFile
             }
         };
-        let mut out = writer(
-            run.buffers,
-            run.node,
-            sources.first().map_or(0.into(), StoredRead::rows),
-        )?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
             self.instruments
                 .enter(crate::kernels::constants::SELECT_BAND.into())

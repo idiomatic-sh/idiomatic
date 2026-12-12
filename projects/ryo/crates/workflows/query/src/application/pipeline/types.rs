@@ -17,7 +17,7 @@ use crate::domain::answer_codec::types::{
 };
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
-use crate::domain::route::types::{OverlayEntry, SourceText};
+use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, SourceText};
 use crate::outbound::cache::types::{KeptKey, ScopeIndex};
 use crate::outbound::corpus::types::{
     CorpusListing, FileExecutable, OwnedCorpusEntry, ProjectAuthorityInputs, ReadFailure,
@@ -366,13 +366,38 @@ pub(super) struct HeldReadFailure {
 /// Owned file bytes retained across cache key derivation, scan, and cross-file execution.
 pub(super) struct HeldBytes(pub(super) Vec<u8>);
 
-/// Snapshot of physical disk observations recorded during one slot execution.
+/// Where a [`HeldFile`]'s bytes live between admission, per-file scanning, and cross-file location.
+pub(super) enum HeldSource {
+    /// Bytes held directly in memory (given sources and overlays).
+    Resident(HeldBytes),
+    /// Disk file read on demand by workers during scanning and lazily during cross-file location.
+    OnDisk {
+        /// Corpus entry (stamped or listed) handed to `CorpusPort::read`.
+        entry: OwnedCorpusEntry,
+        /// Observed byte length used for shard routing before reading file contents.
+        length: ByteLength,
+    },
+    /// File could not be read or does not exist in a given-only corpus.
+    Unavailable,
+}
+
+/// Worker-time read failure observed when streaming a [`HeldSource::OnDisk`] file during scanning.
+pub(super) struct WorkerReadFailure {
+    /// Canonical file index within the slot.
+    pub(super) file_index: FileIndex,
+    /// Recorded failure kind and engine-compatible reason.
+    pub(super) failure: HeldReadFailure,
+}
+
+/// Snapshot of physical disk observations and cross-file lazy read failures recorded during one slot execution.
 #[derive(Default)]
 pub(super) struct RecordedObservations {
     /// Deterministic map of observed relative UTF-8 paths to their observed states.
     pub(super) entries: BTreeMap<FilePath, ObservedEntryState>,
-    /// Whether any non-UTF-8 path was observed on disk.
+    /// Whether any non-UTF-8 path or over-budget record was observed on disk.
     pub(super) completeness: ObservationCompleteness,
+    /// Cross-file lazy on-disk read failures and digest mismatches merged into slot unread/eligibility.
+    pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
 }
 
 /// Thread-safe recorder capturing every physical disk `observe_entry` probe made during a slot.
@@ -414,9 +439,9 @@ pub(super) struct ListedSlot {
 pub(super) struct HeldFile {
     /// Repository-relative path.
     pub(super) path: FilePath,
-    /// Optional bytes when successfully read.
-    pub(super) bytes: Option<HeldBytes>,
-    /// Failure record if reading failed.
+    /// Resident bytes, deferred disk entry, or unavailable marker.
+    pub(super) source: HeldSource,
+    /// Failure record if reading failed during admission.
     pub(super) failure: Option<HeldReadFailure>,
     /// Effective executable permission for the engine.
     pub(super) executable: EngineExecutable,
@@ -554,6 +579,18 @@ pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handovers for cross-file evaluation.
     pub(super) handovers: Vec<Handover<S>>,
+    /// Worker-time read failures observed when reading deferred disk files.
+    pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
+}
+
+/// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
+pub(super) struct ExecutedSlotOutputs<'a, S: ryo_table::Tables> {
+    /// Ordered per-file outcomes from parallel scan shards.
+    pub(super) file_outcomes: &'a [FileOutcomes<S>],
+    /// Closed cross-file rule answers produced by the cross-file phase.
+    pub(super) closed_answers: &'a [ryo_engine::CrossFileAnswer<S>],
+    /// Worker-time read failures observed when reading deferred disk files.
+    pub(super) worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
 }
 
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
@@ -566,4 +603,8 @@ pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     pub(super) counters: ScanCounters,
     /// Preparation counters observed once on worker open.
     pub(super) open_counters: OpenCounters,
+    /// Worker-time physical file reads performed for deferred disk sources.
+    pub(super) reads: Count,
+    /// Worker-time read failures observed for deferred disk sources.
+    pub(super) read_failures: Vec<WorkerReadFailure>,
 }

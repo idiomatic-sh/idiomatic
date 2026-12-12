@@ -46,11 +46,7 @@ where
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
     if closure_node.consumers != crate::prepare::types::Consumers::Single
-        || buffers
-            .as_ref()
-            .protected
-            .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)
-            == Some(&crate::run::types::Retention::Complete)
+        || buffers.as_ref().protected.contains(closure_id)
         || !matches!(
             crate::run::service::rows(buffers, *closure_id),
             NodeRows::Absent

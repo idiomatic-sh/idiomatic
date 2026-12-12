@@ -15,6 +15,7 @@ use super::concepts::population::types::{
 };
 use super::concepts::project_collect::service::ProjectCollectService;
 use super::concepts::project_collect::types::ClosedCollectRequest;
+use super::concepts::source_read::interface::CrossFileSource;
 use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
@@ -334,7 +335,7 @@ where
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + CrossFileSource,
     {
         let phase_start = self.instruments.enter(CrossFilePoint::CrossFile.into());
         let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));

@@ -20,10 +20,11 @@ use crate::scan::concepts::file_relations::types::{
     NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, ReleaseSchedule, ScanScratch, ScanScratchCore,
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ScanScratch,
+    ScanScratchCore,
 };
 use crate::scan::concepts::outcomes::types::{
-    FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
+    BindingPlace, FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
 };
 use crate::scan::concepts::rule_dispatch::service::{RuleDispatchService, flush_buffer_counts};
 use crate::scan::concepts::rule_dispatch::types::{
@@ -896,6 +897,12 @@ where
             loop_ctx.file.language,
             state.shared,
         );
+        apply_group_coloring(
+            state.groups,
+            state.shared,
+            loop_ctx.file.language,
+            canonical_order,
+        );
         let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
@@ -912,6 +919,16 @@ where
                 };
                 sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
             }
+            if canonical_order == BindingOrder::Canonical {
+                advance_group_release(
+                    state.shared,
+                    state.groups,
+                    loop_ctx.file.language,
+                    enabled.binding,
+                    ReleasePhase::BeforeBinding,
+                    &mut next_unreleased,
+                );
+            }
             let before_certified = state.counters.certified;
             self.dispatch.evaluate_enabled_rule(
                 Count::from(rule_idx),
@@ -924,32 +941,15 @@ where
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
-            if canonical_order == BindingOrder::Canonical
-                && let Some(spec) = state
-                    .shared
-                    .state()
-                    .bindings
-                    .get(usize::from(enabled.binding.0))
-            {
-                let key = GroupKey {
-                    load: spec.load,
-                    language: loop_ctx.file.language,
-                };
-                if let (Some(group), Some(worker_group)) = (
-                    state.shared.state().groups.get(&key),
-                    state.groups.get_mut(&key),
-                ) && let Some(&binding_num) = group.place_to_binding.get(&enabled.binding)
-                {
-                    release_turns_through(
-                        &group.release_schedule,
-                        &mut worker_group.buffers,
-                        key,
-                        crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(
-                            binding_num.0,
-                        )),
-                        &mut next_unreleased,
-                    );
-                }
+            if canonical_order == BindingOrder::Canonical {
+                advance_group_release(
+                    state.shared,
+                    state.groups,
+                    loop_ctx.file.language,
+                    enabled.binding,
+                    ReleasePhase::AfterBinding,
+                    &mut next_unreleased,
+                );
             }
         }
         DispatchedRules {
@@ -958,6 +958,83 @@ where
             certified_rules,
         }
     }
+}
+
+/// Which boundary of a canonical binding's execution is releasing expired frame slots.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReleasePhase {
+    /// Before evaluating the binding, release slots expired by skipped predecessor bindings.
+    BeforeBinding,
+    /// After evaluating the binding, release slots whose last turn is this binding.
+    AfterBinding,
+}
+
+/// Configures the active frame slot coloring on every prepared group matching `language`.
+fn apply_group_coloring<S, H>(
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    shared: &FrozenScan<'_, H>,
+    language: FileLanguage,
+    canonical_order: BindingOrder,
+) where
+    S: Tables,
+{
+    for (key, worker_group) in groups.iter_mut() {
+        if key.language != language {
+            continue;
+        }
+        let coloring = if canonical_order == BindingOrder::Canonical
+            && let Some(group) = shared.state().groups.get(key)
+        {
+            group.release_schedule.coloring.clone()
+        } else {
+            ryo_operators::FrameColoring::Identity
+        };
+        ryo_operators::run::service::set_coloring(&mut worker_group.buffers, coloring);
+    }
+}
+
+/// Releases expired frame slots for `binding`'s prepared group at `phase`.
+fn advance_group_release<S, H>(
+    shared: &FrozenScan<'_, H>,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    language: FileLanguage,
+    binding: BindingPlace,
+    phase: ReleasePhase,
+    next_unreleased: &mut Vec<GroupTurnCursor>,
+) where
+    S: Tables,
+{
+    let Some(spec) = shared.state().bindings.get(usize::from(binding.0)) else {
+        return;
+    };
+    let key = GroupKey {
+        load: spec.load,
+        language,
+    };
+    let (Some(group), Some(worker_group)) = (shared.state().groups.get(&key), groups.get_mut(&key))
+    else {
+        return;
+    };
+    let Some(&binding_num) = group.place_to_binding.get(&binding) else {
+        return;
+    };
+    let ordinal = usize::from(binding_num.0);
+    let target = match phase {
+        ReleasePhase::BeforeBinding => {
+            let Some(prev) = ordinal.checked_sub(1_usize) else {
+                return;
+            };
+            prev
+        }
+        ReleasePhase::AfterBinding => ordinal,
+    };
+    release_turns_through(
+        &group.release_schedule,
+        &mut worker_group.buffers,
+        key,
+        crate::scan::concepts::file_visit::types::ReleaseTurn(target),
+        next_unreleased,
+    );
 }
 
 /// Whether enabled rules visit each prepared group's bindings in strictly ascending order.

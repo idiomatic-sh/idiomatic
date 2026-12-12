@@ -4,7 +4,7 @@
 use super::interface::ScreeningPass;
 use super::types::{
     FieldVocabulary, FileLend, GroupProjectionBuffers, GroupScreenContext, GroupViewInputs,
-    LazyScreenHandles, LendState, LentWalk, ScreenFallbackMaps, ScreenedFile, ScreenedRule,
+    LazyScreenHandles, LendState, LentWalk, ScreenedFile, ScreenedRule,
 };
 use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -27,7 +27,7 @@ use ryo_language::{
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
-use ryo_relations::{LanguageName, NO_SYMBOL, Relation};
+use ryo_relations::{LanguageName, NO_SYMBOL};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Locate, TreeRead as _};
@@ -136,7 +136,7 @@ pub(crate) fn refresh_file_fields<F>(
     }
 }
 
-/// Builds a `FileInputs` view over `inputs` and `fallback` for `Screen::contents`/`checks`.
+/// Builds a `FileInputs` view over `inputs` for `Screen::contents`/`checks`.
 #[must_use = "Pass the built FileInputs view into Screen::contents or Screen::checks."]
 fn make_screen_view<'a, 'f, S, F>(
     inputs: &'a GroupViewInputs<'a, S>,
@@ -144,7 +144,6 @@ fn make_screen_view<'a, 'f, S, F>(
     cache: &'a FileFactCache<S>,
     run_words: RunWordsView<'a>,
     lazy: Option<LazyScreenHandles<'a, 'f, S, F>>,
-    fallback: &ScreenFallbackMaps<'a>,
 ) -> FileInputs<'a, 'f, S, F>
 where
     S: Tables,
@@ -178,7 +177,6 @@ where
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: fallback.partial_snapshot,
         run_words_view: run_words,
         lazy_buffers,
         refusal_out: None,
@@ -364,16 +362,12 @@ where
     {
         let contents_start = self.instruments.enter(ScanPoint::ScanContents.into());
         if matches!(file.read, FileRead::Available { .. }) {
-            let fallback = ScreenFallbackMaps {
-                partial_snapshot: &[],
-            };
             let view = make_screen_view::<S, F>(
                 view_inputs,
                 tree,
                 &worker_group.fact_cache,
                 RunWordsView::Borrowed(&worker_group.dictionary),
                 None,
-                &fallback,
             );
             self.screen.contents(
                 &view_inputs.group.screens,
@@ -415,15 +409,6 @@ where
             literal_positions: Count::from(0_usize),
         };
         if view_inputs.lend_state.parse == ParseRecovery::Whole {
-            let partial_rels: Vec<Relation> = worker_group
-                .fact_cache
-                .partials_snapshot()
-                .into_iter()
-                .filter_map(|partial| partial.catalog_relation())
-                .collect();
-            let fallback = ScreenFallbackMaps {
-                partial_snapshot: &partial_rels,
-            };
             match lend {
                 FileLend::Lent(num_file) => {
                     let bounds = ExtentBounds {
@@ -454,7 +439,6 @@ where
                         &worker_group.fact_cache,
                         RunWordsView::Lazy(&run_words_cell),
                         Some(lazy),
-                        &fallback,
                     );
                     self.screen.checks(
                         &view_inputs.group.screens,
@@ -473,7 +457,6 @@ where
                         &worker_group.fact_cache,
                         RunWordsView::Borrowed(&worker_group.dictionary),
                         None,
-                        &fallback,
                     );
                     self.screen.checks(
                         &view_inputs.group.screens,
@@ -619,16 +602,12 @@ pub(super) fn with_checks_view_for_test<S, F, R>(
     empty_tree: &FileTree,
     lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<S>,
-    partial_rels: &[Relation],
     visit: impl FnOnce(&FileInputs<'_, '_, S, F>, &mut crate::screen::types::ScreenScratch) -> R,
 ) -> R
 where
     S: Tables,
     F: FactAccess,
 {
-    let fallback = ScreenFallbackMaps {
-        partial_snapshot: partial_rels,
-    };
     match lend {
         FileLend::Lent(num_file) => {
             let bounds = ExtentBounds {
@@ -658,7 +637,6 @@ where
                 &worker_group.fact_cache,
                 RunWordsView::Lazy(&run_words_cell),
                 Some(lazy),
-                &fallback,
             );
             let out = visit(&view, &mut worker_group.screen_scratch);
             worker_group.file_word_cache = word_cache_cell.into_inner();
@@ -671,7 +649,6 @@ where
                 &worker_group.fact_cache,
                 RunWordsView::Borrowed(&worker_group.dictionary),
                 None,
-                &fallback,
             );
             visit(&view, &mut worker_group.screen_scratch)
         }
@@ -704,6 +681,11 @@ where
                 verdict: Verdict::Run,
             })
             .collect();
+        let Some(core) = scratch.core_mut() else {
+            return ScreenedFile::new(results);
+        };
+        core.last_distinct_pairs = Count::from(0_usize);
+        core.last_literal_positions = Count::from(0_usize);
         if results.is_empty() {
             return ScreenedFile::new(results);
         }
@@ -713,12 +695,6 @@ where
             FileRead::Available { bytes, .. } => bytes,
             FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
         };
-
-        let Some(core) = scratch.core_mut() else {
-            return ScreenedFile::new(results);
-        };
-        core.last_distinct_pairs = Count::from(0_usize);
-        core.last_literal_positions = Count::from(0_usize);
 
         let shared = core.shared;
         let language_name = match file.language {

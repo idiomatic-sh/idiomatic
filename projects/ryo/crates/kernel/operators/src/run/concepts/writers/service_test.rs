@@ -20,3 +20,39 @@ fn allocates_temporary_and_empty_tables() {
     let empty = empty_source(&mut buffers, 0.into(), &shape).expect("empty source");
     assert_eq!(usize::from(empty.rows()), 0);
 }
+
+#[test]
+fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
+    let mut buffers = crate::run::service::worker(Store::<false>::default());
+    let shape_a = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    let shape_b = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("id").into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: String::from("name").into(),
+            kind: CellKind::Symbol,
+        },
+    ]);
+    for idx in 0_u32..32_u32 {
+        let shape = if idx % 2 == 0 { &shape_a } else { &shape_b };
+        let _w = temporary_writer(
+            &mut buffers,
+            WriterSlot::Output(idx.into()),
+            shape,
+            0.into(),
+        )
+        .expect("output writer");
+        let _s = temporary_writer(&mut buffers, WriterSlot::Source, shape, 0.into())
+            .expect("source writer");
+    }
+    assert_eq!(
+        buffers.as_ref().prepared_shapes.len(),
+        2,
+        "identical canonical shapes across 32 nodes and sources must prepare only once each"
+    );
+}

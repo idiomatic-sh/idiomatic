@@ -1,14 +1,19 @@
 //! Request readiness, withheld checks, path validation, closed plan verification, Decision 22
 //! candidate span placement, and per-file `LocateCache` operations.
 
-use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
+use super::types::{
+    CachedDiskSource, CutPresence, LocateCache, PerFileLocators, ReadinessRequest, ReadinessVerdict,
+};
+use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::concepts::source_read::interface::CrossFileSource;
+use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{
-    MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN, MSG_UNDECLARED_PATH_PREFIX,
-    MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
+    LOCATE_DISK_BYTE_BUDGET, MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN,
+    MSG_UNDECLARED_PATH_PREFIX, MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
 };
 use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile};
 use crate::scan::concepts::answers::types::AnswerPlace;
@@ -28,26 +33,18 @@ use ryo_relations::{
     Catalog, FileId, Missing, NO_SPAN, NameRef, RelationName, RelationsItem as _,
     filesystem_file::FilesystemFile,
 };
-use ryo_table::{CellKind, Offset, RowNumber, Shape, StoredRead as _, Tables};
+use ryo_table::{CellKind, CellWord, Count, Offset, RowNumber, Shape, StoredRead as _, Tables};
 use ryo_tree::{Line, LineColumn, Locate, Place, PlaceBytes};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-impl<L, I> LocateCache<L, I>
+impl<L, I> PerFileLocators<L, I>
 where
     L: Locate + Clone,
     I: Instruments,
 {
-    /// Starts an empty per-file locator cache from `template` and `instruments`.
-    pub(crate) fn new(template: L, instruments: I) -> Self {
-        Self {
-            template,
-            per_file: FxHashMap::default(),
-            instruments,
-        }
-    }
-
-    /// Locates byte `offset` in `file` using `bytes`, calling `next_file` once on first visit.
+    /// Locates byte `offset` in `file` using `bytes`, cloning `template` and calling `next_file`
+    /// once on first visit.
     pub(crate) fn locate(
         &mut self,
         file: FileId,
@@ -72,6 +69,82 @@ where
             },
         }
     }
+}
+
+impl<L, I> LocateCache<L, I>
+where
+    L: Locate + Clone,
+    I: Instruments,
+{
+    /// Starts an empty per-file locator cache from `template` and `instruments`.
+    pub(crate) fn new(template: L, instruments: I) -> Self {
+        Self::with_byte_budget(template, instruments, Count::from(LOCATE_DISK_BYTE_BUDGET))
+    }
+
+    /// Starts an empty per-file locator cache with an explicit resident disk-byte eviction budget.
+    pub(crate) fn with_byte_budget(template: L, instruments: I, byte_budget: Count) -> Self {
+        Self {
+            locators: PerFileLocators {
+                template,
+                per_file: FxHashMap::default(),
+                instruments,
+            },
+            on_disk_bytes: FxHashMap::default(),
+            on_disk_order: VecDeque::new(),
+            on_disk_bytes_total: Count::from(0_usize),
+            on_disk_byte_budget: byte_budget,
+        }
+    }
+
+    /// Ensures `file_id` has an entry in `on_disk_bytes`, reading once via `observe` if uncached.
+    fn ensure_disk_source<O>(&mut self, file_id: FileId, path: SourcePath<'_>, observe: &O)
+    where
+        O: CrossFileSource,
+    {
+        if self.on_disk_bytes.contains_key(&file_id) {
+            return;
+        }
+        match observe.read_bytes(path) {
+            ProjectSource::Bytes(loaded) => self.cache_disk_bytes(file_id, loaded),
+            ProjectSource::Unavailable => {
+                let _prev = self
+                    .on_disk_bytes
+                    .insert(file_id, CachedDiskSource::Unavailable);
+            }
+        }
+    }
+
+    /// Evicts oldest resident `CachedDiskSource::Bytes` entries until adding `incoming_len`
+    /// fits within `on_disk_byte_budget` (or no prior entries remain), then records `loaded`.
+    fn cache_disk_bytes(&mut self, file_id: FileId, loaded: ryo_language::Bytes) {
+        let incoming_len = <&[u8]>::from(loaded.as_slice()).len();
+        let budget = usize::from(self.on_disk_byte_budget);
+        let mut total = usize::from(self.on_disk_bytes_total);
+        while total.saturating_add(incoming_len) > budget {
+            let Some(evict_id) = self.on_disk_order.pop_front() else {
+                break;
+            };
+            if let Some(CachedDiskSource::Bytes(old)) = self.on_disk_bytes.remove(&evict_id) {
+                total = total.saturating_sub(<&[u8]>::from(old.as_slice()).len());
+            }
+        }
+        let _prev = self
+            .on_disk_bytes
+            .insert(file_id, CachedDiskSource::Bytes(loaded));
+        self.on_disk_order.push_back(file_id);
+        self.on_disk_bytes_total = Count::from(total.saturating_add(incoming_len));
+    }
+
+    /// Locates byte `offset` in `file` using `bytes`, calling `next_file` once on first visit.
+    #[cfg(test)]
+    pub(crate) fn locate(
+        &mut self,
+        file: FileId,
+        bytes: FileBytes<'_>,
+        offset: Offset,
+    ) -> AnswerPlace {
+        self.locators.locate(file, bytes, offset)
+    }
 
     /// Validates and locates every candidate row of `table` according to Decision 22:
     /// rejects reversed spans first (even on candidates discarded by deduplication), tries key spans
@@ -80,16 +153,18 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal::Answer`] if any span cell has `end < start`.
-    pub(crate) fn locate_emit_candidates<S>(
+    pub(crate) fn locate_emit_candidates<S, O>(
         &mut self,
         buffers: &mut FileBuffers<S>,
         table: &S::Table,
         shape: &Shape,
         emit: &BoundEmit,
-        file_bytes: &FxHashMap<FileId, FileBytes<'_>>,
+        file_sources: &FxHashMap<FileId, FileSource<'_>>,
+        observe: &O,
     ) -> Result<Vec<AnswerPlace>, FileRefusal>
     where
         S: Tables,
+        O: CrossFileSource,
     {
         let columns = ryo_table::table::service::columns(shape);
         let absent_span =
@@ -130,41 +205,40 @@ where
                 }
             }
 
-            let subj_raw = u64::from(reader.cell(rn, emit.subject));
-            let subj_file = if subj_raw == NULL_WORD {
-                None
-            } else {
-                match subj_kind {
-                    Some(CellKind::File) => match u32::try_from(subj_raw) {
-                        Ok(raw_id) => Some(FileId::from(raw_id)),
-                        Err(_) => None,
-                    },
-                    Some(CellKind::Node) => match u32::try_from(subj_raw >> 32_u32) {
-                        Ok(raw_id) => Some(FileId::from(raw_id)),
-                        Err(_) => None,
-                    },
-                    _ => None,
-                }
-            };
+            let subj_file = subject_file_of(subj_kind, reader.cell(rn, emit.subject));
 
             let mut answer_loc = AnswerPlace {
                 line: Line::from(0_u32),
                 column: LineColumn::from(0_u32),
             };
             if let Some(file_id) = subj_file
-                && let Some(&bytes) = file_bytes.get(&file_id)
+                && let Some(&source) = file_sources.get(&file_id)
             {
-                let raw_bytes: &[u8] = bytes.into();
-                for &col in &span_cols {
-                    let raw = u64::from(reader.cell(rn, col));
-                    if raw == NULL_WORD || raw == absent_span {
-                        continue;
-                    }
-                    let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
-                    let end = usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
-                    if end <= raw_bytes.len() {
-                        answer_loc = self.locate(file_id, bytes, Offset::from(start));
-                        break;
+                if let FileSource::OnDisk(path) = source {
+                    self.ensure_disk_source(file_id, path, observe);
+                }
+                let bytes_opt = match source {
+                    FileSource::Resident(bytes) => Some(bytes),
+                    FileSource::OnDisk(_) => match self.on_disk_bytes.get(&file_id) {
+                        Some(CachedDiskSource::Bytes(loaded)) => {
+                            Some(FileBytes::from(<&[u8]>::from(loaded.as_slice())))
+                        }
+                        Some(CachedDiskSource::Unavailable) | None => None,
+                    },
+                };
+                if let Some(bytes) = bytes_opt {
+                    let raw_bytes: &[u8] = bytes.into();
+                    for &col in &span_cols {
+                        let raw = u64::from(reader.cell(rn, col));
+                        if raw == NULL_WORD || raw == absent_span {
+                            continue;
+                        }
+                        let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
+                        let end = usize::try_from(raw & u64::from(u32::MAX)).unwrap_or(usize::MAX);
+                        if end <= raw_bytes.len() {
+                            answer_loc = self.locators.locate(file_id, bytes, Offset::from(start));
+                            break;
+                        }
                     }
                 }
             }
@@ -174,11 +248,32 @@ where
     }
 }
 
+/// Extracts the subject [`FileId`] from a `File` or `Node` cell word, or `None` when null/other.
+fn subject_file_of(subj_kind: Option<CellKind>, subj_word: CellWord) -> Option<FileId> {
+    let subj_raw = u64::from(subj_word);
+    if subj_raw == NULL_WORD {
+        return None;
+    }
+    match subj_kind {
+        Some(CellKind::File) => match u32::try_from(subj_raw) {
+            Ok(raw_id) => Some(FileId::from(raw_id)),
+            Err(_) => None,
+        },
+        Some(CellKind::Node) => match u32::try_from(subj_raw >> 32_u32) {
+            Ok(raw_id) => Some(FileId::from(raw_id)),
+            Err(_) => None,
+        },
+        _ => None,
+    }
+}
+
 /// Extracts the path of any [`RequestFile`] variant.
 #[must_use = "Use the file path to match inventory entries and report diagnostics."]
 pub(crate) fn request_file_path<'r>(file: &'r RequestFile<'r>) -> SourcePath<'r> {
     match file {
-        RequestFile::Read { path, .. } | RequestFile::Absent { path, .. } => *path,
+        RequestFile::Read { path, .. }
+        | RequestFile::OnDisk { path, .. }
+        | RequestFile::Absent { path, .. } => *path,
         RequestFile::Unread { refused, .. } => SourcePath::from(refused.path.as_ref()),
     }
 }
@@ -188,6 +283,7 @@ pub(crate) fn request_file_path<'r>(file: &'r RequestFile<'r>) -> SourcePath<'r>
 pub(crate) const fn request_file_id(file: &RequestFile<'_>) -> FileId {
     match *file {
         RequestFile::Read { file, .. }
+        | RequestFile::OnDisk { file, .. }
         | RequestFile::Unread { file, .. }
         | RequestFile::Absent { file, .. } => file,
     }

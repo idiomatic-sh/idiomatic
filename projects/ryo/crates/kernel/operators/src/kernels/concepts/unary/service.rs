@@ -27,18 +27,26 @@ where
         operation,
         Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_)
     ) {
-        let Some(prepared) = state
-            .prepared
-            .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-            .and_then(Option::as_ref)
-        else {
+        let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
+        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
         let mut out = state.store.write_prefix(prepared, source);
         out.append(source);
         return Ok(out);
     }
-    let room = if matches!(operation, Call::GroupCount(_) | Call::GroupDigest(_)) {
+    let room = if matches!(
+        operation,
+        Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMin(_)
+            | Call::GroupMax(_)
+            | Call::Project(_)
+            | Call::Capture(_)
+            | Call::SourceMatches(_)
+            | Call::Words(_)
+            | Call::Prefixes(_)
+    ) {
         0.into()
     } else {
         source.rows()

@@ -261,7 +261,7 @@ pub enum KeyReach {
 }
 
 /// One column of a shape.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeColumn {
     /// The column's name, checked once at prep.
     pub name: ColumnName,
