@@ -40,6 +40,8 @@ fn succeeds() {
     for (line, kind, argument) in [
         ("//go:build linux && arm64", "go:build", "linux && arm64"),
         ("//  +build  α,β  ", "+build", "α,β"),
+        ("//go:build\u{a0}linux\u{2003}", "go:build", "linux"),
+        ("//\u{2003}+build\u{2028}linux", "+build", "linux"),
         ("// ordinary", "", ""),
     ] {
         let found = ConstraintsService.written(ConstraintBytes(line.as_bytes()));
