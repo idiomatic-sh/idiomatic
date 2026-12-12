@@ -1,0 +1,2 @@
+[[File("package.json"), File(""), Name("axios"), Name("axios"), Name("normal"), Name(""), Flag(false), Name("registry"), Name("^1.7.2"), Flag(false), Name(""), Name(""), Name(""), Name(""), Name("catalog:"), Name("")]]
+partials None

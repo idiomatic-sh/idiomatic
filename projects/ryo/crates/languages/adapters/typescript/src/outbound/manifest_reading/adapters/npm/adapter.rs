@@ -10,20 +10,25 @@ use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 /// Reads a package manifest as npm and Yarn write it.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingNpmAdapter {
+pub(crate) struct ManifestReadingNpmAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
     /// The manifests of the run, which member globs select from.
     candidates: Vec<FilePath>,
 }
 
-impl ManifestReadingNpmAdapter {
+impl<I> ManifestReadingNpmAdapter<I> {
     /// The adapter over the manifests of the run.
     #[must_use = "constructs the npm/Yarn manifest reader"]
-    pub(crate) fn new(candidates: Vec<FilePath>) -> Self {
-        Self { candidates }
+    pub(crate) fn new(instruments: I, candidates: Vec<FilePath>) -> Self {
+        Self {
+            instruments,
+            candidates,
+        }
     }
 }
 
-impl ManifestReadingPort for ManifestReadingNpmAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingNpmAdapter<I> {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }
@@ -33,6 +38,13 @@ impl ManifestReadingPort for ManifestReadingNpmAdapter {
     }
 
     fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-        read(manifest, &self.candidates)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingNpmAdapter.declared)
+            )),
+            || read(manifest, &self.candidates),
+        )
     }
 }

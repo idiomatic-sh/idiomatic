@@ -41,7 +41,9 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     ProjectContract::new(
         QuietKit,
         ProjectPorts {
-            readers: crate::TypeScriptManifestReaders,
+            readers: crate::TypeScriptManifestReaders {
+                instruments: QuietKit,
+            },
             notes: postcard(QuietKit),
         },
     )

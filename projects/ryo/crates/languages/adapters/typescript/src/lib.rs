@@ -117,9 +117,12 @@ fn read_with_adapter<A>(
 
 /// Static composition of TypeScript's four manifest readers (`npm`, `pnpm`, `bun`, `tsconfig`).
 #[derive(Clone, Copy, Debug, Default)]
-struct TypeScriptManifestReaders;
+struct TypeScriptManifestReaders<I> {
+    /// Measuring kit supplied by the linked provider.
+    instruments: I,
+}
 
-impl ManifestReaders for TypeScriptManifestReaders {
+impl<I: Instruments> ManifestReaders for TypeScriptManifestReaders<I> {
     fn manifests(&self) -> &'static [ManifestName] {
         TYPESCRIPT_MANIFESTS
     }
@@ -131,10 +134,10 @@ impl ManifestReaders for TypeScriptManifestReaders {
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
     ) {
-        let npm_reader = npm(candidates.to_vec());
-        let pnpm_reader = pnpm(candidates.to_vec());
-        let bun_reader = bun();
-        let tsconfig_reader = tsconfig();
+        let npm_reader = npm(self.instruments.clone(), candidates.to_vec());
+        let pnpm_reader = pnpm(self.instruments.clone(), candidates.to_vec());
+        let bun_reader = bun(self.instruments.clone());
+        let tsconfig_reader = tsconfig(self.instruments.clone());
         for manifest in manifests {
             let file_name = manifest
                 .path
@@ -181,14 +184,16 @@ where
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
 fn build_project<I>(
     instruments: I,
-) -> ProjectContract<TypeScriptManifestReaders, impl outbound::notes::interface::NotesPort, I>
+) -> ProjectContract<TypeScriptManifestReaders<I>, impl outbound::notes::interface::NotesPort, I>
 where
     I: Instruments,
 {
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
-            readers: TypeScriptManifestReaders,
+            readers: TypeScriptManifestReaders {
+                instruments: instruments.clone(),
+            },
             notes: postcard(instruments),
         },
     )

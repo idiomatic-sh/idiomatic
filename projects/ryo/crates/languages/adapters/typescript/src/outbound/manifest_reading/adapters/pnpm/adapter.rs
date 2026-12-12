@@ -16,20 +16,25 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
 
 /// Reads the members and catalogs of a pnpm workspace.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPnpmAdapter {
+pub(crate) struct ManifestReadingPnpmAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
     /// The manifests of the run, which member globs select from.
     candidates: Vec<FilePath>,
 }
 
-impl ManifestReadingPnpmAdapter {
+impl<I> ManifestReadingPnpmAdapter<I> {
     /// The adapter over the manifests of the run.
     #[must_use = "constructs the pnpm workspace manifest reader"]
-    pub(crate) fn new(candidates: Vec<FilePath>) -> Self {
-        Self { candidates }
+    pub(crate) fn new(instruments: I, candidates: Vec<FilePath>) -> Self {
+        Self {
+            instruments,
+            candidates,
+        }
     }
 }
 
-impl ManifestReadingPort for ManifestReadingPnpmAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPnpmAdapter<I> {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }
@@ -42,6 +47,13 @@ impl ManifestReadingPort for ManifestReadingPnpmAdapter {
     }
 
     fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-        read(manifest, &self.candidates)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingPnpmAdapter.declared)
+            )),
+            || read(manifest, &self.candidates),
+        )
     }
 }
