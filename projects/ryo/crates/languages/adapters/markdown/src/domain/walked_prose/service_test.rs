@@ -64,7 +64,6 @@ fn parse(source: &[u8]) -> (FileTree, Decodings) {
         let mut builder = writer(&mut tree, Count::from(64_usize));
         pulldown_cmark(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(source),
-            SourcePath::from("a.md"),
             &mut decodings,
             &mut walk,
             &mut builder,

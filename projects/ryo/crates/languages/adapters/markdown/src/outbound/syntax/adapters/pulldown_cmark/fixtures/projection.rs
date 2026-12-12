@@ -10,9 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    Count, ElementForm, FileTree, Position, SourcePath, TreeRead as _, finished, writer,
-};
+use ryo_language::{Count, ElementForm, FileTree, Position, TreeRead as _, finished, writer};
 
 /// The nodes under `at`, each written `kind(held held)`, its tokens left out.
 pub(in super::super) fn nesting(elements: &FileTree, at: Position) -> String {
@@ -207,7 +205,6 @@ pub(in super::super) fn walked_table(text: &str) -> FileTree {
         }
         .read(
             SyntaxSource(text.as_bytes()),
-            SourcePath::from("a.md"),
             &mut decodings,
             &mut walk,
             &mut builder,

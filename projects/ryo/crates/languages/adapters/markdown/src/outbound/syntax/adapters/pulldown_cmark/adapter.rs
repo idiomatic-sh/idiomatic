@@ -22,8 +22,8 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance,
-    TreeWrite as _, Trees as _, TreesService,
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
+    Trees as _, TreesService,
 };
 
 /// The `pulldown_cmark` syntax adapter.
@@ -184,7 +184,6 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxPulldownCmarkAdapter<I> 
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        _at: SourcePath<'_>,
         decodings: &mut Decodings,
         walk: &mut WalkBuffers,
         builder: &mut FileTreeWriter<'_>,

@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, WalkBuffers};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
+use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
 
 /// What a row of the contract is given: Markdown text.
 type Input = &'static str;
@@ -64,7 +64,6 @@ fn with_table<T>(adapter: &impl SyntaxPort, text: &str, look: impl FnOnce(&FileT
     let mut builder = writer(&mut table, Count::from(64_usize));
     adapter.read(
         SyntaxSource(text.as_bytes()),
-        SourcePath::from("a.md"),
         &mut decodings,
         &mut walk,
         &mut builder,
