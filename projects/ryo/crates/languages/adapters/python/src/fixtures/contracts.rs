@@ -1,7 +1,9 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::domain::binding_facts::interface::BindingFacts as _;
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::packages::types::MetadataDemand;
@@ -85,6 +87,8 @@ pub(crate) fn walk() -> PythonWalk<
     let builder = crate::model_builder(QuietKit);
     PythonWalk {
         ports: WalkPorts {
+            bindings: crate::domain::binding_facts::service::BindingFactsService.writer(QuietKit),
+            lexical: crate::domain::lexical_facts::service::LexicalFactsService.writer(QuietKit),
             evaluations:
                 crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                     QuietKit,

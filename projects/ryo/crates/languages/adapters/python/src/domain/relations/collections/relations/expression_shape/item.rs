@@ -1,8 +1,10 @@
 //! Read lazily interned structural classes; never emit unknown classes that could compare equal.
 use crate::domain::model_view::types::PartState;
-use crate::domain::model_view::types::{PythonFile, PythonWalk};
+
+use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
 use crate::domain::shape_facts::service::ShapeFactsService;
 

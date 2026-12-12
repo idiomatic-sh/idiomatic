@@ -23,11 +23,13 @@ roles = ["input"]
 sha256 = "25d4f2a86deb5e2574bb3210b67bb24fcc4afb19f93a7b65a057daa874a9d18e"
 
 [components]
+"rows.binding_shadow" = "src/domain/binding_facts/service.rs"
 "fill.binding_shadow.key" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 "fill.binding_shadow.distinct.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 "fill.binding_shadow.py" = "src/domain/relations/collections/relations/binding_shadow/item.rs"
 
 [operations]
+"rows.binding_shadow" = 1
 "fill.binding_shadow.key" = 1
 "fill.binding_shadow.distinct.py" = 1
 "fill.binding_shadow.py" = 1
@@ -51,6 +53,7 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"rows.binding_shadow" = ["decoded-rows"]
 "fill.binding_shadow.key" = ["decoded-rows"]
 "fill.binding_shadow.distinct.py" = ["decoded-rows"]
 "fill.binding_shadow.py" = ["decoded-rows"]
@@ -160,5 +163,26 @@ counts = {}
 [[points]]
 operation = "fill.binding_shadow.key"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.binding_shadow" = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+
+[[points]]
+operation = "rows.binding_shadow"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.distinct.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows"
 calls = 1
 counts = {}

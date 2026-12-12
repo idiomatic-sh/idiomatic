@@ -1,8 +1,8 @@
 //! The `view` service of the model: free functions named by verb, with no IO and no ports.
 
+use super::interface::ModelView;
 use super::interface::SemanticsAccess;
-use super::interface::{BuildModel as _, ModelView};
-use super::types::{Built, ModelPart, ModelRead, PartState, PythonFile, SemanticModel};
+use super::types::{Built, ModelPart, ModelRead, PartState, SemanticModel};
 use crate::domain::model_declarations::interface::BuildDeclarations as _;
 use crate::domain::model_definitions::interface::BuildDefinitions as _;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
@@ -25,20 +25,6 @@ use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
 
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_schedule::types::ScheduleSource;
-
-impl<I: ryo_language::Instruments> SemanticsAccess for PythonFile<'_, I> {
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
-        let tree = self.syntax.tree;
-        self.builder.built(self.model, &mut self.built, part, tree);
-        ModelRead {
-            model: self.model,
-            table: self.syntax.table,
-            tree,
-            file: self.syntax.file,
-            syntax: self.syntax.completeness.syntax,
-        }
-    }
-}
 
 /// The `model_view` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]

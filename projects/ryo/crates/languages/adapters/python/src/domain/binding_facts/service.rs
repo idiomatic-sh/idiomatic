@@ -210,6 +210,14 @@ fn seed_declared_events(flow: &FlowModel, order: &mut ScheduleOrder) {
 pub(crate) struct BindingFactsService;
 
 impl BindingFacts for BindingFactsService {
+    type Writer<I: ryo_language::Instruments> = super::types::BindingWriter<I>;
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::BindingWriter { instruments }
+    }
+
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static> {
         NameText::from(match kind {
             FlowEventKind::Wildcard => vocabulary::WILDCARD,
@@ -262,23 +270,6 @@ impl BindingFacts for BindingFactsService {
         Some(read)
     }
 
-    fn binding_event_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingEventRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
-        };
-        let mut known = read.model.words.borrow_mut();
-        for event in &read.model.flow.events {
-            rows.write(event_row(read, words, &mut known, event));
-        }
-    }
-
     fn read_row(
         &self,
         read: ModelRead<'_>,
@@ -321,40 +312,6 @@ impl BindingFacts for BindingFactsService {
         }
     }
 
-    fn binding_read_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingReadRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
-        };
-        let mut known = read.model.words.borrow_mut();
-        for each in &read.model.flow.reads {
-            rows.write(BindingFactsService.read_row(read, words, &mut known, each));
-        }
-    }
-
-    fn binding_use_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingUseRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
-        };
-        let mut known = read.model.words.borrow_mut();
-        for each in &read.model.flow.uses {
-            rows.write(use_row(read, words, &mut known, each));
-        }
-    }
-
     fn shadow_row(
         &self,
         read: ModelRead<'_>,
@@ -378,23 +335,6 @@ impl BindingFacts for BindingFactsService {
                 NameText::from(relationship),
             ),
             file: read.file,
-        }
-    }
-
-    fn binding_shadow_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingShadowRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
-        };
-        let mut known = read.model.words.borrow_mut();
-        for each in &read.model.flow.shadows {
-            rows.write(BindingFactsService.shadow_row(read, words, &mut known, each));
         }
     }
 
@@ -427,7 +367,103 @@ impl BindingFacts for BindingFactsService {
             });
         });
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
+    for super::types::BindingWriter<I>
+{
+    fn binding_event_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BindingEventRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.binding_event_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            let mut known = read.model.words.borrow_mut();
+            for event in &read.model.flow.events {
+                rows.write(event_row(read, words, &mut known, event));
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn binding_read_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BindingReadRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.binding_read_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            let mut known = read.model.words.borrow_mut();
+            for each in &read.model.flow.reads {
+                rows.write(BindingFactsService.read_row(read, words, &mut known, each));
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn binding_use_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BindingUseRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.binding_use_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            let mut known = read.model.words.borrow_mut();
+            for each in &read.model.flow.uses {
+                rows.write(use_row(read, words, &mut known, each));
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn binding_shadow_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BindingShadowRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.binding_shadow_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            let mut known = read.model.words.borrow_mut();
+            for each in &read.model.flow.shadows {
+                rows.write(BindingFactsService.shadow_row(read, words, &mut known, each));
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
     fn lookup_scope_rows<V>(
         &self,
         file: &mut V,
@@ -436,15 +472,21 @@ impl BindingFacts for BindingFactsService {
     ) where
         V: SemanticsAccess,
     {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
-        };
-        let mut known = read.model.words.borrow_mut();
-        for each in &read.model.flow.reads {
-            BindingFactsService.path_rows(read, words, &mut known, each, rows);
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.lookup_scope_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            let mut known = read.model.words.borrow_mut();
+            for each in &read.model.flow.reads {
+                BindingFactsService.path_rows(read, words, &mut known, each, rows);
+            }
         }
+        self.instruments.leave(mark, &[]);
     }
-
     fn binding_resolution_rows<V>(
         &self,
         file: &mut V,
@@ -453,100 +495,109 @@ impl BindingFacts for BindingFactsService {
     ) where
         V: SemanticsAccess,
     {
-        let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) else {
-            return;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BindingWriter.binding_resolution_rows)
+            )));
+        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::Flow, rows) {
+            write_resolutions(read, words, rows);
+        }
+        self.instruments.leave(mark, &[]);
+    }
+}
+
+/// Preserve evaluation order while substituting the reaching bindings of deferred reads.
+fn write_resolutions(
+    read: ModelRead<'_>,
+    words: &mut Dictionary,
+    rows: &mut impl Rows<BindingResolutionRow>,
+) {
+    let mut known = read.model.words.borrow_mut();
+    let mut order = read.model.schedule_order.borrow_mut();
+    order.latest.clear();
+    order.lazy.clear();
+    order.rows.clear();
+    let flow = &read.model.flow;
+    seed_declared_events(flow, &mut order);
+    let mut cursor = 0_usize;
+    for (at, event) in flow.events.iter().enumerate() {
+        let key = NamespaceKey {
+            scope: event.scope,
+            name: event.name,
         };
-        let mut known = read.model.words.borrow_mut();
-        let mut order = read.model.schedule_order.borrow_mut();
-        order.latest.clear();
-        order.lazy.clear();
-        order.rows.clear();
-        let flow = &read.model.flow;
-        seed_declared_events(flow, &mut order);
-        let mut cursor = 0_usize;
-        for (at, event) in flow.events.iter().enumerate() {
-            let key = NamespaceKey {
-                scope: event.scope,
-                name: event.name,
-            };
-            match event.kind {
-                FlowEventKind::Read | FlowEventKind::Delete => {
-                    let mut found = None;
-                    while let Some(candidate) = flow.reads.get(cursor) {
-                        cursor = cursor.saturating_add(1);
-                        if candidate.at == event.at {
-                            found = Some(*candidate);
-                            break;
-                        }
-                    }
-                    let fallback = if event.kind == FlowEventKind::Delete {
-                        FlowContext::Deletion
-                    } else {
-                        FlowContext::Value
-                    };
-                    let each = FlowRead {
-                        at: event.at,
-                        name: event.name,
-                        scope: ModelLexicalService.scope_at(&read.model.lexical, event.at),
-                        phase: event.phase,
-                        context: found.map_or(fallback, |it| it.context),
-                        state: found.map_or(FlowReadState::Uncertain, |it| it.state),
-                    };
-                    if event.kind == FlowEventKind::Read
-                        && lazy_read(read, event.at) == ryo_language::Flag::Raised
-                    {
-                        order.lazy.push(LazyRead {
-                            ordinal: Count::from(at),
-                            read: each,
-                        });
-                    } else {
-                        resolution_rows_of(
-                            read,
-                            words,
-                            &mut known,
-                            &mut order,
-                            event.ordinal,
-                            &each,
-                        );
-                    }
-                    if event.kind == FlowEventKind::Delete {
-                        let _previous = order.latest.insert(key, Count::from(at));
+        match event.kind {
+            FlowEventKind::Read | FlowEventKind::Delete => {
+                let mut found = None;
+                while let Some(candidate) = flow.reads.get(cursor) {
+                    cursor = cursor.saturating_add(1);
+                    if candidate.at == event.at {
+                        found = Some(*candidate);
+                        break;
                     }
                 }
-                FlowEventKind::Bind | FlowEventKind::Annotation | FlowEventKind::Cleanup => {
+                let fallback = if event.kind == FlowEventKind::Delete {
+                    FlowContext::Deletion
+                } else {
+                    FlowContext::Value
+                };
+                let each = FlowRead {
+                    at: event.at,
+                    name: event.name,
+                    scope: ModelLexicalService.scope_at(&read.model.lexical, event.at),
+                    phase: event.phase,
+                    context: found.map_or(fallback, |it| it.context),
+                    state: found.map_or(FlowReadState::Uncertain, |it| it.state),
+                };
+                if event.kind == FlowEventKind::Read
+                    && lazy_read(read, event.at) == ryo_language::Flag::Raised
+                {
+                    order.lazy.push(LazyRead {
+                        ordinal: Count::from(at),
+                        read: each,
+                    });
+                } else {
+                    resolution_rows_of(read, words, &mut known, &mut order, event.ordinal, &each);
+                }
+                if event.kind == FlowEventKind::Delete {
                     let _previous = order.latest.insert(key, Count::from(at));
                 }
-                FlowEventKind::Global | FlowEventKind::Nonlocal => {
-                    let _previous = order.latest.insert(key, Count::from(at));
-                    if event.lexical != event.scope {
-                        let _declaring = order.latest.insert(
-                            NamespaceKey {
-                                scope: event.lexical,
-                                name: event.name,
-                            },
-                            Count::from(at),
-                        );
-                    }
+            }
+            FlowEventKind::Bind | FlowEventKind::Annotation | FlowEventKind::Cleanup => {
+                let _previous = order.latest.insert(key, Count::from(at));
+            }
+            FlowEventKind::Global | FlowEventKind::Nonlocal => {
+                let _previous = order.latest.insert(key, Count::from(at));
+                if event.lexical != event.scope {
+                    let _declaring = order.latest.insert(
+                        NamespaceKey {
+                            scope: event.lexical,
+                            name: event.name,
+                        },
+                        Count::from(at),
+                    );
                 }
-                FlowEventKind::Wildcard => {}
             }
+            FlowEventKind::Wildcard => {}
         }
-        if !order.lazy.is_empty() {
-            let lazy = std::mem::take(&mut order.lazy);
-            for item in &lazy {
-                let ordinal = flow.events.get(usize::from(item.ordinal)).map_or(
-                    ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
-                    |event| event.ordinal,
-                );
-                resolution_rows_of(read, words, &mut known, &mut order, ordinal, &item.read);
-            }
-            order.lazy = lazy;
-            order
-                .rows
-                .sort_by_key(|entry| (i64::from(entry.ordinal), i64::from(entry.row.depth)));
+    }
+    if !order.lazy.is_empty() {
+        let lazy = std::mem::take(&mut order.lazy);
+        for item in &lazy {
+            let ordinal = flow.events.get(usize::from(item.ordinal)).map_or(
+                ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+                |event| event.ordinal,
+            );
+            resolution_rows_of(read, words, &mut known, &mut order, ordinal, &item.read);
         }
-        for entry in &order.rows {
-            rows.write(entry.row);
-        }
+        order.lazy = lazy;
+        order
+            .rows
+            .sort_by_key(|entry| (i64::from(entry.ordinal), i64::from(entry.row.depth)));
+    }
+    for entry in &order.rows {
+        rows.write(entry.row);
     }
 }

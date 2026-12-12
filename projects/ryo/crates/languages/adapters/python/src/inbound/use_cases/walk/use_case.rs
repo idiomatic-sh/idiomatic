@@ -9,15 +9,16 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
+
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{
-    Analysed, PythonScratch, PythonWalk, PythonWalkFile, SemanticModel,
-};
+
+use crate::domain::model_view::types::{Analysed, PythonScratch, PythonWalk, SemanticModel};
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
 };
+use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::string_annotations::interface::StringAnnotations as _;
 use crate::domain::string_annotations::service::StringAnnotationsService;
@@ -102,6 +103,10 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
+    /// Binding writer for unkeyed demands.
+    pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
+    /// Lexical writer for unkeyed demands.
+    pub(crate) lexical: crate::domain::lexical_facts::types::LexicalWriter<I>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
     /// File-level evaluations writer.
@@ -430,6 +435,8 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
+                    bindings: &self.ports.bindings,
+                    lexical: &self.ports.lexical,
                     builder: &self.ports.builder,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,

@@ -12,11 +12,11 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::raw_format::interface::RawFormat as _;
 use crate::domain::raw_format::service::RawFormatService;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model::types::TextBuffer;
 

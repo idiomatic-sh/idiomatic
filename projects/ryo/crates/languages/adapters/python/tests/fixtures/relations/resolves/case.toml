@@ -18,11 +18,13 @@ roles = ["input"]
 sha256 = "673650f936cb3b0a2f93ce09d81be10748b1b203c19e8176b4eefc1964a0cf3a"
 
 [components]
+"rows.resolves" = "src/domain/lexical_facts/service.rs"
 "model.resolution" = "src/domain/model_resolution/service.rs"
 "fill.resolves.key" = "src/domain/relations/collections/relations/resolves/item.rs"
 "fill.resolves" = "src/domain/relations/collections/relations/resolves/item.rs"
 
 [operations]
+"rows.resolves" = 1
 "model.resolution" = 1
 "fill.resolves.key" = 1
 "fill.resolves" = 1
@@ -40,11 +42,13 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"rows.resolves" = ["decoded-rows"]
 "model.resolution" = ["decoded-rows"]
 "fill.resolves.key" = ["decoded-rows"]
 "fill.resolves" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.resolves" = "ryo_python::domain::lexical_facts::service::LexicalWriter.resolves_rows"
 "model.resolution" = "ryo_python::domain::model_resolution::service::ResolutionBuilder.build"
 
 [[points]]
@@ -104,5 +108,17 @@ counts = {}
 [[points]]
 operation = "fill.resolves.key"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.resolves"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.resolves_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.resolves_rows"
 calls = 1
 counts = {}

@@ -700,6 +700,17 @@ fn check_semantic_passes(
     });
     assert_eq!(walked, Ok(()), "semantic walk");
     assert_eq!(visits, 1, "one visited file");
+    for writer in [
+        "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows",
+        "ryo_python::domain::lexical_facts::service::LexicalWriter.resolves_rows",
+        "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows",
+    ] {
+        assert_eq!(
+            log.scope_count(writer),
+            2,
+            "each demand rewrites its output via {writer}"
+        );
+    }
     log.assert_balanced_and_reset("lazy semantic passes");
 }
 

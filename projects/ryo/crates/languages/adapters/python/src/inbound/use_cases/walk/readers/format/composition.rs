@@ -15,7 +15,7 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::format_syntax::constants::INCOMPLETE;
-use crate::domain::model_view::types::PythonFile;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::format_syntax::types::{
     DynamicInput, FormatArgument, FormatErrorKind, FormatParseResult, FormatProperty,

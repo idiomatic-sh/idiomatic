@@ -63,6 +63,7 @@ roles = ["expected"]
 sha256 = "6c5422ff73eb85843feff67206eb78411a177057a0bd15c930d55fa7c9775043"
 
 [components]
+"rows.binding_resolution" = "src/domain/binding_facts/service.rs"
 "fill.binding_resolution.c2.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
 "fill.binding_resolution.c3-conditional-delete.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
 "fill.binding_resolution.c3-delete.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
@@ -76,6 +77,7 @@ sha256 = "6c5422ff73eb85843feff67206eb78411a177057a0bd15c930d55fa7c9775043"
 "fill.binding_resolution.py" = "src/domain/relations/collections/relations/binding_resolution/item.rs"
 
 [operations]
+"rows.binding_resolution" = 1
 "fill.binding_resolution.c2.py" = 1
 "fill.binding_resolution.c3-conditional-delete.py" = 1
 "fill.binding_resolution.c3-delete.py" = 1
@@ -155,6 +157,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.binding_resolution" = ["decoded-rows"]
 "fill.binding_resolution.c2.py" = ["decoded-rows"]
 "fill.binding_resolution.c3-conditional-delete.py" = ["decoded-rows"]
 "fill.binding_resolution.c3-delete.py" = ["decoded-rows"]
@@ -560,5 +563,80 @@ counts = {}
 [[points]]
 operation = "fill.binding_resolution.py"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.binding_resolution" = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+
+[[points]]
+operation = "rows.binding_resolution"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c2.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-conditional-delete.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-delete.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-routed.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-method.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-outside.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c6.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c8.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c9.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows"
 calls = 1
 counts = {}

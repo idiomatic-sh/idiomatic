@@ -13,8 +13,8 @@ use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
-use crate::domain::model_view::types::PythonFile;
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::format_syntax::types::DynamicInput;
 use crate::domain::format_syntax::types::FormatInput;

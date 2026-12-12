@@ -2,11 +2,12 @@
 //! relation reports `FactAnswer::Partial` when `FlowState::Incomplete`.
 
 use super::super::service::fills_are_complete_of;
+use crate::domain::binding_facts::interface::BindingFacts as _;
+use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_view::types::{
-    Analysed, Built, FillBuffers, PartState, PythonFile, PythonWalk,
-};
+use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState, PythonWalk};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
@@ -28,6 +29,8 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
         let mut file = PythonFile {
+            bindings: &crate::domain::binding_facts::service::BindingFactsService.writer(QuietKit),
+            lexical: &crate::domain::lexical_facts::service::LexicalFactsService.writer(QuietKit),
             builder: &crate::model_builder(QuietKit),
             evaluations:
                 &crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(

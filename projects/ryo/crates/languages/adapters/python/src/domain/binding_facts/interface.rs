@@ -12,6 +12,13 @@ use ryo_language::{
 
 /// The `binding_facts` concept interface.
 pub(crate) trait BindingFacts {
+    /// A file writer constructed by the linked provider.
+    type Writer<I: ryo_language::Instruments>: WriteBindingFacts;
+    /// Bind once for all files handled by this provider.
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The word of an event's kind.
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static>;
 
@@ -32,15 +39,6 @@ pub(crate) trait BindingFacts {
     where
         V: SemanticsAccess;
 
-    /// Writes one row per binding event, in evaluation order.
-    fn binding_event_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingEventRow>,
-    ) where
-        V: SemanticsAccess;
-
     /// The row of one read: what the read is for and what can reach it.
     fn read_row(
         &self,
@@ -49,6 +47,37 @@ pub(crate) trait BindingFacts {
         known: &mut FactWords,
         each: &FlowRead,
     ) -> BindingReadRow;
+
+    /// The row of one binding that shadows an earlier definition of its name.
+    fn shadow_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        known: &mut FactWords,
+        each: &FlowShadow,
+    ) -> BindingShadowRow;
+
+    /// Writes the rows of the lookup path of one read: one row per namespace its name is looked up in, nearest first.
+    fn path_rows(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        known: &mut FactWords,
+        each: &FlowRead,
+        rows: &mut impl Rows<LookupScopeRow>,
+    );
+}
+
+/// Whole-file binding relation writers.
+pub(crate) trait WriteBindingFacts {
+    /// Writes one row per binding event, in evaluation order.
+    fn binding_event_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<BindingEventRow>,
+    ) where
+        V: SemanticsAccess;
 
     /// Writes one row per read, in evaluation order.
     fn binding_read_rows<V>(
@@ -68,15 +97,6 @@ pub(crate) trait BindingFacts {
     ) where
         V: SemanticsAccess;
 
-    /// The row of one binding that shadows an earlier definition of its name.
-    fn shadow_row(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        known: &mut FactWords,
-        each: &FlowShadow,
-    ) -> BindingShadowRow;
-
     /// Writes one row per binding that shadows an earlier definition of its name, in evaluation order.
     fn binding_shadow_rows<V>(
         &self,
@@ -85,16 +105,6 @@ pub(crate) trait BindingFacts {
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
         V: SemanticsAccess;
-
-    /// Writes the rows of the lookup path of one read: one row per namespace its name is looked up in, nearest first.
-    fn path_rows(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        known: &mut FactWords,
-        each: &FlowRead,
-        rows: &mut impl Rows<LookupScopeRow>,
-    );
 
     /// Writes one row per namespace on the lookup path of each read or deletion, in evaluation order, nearest first.
     fn lookup_scope_rows<V>(

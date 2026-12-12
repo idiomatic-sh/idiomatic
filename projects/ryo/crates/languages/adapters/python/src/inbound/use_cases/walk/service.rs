@@ -7,10 +7,12 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::types::{PythonFile, PythonWalk, PythonWalkFile};
+use crate::domain::model_view::interface::{BuildModel as _, SemanticsAccess};
+use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
 use crate::domain::rendering::service::RenderingService;
 use crate::domain::standard_library::interface::StandardLibrary as _;
@@ -42,6 +44,20 @@ use ryo_language::{
     TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
 };
 
+impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
+        let tree = self.syntax.tree;
+        self.builder.built(self.model, &mut self.built, part, tree);
+        ModelRead {
+            model: self.model,
+            table: self.syntax.table,
+            tree,
+            file: self.syntax.file,
+            syntax: self.syntax.completeness.syntax,
+        }
+    }
+}
+
 /// Passes a `PythonFile` directly into `run` (for `PythonWalk<I>`).
 fn with_direct<I, R>(
     file: &mut PythonFile<'_, I>,
@@ -67,6 +83,8 @@ fn with_python_file<N, B, F, L, I, R>(
             usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
         });
     let mut view = PythonFile {
+        bindings: walk_file.bindings,
+        lexical: walk_file.lexical,
         builder: walk_file.builder,
         evaluations: walk_file.evaluations,
         terminals: walk_file.terminals,

@@ -23,12 +23,14 @@ roles = ["input"]
 sha256 = "4e0b4526513c74fb9bfe9f62e084caf386bb94041b452a8bca114207fe27de2c"
 
 [components]
+"rows.binding_read" = "src/domain/binding_facts/service.rs"
 "model.flow" = "src/domain/model_flow/service.rs"
 "fill.binding_read.key" = "src/domain/relations/collections/relations/binding_read/item.rs"
 "fill.binding_read.aiter.py" = "src/domain/relations/collections/relations/binding_read/item.rs"
 "fill.binding_read.py" = "src/domain/relations/collections/relations/binding_read/item.rs"
 
 [operations]
+"rows.binding_read" = 1
 "model.flow" = 1
 "fill.binding_read.key" = 1
 "fill.binding_read.aiter.py" = 1
@@ -53,12 +55,14 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"rows.binding_read" = ["decoded-rows"]
 "model.flow" = ["decoded-rows"]
 "fill.binding_read.key" = ["decoded-rows"]
 "fill.binding_read.aiter.py" = ["decoded-rows"]
 "fill.binding_read.py" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.binding_read" = "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows"
 "model.flow" = "ryo_python::domain::model_flow::service::FlowBuilder.build"
 
 [[points]]
@@ -172,5 +176,23 @@ counts = {}
 [[points]]
 operation = "fill.binding_read.key"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.binding_read"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.aiter.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows"
 calls = 1
 counts = {}

@@ -43,3 +43,10 @@ pub(crate) struct CatalogName {
     /// First Python minor version providing the name.
     pub minor: ryo_language::Integer,
 }
+
+/// Whole-file lexical relations selected at link time.
+#[derive(Debug)]
+pub(crate) struct LexicalWriter<I> {
+    /// Measuring kit supplied by the provider.
+    pub(crate) instruments: I,
+}

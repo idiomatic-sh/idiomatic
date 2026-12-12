@@ -18,11 +18,13 @@ roles = ["input"]
 sha256 = "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
 
 [components]
+"rows.reference" = "src/domain/lexical_facts/service.rs"
 "model.view" = "src/domain/model_view/service.rs"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 "fill.reference.key" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
+"rows.reference" = 1
 "model.view" = 1
 "fill.reference" = 1
 "fill.reference.key" = 1
@@ -40,11 +42,13 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"rows.reference" = ["decoded-rows"]
 "model.view" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
 "fill.reference.key" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.reference" = "ryo_python::domain::lexical_facts::service::LexicalWriter.reference_rows"
 "model.view" = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
 
 [[points]]
@@ -98,5 +102,17 @@ counts = {}
 [[points]]
 operation = "fill.reference.key"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.reference"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.reference_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.reference_rows"
 calls = 1
 counts = {}

@@ -18,10 +18,12 @@ roles = ["expected"]
 sha256 = "00259454e2244a74bc04dad7ccec5133ba06826a9025214aced1bd91502bf927"
 
 [components]
+"rows.binding_use" = "src/domain/binding_facts/service.rs"
 "fill.binding_use.builtin.py" = "src/domain/relations/collections/relations/binding_use/item.rs"
 "fill.binding_use.py" = "src/domain/relations/collections/relations/binding_use/item.rs"
 
 [operations]
+"rows.binding_use" = 1
 "fill.binding_use.builtin.py" = 1
 "fill.binding_use.py" = 1
 
@@ -38,6 +40,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.binding_use" = ["decoded-rows"]
 "fill.binding_use.builtin.py" = ["decoded-rows"]
 "fill.binding_use.py" = ["decoded-rows"]
 
@@ -110,5 +113,26 @@ counts = {}
 [[points]]
 operation = "fill.binding_use.py"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.binding_use" = "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows"
+
+[[points]]
+operation = "rows.binding_use"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_use.builtin.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_use.py"
+point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows"
 calls = 1
 counts = {}

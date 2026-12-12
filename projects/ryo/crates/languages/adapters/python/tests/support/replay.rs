@@ -597,6 +597,18 @@ fn register_semantics(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
 /// Whole-file row writers selected by their consuming production relations.
 fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
+        BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),
+        BindingUseRows as BindingUse at "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows" => ("rows.binding_use", "binding_use", "input.py"),
+        BindingShadowRows as BindingShadow at "ryo_python::domain::binding_facts::service::BindingWriter.binding_shadow_rows" => ("rows.binding_shadow", "binding_shadow", "input.py"),
+        LookupScopeRows as LookupScope at "ryo_python::domain::binding_facts::service::BindingWriter.lookup_scope_rows" => ("rows.lookup_scope", "lookup_scope", "input.py"),
+        BindingResolutionRows as BindingResolution at "ryo_python::domain::binding_facts::service::BindingWriter.binding_resolution_rows" => ("rows.binding_resolution", "binding_resolution", "input.py"),
+        Scope at "ryo_python::domain::lexical_facts::service::LexicalWriter.scope_rows" => ("rows.scope", "scope", "input.py"),
+        Defines at "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows" => ("rows.defines", "defines", "input.py"),
+        Reference at "ryo_python::domain::lexical_facts::service::LexicalWriter.reference_rows" => ("rows.reference", "reference", "input.py"),
+        Resolves at "ryo_python::domain::lexical_facts::service::LexicalWriter.resolves_rows" => ("rows.resolves", "resolves", "input.py"),
+        QualifiedName at "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows" => ("rows.qualified_name", "qualified_name", "input.py"),
+        ImplicitSymbol at "ryo_python::domain::lexical_facts::service::LexicalWriter.implicit_symbol_rows" => ("rows.implicit_symbol", "implicit_symbol", "input.py"),
         AnnotationEvaluation at "ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows" => ("rows.annotation_evaluation", "annotation_evaluation", "input.py"),
         FunctionTerminal at "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows" => ("rows.function_terminal", "function_terminal", "input.py"),
     );

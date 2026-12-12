@@ -209,6 +209,14 @@ fn qualified_name_row(
 pub(crate) struct LexicalFactsService;
 
 impl LexicalFacts for LexicalFactsService {
+    type Writer<I: ryo_language::Instruments> = super::types::LexicalWriter<I>;
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::LexicalWriter { instruments }
+    }
+
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
         read.table
             .span_of(NodeService.table_id(read.tree.segments, at))
@@ -243,33 +251,6 @@ impl LexicalFacts for LexicalFactsService {
             file: read.file,
             span: LexicalFactsService.span_at(read, at),
         })
-    }
-
-    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
-    where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        for at in own_positions(read) {
-            if let Some(row) = LexicalFactsService.scope_row(read, at) {
-                rows.write(row);
-            }
-        }
-    }
-
-    fn defines_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        let mut known = read.model.words.borrow_mut();
-        for definition in &read.model.definitions.all {
-            rows.write(defines_row(read, words, &mut known, definition));
-        }
     }
 
     fn reference_row(
@@ -318,23 +299,6 @@ impl LexicalFacts for LexicalFactsService {
         })
     }
 
-    fn reference_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ReferenceRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Lexical);
-        let mut path = read.model.qualified_path.borrow_mut();
-        for at in own_positions(read) {
-            if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
-                rows.write(row);
-            }
-        }
-    }
-
     fn resolves_row(
         &self,
         read: ModelRead<'_>,
@@ -363,26 +327,6 @@ impl LexicalFacts for LexicalFactsService {
             file: read.file,
             span: LexicalFactsService.span_at(read, at),
         })
-    }
-
-    fn resolves_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ResolvesRow>,
-    ) where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(ModelPart::Resolution);
-        let mut known = read.model.words.borrow_mut();
-        for at in own_positions(read) {
-            let resolved = |_name| ModelResolutionService.resolved_at(&read.model.resolution, at);
-            if let Some(row) =
-                LexicalFactsService.resolves_row(read, words, &mut known, at, resolved)
-            {
-                rows.write(row);
-            }
-        }
     }
 
     fn qualify(
@@ -434,7 +378,103 @@ impl LexicalFacts for LexicalFactsService {
         append_attributes(model, at, path);
         provenance
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
+    for super::types::LexicalWriter<I>
+{
+    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
+    where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.scope_rows)
+            )));
+        let read = file.semantics(ModelPart::Lexical);
+        for at in own_positions(read) {
+            if let Some(row) = LexicalFactsService.scope_row(read, at) {
+                rows.write(row);
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn defines_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DefinesRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.defines_rows)
+            )));
+        let read = file.semantics(ModelPart::Lexical);
+        let mut known = read.model.words.borrow_mut();
+        for definition in &read.model.definitions.all {
+            rows.write(defines_row(read, words, &mut known, definition));
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn reference_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ReferenceRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.reference_rows)
+            )));
+        let read = file.semantics(ModelPart::Lexical);
+        let mut path = read.model.qualified_path.borrow_mut();
+        for at in own_positions(read) {
+            if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
+                rows.write(row);
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+    fn resolves_rows<V>(
+        &self,
+        file: &mut V,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ResolvesRow>,
+    ) where
+        V: SemanticsAccess,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.resolves_rows)
+            )));
+        let read = file.semantics(ModelPart::Resolution);
+        let mut known = read.model.words.borrow_mut();
+        for at in own_positions(read) {
+            let resolved = |_name| ModelResolutionService.resolved_at(&read.model.resolution, at);
+            if let Some(row) =
+                LexicalFactsService.resolves_row(read, words, &mut known, at, resolved)
+            {
+                rows.write(row);
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
@@ -443,36 +483,47 @@ impl LexicalFacts for LexicalFactsService {
     ) where
         V: SemanticsAccess,
     {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.qualified_name_rows)
+            )));
         let read = file.semantics(ModelPart::Resolution);
         if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
             rows.partial(
                 ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
                 ryo_language::Missing::Any,
             );
-            return;
-        }
-        let mut path = read.model.qualified_path.borrow_mut();
-        let labels = {
-            let held = &mut read.model.words.borrow_mut().fixed;
-            ProvenanceWords {
-                import: ModelNamesService.fixed_word(
-                    words,
-                    held,
-                    NameText::from(refinements::IMPORT),
-                ),
-                builtin: ModelNamesService.fixed_word(words, held, NameText::from(BUILTIN)),
-                local: ModelNamesService.fixed_word(words, held, NameText::from(LOCAL)),
-                unresolved: ModelNamesService.fixed_word(words, held, NameText::from(UNRESOLVED)),
-                ambiguous: ModelNamesService.fixed_word(words, held, NameText::from(AMBIGUOUS)),
+        } else {
+            let mut path = read.model.qualified_path.borrow_mut();
+            let labels = {
+                let held = &mut read.model.words.borrow_mut().fixed;
+                ProvenanceWords {
+                    import: ModelNamesService.fixed_word(
+                        words,
+                        held,
+                        NameText::from(refinements::IMPORT),
+                    ),
+                    builtin: ModelNamesService.fixed_word(words, held, NameText::from(BUILTIN)),
+                    local: ModelNamesService.fixed_word(words, held, NameText::from(LOCAL)),
+                    unresolved: ModelNamesService.fixed_word(
+                        words,
+                        held,
+                        NameText::from(UNRESOLVED),
+                    ),
+                    ambiguous: ModelNamesService.fixed_word(words, held, NameText::from(AMBIGUOUS)),
+                }
+            };
+            for at in positions(read) {
+                if let Some(row) = qualified_name_row(read, words, labels, &mut path, at) {
+                    rows.write(row);
+                }
             }
-        };
-        for at in positions(read) {
-            if let Some(row) = qualified_name_row(read, words, labels, &mut path, at) {
-                rows.write(row);
-            }
         }
+        self.instruments.leave(mark, &[]);
     }
-
     fn implicit_symbol_rows<V>(
         &self,
         file: &mut V,
@@ -481,6 +532,13 @@ impl LexicalFacts for LexicalFactsService {
     ) where
         V: SemanticsAccess,
     {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalWriter.implicit_symbol_rows)
+            )));
         let read = file.semantics(ModelPart::Nothing);
         let scope = LexicalFactsService.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
@@ -526,5 +584,6 @@ impl LexicalFacts for LexicalFactsService {
             since_minor: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
             file: read.file,
         });
+        self.instruments.leave(mark, &[]);
     }
 }

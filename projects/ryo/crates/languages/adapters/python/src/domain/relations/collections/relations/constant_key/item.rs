@@ -3,9 +3,10 @@
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::key_facts::service::KeyFactsService;
 use crate::domain::model::types::KeyClass;
-use crate::domain::model_view::types::{PythonFile, PythonWalk};
+use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model_view::types::PartState;

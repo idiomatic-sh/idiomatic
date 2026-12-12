@@ -1,6 +1,7 @@
 //! Unit tests for the `lexical_facts` service.
 
 use super::interface::LexicalFacts as _;
+use super::interface::WriteLexicalFacts as _;
 use super::service::LexicalFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -46,7 +47,9 @@ fn subject(source: Input) -> usize {
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
-        LexicalFactsService.scope_rows(view, &mut sink);
+        LexicalFactsService
+            .writer(crate::fixtures::contract::QuietKit)
+            .scope_rows(view, &mut sink);
         count = sink.0.len();
     });
     count

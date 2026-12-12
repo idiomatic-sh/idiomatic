@@ -13,8 +13,8 @@ use crate::domain::standard_format_spec::service::StandardFormatSpecService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
-use crate::domain::model_view::types::PythonFile;
 use crate::domain::raw_format::types::BraceFieldContext;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::spec_facts::constants::{BRACE_STRING, FSTRING, NO_TEXT};
 
 use crate::domain::format_syntax::types::FormatCharacter;

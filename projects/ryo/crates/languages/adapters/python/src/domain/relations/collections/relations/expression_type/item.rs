@@ -1,9 +1,10 @@
 //! Read one classification row per original expression and union member.
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::{PythonFile, PythonWalk};
+use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
 use crate::domain::type_facts::service::TypeFactsService;
 

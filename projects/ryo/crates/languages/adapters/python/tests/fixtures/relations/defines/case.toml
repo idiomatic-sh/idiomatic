@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "b2c633f1c69a6a3dcf28910baf784435785a7a5451dbd3f1a04e568bcc839e8e"
 
 [components]
+"rows.defines" = "src/domain/lexical_facts/service.rs"
 "model.definitions" = "src/domain/model_definitions/service.rs"
 "fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
 
 [operations]
+"rows.defines" = 1
 "model.definitions" = 1
 "fill.defines" = 1
 
@@ -27,10 +29,12 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.defines" = ["decoded-rows"]
 "model.definitions" = ["decoded-rows"]
 "fill.defines" = ["decoded-rows"]
 
 [entry_clocks]
+"rows.defines" = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
 "model.definitions" = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
 
 [[points]]
@@ -60,5 +64,17 @@ counts = {}
 [[points]]
 operation = "fill.defines"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rows.defines"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
 calls = 1
 counts = {}

@@ -13,6 +13,13 @@ use ryo_language::{
 
 /// The `lexical_facts` concept interface.
 pub(crate) trait LexicalFacts {
+    /// A file writer constructed by the linked provider.
+    type Writer<I: ryo_language::Instruments>: WriteLexicalFacts;
+    /// Bind once for all files handled by this provider.
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The bytes of the node `at`.
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan;
 
@@ -27,6 +34,39 @@ pub(crate) trait LexicalFacts {
     /// namespace.
     fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow>;
 
+    /// The row of the name or attribute expression `at`, when it is read or deleted and is not the object of an attribute that is
+    /// read: the dotted name it writes, left in `path`.
+    fn reference_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        path: &mut QualifiedPath,
+        at: Position,
+    ) -> Option<ReferenceRow>;
+
+    /// The row of the name expression `at`, when it is read and `resolved` gives its name a definition of the file: the model's
+    /// resolution part for every name, or the static rule asked of this name alone.
+    fn resolves_row(
+        &self,
+        read: ModelRead<'_>,
+        words: &mut Dictionary,
+        known: &mut FactWords,
+        at: Position,
+        resolved: impl FnOnce(NameCode) -> Option<Position>,
+    ) -> Option<ResolvesRow>;
+
+    /// Where the name or attribute expression `at` comes from, with its path left in `path` when it has one. It reads the model's
+    /// lexical part and its static resolution, and no node table.
+    fn qualify(
+        &self,
+        model: &SemanticModel,
+        at: Position,
+        path: &mut QualifiedPath,
+    ) -> NameProvenance;
+}
+
+/// Whole-file lexical relation writers.
+pub(crate) trait WriteLexicalFacts {
     /// Writes one row per scope.
     fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
     where
@@ -41,16 +81,6 @@ pub(crate) trait LexicalFacts {
     ) where
         V: SemanticsAccess;
 
-    /// The row of the name or attribute expression `at`, when it is read or deleted and is not the object of an attribute that is
-    /// read: the dotted name it writes, left in `path`.
-    fn reference_row(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        path: &mut QualifiedPath,
-        at: Position,
-    ) -> Option<ReferenceRow>;
-
     /// Writes one row per name or attribute expression that is read or deleted and is not the object of an attribute that is read.
     fn reference_rows<V>(
         &self,
@@ -60,17 +90,6 @@ pub(crate) trait LexicalFacts {
     ) where
         V: SemanticsAccess;
 
-    /// The row of the name expression `at`, when it is read and `resolved` gives its name a definition of the file: the model's
-    /// resolution part for every name, or the static rule asked of this name alone.
-    fn resolves_row(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        known: &mut FactWords,
-        at: Position,
-        resolved: impl FnOnce(NameCode) -> Option<Position>,
-    ) -> Option<ResolvesRow>;
-
     /// Writes one row per name expression that is read and resolves to a definition of the file.
     fn resolves_rows<V>(
         &self,
@@ -79,15 +98,6 @@ pub(crate) trait LexicalFacts {
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess;
-
-    /// Where the name or attribute expression `at` comes from, with its path left in `path` when it has one. It reads the model's
-    /// lexical part and its static resolution, and no node table.
-    fn qualify(
-        &self,
-        model: &SemanticModel,
-        at: Position,
-        path: &mut QualifiedPath,
-    ) -> NameProvenance;
 
     /// Writes one row per name or attribute expression that is read.
     fn qualified_name_rows<V>(

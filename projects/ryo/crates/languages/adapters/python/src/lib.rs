@@ -8,6 +8,8 @@ mod domain;
 pub mod settings;
 mod types;
 
+use domain::binding_facts::interface::BindingFacts as _;
+use domain::lexical_facts::interface::LexicalFacts as _;
 pub use types::PythonPoint;
 
 #[cfg(test)]
@@ -120,6 +122,10 @@ where
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
+            bindings: domain::binding_facts::service::BindingFactsService
+                .writer(instruments.clone()),
+            lexical: domain::lexical_facts::service::LexicalFactsService
+                .writer(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 instruments.clone(),
             ),
@@ -199,6 +205,10 @@ where
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
+            bindings: domain::binding_facts::service::BindingFactsService
+                .writer(instruments.clone()),
+            lexical: domain::lexical_facts::service::LexicalFactsService
+                .writer(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 instruments.clone(),
             ),
