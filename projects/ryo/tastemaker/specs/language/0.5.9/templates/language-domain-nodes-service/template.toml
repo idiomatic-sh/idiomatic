@@ -1,0 +1,32 @@
+description = "The service.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: its service: free functions named by verb over the types, with no IO and no ports."
+why = "Vocabulary declarations live in types and constants. A service exists only for operations over those declarations. The service shape and replay rules apply whenever it exists."
+content = '''
+//! The `nodes` service: free functions named by verb over the node kinds, with no IO and no ports.
+'''
+
+[given]
+file = 'src/domain/nodes/service.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/nodes/service.rs' = '''
+//! The `nodes` service: free functions named by verb over the node kinds, with no IO and no ports.
+
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/nodes/service.rs' = '''
+//! The `nodes` service: free functions named by verb over the node kinds, with no IO and no ports.
+
+pub(crate) fn classify() {}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-nodes-service#count', path = '.' },
+]
