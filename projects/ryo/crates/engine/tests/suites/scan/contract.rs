@@ -395,6 +395,7 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             (1_usize, 1_usize)
         );
 
+        assert_eq!(log.pair("execute.rule.frontier"), (1, 1));
         assert_eq!(log.outcomes("execute.rule.carry"), ["complete"]);
         assert_eq!(log.pair("execute.rule.reachable_partials"), (0, 0));
         assert_eq!(log.pair("execute.rule.covered_empty"), (0, 0));

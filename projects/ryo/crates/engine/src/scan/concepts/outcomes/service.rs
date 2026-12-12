@@ -2,7 +2,13 @@
 //! [`super::types::PartialRead`], and [`super::types::FileAnswers`].
 
 use super::types::{FileAnswers, PartialRead, PartialRelation};
-use crate::scan::errors::PartialCause;
+use super::types::{RuleAnswer, RuleCount};
+use crate::scan::concepts::crossing_origins::types::CarriedInput;
+use crate::scan::concepts::rule_dispatch::types::{
+    QueuedFrontier, QueuedFrontierKind, RuleMutable, RuleTarget,
+};
+use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::EnabledRule;
 use ryo_relations::{Missing, Relation, RelationName};
 use ryo_table::Tables;
 
@@ -68,4 +74,103 @@ where
     pub fn clear(&mut self) {
         self.rules.clear();
     }
+}
+
+/// Publishes split answers after the carry has completed.
+#[derive(Debug)]
+pub(crate) struct FrontierPublisher<I> {
+    /// Recorder bound by rule dispatch at construction.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> FrontierPublisher<I> {
+    /// Bind the recorder once for all files.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Finalizes counters, queues a non-empty or partial/refused [`QueuedFrontier`] (leaving
+    /// partial-free empty cut frontiers implicit), and returns its local [`RuleAnswer`].
+    pub(crate) fn finish_cut_rule_frontier<S, P, O, Loc>(
+        &self,
+        target: &RuleTarget<'_, S, P, O>,
+        carry_error: Option<FileRefusal>,
+        inputs_carried: Option<Vec<CarriedInput>>,
+        partials: Vec<PartialRead>,
+        muts: &mut RuleMutable<'_, S, Loc>,
+    ) -> RuleAnswer<S>
+    where
+        S: Tables,
+    {
+        let start = self
+            .instruments
+            .enter(crate::scan::types::ScanPoint::RuleFrontier.into());
+        let (frontier_kind, answer) = if let Some(refusal) = carry_error {
+            inc_rule(&mut muts.counters.refused);
+            (
+                Some(QueuedFrontierKind::Refused(refusal.clone())),
+                RuleAnswer::Refused(refusal),
+            )
+        } else {
+            let kind = if let Some(inputs) = inputs_carried {
+                inc_rule(&mut muts.counters.productive);
+                let frontier_partials = if partials.is_empty() {
+                    Vec::new()
+                } else {
+                    partials.clone()
+                };
+                Some(QueuedFrontierKind::Rows {
+                    inputs,
+                    partial: frontier_partials,
+                })
+            } else {
+                inc_rule(&mut muts.counters.empty);
+                if partials.is_empty() {
+                    maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
+                    None
+                } else {
+                    Some(QueuedFrontierKind::Empty {
+                        partial: partials.clone(),
+                    })
+                }
+            };
+            (kind, RuleAnswer::Empty { partial: partials })
+        };
+        if let Some(kind) = frontier_kind {
+            muts.queued_frontiers.push(QueuedFrontier {
+                binding: target.enabled.binding,
+                request: target.enabled.request,
+                group: Some(target.key),
+                kind,
+            });
+        }
+        self.instruments.leave(start, &[]);
+        answer
+    }
+}
+/// Records at most one partial-free `Empty` witness per `(file, request)` when no frontier has
+/// yet been queued for `enabled.request`, so `CrossFile` can distinguish a completed empty scan
+/// from an aborted or never-visited file without materializing one slot per empty cut rule.
+pub(crate) fn maybe_push_empty_request_witness(
+    enabled: &EnabledRule,
+    queued_frontiers: &mut Vec<QueuedFrontier>,
+) {
+    if queued_frontiers
+        .iter()
+        .any(|queued| queued.request == enabled.request)
+    {
+        return;
+    }
+    queued_frontiers.push(QueuedFrontier {
+        binding: enabled.binding,
+        request: enabled.request,
+        group: None,
+        kind: QueuedFrontierKind::Empty {
+            partial: Vec::new(),
+        },
+    });
+}
+
+/// Helper to increment a [`RuleCount`] by one.
+pub(crate) fn inc_rule(count: &mut RuleCount) {
+    *count = RuleCount::from(u64::from(*count).saturating_add(1_u64));
 }
