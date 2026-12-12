@@ -1,0 +1,29 @@
+corpus_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+engine_revision = "d32f2ef288ca92abf2f9c04a1c1ff615d8efdf04"
+operator = "native-kind"
+producer = "Transcribed from native_kind_bucket_scan_reads_only_matching_elements in projects/ryo/crates/kernel/operators/src/run/concepts/native_keyed/service_test.rs."
+workload = "Read function and call nodes through the native kind index in the original file tree."
+schema = "The input supplies grammar words in dictionary order, selected spellings and the six original tree elements. The answer checks matching node ids and symbol words in order."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "c5f087ee6cfa0e897f66f281427ff01840110e3a67252a2304d80bc9b78d6e28"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "ea25919aa7300a39ff163061206a9474ae0d23e04353d5a04e08feb01ab68a8e"
+
+[components]
+"run.select-bucket" = "src/run/concepts/native_keyed/service.rs"
+
+[operations]
+"run.select-bucket" = 1
+
+[[points]]
+operation = "run.select-bucket"
+point = "ryo_operators::run::concepts::native_keyed::service::select_bucket"
+calls = 1
+counts = {}
+outcomes = { Matched = 1 }

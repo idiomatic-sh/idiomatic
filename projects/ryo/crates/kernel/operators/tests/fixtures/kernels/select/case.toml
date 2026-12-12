@@ -101,3 +101,10 @@ point = "ryo_operators::run::service::install"
 calls = 2
 counts = {}
 outcomes = { FirstWrite = 2 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::run::concepts::native_keyed::service::select_bucket"
+calls = 4
+counts = {}
+outcomes = { Declined = 4 }

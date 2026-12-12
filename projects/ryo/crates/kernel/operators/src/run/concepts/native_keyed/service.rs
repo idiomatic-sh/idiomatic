@@ -1,4 +1,5 @@
 //! Resolve native tree join keys against the driver's borrowed columns, then project matching tree rows in element order.
+use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
@@ -221,14 +222,6 @@ struct ResolvedWithBudget<'p> {
     materialized_rows: Option<ryo_table::Count>,
 }
 
-/// Bucket-scanned reader paired with the logical column already filtered by the tree bucket index.
-pub(crate) struct BucketedReader<'t, S: Tables + 't> {
-    /// Opened reader over the bucket-filtered temporary table.
-    pub reader: S::Reader<'t>,
-    /// Logical column whose positive literal constraints are already satisfied by every row.
-    pub column: ColumnNumber,
-}
-
 /// Resolve either a direct `(BoundSource::Tree, Producer::Relation)` input or a single-hop
 /// `OperatorCall::Base` node wrapping a per-file `Tree` input, including materialized row count.
 fn resolve_tree_with_budget<'p, S>(
@@ -336,16 +329,6 @@ pub(crate) enum NativePartner<'t, S: Tables + 't> {
     Declined,
 }
 
-/// Outcome of scanning a native syntax tree kind/field bucket for a select input.
-pub(crate) enum BucketedScan<'t, S: Tables> {
-    /// Non-empty bucket rows materialized into `slot`.
-    Matched(BucketedReader<'t, S>),
-    /// Bucket scan succeeded with zero matching rows (no table allocated).
-    Empty,
-    /// Bucket scan declined; caller should read the input normally.
-    Declined,
-}
-
 /// Decline any source, phase or key shape without a matching native query; the caller reads its usual table.
 pub(crate) fn partner<'t, D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -447,8 +430,40 @@ where
     Ok(NativePartner::Matched(reader))
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::BucketSelection for Owner
+{
+    fn select_bucket<'t, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        ordinal: SourceOrdinal,
+        condition: &Scalar,
+        slot: &'t std::cell::OnceCell<S::Table>,
+    ) -> Result<BucketedScan<'t, S>, OperatorFault>
+    where
+        S: Tables + 't,
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::select_bucket)).into();
+        let start = kit.enter(point);
+        let answer = read_bucket(run, ordinal, condition, slot);
+        let outcome = match &answer {
+            Ok(BucketedScan::Matched(_)) => stringify!(Matched),
+            Ok(BucketedScan::Empty) => stringify!(Empty),
+            Ok(BucketedScan::Declined) => stringify!(Declined),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
+    }
+}
+
 /// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
-pub(crate) fn select_bucket<'t, D, S, P, R>(
+fn read_bucket<'t, D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     ordinal: SourceOrdinal,
     condition: &Scalar,

@@ -1,0 +1,24 @@
+//! Use indexed syntax rows for a bound select.
+use super::schema::BucketedScan;
+use crate::compare::types::Scalar;
+use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::resources::interface::Resources;
+use crate::run::interface::PlanInputs;
+use ryo_table::Tables;
+
+/// Select syntax rows through kind or field postings.
+pub(crate) trait BucketSelection {
+    /// Read a single select source directly via native `ids_of_kind`/`ids_of_field` buckets when eligible.
+    fn select_bucket<'t, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        ordinal: SourceOrdinal,
+        condition: &Scalar,
+        slot: &'t std::cell::OnceCell<S::Table>,
+    ) -> Result<BucketedScan<'t, S>, OperatorFault>
+    where
+        S: Tables + 't,
+        P: PlanInputs<S>,
+        R: Resources;
+}

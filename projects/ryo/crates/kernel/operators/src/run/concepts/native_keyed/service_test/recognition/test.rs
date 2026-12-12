@@ -147,3 +147,115 @@ fn original_unsupported_compound_edge_key() {
         &lookup(TreeForm::Elements, &span, 1_usize.into(), &[]),
     );
 }
+
+fn bucket_worker() -> crate::test_worker::Work<instrumentation::Off> {
+    use crate::{OperatorCall, PlanInput, TreeInput, test_worker};
+    let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: ryo_relations::Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        columns: &[],
+        slot: 0.into(),
+        relation: 0.into(),
+    });
+    test_worker::restore_graph(
+        &[(&OperatorCall::Base(0.into()), &[source])],
+        std::slice::from_ref(&shape),
+        Vec::new(),
+        instrumentation::Off,
+    )
+    .unwrap()
+}
+
+#[test]
+fn select_bucket_keeps_deferred_inputs_distinct_from_empty_matches_and_reader_failures() {
+    use crate::run::concepts::native_keyed::interface::BucketSelection as _;
+    use crate::run::concepts::native_keyed::schema::BucketedScan;
+    use crate::test_tables::TestTable;
+    use crate::{NativeExtent, NodeTable, OperatorFault, test_worker};
+    use ryo_tree::TreeWrite as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(kit.clone());
+    let mut work = bucket_worker();
+    {
+        let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        tree.enter_node(0.into(), 0.into(), 0.into());
+        tree.leave_node(1.into());
+        let _root = ryo_tree::tree_write::service::finished(&mut tree);
+    }
+    let kind = |word: u64| {
+        Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+            Box::new(Scalar::Value(CellKind::Symbol, word.into())),
+        )
+    };
+    let mut run = crate::kernels::types::Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let slot = std::cell::OnceCell::new();
+    run.node = u32::MAX.into();
+    assert_eq!(
+        kernels
+            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .err(),
+        Some(OperatorFault::NotRun)
+    );
+    run.node = work.node;
+    run.inputs.extent = NativeExtent::Filled;
+    assert!(matches!(
+        kernels.select_bucket(&mut run, 0.into(), &kind(1), &slot),
+        Ok(BucketedScan::Declined)
+    ));
+    run.inputs.extent = NativeExtent::Whole;
+    run.inputs.grammar_kinds = TestTable::vocabulary([]);
+    assert_eq!(
+        kernels
+            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .err(),
+        Some(OperatorFault::Unbound)
+    );
+    run.inputs.grammar_kinds = TestTable::vocabulary([1.into()]);
+    assert!(matches!(
+        kernels.select_bucket(&mut run, 0.into(), &kind(2), &slot),
+        Ok(BucketedScan::Empty)
+    ));
+    assert!(slot.get().is_none());
+    assert!(matches!(
+        kernels.select_bucket(&mut run, 0.into(), &kind(1), &slot),
+        Ok(BucketedScan::Matched(_))
+    ));
+    assert_eq!(
+        kernels
+            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .err(),
+        Some(OperatorFault::WrongBinding)
+    );
+    assert_eq!(u64::from(run.rows_in), 1);
+    let mut damaged = bucket_worker().plan;
+    damaged.as_mut().nodes[0].source_shapes.clear();
+    run.program = &damaged;
+    assert_eq!(
+        kernels
+            .select_bucket(&mut run, 0.into(), &kind(1), &slot)
+            .err(),
+        Some(OperatorFault::ShapeMismatch)
+    );
+    let snapshot = kit.snapshot().expect("each bucket attempt closes");
+    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::native_keyed::service::select_bucket"];
+    assert_eq!(measured.calls, 7);
+    for name in ["Declined", "Matched", "Empty"] {
+        assert_eq!(measured.outcomes[name], 1);
+    }
+    assert_eq!(measured.outcomes["Failed"], 4);
+}
