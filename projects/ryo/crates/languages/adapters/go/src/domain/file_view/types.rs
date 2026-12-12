@@ -72,3 +72,19 @@ pub(crate) struct FileViews<I> {
     /// Instruments supplied by the composition root.
     pub(crate) instruments: I,
 }
+
+/// A 1-based line and 0-based byte column within a source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SourceCoordinate {
+    /// 1-based line number.
+    pub(super) line: ryo_language::Integer,
+    /// 0-based byte offset from the start of the line.
+    pub(super) column: ryo_language::Integer,
+}
+
+/// Syntax location projection using the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct LocationWriter<'i, I> {
+    /// Kit chosen at provider composition.
+    pub(crate) instruments: &'i I,
+}

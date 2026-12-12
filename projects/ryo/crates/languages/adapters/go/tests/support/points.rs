@@ -190,6 +190,7 @@ fn check_file_demands() -> Result<(), String> {
     )?;
     check_batches(b"package p\n", go_names, [0; 4])?;
     check_directives()?;
+    check_locations()?;
     let lookups = [
         (
             Relation::Scope,
@@ -214,6 +215,21 @@ fn check_file_demands() -> Result<(), String> {
     )?;
     check_batches(b"package p\n", lookups, [1, 0, 0])?;
     Ok(())
+}
+
+/// All 67 pinned syntax elements must be projected on full and keyed reads.
+fn check_locations() -> Result<(), String> {
+    use ryo_language::Relation;
+    let locations = [(
+        Relation::SourceLocation,
+        "ryo_go::domain::file_view::service::LocationWriter.source_location_rows",
+        "ryo_go::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill",
+    )];
+    check_batches(
+        include_bytes!("../fixtures/relations/source_location/input.go"),
+        locations,
+        [67],
+    )
 }
 
 /// Only directives in the header count, even for a full-key fallback.

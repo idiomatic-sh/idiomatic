@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "fa0983a01a5dfa72ad47cc05e4568a313c71d6f85d7b3f337d0b5f4a557e60b6"
 
 [components]
+"rows.source_location" = "src/domain/file_view/service.rs"
 "fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
+"rows.source_location" = 1
 "fill.source_location" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.source_location" = ["decoded-rows"]
 "fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.source_location" = "ryo_go::domain::file_view::service::LocationWriter.source_location_rows"
+
+[[points]]
+operation = "rows.source_location"
+point = "ryo_go::domain::file_view::service::LocationWriter.source_location_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_go::domain::file_view::service::LocationWriter.source_location_rows"
+calls = 1
+counts = {}

@@ -194,6 +194,7 @@ fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
         CallArgumentRows as CallArgument at "ryo_go::domain::go_names::service::NameWriter.call_argument_rows" => ("rows.call_argument", "call_argument", "input.go"),
         StringLiteralRows as StringLiteral at "ryo_go::domain::go_names::service::NameWriter.string_literal_rows" => ("rows.string_literal", "string_literal", "input.go"),
         DirectiveRows as Directive at "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows" => ("rows.directive", "directive", "input.go"),
+        SourceLocationRows as SourceLocation at "ryo_go::domain::file_view::service::LocationWriter.source_location_rows" => ("rows.source_location", "source_location", "input.go"),
         ScopeRows as Scope at "ryo_go::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.go"),
         ReferenceRows as Reference at "ryo_go::domain::slots::service::SlotsService.reference_rows" => ("rows.reference", "reference", "input.go"),
         ResolvesRows as Resolves at "ryo_go::domain::specs::service::ResolutionWriter.resolves_rows" => ("rows.resolves", "resolves", "input.go"),

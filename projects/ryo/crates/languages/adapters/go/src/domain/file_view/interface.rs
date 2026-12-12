@@ -6,6 +6,13 @@ use ryo_language::Dictionary;
 
 /// Operations over a walked Go file view and its reusable fill buffers.
 pub(crate) trait FileView {
+    /// Location projection for a single worker.
+    type Locations<'i, I: ryo_language::Instruments + 'i>: Locations;
+    /// Borrow the worker instruments for a location stream.
+    fn locations<'i, I>(&self, instruments: &'i I) -> Self::Locations<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// File completion bound to the provider's measuring kit.
     type Opener<I: ryo_language::Instruments>: OpenFile;
 
@@ -32,4 +39,15 @@ pub(crate) trait OpenFile {
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
     ) -> GoFile<'f>;
+}
+
+/// Projection of a syntax tree into source coordinates.
+pub(crate) trait Locations {
+    /// Emit all positions, reusing the worker's line buffer.
+    fn source_location_rows(
+        &self,
+        tree: &super::types::WalkedTree<'_>,
+        starts: &mut Vec<ryo_language::Offset>,
+        rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
+    );
 }
