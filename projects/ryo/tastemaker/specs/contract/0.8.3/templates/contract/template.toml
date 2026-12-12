@@ -97,7 +97,7 @@ where
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 /// `{{ part }}`, implementing `{{ trait }}`.
@@ -122,7 +122,7 @@ impl ProjectUseCase for {{ part | pascal }}Contract {
         ryo_language::primary_role_from_manifests(path, self.manifests().iter().copied())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
@@ -421,7 +421,7 @@ given.files.'use_case.rs' = '''
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 pub(crate) struct ProjectContract;
@@ -438,7 +438,7 @@ impl ProjectUseCase for ProjectContract {
 
     fn manifests(&self) -> &'static [ManifestName] { &[] }
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole { ryo_language::primary_role_from_manifests(path, self.manifests().iter().copied()) }
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
             observed_entries: request.observed_entries.0.to_vec(),
@@ -468,7 +468,7 @@ given.files.'use_case.rs' = '''
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 pub(crate) struct ProjectContract<E> {
@@ -488,7 +488,7 @@ impl<E> ProjectUseCase for ProjectContract<E> {
 
     fn manifests(&self) -> &'static [ManifestName] { &[] }
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole { ryo_language::primary_role_from_manifests(path, self.manifests().iter().copied()) }
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
         let _ = &self.env;
         Ok(Resolved {

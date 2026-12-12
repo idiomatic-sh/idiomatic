@@ -79,6 +79,8 @@ pub(super) const POINT_PROJECT: &[u8] = b"language.project";
 /// Wire name for `LanguagePoint::ProjectDelivery`.
 pub(super) const POINT_PROJECT_DELIVERY: &[u8] = b"language.project.delivery";
 
+/// Wire name for `LanguagePoint::ProjectAppend`.
+pub(super) const POINT_PROJECT_APPEND: &[u8] = b"language.project.append";
 /// Wire name for `LanguagePoint::ProjectCandidates`.
 pub(super) const POINT_PROJECT_CANDIDATES: &[u8] = b"language.project.candidates";
 

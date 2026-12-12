@@ -26,9 +26,9 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
     ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
-    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, Resolved,
-    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Refused, Relation, Resolved, SourceDependency,
+    SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -146,7 +146,9 @@ where
         )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let modules = self.modules(request);

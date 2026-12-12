@@ -9,6 +9,51 @@ use crate::connection::concepts::manifest::types::{
 use crate::connection::errors::ProjectError;
 use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
 
+use super::interface::ProjectEntrySource;
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+
+/// Collects paths for one selected project before shared sorting and deduplication.
+#[derive(Debug)]
+pub struct ProjectEntryService<'i, I> {
+    /// Instruments borrowed from the linked project's dispatcher.
+    instruments: &'i I,
+}
+
+impl<'i, I: Instruments> ProjectEntryService<'i, I> {
+    /// Borrow the linked language's instrument kit.
+    #[must_use = "the service must be used to collect project entries"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Append one provider's paths in their original order, including duplicates.
+    pub fn collect<P>(
+        &self,
+        source: &ProjectEntrySource<'_, P>,
+        request: &ProjectRequest<'_>,
+        entries: &mut ProjectEntries,
+    ) where
+        P: ?Sized,
+    {
+        if let ProjectEntrySource::Provider(project, append) = source {
+            let start = self
+                .instruments
+                .enter(PointName::from(LanguagePoint::ProjectAppend));
+            let before = entries.0.len();
+            append(*project, request, entries);
+            let added = entries.0.len().saturating_sub(before);
+            self.instruments.leave(
+                start,
+                &[MeasurementCount {
+                    name: CountName::from(LanguageCount::Entries),
+                    value: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
+                }],
+            );
+        }
+    }
+}
+
 impl PerFileProject for NoPerFileProject {
     const SUPPORT: PerFileSupport = PerFileSupport::Unsupported;
     const RELATIONS: &'static [Relation] = &[];

@@ -8,10 +8,10 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
     FileRelation, FileTreeWriter, FileVisit, ManifestName, ManifestReader, NodeId, Offset,
-    OptionalCapability, Position, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
-    ProjectUse, Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved,
-    SourcePath, SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName,
-    WalkError, WalkRequest, absent,
+    OptionalCapability, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
+    Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath,
+    SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError,
+    WalkRequest, absent,
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
@@ -203,10 +203,12 @@ impl ProjectUseCase for ConnProject {
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        for manifest in request.manifests {
-            out.0.push(manifest.path.clone());
-        }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Provider(self, |_project, request, out| {
+            for manifest in request.manifests {
+                out.0.push(manifest.path.clone());
+            }
+        })
     }
 
     fn resolve(

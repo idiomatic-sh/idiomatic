@@ -352,6 +352,10 @@ where
         if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {
             return;
         }
-        self.project.project_entries(request, entries);
+        crate::project::service::ProjectEntryService::new(&self.dispatcher.instruments).collect(
+            &self.project.entry_source(),
+            request,
+            entries,
+        );
     }
 }

@@ -48,9 +48,9 @@ use ryo_language::{
     Files as _, FilesService, Instruments, ManifestDiagnostic, ManifestFile, ManifestName,
     ManifestReader, MeasurementCount, ModuleIdentity, NoPerFileProject, PackageDependency,
     PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
-    ProjectDependencyState, ProjectEntries, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Refused, Repository, Resolved, RootPath, SourceDependency, SourcePath, Support,
-    ToolMessage, WorkspaceMember, absent, reads_manifests,
+    ProjectDependencyState, ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused,
+    Repository, Resolved, RootPath, SourceDependency, SourcePath, Support, ToolMessage,
+    WorkspaceMember, absent, reads_manifests,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -482,7 +482,9 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
         )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let receipt = ProjectContextService.receipt(request.observed_entries);

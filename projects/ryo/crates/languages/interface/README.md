@@ -18,6 +18,8 @@ Language connections, vocabularies, filler writers, project rows, measuring poin
 
 Manifest project use-case contract, `reads!` macro, and linked project engine.
 
+Implement `ProjectUseCase::entry_source` in place of the old `ProjectUseCase::project_entries`. Return `ProjectEntrySource::Absent` when the provider needs no extra observations. Otherwise return `ProjectEntrySource::Provider(self, writer)`. The writer appends paths without disturbing earlier providers' entries. The linked engine supplies its instrument kit and counts the appended paths before sorting and deduplication. Callers of `ProjectEngine::project_entries` keep the same interface.
+
 ### walk
 
 Single-parse file walk use-case contract, `fills!` macros, and numbered walk engine.

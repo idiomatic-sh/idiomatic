@@ -1,7 +1,7 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
 
 use super::types::LinkedProject;
-use crate::author::types::{ManifestName, PrimaryFileRole, ProjectEntries, SourcePath};
+use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
@@ -25,7 +25,9 @@ impl ProjectUseCase for EmptyProjectUseCase {
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
+        crate::ProjectEntrySource::Absent
+    }
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved::default())
     }

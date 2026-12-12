@@ -182,7 +182,11 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    contract.project_entries(&request, &mut entries);
+    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+        &contract.entry_source(),
+        &request,
+        &mut entries,
+    );
     let mut file_entries = ProjectEntries::default();
     contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
@@ -199,19 +203,20 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
     format!("{has_candidates}|{receipt_matches}|{has_rows}|{entries_match}")
 }
 
+/// Keep file and note positions in a single order across both request forms.
+fn ordered_imports() -> (Vec<FilePath>, Vec<ryo_language::Bytes>) {
+    let mut sorted = crate::fixtures::projects::IMPORTS.to_vec();
+    sorted.sort_unstable();
+    sorted
+        .into_iter()
+        .map(|(path, text)| (FilePath::from(path.to_owned()), notes_of(path, text)))
+        .unzip()
+}
+
 /// Verifies reading each file alone yields the exact rows it yields in the whole request.
 pub(in super::super) fn file_read_alone_matches_whole() -> String {
     let contract = empty_contract();
-    let mut sorted: Vec<(&str, &str)> = crate::fixtures::projects::IMPORTS.to_vec();
-    sorted.sort_unstable();
-    let files: Vec<FilePath> = sorted
-        .iter()
-        .map(|(path, _)| FilePath::from((*path).to_owned()))
-        .collect();
-    let notes: Vec<ryo_language::Bytes> = sorted
-        .iter()
-        .map(|(path, text)| notes_of(path, text))
-        .collect();
+    let (files, notes) = ordered_imports();
     if files.len() <= 5_usize {
         return "too-few-files".to_owned();
     }
@@ -245,7 +250,11 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             ..skeleton
         };
         let mut candidates = ProjectEntries::default();
-        contract.project_entries(&whole, &mut candidates);
+        ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+            &contract.entry_source(),
+            &whole,
+            &mut candidates,
+        );
         let whole_observed = observed_for_files(&candidates, &files);
         whole.observed_entries = &whole_observed;
         let resolved = match contract.resolve(&whole) {
@@ -347,7 +356,11 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    contract.project_entries(&given_req, &mut project_entries);
+    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+        &contract.entry_source(),
+        &given_req,
+        &mut project_entries,
+    );
     let project_absent_children = project_entries
         .0
         .iter()

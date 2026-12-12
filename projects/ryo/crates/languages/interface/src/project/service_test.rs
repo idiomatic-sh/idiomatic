@@ -206,3 +206,40 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
         "model expression referencing symbols emits expected row"
     );
 }
+
+#[test]
+fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
+    use crate::{FilePath, ProjectEntries, ProjectEntryService, ProjectEntrySource};
+    let kit = instrumentation::recording::Recorder::default();
+    let collector = ProjectEntryService::new(&kit);
+    let prior = FilePath::from("prior".to_owned());
+    let files = [FilePath::from("new".to_owned())];
+    let request = ProjectRequest {
+        root: &RootPath::from("/repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: &ProjectSearchScope::Undeclared,
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        manifests: &[],
+        files: &files,
+        notes: &[],
+        wanted: &[],
+    };
+    let mut entries = ProjectEntries(vec![prior.clone()]);
+    collector.collect(
+        &ProjectEntrySource::<FilePath>::Absent,
+        &request,
+        &mut entries,
+    );
+    assert_eq!(entries.0.as_slice(), std::slice::from_ref(&prior));
+    let source = ProjectEntrySource::Provider(&prior, |path, input, out| {
+        out.0.extend_from_slice(input.files);
+        out.0.push(path.clone());
+    });
+    collector.collect(&source, &request, &mut entries);
+    assert_eq!(entries.0, [prior.clone(), files[0].clone(), prior]);
+    let snapshot = kit.snapshot().expect("entry writer closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["language.project.append"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["entries"], 2);
+}

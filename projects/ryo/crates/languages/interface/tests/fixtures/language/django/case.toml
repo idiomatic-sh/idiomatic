@@ -64,6 +64,7 @@ roles = ["expected"]
 sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 
 [components]
+"language.project.append" = "src/project/service.rs"
 "language.keys.classify" = "src/author/concepts/keys/service.rs"
 "language.shapes.index" = "src/author/concepts/shapes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
@@ -78,6 +79,7 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.project.append" = 1
 "language.keys.classify" = 1
 "language.shapes.index" = 1
 "language.diagnostics.rows" = 1
@@ -344,7 +346,26 @@ point = "language.shapes.index"
 calls = 1
 counts = { elements = 50 }
 
+[[points]]
+operation = "language.project.append"
+point = "language.project.append"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.append"
+calls = 1
+counts = { entries = 3 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.append"
+calls = 1
+counts = { entries = 3 }
+
 [expected_outputs]
+"language.project.append" = ["ordered-provider-paths"]
 "language.keys.classify" = ["complete", "representatives"]
 "language.shapes.index" = ["representatives"]
 "language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]

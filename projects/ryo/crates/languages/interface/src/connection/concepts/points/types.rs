@@ -80,6 +80,8 @@ pub(crate) enum LanguagePoint {
     ProjectEntries,
     /// Sorting and deduplicating candidate paths before observation.
     ProjectCandidates,
+    /// Appending observation paths from a single selected provider.
+    ProjectAppend,
     /// Forwarding validated project rows and partial reports to the destination writer.
     ProjectDelivery,
     /// Resolving manifests for one language.
@@ -166,6 +168,9 @@ impl From<LanguagePoint> for PointName {
             LanguagePoint::Project => const { point_literal(constants::POINT_PROJECT) },
             LanguagePoint::ProjectDelivery => {
                 const { point_literal(constants::POINT_PROJECT_DELIVERY) }
+            }
+            LanguagePoint::ProjectAppend => {
+                const { point_literal(constants::POINT_PROJECT_APPEND) }
             }
             LanguagePoint::ProjectCandidates => {
                 const { point_literal(constants::POINT_PROJECT_CANDIDATES) }

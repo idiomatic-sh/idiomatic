@@ -172,10 +172,12 @@ impl ProjectUseCase for BenchProject {
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        for manifest in request.manifests {
-            out.0.push(manifest.path.clone());
-        }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Provider(self, |_project, request, out| {
+            for manifest in request.manifests {
+                out.0.push(manifest.path.clone());
+            }
+        })
     }
 
     fn resolve(

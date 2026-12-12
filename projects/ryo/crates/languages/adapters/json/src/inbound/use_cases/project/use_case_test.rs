@@ -104,7 +104,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::PrimaryRoleAndEntries => {
             let role = language.primary_role(SourcePath::from("package.json"));
             let mut entries = ProjectEntries::default();
-            language.project_entries(&request, &mut entries);
+            ryo_language::ProjectEntryService::new(&QuietKit).collect(
+                &language.entry_source(),
+                &request,
+                &mut entries,
+            );
             let linked = LinkedProject::new(language, QuietKit);
             Ok(
                 if role == PrimaryFileRole::Source

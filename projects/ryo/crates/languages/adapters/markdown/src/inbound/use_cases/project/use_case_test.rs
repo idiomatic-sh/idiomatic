@@ -72,7 +72,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::EmptyResolve => {
             let mut entries = ProjectEntries::default();
-            contract.project_entries(&request, &mut entries);
+            ryo_language::ProjectEntryService::new(&QuietKit).collect(
+                &contract.entry_source(),
+                &request,
+                &mut entries,
+            );
             let resolved = contract.resolve(&request)?;
             if contract.manifests().is_empty() && resolved.refused.is_empty() {
                 Ok("0,0")

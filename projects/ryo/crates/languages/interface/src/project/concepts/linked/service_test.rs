@@ -122,7 +122,9 @@ impl ProjectUseCase for MockProjectUseCase {
         }
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
+        crate::ProjectEntrySource::Absent
+    }
 
     fn resolve(
         &self,
@@ -175,7 +177,9 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
+        crate::ProjectEntrySource::Absent
+    }
 
     fn resolve(
         &self,

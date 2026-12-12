@@ -20,8 +20,8 @@ use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, Files as _, FilesService, ManifestFile, ManifestName, ManifestReader,
-    NoPerFileProject, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
-    ProjectError, ProjectRequest, Refused, Resolved, SourcePath, Support, absent, reads_manifests,
+    NoPerFileProject, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
+    ProjectRequest, Refused, Resolved, SourcePath, Support, absent, reads_manifests,
 };
 
 /// Static dispatch over the manifest adapters of one TypeScript project request.
@@ -102,7 +102,9 @@ where
         )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let mut packages = PackageSet::default();

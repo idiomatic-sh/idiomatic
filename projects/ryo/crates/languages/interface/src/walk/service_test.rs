@@ -6,9 +6,7 @@ use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::WalkUseCase;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{
-    ByteSlice, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
-};
+use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
@@ -190,7 +188,7 @@ impl ProjectUseCase for StubProjectUseCase {
         fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> { crate::PerFileHandle::Unsupported }
         fn manifests(&self) -> &'static [ManifestName] { &[] }
         fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
-        fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+        fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> { crate::ProjectEntrySource::Absent }
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
     }
     absent_unit_readers! {

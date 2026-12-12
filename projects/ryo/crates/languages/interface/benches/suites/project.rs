@@ -56,6 +56,15 @@ struct OwnedRequest {
 }
 
 impl OwnedRequest {
+    /// Append one nonadjacent duplicate to challenge candidate handling.
+    fn repeat_first_manifest(&mut self) -> Result<(), ReplayError> {
+        let Some(first) = self.manifests.first() else {
+            return Err(ReplayError::new("missing project manifest"));
+        };
+        self.manifests.push(first.clone());
+        Ok(())
+    }
+
     /// Borrows this owned backing storage as a zero-clone `ProjectRequest<'_>`.
     fn as_request(&self) -> ProjectRequest<'_> {
         ProjectRequest {
@@ -527,6 +536,19 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
     }
 }
 
+/// Read the pinned lexical inventory independently of the decoded request.
+fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, ReplayError> {
+    let expected = str::from_utf8(capture.file("project-entries.capture")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .lines()
+        .map(|line| FilePath::from(line.to_owned()))
+        .collect::<Vec<_>>();
+    if expected.is_empty() {
+        return Err(ReplayError::new("missing project entries"));
+    }
+    Ok(expected)
+}
+
 impl EntryInput {
     /// Select the port or candidate inventory within the same request.
     fn prepare(
@@ -543,12 +565,7 @@ impl EntryInput {
             .collect::<Vec<_>>();
         let mut request = build_request(&fixture.manifests, &files);
         request.manifests.reverse();
-        let first = request
-            .manifests
-            .first()
-            .cloned()
-            .ok_or_else(|| ReplayError::new("missing project manifest"))?;
-        request.manifests.push(first);
+        request.repeat_first_manifest()?;
         let kit = kit.at_point(operation.into());
         let connection = ryo_language::link!(
             "entries",walk:crate::connection_fake::ConnWalk,
@@ -557,14 +574,7 @@ impl EntryInput {
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
-        let expected = str::from_utf8(capture.file("project-entries.capture")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .lines()
-            .map(|line| FilePath::from(line.to_owned()))
-            .collect::<Vec<_>>();
-        if expected.is_empty() {
-            return Err(ReplayError::new("missing project entries"));
-        }
+        let expected = expected_entries(capture)?;
         let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
         Ok(Preparation {
             prepared: EntryInput {
@@ -721,5 +731,69 @@ impl ReplayCase<RecordingKit> for CandidateReplay {
         Self::Prepared: 'a,
     {
         EntriesReplay::verify(expected, actual, checks);
+    }
+}
+
+/// One provider before the port normalizes its candidate paths.
+pub(crate) struct AppendReplay;
+/// Retain the real linked dispatch and an intentionally unsorted manifest inventory.
+pub(crate) struct AppendInput {
+    /// The provider and its selected worker instrument kit.
+    engine: LinkedProject<BenchProject, ComponentKit>,
+    /// Supplied manifest paths and the relations to resolve.
+    request: OwnedRequest,
+    /// A prior provider's output, outside this provider's measured count.
+    entries: ProjectEntries,
+}
+impl ReplayCase<RecordingKit> for AppendReplay {
+    const OPERATION: OperationId = OperationId::new("language.project.append");
+    type Prepared = AppendInput;
+    type Expected = Vec<FilePath>;
+    type Output<'a> = ProjectEntries;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = decode_capture(capture)?;
+        let mut request = build_request(&fixture.manifests, &[]);
+        request
+            .manifests
+            .sort_by(|left, right| right.path.cmp(&left.path));
+        request.repeat_first_manifest()?;
+        let mut expected = expected_entries(capture)?;
+        expected.reverse();
+        expected.extend_from_within(..1);
+        expected.insert(0, FilePath::from("kept".to_owned()));
+        Ok(Preparation {
+            prepared: AppendInput {
+                engine: LinkedProject::new(
+                    BenchProject {
+                        manifests: fixture.manifests,
+                    },
+                    kit.at_point(Self::OPERATION.into()),
+                ),
+                request,
+                entries: ProjectEntries(vec![FilePath::from("kept".to_owned())]),
+            },
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .engine
+            .project_entries(&state.request.as_request(), &mut state.entries);
+        std::mem::take(&mut state.entries)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "ordered-provider-paths",
+            (actual.0 == *expected).then_some(()).ok_or_else(|| {
+                ReplayError::new("provider changed the prefix, path order or duplicates")
+            }),
+        );
     }
 }

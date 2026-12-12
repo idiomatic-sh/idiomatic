@@ -191,11 +191,13 @@ impl ProjectUseCase for FixtureProject {
         }
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        let manifest = self.manifests()[0];
-        out.0
-            .push(FilePath::from(<&str>::from(manifest).to_owned()));
-        out.0.push(FilePath::from("shared-entry.lock".to_owned()));
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Provider(self, |project, _request, out| {
+            let manifest = project.manifests()[0];
+            out.0
+                .push(FilePath::from(<&str>::from(manifest).to_owned()));
+            out.0.push(FilePath::from("shared-entry.lock".to_owned()));
+        })
     }
 
     fn resolve(

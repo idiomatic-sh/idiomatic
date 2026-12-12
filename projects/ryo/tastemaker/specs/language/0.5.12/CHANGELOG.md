@@ -1,3 +1,7 @@
+# 0.5.12
+
+Declare whether the project appends paths before resolution in each provider example.
+
 # 0.5.11
 
 Require an explicit named relation capability. Providers declaring a named relation must dispatch it and reject unknown names.

@@ -8,7 +8,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files as _, FilesService, ManifestDiagnostic,
     ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries, ProjectError,
+    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
     ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency, SourcePath, Support,
     WorkspaceMember, absent,
 };
@@ -51,7 +51,9 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
         )
     }
 
-    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(
         &self,

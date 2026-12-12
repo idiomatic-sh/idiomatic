@@ -2,7 +2,7 @@
 
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, PrimaryFileRole, ProjectEntries, ProjectError,
+    AbsenceCause, ManifestName, ManifestReader, PrimaryFileRole,  ProjectError,
     ProjectRequest, Resolved, SourcePath, Support, absent,
 };
 
@@ -43,7 +43,7 @@ impl ProjectUseCase for Missing {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())

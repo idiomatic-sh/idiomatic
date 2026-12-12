@@ -1,3 +1,7 @@
+# 0.2.8
+
+Use the explicit project entry source in the language contract.
+
 # 0.2.7
 
 Use the language spec with explicit named relation capabilities.

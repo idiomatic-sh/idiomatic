@@ -313,21 +313,23 @@ where
         )
     }
 
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
-        if !request
-            .wanted
-            .contains(&Relation::ProjectNamespaceMembership)
-        {
-            return;
-        }
-        let mut notes = Vec::new();
-        self.decode_notes(request.notes, &mut notes);
-        let roots = self.ports.namespace.imported_roots(&notes);
-        out.0.extend(self.ports.namespace.candidates(
-            search_roots(request.search_scope),
-            &roots,
-            |path| self.known_directory(request, path),
-        ));
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Provider(self, |project, request, out| {
+            if !request
+                .wanted
+                .contains(&Relation::ProjectNamespaceMembership)
+            {
+                return;
+            }
+            let mut notes = Vec::new();
+            project.decode_notes(request.notes, &mut notes);
+            let roots = project.ports.namespace.imported_roots(&notes);
+            out.0.extend(project.ports.namespace.candidates(
+                search_roots(request.search_scope),
+                &roots,
+                |path| project.known_directory(request, path),
+            ));
+        })
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {

@@ -53,7 +53,11 @@ fn subject((): Input) -> Result<Value, Failure> {
         wanted: &[],
     };
     let mut entries = ProjectEntries::default();
-    language.project_entries(&request, &mut entries);
+    ryo_language::ProjectEntryService::new(&QuietKit).collect(
+        &language.entry_source(),
+        &request,
+        &mut entries,
+    );
     assert!(entries.0.is_empty(), "HTML declares no project entries");
     let resolved = language.resolve(&request)?;
     assert_eq!(

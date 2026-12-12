@@ -5,8 +5,8 @@ specs = [
   { alias = "file-recognition", spec = "idiomatic.arch/concept@0.2.4", include = ["src/domain/language"], params = { item-trait = [], implements = [], contracts = [] }, description = "Each provider owns path classification behind its Language interface." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.4", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::FillItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.10", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
-  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The parse contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`, which answers every syntax relation of the catalog." },
-  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.2", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The project contract: the language's implementation of `ryo_language::project::interface::ProjectUseCase`, which answers every manifest relation of the catalog." },
+  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.3", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The parse contract: the language's implementation of `ryo_language::walk::interface::WalkUseCase`, which answers every syntax relation of the catalog." },
+  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.3", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The project contract: the language's implementation of `ryo_language::project::interface::ProjectUseCase`, which answers every manifest relation of the catalog." },
 ]
 templates = [
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "src/outbound/syntax/adapters/{library}/writer.rs", count = { min = 0 }, description = "Optional parser-library traversal and serialization, owned by the syntax adapter and using its schemas and plain types." },
@@ -2274,11 +2274,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -2562,11 +2559,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -2910,11 +2904,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -3242,11 +3233,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -3549,11 +3537,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -3873,11 +3858,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -4292,11 +4274,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -5336,11 +5315,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -5667,11 +5643,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -6083,11 +6056,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -6496,11 +6466,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -6909,11 +6876,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -7278,11 +7242,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -7680,11 +7641,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -8131,11 +8089,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -8553,11 +8508,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -9059,11 +9011,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -9511,11 +9460,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -9915,11 +9861,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -10327,11 +10270,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -10733,11 +10673,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -11221,11 +11158,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -11637,11 +11571,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -12175,11 +12106,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -12703,11 +12631,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -13120,11 +13045,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -13577,11 +13499,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -14010,11 +13929,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -14467,11 +14383,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -14924,11 +14837,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -15525,11 +15435,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -16380,11 +16287,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -17353,11 +17257,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -18207,11 +18108,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -19061,11 +18959,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -19747,11 +19642,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -20229,11 +20121,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
@@ -20709,11 +20598,8 @@ impl ProjectUseCase for ProjectContract {
         )
     }
 
-    fn project_entries(
-        &self,
-        _request: &ProjectRequest,
-        _entries: &mut ryo_language::ProjectEntries,
-    ) {
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
     }
 
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {

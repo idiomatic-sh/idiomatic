@@ -75,6 +75,18 @@ pub enum PerFileHandle<'a, P: ?Sized> {
     Unsupported,
 }
 
+/// Append extra observation paths for a repository request.
+pub type EntryWriter<P> = fn(&P, &ProjectRequest<'_>, &mut ProjectEntries);
+
+/// Whether the provider needs paths observed before project resolution.
+#[derive(Debug)]
+pub enum ProjectEntrySource<'p, P: ?Sized> {
+    /// No paths to append. Other providers' entries stay untouched.
+    Absent,
+    /// A borrowed provider and its typed entry writer.
+    Provider(&'p P, EntryWriter<P>),
+}
+
 /// Repository manifest and cross-file project contract implemented by a language crate.
 pub trait ProjectUseCase: Send + Sync {
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
@@ -94,8 +106,8 @@ pub trait ProjectUseCase: Send + Sync {
     /// Classifies an explicitly requested primary file without performing IO.
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
 
-    /// Appends candidate entry paths needed for the repository-wide project read.
-    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries);
+    /// Declares how to obtain extra paths needed for repository-wide resolution.
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self>;
 
     /// Resolves repository manifests once per project request.
     ///

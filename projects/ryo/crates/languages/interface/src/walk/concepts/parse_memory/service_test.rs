@@ -14,9 +14,7 @@ use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::types::{
-    ByteSlice, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
-};
+use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
@@ -236,7 +234,9 @@ impl ProjectUseCase for NoProject {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
+        crate::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
