@@ -45,6 +45,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run::<kernels::CaptureReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("capture"),
     ))?;
+    suite.run::<run::IsolatedReplay<kernels::AxisReplay>>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("axis"),
+    ))?;
     suite.run::<run::IsolatedReplay<kernels::CaptureReplay>>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("capture"),
     ))?;

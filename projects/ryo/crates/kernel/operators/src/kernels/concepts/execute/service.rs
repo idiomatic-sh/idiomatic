@@ -8,6 +8,7 @@ use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::concepts::unary::service as unary;
+use crate::operator_catalog::collections::operators::interface::AxisKernel as _;
 use crate::operator_catalog::concepts::columns::service::position;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
@@ -17,7 +18,7 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service::{lent_relation, stored};
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, lazy_writer_from};
+use crate::run::concepts::writers::service::{finish_lazy, lazy_writer_from};
 use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
@@ -457,79 +458,6 @@ where
     }
 }
 
-/// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
-fn run_axis<'r, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    args: &crate::operator_catalog::collections::operators::axis::item::AxisArguments,
-    source: &S::Reader<'_>,
-    domain: Option<S::Reader<'r>>,
-    edge_rows: Option<S::Reader<'r>>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables + 'r,
-    P: PlanInputs<S>,
-{
-    let result = {
-        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let outcome = (|| -> Result<(), OperatorFault> {
-            if usize::from(source.rows()) > 0 {
-                if let Some(domain) = domain {
-                    if usize::from(domain.rows()) > 0 {
-                        let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                        if let NativeExtent::Filled = extent {
-                            let Some(edge_rows) = edge_rows else {
-                                return Err(OperatorFault::MissingInput);
-                            };
-                            axis_kernel::run_filled::<S, P>(
-                                args,
-                                &node.source_shapes,
-                                source,
-                                &domain,
-                                edge_rows,
-                                &mut out,
-                            )?;
-                        } else {
-                            axis_kernel::run_tree::<S, P>(
-                                args,
-                                &node.source_shapes,
-                                source,
-                                &domain,
-                                run.inputs,
-                                extent,
-                                &mut out,
-                            )?;
-                        }
-                    }
-                } else {
-                    let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                    if axis_kernel::is_universal_tree_domain(
-                        run.program,
-                        node,
-                        args,
-                        run.inputs,
-                        extent,
-                    ) == axis_kernel::TreeDomainCoverage::Universal
-                    {
-                        axis_kernel::run_tree_universal::<S, P>(
-                            args,
-                            &node.source_shapes,
-                            source,
-                            run.inputs,
-                            extent,
-                            &mut out,
-                        )?;
-                    }
-                }
-            }
-            Ok(())
-        })();
-        finish_lazy(out, outcome)?
-    };
-    publish_optional(run, result);
-    Ok(())
-}
-
 impl<Owner: OperationInstruments> StandardKernels for Owner {
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.
     fn run_unary<D, S, P, R>(
@@ -673,7 +601,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                     return Err(OperatorFault::MissingInput);
                 };
                 let [domain, edge_rows, _] = extras;
-                run_axis(run, node, args, source, domain, edge_rows)
+                self.run_axis(run, node, args, source, domain, edge_rows)
             }
             Call::Base(_)
             | Call::AsOf(_)

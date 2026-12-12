@@ -621,3 +621,34 @@ pub(crate) trait WorklistKernel {
         scratch: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
+pub(crate) trait AxisKernel {
+    /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
+    fn run_axis<'r, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &crate::prepare::types::BoundNode,
+        args: &super::axis::item::AxisArguments,
+        source: &S::Reader<'_>,
+        domain: Option<S::Reader<'r>>,
+        edge_rows: Option<S::Reader<'r>>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: ryo_table::Tables + 'r,
+        P: crate::run::interface::PlanInputs<S>;
+}
+
+/// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
+pub(crate) trait BaseKernel {
+    /// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
+    fn finish_base<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        slot: std::cell::OnceCell<S::Table>,
+        rows: ryo_table::RowCount,
+        mark: ryo_table::Count,
+    ) -> Result<(), OperatorFault>
+    where
+        S: ryo_table::Tables;
+}

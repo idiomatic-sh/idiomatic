@@ -40,7 +40,9 @@ pub(crate) fn operations_observed() {
         }
         if matches!(
             kind,
-            ops::OperatorName::OrderedDfs
+            ops::OperatorName::Base
+                | ops::OperatorName::Axis
+                | ops::OperatorName::OrderedDfs
                 | ops::OperatorName::SubtreeClass
                 | ops::OperatorName::Worklist
                 | ops::OperatorName::Closure

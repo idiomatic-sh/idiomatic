@@ -111,6 +111,9 @@ pub(crate) trait PhysicalItem: ReplayCase<ryo_replay::ComponentKit> {
     /// Individually runnable operation for the private owning source.
     const ITEM: OperationId;
 }
+impl PhysicalItem for crate::kernels::AxisReplay {
+    const ITEM: OperationId = OperationId::new("item.axis");
+}
 impl PhysicalItem for crate::kernels::CaptureReplay {
     const ITEM: OperationId = OperationId::new("item.capture");
 }
@@ -218,8 +221,13 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)
             .ok_or_else(|| err("missing original worker call"))?;
-        if format!("{call:?}") != input.call || input.tables.len() != catalog.inputs(&call).0.len()
-        {
+        // A base relation has no upstream query steps, but opens its provider table directly.
+        let table_count = if T::KIND == op::OperatorName::Base {
+            1
+        } else {
+            catalog.inputs(&call).0.len()
+        };
+        if format!("{call:?}") != input.call || input.tables.len() != table_count {
             return Err(err(
                 "typed call or its input count differs from the original capture",
             ));
@@ -406,5 +414,6 @@ pub(crate) fn historical_worker_replays(
         "item.subtree-class",
         "subtree-class"
     );
+    worker_case!(BaseReplay, Base, "item.base", "base");
     Ok(())
 }

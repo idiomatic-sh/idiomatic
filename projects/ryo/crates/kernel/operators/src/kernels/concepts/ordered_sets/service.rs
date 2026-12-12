@@ -21,32 +21,6 @@ use operators::interface::{
 };
 use ryo_table::{TableRead, TableWrite as _, Tables};
 
-/// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
-pub(crate) fn finish_base<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    slot: std::cell::OnceCell<S::Table>,
-    rows: ryo_table::RowCount,
-    mark: ryo_table::Count,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let Some(result) = slot.into_inner() else {
-        return Err(OperatorFault::NotRun);
-    };
-    if run.buffers.as_ref().temporaries.len() > usize::from(mark) {
-        drop(run.buffers.as_mut().temporaries.pop());
-        publish(run, result);
-    } else if usize::from(rows) == 0 {
-        run.output = crate::run::types::NodeTable::Empty;
-    } else {
-        run.output = crate::run::types::NodeTable::Materialized(
-            crate::run::types::TableHandle::Lent(result),
-        );
-    }
-    Ok(())
-}
-
 impl<Owner: OperationInstruments> SetKernels for Owner {
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a, D, S, P, R>(
