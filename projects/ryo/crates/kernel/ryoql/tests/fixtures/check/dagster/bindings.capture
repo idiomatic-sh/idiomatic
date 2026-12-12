@@ -1,0 +1,7 @@
+LOG015	matching_calls	from	functions	1
+LOG015	matching_calls	join	qualified	2
+LOG015	reportable	from	calls	0
+LOG015	reportable	join	matching_calls	3
+LOG015	suppression_candidates	from	reportable	4
+LOG015	ruf100_used	from	suppression_found	7
+LOG015	0	observe	ruf100_used	9

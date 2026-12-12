@@ -13,6 +13,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.identities" = "src/program/service.rs"
 "ryoql.root-program" = "src/program_text/service.rs"
 "ryoql.select-remap" = "src/remapping/service.rs"
 "ryoql.arguments" = "src/binding/service.rs"
@@ -29,6 +30,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.identities" = 1
 "ryoql.root-program" = 1
 "ryoql.select-remap" = 1
 "ryoql.arguments" = 1
@@ -100,6 +102,11 @@ sha256 = "35fb530a9b44f02833adf9a5c8acb55c1552db759edbec541316deb7f349db6c"
 path = "controls/E902.ryoql"
 roles = ["input"]
 sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
+
+[[files]]
+path = "bindings.capture"
+roles = ["expected"]
+sha256 = "2b5f66be9bd2da03cf361880305ecd02f850d18c7fe656f4a36a434914b1e816"
 
 [[files]]
 path = "expected.capture"
@@ -1729,7 +1736,116 @@ point = "ryo_ryoql::program_text::service::program"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.identities"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program::service::assign_root"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"ryoql.identities" = ["step-identities"]
 "ryoql.root-program" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.select-remap" = ["bound-input-and-scalar"]
 "ryoql.arguments" = ["bound-input-and-scalar"]

@@ -227,7 +227,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         let result = (|input: &mut LocatingSlice<&str>| reader.program(input))
             .parse(LocatingSlice::new(<&str>::from(text)))
             .map_err(|error| crate::program_text::service::unreadable(&error))
-            .and_then(crate::program_text::service::desugar_program);
+            .and_then(|program| reader.desugar_program(program));
         self.instruments.leave(start, &[]);
         result
     }

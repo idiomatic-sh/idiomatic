@@ -1,8 +1,9 @@
 //! Preserve the distinction between written names and linked identities.
-use crate::{Expression, SourceReference, Syntax as _, cases::parser};
+use crate::{Expression, SourceReference, Syntax as _};
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
-    let parsed = parser()
+    let kit = instrumentation::recording::Recorder::default();
+    let parsed = crate::SyntaxService::<crate::cases::Environment<_>>::new(kit.clone())
         .read(crate::QueryView::from(
             "let rows = select * from \"function\"; let copy = select * from rows; emit copy subject file key(span);",
         ))
@@ -11,7 +12,11 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
         .expect("definition has identity");
     let second = crate::program::service::identity_of(parsed.steps[1].name.1)
         .expect("definition has identity");
-    assert_ne!(first, second);
+    let snapshot = kit.snapshot().expect("balanced assignment");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryo_ryoql::program::service::assign_root"].calls, 1);
+    assert_eq!(u64::from(first), 0);
+    assert_eq!(u64::from(second), 1);
     assert_eq!(
         crate::program::service::spelling(&parsed.steps[0].name.0),
         "rows"

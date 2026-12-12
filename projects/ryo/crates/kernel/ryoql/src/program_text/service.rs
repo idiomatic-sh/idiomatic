@@ -1,5 +1,5 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use crate::program::service::{identified, identity_of, owned, spelling};
+use crate::program::service::{ProgramIds, assign_step_identities, owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
 use crate::program_line::service::{FragmentLine, ProgramLine, fragment_line, line};
 use crate::query_syntax::types::{
@@ -8,8 +8,8 @@ use crate::query_syntax::types::{
     WrittenOperand, WrittenTest,
 };
 use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepIdentity, StepName,
-    StepSpelling, WrittenLiteral, WrittenRelation,
+    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepName, StepSpelling,
+    WrittenLiteral, WrittenRelation,
 };
 use crate::syntax::constants::expectation;
 use crate::syntax::errors::SyntaxError;
@@ -82,16 +82,11 @@ impl<'i, I: Instruments> ProgramReader<'i, I> {
             }
             match emit {
                 Some(mut emit) => {
-                    assign_step_identities(&mut steps, &mut emit.step);
-                    for output in &mut observations {
-                        output.step.1 = identified(
-                            steps
-                                .iter()
-                                .rev()
-                                .find(|step| step.name.0 == output.step.0)
-                                .and_then(|step| identity_of(step.name.1)),
-                        );
-                    }
+                    ProgramIds::new(self.instruments).assign_root(
+                        &mut steps,
+                        &mut emit.step,
+                        &mut observations,
+                    );
                     Ok(WrittenProgram {
                         linked: Linking::Unlinked,
                         imports,
@@ -170,51 +165,6 @@ pub(crate) fn fragment_program(input: &mut LocatingSlice<&'_ str>) -> ModalResul
     }
 }
 
-/// Gives each definition a source-local identity and binds preceding-step references to that
-/// identity. Unknown and forward references remain unresolved for validation.
-/// Assigns each local step an identity and resolves only preceding local references.
-fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
-    for (place, step) in steps.iter_mut().enumerate() {
-        step.name.1 = identified(Some(StepIdentity::from(
-            u64::try_from(place).unwrap_or(u64::MAX),
-        )));
-    }
-    for place in 0..steps.len() {
-        let (preceding, current) = steps.split_at_mut(place);
-        if let Some(step) = current.first_mut() {
-            match &mut step.expression {
-                Expression::Select(select) => {
-                    resolve_source_step(&mut select.from, preceding);
-                    if let Joining::Joined(join) = &mut select.join {
-                        resolve_source_step(&mut join.source, preceding);
-                    }
-                }
-                Expression::Call(_) => {}
-            }
-        }
-    }
-    result.1 = identified(
-        steps
-            .iter()
-            .rev()
-            .find(|candidate| candidate.name.0 == result.0)
-            .and_then(|candidate| identity_of(candidate.name.1)),
-    );
-}
-
-/// Resolves a step source only when an earlier definition with that name exists.
-fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
-    if let SourceReference::Step(reference) = &mut source.reference {
-        reference.1 = identified(
-            preceding
-                .iter()
-                .rev()
-                .find(|candidate| candidate.name.0 == reference.0)
-                .and_then(|candidate| identity_of(candidate.name.1)),
-        );
-    }
-}
-
 /// Validated arguments extracted from a `syntax_path(...)` call.
 struct SyntaxPathArgs {
     /// Starting source step or relation.
@@ -246,25 +196,24 @@ fn syntax_path_unreadable(error: &crate::syntax::errors::SyntaxPathError) -> Syn
     }
 }
 
-/// Desugars any built-in `syntax_path(...)` calls in a root program into standard `select` steps.
-pub(crate) fn desugar_program(mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError> {
-    if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
-        return Ok(program);
-    }
-    program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
-        .map_err(|error| syntax_path_unreadable(&error))?;
-    assign_step_identities(&mut program.steps, &mut program.emit.step);
-    for output in &mut program.observations {
-        output.step.1 = identified(
-            program
-                .steps
-                .iter()
-                .rev()
-                .find(|step| step.name.0 == output.step.0)
-                .and_then(|step| identity_of(step.name.1)),
+impl<I: Instruments> ProgramReader<'_, I> {
+    /// Desugars any built-in `syntax_path(...)` calls in a root program into standard `select` steps.
+    pub(crate) fn desugar_program(
+        &self,
+        mut program: WrittenProgram,
+    ) -> Result<WrittenProgram, SyntaxError> {
+        if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
+            return Ok(program);
+        }
+        program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
+            .map_err(|error| syntax_path_unreadable(&error))?;
+        ProgramIds::new(self.instruments).assign_root(
+            &mut program.steps,
+            &mut program.emit.step,
+            &mut program.observations,
         );
+        Ok(program)
     }
-    Ok(program)
 }
 
 /// Desugars any built-in `syntax_path(...)` calls in a fragment module into standard `select` steps.

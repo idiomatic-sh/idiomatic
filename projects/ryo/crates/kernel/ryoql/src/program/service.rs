@@ -1,7 +1,10 @@
 //! Step identity and source document checks.
-use crate::query_tokens::types::StepIdentified;
+use crate::program::types::{LetStep, WrittenObservation};
+use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
 use crate::query_tokens::types::{QuerySourceId, QueryView, StepIdentity};
+use crate::query_tokens::types::{StepIdentified, StepName};
 use crate::syntax::errors::QueryBundleError;
+use instrumentation::Instruments;
 /// The identity linking assigned to a step name, when it has one.
 #[must_use = "use the returned source information in the calling operation"]
 pub(crate) fn identity_of(identified: StepIdentified) -> Option<StepIdentity> {
@@ -526,5 +529,81 @@ impl std::fmt::Display for RefusedQuery {
             RefusedKind::UnknownRelation => write!(f, "no relation named `{message}`"),
             RefusedKind::Invalid | RefusedKind::Type => write!(f, "{message}"),
         }
+    }
+}
+
+/// Bind root definitions and outputs to source-local step identities.
+pub(crate) struct ProgramIds<'i, I> {
+    /// Instruments supplied by the syntax reader.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> ProgramIds<'i, I> {
+    /// Borrow the reader's instruments for one assignment pass.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// Resolve the emit and every observation after assigning local step identities.
+    pub(crate) fn assign_root(
+        &self,
+        steps: &mut [LetStep],
+        emit: &mut StepName,
+        observations: &mut [WrittenObservation],
+    ) {
+        let point = concat!(module_path!(), stringify!(::assign_root)).into();
+        self.instruments.measure(point, || {
+            assign_step_identities(steps, emit);
+            for output in observations {
+                output.step.1 = identified(
+                    steps
+                        .iter()
+                        .rev()
+                        .find(|step| step.name.0 == output.step.0)
+                        .and_then(|step| identity_of(step.name.1)),
+                );
+            }
+        });
+    }
+}
+/// Gives each definition a source-local identity and binds preceding-step references to that
+/// identity. Unknown and forward references remain unresolved for validation.
+pub(crate) fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
+    for (place, step) in steps.iter_mut().enumerate() {
+        step.name.1 = identified(Some(StepIdentity::from(
+            u64::try_from(place).unwrap_or(u64::MAX),
+        )));
+    }
+    for place in 0..steps.len() {
+        let (preceding, current) = steps.split_at_mut(place);
+        if let Some(step) = current.first_mut() {
+            match &mut step.expression {
+                Expression::Select(select) => {
+                    resolve_source_step(&mut select.from, preceding);
+                    if let Joining::Joined(join) = &mut select.join {
+                        resolve_source_step(&mut join.source, preceding);
+                    }
+                }
+                Expression::Call(_) => {}
+            }
+        }
+    }
+    result.1 = identified(
+        steps
+            .iter()
+            .rev()
+            .find(|candidate| candidate.name.0 == result.0)
+            .and_then(|candidate| identity_of(candidate.name.1)),
+    );
+}
+
+/// Resolves a step source only when an earlier definition with that name exists.
+fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
+    if let SourceReference::Step(reference) = &mut source.reference {
+        reference.1 = identified(
+            preceding
+                .iter()
+                .rev()
+                .find(|candidate| candidate.name.0 == reference.0)
+                .and_then(|candidate| identity_of(candidate.name.1)),
+        );
     }
 }
