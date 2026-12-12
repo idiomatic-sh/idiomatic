@@ -1,15 +1,6 @@
-//! The types of the `literal_facts` concept: what a number is, what a string holds, and the literal pieces of an f-string.
+//! The types of the `literal_facts` concept: what a string holds, and the literal pieces of an f-string.
 
 use ryo_language::{Flag, NameText, Position};
-
-/// A numeric literal: its kind and whether the digits written survive the value it stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NumberFacts {
-    /// `integer` or `float`.
-    pub kind: NameText<'static>,
-    /// Whether the written digits are the value's: always for an integer.
-    pub exact: Flag,
-}
 
 /// What a string, an f-string or a t-string holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

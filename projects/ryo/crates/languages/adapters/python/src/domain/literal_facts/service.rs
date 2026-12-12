@@ -13,15 +13,13 @@ use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 
-use super::types::{LiteralPiece, NumberFacts, StringValue};
+use super::types::{LiteralPiece, StringValue};
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::numeric_literals::interface::NumericLiterals as _;
-use crate::domain::numeric_literals::service::NumericLiteralsService;
 use ryo_language::TreeRead as _;
 
 use crate::domain::node::types::SyntaxFile;
@@ -35,7 +33,7 @@ use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, FStringPartRef, InterpolatedStringElement,
     InterpolatedStringElements, Number,
 };
-use ryo_language::{Flag, FloatBits, FloatBuffer, NameText, Position};
+use ryo_language::{Flag, FloatBits, NameText, Position};
 use std::fmt::Write as _;
 
 /// The properties of a primitive literal of the kind named.
@@ -62,37 +60,6 @@ const fn both(first: Flag, second: Flag) -> Flag {
     match (first, second) {
         (Flag::Raised, Flag::Raised) => Flag::Raised,
         (Flag::Raised | Flag::Lowered, Flag::Raised | Flag::Lowered) => Flag::Lowered,
-    }
-}
-
-/// Maximum bytes needed to hold any exact float literal's significant digits.
-const WRITTEN_DIGITS_CAPACITY: usize = 1026;
-
-/// Whether the digits a float is written with are the value's: the digits before an exponent, without separators or leading
-/// zeros, read back as the same binary64.
-fn exact(spelling: NameText<'_>, bits: FloatBits) -> Flag {
-    let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];
-    let mut length = 0;
-    for byte in <&str>::from(spelling)
-        .bytes()
-        .take_while(|byte| !matches!(byte, b'e' | b'E'))
-        .filter(|byte| *byte != b'_')
-        .skip_while(|byte| *byte == b'0')
-    {
-        let Some(slot) = digits.get_mut(length) else {
-            return Flag::Lowered;
-        };
-        *slot = byte;
-        length += 1;
-    }
-    match digits.get(..length).map(std::str::from_utf8) {
-        Some(Ok(text)) => ryo_language::Decoded::exact_digits(
-            &ryo_language::DecodedService,
-            NameText::from(text),
-            bits,
-        ),
-        // digits copied from a float's spelling are ASCII; a cut that is not text writes no digits to give back
-        Some(Err(_)) | None => Flag::Lowered,
     }
 }
 
@@ -175,43 +142,6 @@ impl LiteralFacts for LiteralFactsService {
             Some(known(NameText::from(ELLIPSIS_SCALAR), no, no, no))
         } else {
             None
-        }
-    }
-
-    fn number(
-        &self,
-        file: &SyntaxFile<'_>,
-        id: Position,
-        value: &mut TextBuffer,
-    ) -> Option<NumberFacts> {
-        let AnyNodeRef::ExprNumberLiteral(literal) = NodeService.semantic_node(file, id)? else {
-            return None;
-        };
-        value.0.clear();
-        match &literal.value {
-            Number::Int(integer) => {
-                NumericLiteralsService.integer_text(integer, value)?;
-                Some(NumberFacts {
-                    kind: NameText::from(INTEGER_SCALAR),
-                    exact: Flag::Raised,
-                })
-            }
-            Number::Float(float) => {
-                let bits = FloatBits::from(float.to_bits());
-                let mut buffer = FloatBuffer::default();
-                value
-                    .0
-                    .push_str(<&str>::from(ryo_language::Decoded::binary64_text(
-                        &ryo_language::DecodedService,
-                        bits,
-                        &mut buffer,
-                    )));
-                Some(NumberFacts {
-                    kind: NameText::from(FLOAT_SCALAR),
-                    exact: exact(NodeService.written(file, id), bits),
-                })
-            }
-            Number::Complex { .. } => None,
         }
     }
 

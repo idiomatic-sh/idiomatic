@@ -1,6 +1,6 @@
 //! The `literal_facts` concept's interface.
 
-use super::types::{LiteralPiece, NumberFacts, StringValue};
+use super::types::{LiteralPiece, StringValue};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::types::SyntaxFile;
@@ -19,15 +19,6 @@ pub(crate) trait LiteralFacts {
     /// The kind of a primitive literal and whether it is zero, empty or true, from the parser's payload; none for any other node.
     #[must_use = "caller emits literal properties or resolves literal types from this value"]
     fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties>;
-
-    /// What the number at `id` is, its value written into `value`: an integer's decimal digits, a float's binary64 text. None for a
-    /// complex number and for any other node.
-    fn number(
-        &self,
-        file: &SyntaxFile<'_>,
-        id: Position,
-        value: &mut TextBuffer,
-    ) -> Option<NumberFacts>;
 
     /// What the string, f-string or t-string `node` holds: its decoded parts joined (through `buffer` when it has more than one), or
     /// that it interpolates. None for any other node.

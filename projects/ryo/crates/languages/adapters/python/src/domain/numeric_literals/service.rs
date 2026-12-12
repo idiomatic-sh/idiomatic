@@ -1,8 +1,52 @@
 //! Normalize existing parser-owned payloads; never parse Python source spelling again.
 
 use super::interface::NumericLiterals;
+use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
-use ryo_language::{Flag, NameText};
+use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::service::NodeService;
+use crate::domain::node::types::Numbered;
+use crate::domain::node::types::SyntaxFile;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
+use crate::domain::syntax::types::Kind;
+use ruff_python_ast::{AnyNodeRef, Number};
+use ryo_language::Position;
+use ryo_language::{Flag, FloatBits, FloatBuffer, NameText};
+
+/// Maximum bytes needed to hold any exact float literal's significant digits.
+const WRITTEN_DIGITS_CAPACITY: usize = 1026;
+
+/// Whether the digits a float is written with are the value's: the digits before an exponent, without separators or leading
+/// zeros, read back as the same binary64.
+fn exact(spelling: NameText<'_>, bits: FloatBits) -> Flag {
+    let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];
+    let mut length = 0;
+    for byte in <&str>::from(spelling)
+        .bytes()
+        .take_while(|byte| !matches!(byte, b'e' | b'E'))
+        .filter(|byte| *byte != b'_')
+        .skip_while(|byte| *byte == b'0')
+    {
+        let Some(slot) = digits.get_mut(length) else {
+            return Flag::Lowered;
+        };
+        *slot = byte;
+        length += 1;
+    }
+    match digits.get(..length).map(std::str::from_utf8) {
+        Some(Ok(text)) => ryo_language::Decoded::exact_digits(
+            &ryo_language::DecodedService,
+            NameText::from(text),
+            bits,
+        ),
+        // digits copied from a float's spelling are ASCII; a cut that is not text writes no digits to give back
+        Some(Err(_)) | None => Flag::Lowered,
+    }
+}
 
 /// Validate a parser-normalized integer payload, without imposing a machine-width bound.
 fn canonical_integer(value: NameText<'_>) -> Flag {
@@ -23,6 +67,52 @@ fn canonical_integer(value: NameText<'_>) -> Flag {
 pub(crate) struct NumericLiteralsService;
 
 impl NumericLiterals for NumericLiteralsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::NumericLiteralWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::NumericLiteralWriter { instruments }
+    }
+
+    fn number(
+        &self,
+        file: &SyntaxFile<'_>,
+        id: Position,
+        value: &mut TextBuffer,
+    ) -> Option<NumberFacts> {
+        let AnyNodeRef::ExprNumberLiteral(literal) = NodeService.semantic_node(file, id)? else {
+            return None;
+        };
+        value.0.clear();
+        match &literal.value {
+            Number::Int(integer) => {
+                self.integer_text(integer, value)?;
+                Some(NumberFacts {
+                    kind: NameText::from(INTEGER_SCALAR),
+                    exact: Flag::Raised,
+                })
+            }
+            Number::Float(float) => {
+                let bits = FloatBits::from(float.to_bits());
+                let mut buffer = FloatBuffer::default();
+                value
+                    .0
+                    .push_str(<&str>::from(ryo_language::Decoded::binary64_text(
+                        &ryo_language::DecodedService,
+                        bits,
+                        &mut buffer,
+                    )));
+                Some(NumberFacts {
+                    kind: NameText::from(FLOAT_SCALAR),
+                    exact: exact(NodeService.written(file, id), bits),
+                })
+            }
+            Number::Complex { .. } => None,
+        }
+    }
+
     fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()> {
         use std::fmt::Write as _;
         let out = &mut out.0;
@@ -51,5 +141,44 @@ impl NumericLiterals for NumericLiteralsService {
             Ok(()) => Some(()),
             Err(_) => None,
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
+    for super::types::NumericLiteralWriter<'_, I>
+{
+    fn numeric_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        memo: &mut FixedWords,
+        value: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+    ) {
+        /// One row of the relation.
+        type Row = <ryo_language::NumericLiteral as ryo_language::RelationsItem>::Row;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NumericLiteralWriter.numeric_literal_rows)
+            )));
+        for Numbered { id, .. } in
+            NodeService.semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
+        {
+            if let Some(found) = NumericLiteralsService.number(syntax, id, value) {
+                rows.write(Row {
+                    id: NodeService.node_cell(syntax, id),
+                    kind: ModelNamesService.fixed_word(words, memo, found.kind),
+                    value: NodeService.word(words, NameText::from(value.0.as_ref())),
+                    exact_digits: found.exact,
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, id),
+                });
+            }
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

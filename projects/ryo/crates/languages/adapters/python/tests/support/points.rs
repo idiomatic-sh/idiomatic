@@ -1068,6 +1068,15 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
         )],
         [("foo = bar + baz\n", [3]), ("pass\n", [0])],
     );
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::NumericLiteral,
+            "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows",
+        )],
+        [("0x10, 2.0, 1j, True\n", [2]), ("pass\n", [0])],
+    );
     let names = [
         (
             Relation::CallArgument,
