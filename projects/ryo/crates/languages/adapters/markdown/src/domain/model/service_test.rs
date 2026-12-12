@@ -1,7 +1,7 @@
 //! The `model` service's cases: binary-search lookup of settled sections by heading position.
 
 use super::super::interface::Model as _;
-use super::super::types::{Section, Sections, Up};
+use super::super::types::{Scoped, Section, Sections, Up};
 use super::ModelService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::types::Level;
@@ -48,9 +48,22 @@ fn subject(heading: Input) -> Value {
             up: Up::Document,
         },
     ]);
-    ModelService
-        .opened_by(&sections, heading)
-        .map(|sec| u32::from(sec.end))
+    let mut result = Vec::new();
+    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+        &sections,
+        &[],
+        &[heading],
+        |id, scope| {
+            assert_eq!(id, heading);
+            result.push(match scope {
+                Scoped::Section(section) => Some(u32::from(section.end)),
+                Scoped::Nothing => None,
+                Scoped::Document => Some(0),
+            });
+        },
+    );
+    assert_eq!(result.len(), 1);
+    result.pop().flatten()
 }
 
 #[test]

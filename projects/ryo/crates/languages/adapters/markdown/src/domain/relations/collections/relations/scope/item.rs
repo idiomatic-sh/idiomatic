@@ -5,6 +5,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{MarkdownWalk, SectionedFile};
 use crate::domain::model::types::Scoped;
+use crate::domain::model::{interface::Model as _, service::ModelService};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -16,33 +17,31 @@ use ryo_language::{ByteSpan, Scope, ScopeRow, TreeRead as _};
 pub(crate) struct ScopeItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem<I> => Scope, walk(MarkdownWalk<(), I>) |file, _words, rows| {
+    ScopeItem<I> => Scope, walk(MarkdownWalk<(), I>) |file, _words, rows, kit| {
         let SectionedFile {
             sections,
             syntax,
             ..
         } = WalkedModelService.sectioned(file);
-        for held in [Node::Root, Node::Heading] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
-                match WalkedModelService.scoped(&syntax, sections, id) {
-                    Scoped::Document => rows.write(ScopeRow {
-                        parent: FileViewService.node_cell(&syntax, id),
-                        child: FileViewService.node_cell(&syntax, id),
-                        file: syntax.file,
-                        span: FileViewService.span_at(&syntax, id),
-                    }),
-                    Scoped::Section(section) => rows.write(ScopeRow {
-                        parent: FileViewService.node_cell(&syntax, section.parent),
-                        child: FileViewService.node_cell(&syntax, id),
-                        file: syntax.file,
-                        span: ByteSpan {
-                            start: FileViewService.span_at(&syntax, id).start,
-                            end: section.end,
-                        },
-                    }),
-                    Scoped::Nothing => {}
-                }
-            }
-        }
+        let roots = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Root)));
+        let headings = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Heading)));
+        ModelService::new(kit).visit_scopes(sections, roots, headings, |id, scope| match scope {
+            Scoped::Document => rows.write(ScopeRow {
+                parent: FileViewService.node_cell(&syntax, id),
+                child: FileViewService.node_cell(&syntax, id),
+                file: syntax.file,
+                span: FileViewService.span_at(&syntax, id),
+            }),
+            Scoped::Section(section) => rows.write(ScopeRow {
+                parent: FileViewService.node_cell(&syntax, section.parent),
+                child: FileViewService.node_cell(&syntax, id),
+                file: syntax.file,
+                span: ByteSpan {
+                    start: FileViewService.span_at(&syntax, id).start,
+                    end: section.end,
+                },
+            }),
+            Scoped::Nothing => {}
+        });
     }
 }

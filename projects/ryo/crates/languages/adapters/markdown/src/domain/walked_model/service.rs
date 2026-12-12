@@ -7,9 +7,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::FileViews;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, Modelled, SectionedFile};
 use crate::domain::labels::types::{Defined, LabelText};
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
-use crate::domain::model::types::{Holding, Scoped, Section, SectionPlace, Sections, Up};
+use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Cells as _, CellsService, NodeId, Position, TreeRead as _};
@@ -69,19 +67,6 @@ impl WalkedModel for WalkedModelService {
         match self.holding(syntax, sections, at) {
             Holding::Section(section) => CellsService.node_id(syntax.file, section.heading),
             Holding::Document => CellsService.node_id(syntax.file, Position::from(0_u32)),
-        }
-    }
-
-    fn opened_by(&self, sections: &Sections, heading: Position) -> Option<Section> {
-        ModelService.opened_by(sections, heading)
-    }
-
-    fn scoped(&self, syntax: &MarkdownSyntax<'_>, sections: &Sections, at: Position) -> Scoped {
-        if FileViewService.kind(syntax, at) == Kind::Node(Node::Root) {
-            Scoped::Document
-        } else {
-            self.opened_by(sections, at)
-                .map_or(Scoped::Nothing, Scoped::Section)
         }
     }
 

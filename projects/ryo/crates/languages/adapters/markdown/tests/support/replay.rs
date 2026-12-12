@@ -76,6 +76,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Defines at "ryo_markdown::domain::labels::service::LabelsService.visit_anchors" => ("labels.anchors", "defines", "input.md"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Scope at "ryo_markdown::domain::model::service::ModelService.visit_scopes" => ("sections.scopes", "scope", "input.md"),
+    );
     suite.finish()
 }
 

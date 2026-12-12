@@ -161,8 +161,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 fn check_writer_rounds() -> Result<(), String> {
     use super::{contract::all_columns, tables_fake::ColumnSink};
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
-    const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
-    const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
+    const SCOPES: &str = "ryo_markdown::domain::model::service::ModelService.visit_scopes";
     let writers = [
         (
             Relation::StringLiteral,
@@ -176,11 +175,12 @@ fn check_writer_rounds() -> Result<(), String> {
             Relation::Prose,
             "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows",
         ),
+        (Relation::Scope, SCOPES),
     ];
     let cases = [
-        ("# Title\n\nA `code` word.\n\n## Sub\n", [1, 2, 3]),
-        ("<a id=left></a> and <span id=right></span>", [0, 2, 1]),
-        ("", [0, 0, 0]),
+        ("# Title\n\nA `code` word.\n\n## Sub\n", [1, 2, 3, 3]),
+        ("<a id=left></a> and <span id=right></span>", [0, 2, 1, 1]),
+        ("", [0, 0, 0, 1]),
     ];
     for (source, expected) in cases {
         let log = PointLog::default();
@@ -230,31 +230,51 @@ fn check_writer_rounds() -> Result<(), String> {
                 },
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
-        let events = log.snapshot()?;
-        assert_lifo_and_paired(&events, 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(event, Event::Enter(ANCHORS)))
-                .count(),
-            if source.contains("<a") { 2 } else { 0 },
-            "one anchor batch per definitions request with HTML"
-        );
-        let actual: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Enter(name)
-                    if *name == SETTLE || writers.iter().any(|(_, point)| point == name) =>
-                {
-                    Some(*name)
-                }
-                Event::Enter(_) | Event::Leave(..) => None,
-            })
-            .collect();
-        // Code extraction needs no sections. Both later requests reuse a single model.
-        let [(_, code), (_, definitions), (_, prose)] = writers;
-        let ordered = [code, code, SETTLE, definitions, definitions, prose, prose];
-        assert_eq!(actual, ordered, "one writer per request for {source}");
+        assert_writer_order(&log.snapshot()?, source, &writers);
     }
     Ok(())
+}
+
+/// Verify the selected batches and the one shared settlement in request order.
+fn assert_writer_order(
+    events: &[Event],
+    source: &str,
+    writers: &[(ryo_language::Relation, &str); 4],
+) {
+    const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
+    const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
+    assert_lifo_and_paired(events, 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::Enter(ANCHORS)))
+            .count(),
+        if source.contains("<a") { 2 } else { 0 },
+        "one anchor batch per definitions request with HTML"
+    );
+    let actual: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Enter(name)
+                if *name == SETTLE || writers.iter().any(|(_, point)| point == name) =>
+            {
+                Some(*name)
+            }
+            Event::Enter(_) | Event::Leave(..) => None,
+        })
+        .collect();
+    // All requests share one settlement, with a fresh scope pass per scope request.
+    let [(_, code), (_, definitions), (_, prose), (_, scopes)] = *writers;
+    let ordered = [
+        code,
+        code,
+        SETTLE,
+        definitions,
+        definitions,
+        prose,
+        prose,
+        scopes,
+        scopes,
+    ];
+    assert_eq!(actual, ordered, "one writer per request for {source}");
 }

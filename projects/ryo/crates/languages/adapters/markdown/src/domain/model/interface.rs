@@ -1,10 +1,16 @@
-//! Contract for querying settled document sections.
+//! Scope resolution for a settled document.
 
-use super::types::{Section, Sections};
+use super::types::{Scoped, Sections};
 use ryo_language::Position;
 
-/// Operations over settled heading-opened sections.
+/// Resolve document and heading scopes in the order selected by the syntax reader.
 pub(crate) trait Model {
-    /// Returns the section opened by `heading`, if any.
-    fn opened_by(&self, sections: &Sections, heading: Position) -> Option<Section>;
+    /// Report each root, then resolve each heading against the settled section index.
+    fn visit_scopes(
+        &self,
+        sections: &Sections,
+        roots: &[Position],
+        headings: &[Position],
+        visit: impl FnMut(Position, Scoped),
+    );
 }

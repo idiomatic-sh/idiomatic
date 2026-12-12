@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "f62a9daff1d07671f7fd31ee29a7d29f022130da39067d62856b4cd98cb5d82c"
 
 [components]
+"sections.scopes" = "src/domain/model/service.rs"
 "sections.settle" = "src/domain/walked_model/service.rs"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
+"sections.scopes" = 1
 "sections.settle" = 1
 "fill.scope" = 1
 
@@ -27,10 +29,12 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"sections.scopes" = ["decoded-rows"]
 "sections.settle" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
 
 [entry_clocks]
+"sections.scopes" = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
 "sections.settle" = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 
 [[points]]
@@ -42,5 +46,17 @@ counts = {}
 [[points]]
 operation = "fill.scope"
 point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "sections.scopes"
+point = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
 calls = 1
 counts = {}

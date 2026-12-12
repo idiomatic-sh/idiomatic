@@ -10,6 +10,7 @@ use crate::domain::file_view::{
     types::{MarkdownFile, Modelled},
 };
 use crate::domain::model::types::{Scoped, Sections};
+use crate::domain::model::{interface::Model as _, service::ModelService};
 use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -81,11 +82,19 @@ fn subject(text: Input) -> Value {
     assert_eq!(views.calls.get(), 1);
     let _again = WalkedModelService.sectioned(&mut file);
     assert_eq!(views.calls.get(), 1);
-    let root_scope = match WalkedModelService.scoped(&syntax, &sections, Position::from(0_u32)) {
-        Scoped::Document => "doc",
-        Scoped::Section(_) => "sec",
-        Scoped::Nothing => "none",
-    };
+    let mut root_scope = "absent";
+    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+        &sections,
+        &[Position::from(0_u32)],
+        &[],
+        |_, scope| {
+            root_scope = match scope {
+                Scoped::Document => "doc",
+                Scoped::Section(_) => "sec",
+                Scoped::Nothing => "none",
+            }
+        },
+    );
     let summary: Vec<String> = sections
         .0
         .iter()
