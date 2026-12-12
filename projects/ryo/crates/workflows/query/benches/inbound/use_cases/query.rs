@@ -3,7 +3,9 @@
 use instrumentation::Instruments;
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_plan::{RuleId, WrittenText};
-use ryo_query::application::pipeline::types::{CaseSource, Corpus, CorpusQueryRequest};
+use ryo_query::application::pipeline::types::{
+    CaseSource, Corpus, CorpusQueryRequest, QueryReport,
+};
 use ryo_query::domain::admit::types::SourceLanguage;
 use ryo_query::domain::route::types::SourceText;
 use ryo_query::inbound::use_cases::query::errors::QueryError;
@@ -135,6 +137,15 @@ where
     )
 }
 
+/// A single request must produce exactly one successful slot.
+fn single_report(
+    results: Vec<Result<QueryReport, QueryError>>,
+) -> Result<QueryReport, ReplayError> {
+    let [result] = <[_; 1]>::try_from(results)
+        .map_err(|_results| ReplayError::new("expected one query result"))?;
+    result.map_err(|err| ReplayError::new(err.to_string()))
+}
+
 /// Runs the `warm_cache` replay scenario (cold + warm hit skipping scans).
 fn run_warm_cache<I>(state: &QueryState<I>) -> Result<Vec<String>, ReplayError>
 where
@@ -154,13 +165,8 @@ where
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let cold_report = uc1
-        .query(vec![req.clone()])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing cold result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "cold", &cold_report));
+    let cold_report = single_report(uc1.query(vec![req.clone()]))?;
+    out.push(format_report("query.query", "cold", &cold_report)?);
     out.push(format!(
         "query.query\tcold_scans={}",
         scan1.calls.load(Ordering::Relaxed)
@@ -174,13 +180,8 @@ where
         scan2.clone(),
         "replay-warm",
     );
-    let warm_report = uc2
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing warm result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "warm", &warm_report));
+    let warm_report = single_report(uc2.query(vec![req]))?;
+    out.push(format_report("query.query", "warm", &warm_report)?);
     out.push(format!(
         "query.query\twarm_scans={}",
         scan2.calls.load(Ordering::Relaxed)
@@ -207,13 +208,8 @@ where
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let cold_report = uc1
-        .query(vec![req.clone()])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing cold result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "before_edit", &cold_report));
+    let cold_report = single_report(uc1.query(vec![req.clone()]))?;
+    out.push(format_report("query.query", "before_edit", &cold_report)?);
     out.push(format!(
         "query.query\tbefore_scans={}",
         scan1.calls.load(Ordering::Relaxed)
@@ -233,13 +229,8 @@ where
         scan2.clone(),
         "replay-edit",
     );
-    let after_report = uc2
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing edited result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
-    out.push(format_report("query.query", "after_edit", &after_report));
+    let after_report = single_report(uc2.query(vec![req]))?;
+    out.push(format_report("query.query", "after_edit", &after_report)?);
     out.push(format!(
         "query.query\tafter_scans={}",
         scan2.calls.load(Ordering::Relaxed)
@@ -276,9 +267,11 @@ where
         .enumerate()
     {
         match res {
-            Ok(report) => out.push(format_report("query.query", &format!("slot{ix}"), &report)),
-            Err(QueryError::Unrunnable { .. }) => {
-                out.push(format!("query.query\tslot{ix}=err:unrunnable"));
+            Ok(report) => out.push(format_report("query.query", &format!("slot{ix}"), &report)?),
+            Err(QueryError::Unrunnable { id, reason }) => {
+                out.push(format!(
+                    "query.query\tslot{ix}=err:unrunnable:{id}:{reason}"
+                ));
             }
             Err(QueryError::SourceLanguage { name }) => {
                 out.push(format!(
@@ -310,14 +303,9 @@ where
         state.repo_dir.path(),
         SourceLanguage::Recognized,
     )?;
-    let report = uc
-        .query(vec![req])
-        .into_iter()
-        .next()
-        .ok_or_else(|| ReplayError::new("missing result"))?
-        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let report = single_report(uc.query(vec![req]))?;
     Ok(vec![
-        format_report("query.query", "run", &report),
+        format_report("query.query", "run", &report)?,
         format!("query.query\tscans={}", scan.calls.load(Ordering::Relaxed)),
     ])
 }

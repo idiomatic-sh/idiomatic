@@ -72,6 +72,7 @@ enum Scenario {
     CacheLookupDegradesToMiss,
     UnknownSourceLanguageRefused,
     SpannedRuleRefusal,
+    RefusedDiskRequests,
     SchedulerFailure,
     ProjectOnlyFilesystemFile,
     MixedClaimedAndUnclaimedLanguageFilled,
@@ -301,6 +302,7 @@ fn subject(scenario: Scenario) -> Result<OutcomeSummary, QueryError> {
         Scenario::RayonMultiWorkerDeterminism => run_rayon_determinism_scenario(),
         Scenario::CacheLookupDegradesToMiss => run_cache_lookup_degraded_scenario(),
         Scenario::UnknownSourceLanguageRefused => run_unknown_language_scenario(),
+        Scenario::RefusedDiskRequests => run_refused_disk_requests_scenario(),
         Scenario::SpannedRuleRefusal => run_spanned_refusal_scenario(),
         Scenario::SchedulerFailure => run_scheduler_failure_scenario(),
         Scenario::ProjectOnlyFilesystemFile => run_project_only_filesystem_file_scenario(),
@@ -771,6 +773,14 @@ fn cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
 fn extra_cases() -> Vec<Case<Scenario, OutcomeSummary, QueryError>> {
     let mut rows = vec![
         Case {
+            name: CaseName("refused_disk_requests_do_not_read_or_scan_listed_sources"),
+            word: Word::Refuses,
+            input: || Scenario::RefusedDiskRequests,
+            expect: Expect::Error(QueryError::SourceLanguage {
+                name: LanguageName::from("unknown".to_owned()),
+            }),
+        },
+        Case {
             name: CaseName("project_only_filesystem_file_query_returns_exact_paths"),
             word: Word::Succeeds,
             input: || Scenario::ProjectOnlyFilesystemFile,
@@ -999,6 +1009,78 @@ fn full_disk_query_request(
         ),
         beside: Vec::new(),
     }
+}
+
+fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
+    use crate::outbound::corpus::factory::ignore as ignore_corpus;
+    use crate::outbound::corpus::types::SkippedDirectories;
+    use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
+    use ryo_language::RootPath;
+
+    let directory = tempfile::tempdir().expect("repository");
+    let root = directory.path();
+    std::fs::write(root.join("source.txt"), "unused").expect("write source");
+    let kit = Recorder::default();
+    let scan = RichScan::new();
+    let scans = Arc::clone(&scan.scans);
+    let uc = QueryUseCaseImpl::<RealEnv<_, _, _>>::new(
+        QueryPorts {
+            scan,
+            cross_file: FakeCrossFile::default(),
+            language: FakeLanguage,
+            load: CountingKernelLoad::new(),
+            corpus: ignore_corpus(
+                RootPath::from(root.to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        kit.clone(),
+    );
+    let broken = full_disk_query_request(root, "broken", broken_query());
+    let mut unknown = full_disk_query_request(root, "unknown", line_count_query());
+    unknown.source_language = SourceLanguage::Named(LanguageName::from("unknown".to_owned()));
+    let answers = uc.query(vec![broken, unknown]);
+    assert!(
+        matches!(
+            answers.as_slice(),
+            [
+                Err(QueryError::Unrunnable { .. }),
+                Err(QueryError::SourceLanguage { .. })
+            ]
+        ),
+        "{answers:?}"
+    );
+    assert_eq!(scans.load(Ordering::SeqCst), 0_usize);
+    let snapshot = kit.snapshot().expect("balanced point scopes");
+    for name in ["corpus.inventory", "corpus.read", "query.query.read"] {
+        let calls = snapshot
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(name))
+            .map(|point| point.calls)
+            .sum::<u64>();
+        assert_eq!(
+            calls,
+            if name == "corpus.inventory" {
+                2_u64
+            } else {
+                0_u64
+            },
+            "{name}"
+        );
+    }
+    Err(answers
+        .into_iter()
+        .last()
+        .expect("second refusal")
+        .expect_err("unknown language"))
 }
 
 fn run_project_only_filesystem_file_scenario() -> Result<OutcomeSummary, QueryError> {

@@ -1,6 +1,6 @@
 query.query	run	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
 query.query	scans=3
-query.rows	rows=2	columns=3
+query.rows	columns=["rule", "line", "column"]	total=4	shown=2	unread=0	cells=[Value(Symbol(CellSymbol("1"))), Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]|[Value(Symbol(CellSymbol("1"))), Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]
 query.budget	bytes=556	within_ok=true	exceeded_err=true
 query.pipeline	ok	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
 query.spread	files=3	answers=2	order=0:0,1:1

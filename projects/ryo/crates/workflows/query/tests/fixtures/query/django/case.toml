@@ -9,6 +9,8 @@ source = "django/db/models/query.py"
 workload = "Replay django edit-invalidation query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.rows" = "query.rows"
+"query.pipeline" = "query.query"
 "query.spread" = "query.spread.cross_file"
 "query.session_report.check_session_line" = "session_report.round"
 "query.refusal" = "refusal.explain"
@@ -16,6 +18,9 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.query" = "src/inbound/use_cases/query/use_case.rs"
+"query.rows" = "src/inbound/use_cases/rows/use_case.rs"
+"query.pipeline" = "src/application/pipeline/service.rs"
 "query.spread" = "src/application/spread/service.rs"
 "query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
 "query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
@@ -74,7 +79,7 @@ sha256 = "439f78b19c29d68fd998ca5554a91d4a1cc78ace5deff6332e5e2f7d6c4832a3"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "e6c215e47e2ac19620a9c68f37a7bd97cd7ed7b52c1ac9a561623e5cfd59dad3"
+sha256 = "ed48806674e1debe1f5e00cbd0b8687eb49aa2873056097f1c839ba78ebaf7c2"
 
 [[points]]
 operation = "query.budget"

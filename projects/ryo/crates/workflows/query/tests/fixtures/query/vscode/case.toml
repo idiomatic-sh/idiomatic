@@ -9,13 +9,19 @@ source = "src/vs/editor/common/model/textModel.ts"
 workload = "Replay vscode glob-filtered and cross-file query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.rows" = "query.rows"
+"query.pipeline" = "query.query"
 "query.spread" = "query.spread.cross_file"
+"query.query" = "query.call"
 "query.session_report.check_session_line" = "session_report.round"
 "query.refusal" = "refusal.explain"
 "query.session_report.node_counters_event" = "session_report.round"
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.query" = "src/inbound/use_cases/query/use_case.rs"
+"query.rows" = "src/inbound/use_cases/rows/use_case.rs"
+"query.pipeline" = "src/application/pipeline/service.rs"
 "query.spread" = "src/application/spread/service.rs"
 "query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
 "query.cache.memory" = "src/outbound/cache/adapters/memory/adapter.rs"
@@ -74,7 +80,7 @@ sha256 = "6975e957fe43cf676cd95cc6b095af8f2f180da0916a546faac37265fe469303"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "b65876dd96d15e7ed2fa6c2d69ab5a58b26c64b0efa624f446b25f3344f3df00"
+sha256 = "b042196924579538dcc531f859175c139a1a01a9fab9a401e54c1c9ade38d949"
 
 [[points]]
 operation = "query.budget"

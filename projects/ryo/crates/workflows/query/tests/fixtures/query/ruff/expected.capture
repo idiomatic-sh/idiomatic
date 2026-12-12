@@ -1,6 +1,6 @@
-query.query	slot0=err:unrunnable
+query.query	slot0=err:unrunnable:ruff_broken:no reader declares file relation broken
 query.query	slot1=err:unknown_language:unknown_lang
-query.rows	rows=2	columns=2
+query.rows	columns=["line", "column"]	total=3	shown=2	unread=0	cells=[Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]|[Value(Number(CellNumber(1))), Value(Number(CellNumber(1)))]
 query.budget	bytes=350	within_ok=true	exceeded_err=true
 query.pipeline	ok	rows=3	items=ruff_lines:Value(Number(CellNumber(3))):1,ruff_lines:Value(Number(CellNumber(5))):1,ruff_lines:Value(Number(CellNumber(7))):1
 query.spread	files=3	answers=2	order=0:0,1:1
