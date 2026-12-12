@@ -27,3 +27,34 @@ impl OperatorsItem for Base {
         Ok(BoundOperation::Read)
     }
 }
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::BaseKernel for Owner
+{
+    /// Publish a ready base table according to its ownership and row count.
+    fn finish_base<T>(
+        &self,
+        slot: std::cell::OnceCell<T>,
+        rows: ryo_table::RowCount,
+        mark: ryo_table::Count,
+        temporaries: ryo_table::Count,
+        publish: impl FnOnce(super::types::BaseTable<T>),
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                use super::types::BaseTable;
+                let Some(result) = slot.into_inner() else {
+                    return Err(OperatorFault::NotRun);
+                };
+                publish(if usize::from(temporaries) > usize::from(mark) {
+                    BaseTable::Promote(result)
+                } else if usize::from(rows) == 0 {
+                    BaseTable::Empty
+                } else {
+                    BaseTable::Lend(result)
+                });
+                Ok(())
+            })
+    }
+}

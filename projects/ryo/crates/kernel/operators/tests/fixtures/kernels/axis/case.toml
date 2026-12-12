@@ -15,7 +15,11 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "6ac996205d7abd6c4132bb6a0d30b7c9aea460eafd540734dba9bd9c957326fa"
 
+[components]
+"item.axis" = "src/operator_catalog/collections/operators/axis/item.rs"
+
 [operations]
+"item.axis" = 1
 axis = 1
 
 [[points]]
@@ -36,3 +40,15 @@ operation = "axis"
 point = "operators.kernel.axis"
 calls = 1
 counts = { rows_in = 225, rows_out = 100 }
+
+[[points]]
+operation = "axis"
+point = "ryo_operators::operator_catalog::collections::operators::axis::item::run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.axis"
+point = "ryo_operators::operator_catalog::collections::operators::axis::item::run"
+calls = 1
+counts = {}

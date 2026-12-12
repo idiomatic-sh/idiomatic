@@ -42,3 +42,31 @@ pub(crate) fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, Opera
 }
 
 item!(Axis, AxisArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::AxisKernel for Owner
+{
+    /// Walk a nonempty source over the supplied domain or a native tree domain.
+    fn run_axis<T>(
+        &self,
+        source: &impl ryo_table::TableRead,
+        domain: Option<T>,
+        walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault>
+    where
+        T: ryo_table::TableRead,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                if usize::from(source.rows()) == 0
+                    || domain
+                        .as_ref()
+                        .is_some_and(|rows| usize::from(rows.rows()) == 0)
+                {
+                    return Ok(());
+                }
+                walk(domain)
+            })
+    }
+}

@@ -621,3 +621,29 @@ pub(crate) trait WorklistKernel {
         scratch: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Publish a ready base table according to its ownership and row count.
+pub(crate) trait BaseKernel {
+    /// Publish a ready base table according to its ownership and row count.
+    fn finish_base<T>(
+        &self,
+        slot: std::cell::OnceCell<T>,
+        rows: ryo_table::RowCount,
+        mark: ryo_table::Count,
+        temporaries: ryo_table::Count,
+        publish: impl FnOnce(super::base::types::BaseTable<T>),
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Walk a nonempty source over the supplied domain or a native tree domain.
+pub(crate) trait AxisKernel {
+    /// Walk a nonempty source over the supplied domain or a native tree domain.
+    fn run_axis<T>(
+        &self,
+        source: &impl TableRead,
+        domain: Option<T>,
+        walk: impl FnOnce(Option<T>) -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault>
+    where
+        T: TableRead;
+}

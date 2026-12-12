@@ -21,7 +21,6 @@ use crate::kernels::concepts::keyed::schema::{
 };
 use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
-use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_order::service as select_order;
@@ -30,6 +29,7 @@ use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
+use crate::operator_catalog::collections::operators::interface::BaseKernel as _;
 use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
@@ -2588,7 +2588,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 let mark = run.buffers.as_ref().temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(run, owner, 0.into(), &slot)?.rows();
-                sets::finish_base(run, slot, rows, mark)?;
+                let temporaries = run.buffers.as_ref().temporaries.len().into();
+                self.finish_base(slot, rows, mark, temporaries, |table| {
+                    use operators::base::types::BaseTable;
+                    match table {
+                        BaseTable::Promote(result) => {
+                            drop(run.buffers.as_mut().temporaries.pop());
+                            crate::run::service::publish(run, result);
+                        }
+                        BaseTable::Lend(result) => {
+                            run.output = NodeTable::Materialized(
+                                crate::run::types::TableHandle::Lent(result),
+                            );
+                        }
+                        BaseTable::Empty => {
+                            run.output = NodeTable::Empty;
+                        }
+                    }
+                })?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
