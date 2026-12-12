@@ -8,7 +8,11 @@ image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "Validate vscode corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
+[components]
+"validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
+
 [operations]
+"validate.check.ryoql" = 1
 "validate.validate" = 2
 "validate.check" = 2
 "validate.judge" = 2
@@ -104,7 +108,26 @@ point = "validate.validate.summary"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "validate.check.ryoql"
+point = "validate.check.ryoql"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.check.ryoql"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.check.ryoql"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]
 "validate.judge" = ["judge-steps-and-headings"]
+"validate.check.ryoql" = ["check-summary-and-locate"]

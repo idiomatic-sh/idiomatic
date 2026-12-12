@@ -8,7 +8,11 @@ image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f
 source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Validate ruff corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
+[components]
+"validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
+
 [operations]
+"validate.check.ryoql" = 1
 "validate.validate" = 3
 "validate.check" = 3
 "validate.judge" = 3
@@ -130,7 +134,26 @@ point = "validate.validate.locate"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "validate.check.ryoql"
+point = "validate.check.ryoql"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.check"
+point = "validate.check.ryoql"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.check.ryoql"
+calls = 3
+counts = {}
+
 [expected_outputs]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]
 "validate.judge" = ["judge-steps-and-headings"]
+"validate.check.ryoql" = ["check-summary-and-locate"]

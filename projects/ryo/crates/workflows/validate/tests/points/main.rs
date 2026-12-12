@@ -227,6 +227,8 @@ struct ExpectedPoints {
     kinds: PointName,
     /// `validate.validate.check` point.
     check: PointName,
+    /// Concrete ryoql adapter dispatch.
+    ryoql: PointName,
     /// `validate.validate.judge` point.
     judge: PointName,
     /// `validate.validate.locate` point.
@@ -319,6 +321,8 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
         RecordedEvent::Entered(pts.check),
+        RecordedEvent::Entered(pts.ryoql),
+        RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
         RecordedEvent::Left(pts.judge, Vec::new()),
@@ -348,6 +352,8 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
         RecordedEvent::Entered(pts.check),
+        RecordedEvent::Entered(pts.ryoql),
+        RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Answered(pts.validate, pts.refused),
         RecordedEvent::Left(pts.validate, Vec::new()),
@@ -407,6 +413,8 @@ fn record_scripted_traces(
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
         RecordedEvent::Entered(pts.check),
+        RecordedEvent::Entered(pts.ryoql),
+        RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
         RecordedEvent::Left(pts.judge, Vec::new()),
@@ -436,6 +444,8 @@ fn record_scripted_traces(
         RecordedEvent::Entered(pts.kinds),
         RecordedEvent::Left(pts.kinds, Vec::new()),
         RecordedEvent::Entered(pts.check),
+        RecordedEvent::Entered(pts.ryoql),
+        RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
         RecordedEvent::Left(pts.judge, Vec::new()),
@@ -576,6 +586,7 @@ fn validate_enters_every_point() {
     let pts = ExpectedPoints {
         validate: instrumentation::point_literal(b"validate.validate"),
         kinds: instrumentation::point_literal(b"validate.validate.kinds"),
+        ryoql: instrumentation::point_literal(b"validate.check.ryoql"),
         check: instrumentation::point_literal(b"validate.validate.check"),
         judge: instrumentation::point_literal(b"validate.validate.judge"),
         locate: instrumentation::point_literal(b"validate.validate.locate"),
@@ -595,6 +606,7 @@ fn validate_enters_every_point() {
         pts.validate,
         pts.kinds,
         pts.check,
+        pts.ryoql,
         pts.judge,
         pts.locate,
         pts.summary,

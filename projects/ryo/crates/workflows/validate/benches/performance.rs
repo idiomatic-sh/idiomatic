@@ -45,6 +45,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<ValidateReplay<ryo_replay::RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<CheckReplay<ryo_replay::RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<CheckReplay<ryo_replay::RecordingKit, true>>(&dir)?;
     suite.run_corpus_matrix::<JudgeReplay<ryo_replay::RecordingKit>>(&dir)?;
     suite.finish()
 }

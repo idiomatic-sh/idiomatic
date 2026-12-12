@@ -11,7 +11,7 @@ use ryo_validate::outbound::check::interface::CheckPort as _;
 use std::marker::PhantomData;
 
 /// Replay case measuring `CheckPort::check`, `summary`, and `locate` via `factory::ryoql`.
-pub(crate) struct CheckReplay<I>(PhantomData<I>);
+pub(crate) struct CheckReplay<I, const SINGLE: bool = false>(PhantomData<I>);
 
 /// Prepared state for [`CheckReplay`], keeping the check service concrete for static dispatch.
 pub(crate) struct CheckInput<I: Instruments> {
@@ -41,8 +41,12 @@ pub(crate) struct CheckOutcome {
     attribution: Attribution,
 }
 
-impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
-    const OPERATION: OperationId = OperationId::new("validate.check");
+impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay<I, SINGLE> {
+    const OPERATION: OperationId = OperationId::new(if SINGLE {
+        "validate.check.ryoql"
+    } else {
+        "validate.check"
+    });
     type Prepared = CheckInput<I>;
     type Expected = CheckExpected;
     type Output<'a>
@@ -54,7 +58,18 @@ impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
+        let mut inputs = load_inputs(capture)?;
+        let mut rows = expected_lines(capture, "CHECK\t")?;
+        if inputs.check_requests.len() != inputs.rule_ids.len()
+            || rows.len() != inputs.rule_ids.len()
+        {
+            return Err(ReplayError::new("check reference must cover every query"));
+        }
+        if SINGLE {
+            inputs.check_requests.truncate(1);
+            inputs.rule_ids.truncate(1);
+            rows.truncate(1);
+        }
         if u64::try_from(inputs.check_requests.len()).ok()
             != Some(capture.operation_count(Self::OPERATION)?)
         {
@@ -69,7 +84,6 @@ impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
                 || String::from("missing_kind"),
                 |word| word.as_ref().to_owned(),
             );
-        let rows = expected_lines(capture, "CHECK\t")?;
         Ok(Preparation {
             prepared: CheckInput {
                 service: Some(check_service()),
@@ -108,6 +122,13 @@ impl<I: Instruments + 'static> ReplayCase<I> for CheckReplay<I> {
     where
         Self::Prepared: 'a,
     {
+        if actual.len() != expected.rule_ids.len() {
+            checks.check(
+                "check-summary-and-locate",
+                Err(ReplayError::new("wrong number of check results")),
+            );
+            return;
+        }
         let mut found = Vec::with_capacity(actual.len());
         for (rule_id, verdict) in expected.rule_ids.iter().zip(actual) {
             match verdict {
