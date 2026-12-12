@@ -2,10 +2,9 @@
 //! fills it from a walked file (its `fills!` item), or why it is absent; and the names Go states for
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
-use super::use_case::WalkPorts;
+use super::use_case::{WalkNotes, WalkPorts};
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::types::{GoFile, GoWalk, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::relations::collections::relations::{
@@ -371,7 +370,7 @@ where
     I: ryo_language::Instruments,
 {
     type File<'f>
-        = GoWalkFile<'f, N>
+        = GoWalkFile<'f, WalkNotes<N, I>>
     where
         Self: 'f;
 
@@ -430,8 +429,8 @@ where
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
         if file.file.file_kind != GoFileKind::Module {
-            file.notes
-                .write(&FactNotesService.noted(&file.file.tree), out);
+            let note = file.notes.facts.noted(&file.file.tree);
+            file.notes.codec.write(&note, out);
         }
     }
 

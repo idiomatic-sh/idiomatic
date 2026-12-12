@@ -46,7 +46,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         source: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),
     };
-    let note = FactNotesService.noted(&tree);
+    let note = FactNotesService::new(crate::fixtures::contract::QuietKit).noted(&tree);
     let first = note
         .imports
         .first()

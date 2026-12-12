@@ -19,10 +19,12 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
@@ -112,7 +114,10 @@ where
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactNotesService::new(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),
@@ -164,7 +169,10 @@ where
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactNotesService::new(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),

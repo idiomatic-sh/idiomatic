@@ -357,15 +357,18 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
 
 /// Request the file note through the linked walk and check its recorded bytes.
 /// Also validate the static import rows from the same input with the provider's
-/// ordinary fixture decoder. Only the note codec's production span is timed.
+/// ordinary fixture decoder. Only the selected extraction or codec span is timed.
 #[macro_export]
 macro_rules! note_case {
-    ($suite:expr, $root:expr, $provider:ty, $file:literal, $point:literal $(,)?) => {{
+    ($suite:expr, $root:expr, $provider:ty, $file:literal, $point:literal $(,)?) => {
+        $crate::note_case!($suite, $root, $provider, $file, "notes.write", $point);
+    };
+    ($suite:expr, $root:expr, $provider:ty, $file:literal, $op:literal, $point:literal $(,)?) => {{
         use ryo_language as language;
         use $crate::rows::RowProvider as Fixture;
         struct NoteWrite;
         impl $crate::ReplayCase<$crate::RecordingKit> for NoteWrite {
-            const OPERATION: $crate::OperationId = $crate::OperationId::new("notes.write");
+            const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
             type Prepared = (language::LanguageConnection, Vec<u8>);
             type Expected = Vec<u8>;
             type Output<'a> = Result<Vec<u8>, $crate::ReplayError>;

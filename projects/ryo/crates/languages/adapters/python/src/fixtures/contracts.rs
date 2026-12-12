@@ -1,10 +1,12 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
@@ -83,7 +85,10 @@ pub(crate) fn walk() -> PythonWalk<
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, QuietKit),
-            notes: postcard(QuietKit),
+            notes: WalkNotes {
+                facts: FactNotesService::new(QuietKit),
+                codec: postcard(QuietKit),
+            },
             instruments: QuietKit,
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),
