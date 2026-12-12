@@ -41,8 +41,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::LogicalReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
-    suite
-        .run_corpus_matrix::<suites::lower::JudgeReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::JudgeReplay<suites::lower::FullJudgment>>(
+        &subject_dir,
+    )?;
     suite.run_corpus_matrix::<suites::passes::PassesReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
@@ -60,6 +61,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
         &subject_dir,
     )?;
     suite.run_corpus_matrix::<suites::passes::SemijoinsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::JudgeReplay<suites::lower::ReachableSteps>>(
+        &subject_dir,
+    )?;
     suite.finish()
 }
 

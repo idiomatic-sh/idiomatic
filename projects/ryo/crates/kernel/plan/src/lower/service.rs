@@ -27,7 +27,7 @@ use crate::lower::concepts::merge::service::{
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, PreparedLogical};
 use crate::lower::concepts::split::service::{
-    compact_disconnected, count_reachable_steps, split_rule_steps,
+    StepReachability, compact_disconnected, split_rule_steps,
 };
 use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::concepts::unfold::service::unfold_base_projections;
@@ -127,6 +127,8 @@ pub struct LowerService<E: LowerEnv> {
     passes: E::Passes,
     /// Partition seam.
     partition: E::Partition,
+    /// Count the distinct dependencies of each emitted result.
+    reachability: StepReachability<E::Instruments>,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
@@ -154,6 +156,7 @@ impl<E: LowerEnv> LowerService<E> {
             typing,
             passes,
             partition,
+            reachability: StepReachability::new(instruments.clone()),
             instruments,
         }
     }
@@ -539,7 +542,9 @@ impl<E: LowerEnv> LowerService<E> {
         {
             return Err(PlanError::UnknownKind(unknown));
         }
-        let steps = count_reachable_steps(&expanded.steps, written_emit.step);
+        let steps = self
+            .reachability
+            .count_reachable_steps(&expanded.steps, written_emit.step);
         Ok(JudgedQuery {
             steps,
             headings: typed.headings,
