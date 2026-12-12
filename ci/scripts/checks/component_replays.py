@@ -7,6 +7,7 @@ import subprocess
 import sys
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
@@ -16,6 +17,10 @@ if __package__:
     from .provider_key_replays import dispatched_key, verify_complete
 else:
     from provider_key_replays import dispatched_key, verify_complete
+
+
+# Increment when the measured clock boundaries or the timing receipt format change.
+TIMING_PROTOCOL = 1
 
 
 def verify_report(operation, expected, stdout, single_points=None):
@@ -86,6 +91,149 @@ def verify_report(operation, expected, stdout, single_points=None):
         raise ValueError(f"expected {expected}, verified {measured}")
 
 
+@dataclass(frozen=True)
+class ComponentCapture:
+    digest: str
+    workload: str
+    source: str
+    single_point: str | None
+    keyed: bool
+    point_calls: tuple
+
+
+def packages(root, selected):
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=root,
+        text=True,
+    )
+    for package in json.loads(metadata)["packages"]:
+        directory = Path(package["manifest_path"]).parent
+        if directory.is_relative_to(root / "crates") and (
+            selected is None or selected == package["name"]
+        ):
+            yield package, directory
+
+
+def captures(directory, selected=None):
+    operations = defaultdict(dict)
+    sources = {}
+    fixture_dir = directory / "tests/fixtures"
+    for manifest in sorted(fixture_dir.rglob("case.toml")):
+        raw = manifest.read_bytes()
+        capture = tomllib.loads(raw.decode())
+        for operation, source in capture.get("components", {}).items():
+            if selected and operation != selected:
+                continue
+            previous = sources.setdefault(operation, source)
+            if previous != source:
+                raise ValueError(
+                    f"{manifest}: {operation} names both {previous} and {source}"
+                )
+            points = [
+                p for p in capture.get("points", []) if p["operation"] == operation
+            ]
+            single = (
+                points[0]["point"]
+                if len(points) == 1 and points[0]["calls"] == 1
+                else None
+            )
+            # Compare captured input and answer bytes for this logical work. Descriptive
+            # provenance and unrelated selectors do not affect what the replay executes.
+            scoped = {
+                "format": capture.get("format", 1),
+                "operations": capture["operations"][operation],
+                "files": sorted(
+                    (f["path"], f["sha256"], sorted(f["roles"]))
+                    for f in capture["files"]
+                ),
+            }
+            workload = sha256(
+                json.dumps(scoped, sort_keys=True, default=str).encode()
+            ).hexdigest()
+            operations[operation][manifest.relative_to(fixture_dir).as_posix()] = (
+                ComponentCapture(
+                    sha256(raw).hexdigest(),
+                    workload,
+                    source,
+                    single,
+                    any(p["point"].endswith(".fill_key") for p in points),
+                    tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
+                )
+            )
+    return operations
+
+
+def build_binary(root, package, profile=(), environment=None):
+    package_metadata = package["metadata"] or {}
+    target = (
+        package_metadata.get("ryo", {})
+        .get("performance", {})
+        .get("component-replay", {"kind": "bench", "name": "performance"})
+    )
+    kind, name = target["kind"], target["name"]
+    if kind not in {"bench", "test"} or not any(
+        declared["name"] == name and kind in declared["kind"]
+        for declared in package["targets"]
+    ):
+        raise ValueError(f"{package['name']}: undeclared {kind} replay target {name!r}")
+    compiled = subprocess.check_output(
+        [
+            "cargo",
+            "build",
+            *profile,
+            "--locked",
+            f"--{kind}",
+            name,
+            "--package",
+            package["name"],
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=root,
+        env=environment,
+        text=True,
+    )
+    binaries = [
+        artifact["executable"]
+        for line in compiled.splitlines()
+        if (artifact := json.loads(line)).get("reason") == "compiler-artifact"
+        and artifact["target"]["name"] == name
+        and kind in artifact["target"]["kind"]
+        and artifact["package_id"] == package["id"]
+        and artifact["executable"]
+    ]
+    (binary,) = binaries
+    return binary
+
+
+def checked_output(
+    binary,
+    directory,
+    operation,
+    fixtures,
+    *,
+    echo=False,
+    checks=(verify_report, dispatched_key),
+):
+    result = subprocess.check_output(
+        [binary, "--case", operation, "--samples", "1"],
+        cwd=directory,
+        env=dict(os.environ, RYO_REPLAY_FORMAT="text"),
+        text=True,
+    )
+    if echo:
+        print(result, end="", flush=True)
+    verify, dispatch = checks
+    verify(
+        operation,
+        Counter(f.digest for f in fixtures.values()),
+        result,
+        {f.digest: f.single_point for f in fixtures.values() if f.single_point},
+    )
+    key = dispatch(result, required=any(f.keyed for f in fixtures.values()))
+    return result, key
+
+
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--package", help="Select one exact Cargo package name")
@@ -96,110 +244,28 @@ def main() -> None:
     if args.case and not args.package:
         parser.error("--case requires --package")
     root = Path(__file__).resolve().parents[3] / "projects/ryo"
-    environment = dict(os.environ, RYO_REPLAY_FORMAT="text")
-    metadata = subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
-        cwd=root,
-        text=True,
-    )
     failures = []
     checked = 0
-    for package in json.loads(metadata)["packages"]:
-        if args.package and package["name"] != args.package:
-            continue
-        directory = Path(package["manifest_path"]).parent
-        if not directory.is_relative_to(root / "crates"):
-            continue
-        operations = defaultdict(Counter)
-        sources = {}
-        single_points = defaultdict(dict)
-        keyed_operations = set()
-        for manifest in sorted((directory / "tests/fixtures").rglob("case.toml")):
-            raw = manifest.read_bytes()
-            capture = tomllib.loads(raw.decode())
-            for operation, source in capture.get("components", {}).items():
-                if args.case and operation != args.case:
-                    continue
-                previous = sources.setdefault(operation, source)
-                if previous != source:
-                    raise ValueError(
-                        f"{manifest}: {operation} names both {previous} and {source}"
-                    )
-                digest = sha256(raw).hexdigest()
-                operations[operation][digest] += 1
-                points = [
-                    p for p in capture.get("points", []) if p["operation"] == operation
-                ]
-                if any(point["point"].endswith(".fill_key") for point in points):
-                    keyed_operations.add(operation)
-                if len(points) == 1 and points[0]["calls"] == 1:
-                    single_points[operation][digest] = points[0]["point"]
+    for package, directory in packages(root, args.package):
+        operations = captures(directory, args.case)
         if not operations:
             continue
-        package_metadata = package["metadata"] or {}
-        target = (
-            package_metadata.get("ryo", {})
-            .get("performance", {})
-            .get("component-replay", {"kind": "bench", "name": "performance"})
-        )
-        kind, name = target["kind"], target["name"]
-        if kind not in {"bench", "test"} or not any(
-            declared["name"] == name and kind in declared["kind"]
-            for declared in package["targets"]
-        ):
-            raise ValueError(
-                f"{package['name']}: undeclared {kind} replay target {name!r}"
-            )
-        compiled = subprocess.check_output(
-            [
-                "cargo",
-                "build",
-                "--locked",
-                f"--{kind}",
-                name,
-                "--package",
-                package["name"],
-                "--message-format=json-render-diagnostics",
-            ],
-            cwd=root,
-            text=True,
-        )
-        binaries = [
-            artifact["executable"]
-            for line in compiled.splitlines()
-            if (artifact := json.loads(line)).get("reason") == "compiler-artifact"
-            and artifact["target"]["name"] == name
-            and kind in artifact["target"]["kind"]
-            and artifact["package_id"] == package["id"]
-            and artifact["executable"]
-        ]
-        (binary,) = binaries
+        binary = build_binary(root, package)
         keys_by_source = defaultdict(dict)
-        for operation, expected in operations.items():
-            # Cargo sets this working directory when it runs a bench itself.
-            result = subprocess.run(
-                [binary, "--case", operation, "--samples", "1"],
-                cwd=directory,
-                text=True,
-                stdout=subprocess.PIPE,
-                env=environment,
-                check=False,
-            )
-            print(result.stdout, end="", flush=True)
-            if result.returncode:
-                failures.append(
-                    f"{package['name']}/{operation} exited {result.returncode}"
-                )
-                continue
+        for operation, fixtures in operations.items():
             try:
-                verify_report(
-                    operation, expected, result.stdout, single_points[operation]
-                )
-                key = dispatched_key(
-                    result.stdout, required=operation in keyed_operations
+                _, key = checked_output(
+                    binary, directory, operation, fixtures, echo=True
                 )
                 if key is not None:
-                    keys_by_source[sources[operation]][operation] = key
+                    source = next(iter(fixtures.values())).source
+                    keys_by_source[source][operation] = key
+            except subprocess.CalledProcessError as error:
+                print(error.output, end="", flush=True)
+                failures.append(
+                    f"{package['name']}/{operation} exited {error.returncode}"
+                )
+                continue
             except (ValueError, KeyError) as error:
                 failures.append(f"{package['name']}/{operation}: {error}")
                 continue

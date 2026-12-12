@@ -1,0 +1,340 @@
+"""Compare verified component and point clocks against a Git baseline on the same runner."""
+
+import argparse
+import importlib.util
+import inspect
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from contextlib import contextmanager
+from functools import partial
+from pathlib import Path
+
+if __package__:
+    from .component_replays import (
+        TIMING_PROTOCOL,
+        build_binary,
+        captures,
+        checked_output,
+        packages,
+    )
+else:
+    from component_replays import (
+        TIMING_PROTOCOL,
+        build_binary,
+        captures,
+        checked_output,
+        packages,
+    )
+
+CLOCKS = ("wall_ns", "thread_cpu_ns")
+PAIRS = 5
+
+
+def read_clocks(operation, fixtures, output):
+    """Index each positive observation by its named capture, scope and clock."""
+    names = {f.digest: name for name, f in fixtures.items()}
+    if len(names) != len(fixtures):
+        raise ValueError(
+            f"{operation}: identical manifests have ambiguous capture names"
+        )
+    observations = {}
+    calls = {}
+    name = None
+    for line in output.splitlines():
+        fields = line.split("\t")
+        if fields[:2] == ["REPLAY", operation]:
+            metrics = dict(item.split("=", 1) for item in fields[2:])
+            name = names[metrics["capture"]]
+            scope = "operation"
+        elif fields[0] == "POINT" and name is not None:
+            metrics = dict(item.split("=", 1) for item in fields[2:])
+            scope = f"point.{fields[1]}"
+            calls[name, fields[1]] = int(metrics["calls"])
+        else:
+            continue
+        for clock in CLOCKS:
+            key = (name, scope, clock)
+            value = int(metrics[clock])
+            if key in observations or value < 0:
+                raise ValueError(f"{operation} {key}: duplicate or negative timing")
+            observations[key] = value
+    expected = {
+        (name, point): count
+        for name, f in fixtures.items()
+        for point, count in f.point_calls
+    }
+    if calls != expected:
+        raise ValueError(
+            f"{operation}: timed point calls differ from capture: {calls} vs {expected}"
+        )
+    return observations
+
+
+def common_captures(before, after):
+    """Return matching named workloads; account explicitly for every incomparable fixture."""
+    for name in sorted(before.keys() - after.keys()):
+        print(f"RETIRED {name}")
+    for name in sorted(after.keys() - before.keys()):
+        print(f"NEW {name}")
+    matched = set()
+    for name in sorted(before.keys() & after.keys()):
+        if before[name].workload == after[name].workload:
+            matched.add(name)
+        else:
+            print(
+                f"CHANGED {name}: {before[name].workload} -> {after[name].workload}; unpriced"
+            )
+    return matched
+
+
+def matched_scopes(fixtures, names):
+    scopes = set()
+    for name in sorted(names):
+        before, after = (arm[name] for arm in fixtures)
+        if before.single_point == after.single_point:
+            scopes.add((name, "operation"))
+        for point, _ in set(before.point_calls) & set(after.point_calls):
+            scopes.add((name, f"point.{point}"))
+        for point, calls in sorted(set(before.point_calls) ^ set(after.point_calls)):
+            print(f"UNPRICED {name} point.{point} calls={calls}: timed work changed")
+        if before.single_point != after.single_point:
+            print(f"UNPRICED {name} operation: timing boundary changed")
+    return scopes
+
+
+def window(sample, names, reverse):
+    """Interleave five fresh, independently verified processes per arm; reverse who goes first."""
+    samples = defaultdict(list)
+    for pair in range(PAIRS):
+        order = (1, 0) if (pair + reverse) % 2 else (0, 1)
+        readings = {arm: sample(arm) for arm in order}
+        old = {k: v for k, v in readings[0].items() if k[0] in names}
+        new = {k: v for k, v in readings[1].items() if k[0] in names}
+        if (
+            old.keys() != new.keys()
+            or not old
+            or (pair and samples.keys() != old.keys())
+        ):
+            raise ValueError(
+                "missing, extra, or unstable timed points for matched workload"
+            )
+        for key, value in old.items():
+            samples[key].append((value, new[key]))
+    return samples
+
+
+def deterioration(samples):
+    # Demand a material paired change in four out of five observations. A 2us
+    # floor limits clock/instrument jitter for sub-microsecond calls.
+    return {
+        key
+        for key, pairs in samples.items()
+        if sum(new - old > max(old * 0.25, 2_000) for old, new in pairs) >= 4
+    }
+
+
+def compare(label, sample, names):
+    # Warm both binaries/files before collecting paired measurements.
+    sample(0)
+    sample(1)
+    first = window(sample, names, 0)
+    suspect = deterioration(first)
+    for (name, scope, clock), pairs in sorted(first.items()):
+        if scope == "operation":
+            old, new = zip(*pairs, strict=True)
+            print(
+                f"{label} {name} {clock}: median {statistics.median(old):g} -> {statistics.median(new):g}"
+            )
+    if suspect:
+        second = window(sample, names, 1)
+        if first.keys() != second.keys():
+            raise ValueError(f"{label}: measured points changed in confirmation")
+        confirmed = suspect & deterioration(second)
+        for key in sorted(confirmed):
+            print(
+                f"REGRESSION {label} {' '.join(key)} pairs(ns)={first[key]} / {second[key]}",
+                flush=True,
+            )
+        return bool(confirmed)
+    return False
+
+
+def inventory(root, package_name, operation):
+    found = {}
+    for package, directory in packages(root, package_name):
+        cases = captures(directory, operation)
+        if cases:
+            found[package["name"]] = (package, directory, cases)
+    return found
+
+
+def reference_verifier(reference):
+    """Use the baseline checkout's verification rules and keyed dispatch contract."""
+    path = reference / "ci/scripts/checks/component_replays.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "_ryo_reference_checks", path, submodule_search_locations=[str(path.parent)]
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    if (
+        getattr(module, "TIMING_PROTOCOL", 1) != TIMING_PROTOCOL
+        or not hasattr(module, "verify_report")
+        or not hasattr(module, "dispatched_key")
+        or "required" not in inspect.signature(module.dispatched_key).parameters
+        or "single_points" not in inspect.signature(module.verify_report).parameters
+    ):
+        return None
+    return module.verify_report, module.dispatched_key
+
+
+def collect(
+    binaries, directories, operation, fixtures, arm, reference_checks=None, scopes=None
+):
+    options = {"checks": reference_checks} if arm == 0 and reference_checks else {}
+    stdout, _ = checked_output(
+        binaries[arm], directories[arm], operation, fixtures[arm], **options
+    )
+    clocks = read_clocks(operation, fixtures[arm], stdout)
+    return (
+        clocks
+        if scopes is None
+        else {k: v for k, v in clocks.items() if k[:2] in scopes}
+    )
+
+
+def run(reference, candidate, target, package_name, selected):
+    roots = (reference / "projects/ryo", candidate / "projects/ryo")
+    old, new = [inventory(root, package_name, selected) for root in roots]
+    if not new:
+        raise ValueError("no candidate component captures registered for the selection")
+    checks = reference_verifier(reference)
+    if not old or checks is None:
+        print(
+            "UNPRICED: baseline has no compatible verified component timing protocol or captures."
+        )
+        return 0
+    for removed in sorted(old.keys() - new.keys()):
+        print(f"RETIRED package {removed}")
+    regressed = False
+    compared = 0
+    for pkg, (new_pkg, new_dir, new_cases) in new.items():
+        if pkg not in old:
+            print(f"NEW package {pkg}: timing baseline starts with this revision")
+            continue
+        old_pkg, old_dir, old_cases = old[pkg]
+        for removed in sorted(old_cases.keys() - new_cases.keys()):
+            print(f"RETIRED {pkg}/{removed}")
+        for added in sorted(new_cases.keys() - old_cases.keys()):
+            print(f"NEW {pkg}/{added}: timing baseline starts with this revision")
+        binaries = []
+        for root, arm, metadata in zip(
+            roots, ("reference", "head"), (old_pkg, new_pkg), strict=True
+        ):
+            # Separate Cargo target directories prevent either arm overwriting the other.
+            env = dict(
+                os.environ,
+                CARGO_TARGET_DIR=str(target / arm),
+                CARGO_PROFILE_RELEASE_LTO="off",
+                CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16",
+            )
+            binaries.append(build_binary(root, metadata, ("--release",), env))
+        for operation in sorted(old_cases.keys() & new_cases.keys()):
+            old_fixtures = old_cases[operation]
+            label = f"{pkg}/{operation}"
+            fixtures = (old_fixtures, new_cases[operation])
+            print(label, flush=True)
+            names = common_captures(*fixtures)
+            scopes = matched_scopes(fixtures, names)
+            names = {name for name, _ in scopes}
+            if not names:
+                continue
+            sample = partial(
+                collect,
+                binaries,
+                (old_dir, new_dir),
+                operation,
+                fixtures,
+                reference_checks=checks,
+                scopes=scopes,
+            )
+            regressed |= compare(label, sample, names)
+            compared += len(names)
+    if not compared:
+        print("UNPRICED: all selected named workloads changed.")
+    print(f"Compared {compared} named component captures on the same runner.")
+    return int(regressed)
+
+
+def base_revision():
+    if path := os.environ.get("GITHUB_EVENT_PATH"):
+        event = json.loads(Path(path).read_text())
+        if event.get("pull_request"):
+            return event["pull_request"]["base"]["sha"]
+        if (before := event.get("before")) and before.strip("0"):
+            return before
+    return "HEAD^"
+
+
+@contextmanager
+def checkout(root, revision):
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=root,
+        text=True,
+    ).strip()
+    with tempfile.TemporaryDirectory(prefix="ryo-component-timing-") as tmp:
+        reference = Path(tmp) / "reference"
+        subprocess.run(
+            ["git", "worktree", "add", "--quiet", "--detach", reference, commit],
+            cwd=root,
+            check=True,
+        )
+        try:
+            yield reference
+        finally:
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", reference],
+                cwd=root,
+                check=True,
+            )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    refs = parser.add_mutually_exclusive_group()
+    refs.add_argument(
+        "--base", help="Git revision; defaults to the PR base or previous push"
+    )
+    refs.add_argument("--reference", type=Path, help="Existing baseline checkout")
+    parser.add_argument("--package")
+    parser.add_argument("--case")
+    parser.add_argument(
+        "--target-root",
+        type=Path,
+        help="Persistent directory for both optimized builds",
+    )
+    args = parser.parse_args()
+    if args.case and not args.package:
+        parser.error("--case requires --package")
+    root = Path(__file__).resolve().parents[3]
+    target = (
+        args.target_root
+        or Path(os.environ.get("CARGO_TARGET_DIR", root / "target"))
+        / "component-timing"
+    ).resolve()
+    if args.reference:
+        return run(args.reference.resolve(), root, target, args.package, args.case)
+    with checkout(root, args.base or base_revision()) as reference:
+        return run(reference, root, target, args.package, args.case)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

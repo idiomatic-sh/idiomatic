@@ -1,0 +1,204 @@
+from collections import Counter
+from dataclasses import replace
+
+import pytest
+
+from ci.scripts.checks import component_timings as timings
+from ci.scripts.checks.component_replays import (
+    ComponentCapture,
+    captures,
+    dispatched_key,
+    verify_report,
+)
+from ci.scripts.checks.component_replays_test import finished, sample
+
+FIXTURE = "group/corpus/case.toml"
+KEY = (FIXTURE, "operation", "wall_ns")
+POINT = (FIXTURE, "point.probe", "thread_cpu_ns")
+DIGEST = "d" * 64
+CAPTURE = ComponentCapture(DIGEST, "same", "src/x/service.rs", None, False, ())
+
+
+def test_stable_and_isolated_scheduler_noise():
+    calls = Counter()
+
+    def measure(arm):
+        calls[arm] += 1
+        return {KEY: 30_000 if arm and calls[arm] == 3 else 10_000}
+
+    assert not timings.compare("probe", measure, {FIXTURE})
+    assert calls == {0: 6, 1: 6}
+
+
+@pytest.mark.parametrize("slower", [KEY, POINT])
+def test_two_independent_blocks_detect_either_clock(slower):
+    calls = []
+
+    def measure(arm):
+        calls.append(arm)
+        return {
+            key: 15_000 if key == slower and arm else 10_000 for key in (KEY, POINT)
+        }
+
+    assert timings.compare("probe", measure, {FIXTURE})
+    assert calls[2:4] == [0, 1]
+    assert calls[12:14] == [1, 0]
+
+
+def test_burst_in_first_block_must_recur_in_second():
+    calls = Counter()
+
+    def measure(arm):
+        calls[arm] += 1
+        return {KEY: 15_000 if arm and calls[arm] <= 6 else 10_000}
+
+    assert not timings.compare("probe", measure, {FIXTURE})
+    assert calls == {0: 11, 1: 11}
+
+
+def test_submicrosecond_clock_jitter():
+    assert not timings.deterioration({KEY: [(200, 500)] * 5})
+    # Observed stable-source HTML capture across independently linked binaries.
+    assert not timings.deterioration({KEY: [(3_100, 4_000)] * 5})
+
+
+def test_workload_identity_separates_new_changed_and_removed_captures():
+    original = {FIXTURE: CAPTURE}
+    assert timings.common_captures(original, original | {"new": CAPTURE}) == {FIXTURE}
+    assert not timings.common_captures(
+        original, {FIXTURE: replace(CAPTURE, workload="other")}
+    )
+    assert not timings.common_captures(original, {"renamed": CAPTURE})
+
+
+def test_sibling_selector_edit_preserves_scope_and_artifact_edit_changes_it(tmp_path):
+    path = tmp_path / "tests/fixtures" / FIXTURE
+    path.parent.mkdir(parents=True)
+    fixture = """[[files]]
+path = "capture"
+roles = ["input", "expected"]
+sha256 = "pinned"
+[components]
+probe = "src/probe/service.rs"
+[operations]
+probe = 1
+"""
+    path.write_text(fixture)
+    original = captures(tmp_path)["probe"][FIXTURE]
+    path.write_text(fixture + "sibling = 2\n")
+    sibling = captures(tmp_path)["probe"][FIXTURE]
+    assert sibling.digest != original.digest and sibling.workload == original.workload
+    path.write_text(fixture.replace("pinned", "changed"))
+    assert captures(tmp_path)["probe"][FIXTURE].workload != original.workload
+
+
+def test_missing_and_unstable_points_fail_closed():
+    with pytest.raises(ValueError, match="timed points"):
+        timings.window(lambda arm: {KEY: 10} if arm else {POINT: 10}, {FIXTURE}, 0)
+    count = Counter()
+
+    def unstable(arm):
+        count[arm] += 1
+        return {KEY if count[arm] == 1 else POINT: 10}
+
+    with pytest.raises(ValueError, match="unstable"):
+        timings.window(unstable, {FIXTURE}, 0)
+
+
+def test_duplicate_and_invalid_clocks_cannot_be_scored():
+    output = finished(sample(DIGEST, "corpus"))
+    row = "POINT\tprobe\tcalls=1\twall_ns=3\tthread_cpu_ns=2"
+    fixtures = {FIXTURE: CAPTURE}
+    assert timings.read_clocks("probe", fixtures, output)[KEY] == 5
+    for invalid in (
+        output + "\n" + row + "\n" + row,
+        output.replace("wall_ns=5", "wall_ns=-1"),
+    ):
+        with pytest.raises(ValueError, match="duplicate or negative"):
+            timings.read_clocks("probe", fixtures, invalid)
+
+
+def test_missing_answer_blocks_timing_even_for_successful_process(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        "subprocess.check_output",
+        lambda *a, **k: finished(sample(DIGEST, "corpus", answer=False)),
+    )
+    with pytest.raises(ValueError, match="answer"):
+        timings.collect(["binary"], [tmp_path], "probe", [{FIXTURE: CAPTURE}], 0)
+
+
+def test_point_calls_must_match_manifest_even_if_both_arms_omit_them():
+    fixtures = {FIXTURE: replace(CAPTURE, point_calls=(("probe", 2),))}
+    output = finished(sample(DIGEST, "corpus"))
+    for rows in (
+        output,
+        output + "\nPOINT\tprobe\tcalls=1\twall_ns=3\tthread_cpu_ns=2",
+    ):
+        with pytest.raises(ValueError, match="point calls"):
+            timings.read_clocks("probe", fixtures, rows)
+
+
+def test_sub_resolution_sample_can_still_expose_a_slowdown():
+    output = finished(sample(DIGEST, "corpus")).replace("wall_ns=5", "wall_ns=0")
+    assert timings.read_clocks("probe", {FIXTURE: CAPTURE}, output)[KEY] == 0
+    assert timings.compare("probe", lambda arm: {KEY: 3000 * arm}, {FIXTURE})
+
+
+def test_baseline_without_compatible_verifier_is_unpriced(tmp_path):
+    path = tmp_path / "ci/scripts/checks/component_replays.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("def verify_report(operation, expected, stdout): pass")
+    assert timings.reference_verifier(tmp_path) is None
+
+
+def test_pr_base_and_push_before_are_taken_from_ci_event(tmp_path, monkeypatch):
+    path = tmp_path / "event.json"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    path.write_text('{"pull_request":{"base":{"sha":"pr-base"}},"before":"push-base"}')
+    assert timings.base_revision() == "pr-base"
+    path.write_text('{"before":"push-base"}')
+    assert timings.base_revision() == "push-base"
+
+
+def test_new_instrumentation_preserves_common_timed_work():
+    before = replace(CAPTURE, single_point="outer", point_calls=(("outer", 1),))
+    after = replace(before, single_point=None, point_calls=(("outer", 1), ("inner", 5)))
+    assert timings.matched_scopes(({FIXTURE: before}, {FIXTURE: after}), {FIXTURE}) == {
+        (FIXTURE, "point.outer")
+    }
+
+
+@pytest.mark.parametrize(("ns", "result"), [(10_000, 0), (17_000, 1)])
+def test_gate_exit_for_stable_and_slower_verified_processes(
+    tmp_path, monkeypatch, ns, result
+):
+    cases = {"probe": {FIXTURE: CAPTURE}}
+    monkeypatch.setattr(timings, "inventory", lambda *_: {"pkg": ({}, tmp_path, cases)})
+    monkeypatch.setattr(
+        timings,
+        "reference_verifier",
+        lambda _: (verify_report, dispatched_key),
+    )
+    monkeypatch.setattr(timings, "build_binary", lambda root, *_: root.parents[1].name)
+
+    def receipt(command, **kwargs):
+        cost = ns if command[0] == "head" else 10_000
+        rows = finished(sample(DIGEST, "corpus"))
+        return rows.replace("wall_ns=5", f"wall_ns={cost}")
+
+    monkeypatch.setattr("subprocess.check_output", receipt)
+    assert (
+        timings.run(tmp_path / "base", tmp_path / "head", tmp_path, "pkg", "probe")
+        == result
+    )
+
+
+def test_old_dispatch_api_is_unpriced(tmp_path):
+    path = tmp_path / "ci/scripts/checks/component_replays.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "def verify_report(op, expected, text, single_points=None): pass\ndef dispatched_key(text): pass"
+    )
+    assert timings.reference_verifier(tmp_path) is None
