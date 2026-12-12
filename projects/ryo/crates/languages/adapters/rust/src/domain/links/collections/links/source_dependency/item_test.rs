@@ -1,41 +1,38 @@
-//! Unit tests for the `source_dependency` manifest item.
+//! The `source_dependency` reader's decoded rows and partial reports.
 
 use super::item::SourceDependencyItem;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{ManifestItem, Relation, RelationsItem};
+use crate::fixtures::contract::{Reading, want_file, want_name, want_span};
+use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
 
-/// Test scenario for `SourceDependencyItem`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Checks that the item targets `Relation::SourceDependency`.
-    RelationKind,
-}
+type Input = RepositoryCase;
+type Value = Wrote;
+type Failure = ryo_language::ProjectError;
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = Relation;
-/// Case failure type.
-type Failure = ();
-
-/// Case table for `source_dependency`.
+/// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("binds_source_dependency_relation"),
+    name: CaseName("resolves_a_written_path_to_its_source_file"),
     word: Word::Succeeds,
-    input: || Scenario::RelationKind,
-    expect: Expect::Value(Relation::SourceDependency),
+    input: || RepositoryCase::Linked,
+    expect: Expect::Value(Wrote {
+        relation: ryo_language::Relation::SourceDependency,
+        reading: Reading {
+            rows: &[&[
+                want_file("a/src/b.rs"),
+                want_file("a/src/c.rs"),
+                want_span((1, 5), (1, 21)),
+                want_name("crate::c::thing"),
+            ]],
+            causes: &[],
+        },
+    }),
 }];
 
-/// Runs one `source_dependency` test scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::RelationKind => {
-            <<SourceDependencyItem as ManifestItem>::Relation as RelationsItem>::relation()
-        }
-    }
+fn subject(input: Input) -> Result<Value, Failure> {
+    read_item::<SourceDependencyItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, subject);
 }

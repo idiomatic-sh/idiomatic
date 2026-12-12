@@ -354,3 +354,69 @@ pub(crate) fn use_case(
         instruments: QuietKit,
     })
 }
+
+/// Repository supplied to a single project item reader.
+#[derive(Clone, Copy)]
+pub(crate) enum RepositoryCase {
+    /// Two packages, with a source link between modules of package a.
+    Linked,
+    /// A listed Cargo.toml with an unclosed table.
+    Broken,
+}
+
+/// Resolve the repository, then call the selected item's own typed reader and decode every row.
+pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ryo_language::ProjectError>
+where
+    Item: ryo_language::ManifestItem<Derived = crate::domain::links::types::Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    super::contract::Collect:
+        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+{
+    use ryo_language::RelationsItem as _;
+    use ryo_language::project::interface::ProjectUseCase as _;
+    let (held, notes, files) = match case {
+        RepositoryCase::Linked => {
+            let (notes, files) = linked();
+            (workspace(), notes, files)
+        }
+        RepositoryCase::Broken => (
+            vec![("Cargo.toml", "[package\nbroken")],
+            vec![ryo_language::Bytes::default()],
+            vec![ryo_language::FilePath::from("Cargo.toml".to_owned())],
+        ),
+    };
+    let manifests: Vec<_> = held
+        .iter()
+        .map(|(path, text)| manifest(path, text))
+        .collect();
+    let project = use_case(held);
+    let relation = Item::Relation::relation();
+    with_request(&manifests, &notes, &files, relation, |request| {
+        let resolved = project.resolve(request)?;
+        let mut symbols = ryo_language::Symbols::default();
+        let mut out = super::contract::Collect::default();
+        (Item::READER.read)(
+            &ryo_language::ManifestInput {
+                request,
+                derived: &resolved.derived,
+            },
+            &mut symbols,
+            &mut out,
+        );
+        let paths: Vec<_> = files
+            .iter()
+            .chain(&resolved.unlisted)
+            .map(AsRef::<str>::as_ref)
+            .collect();
+        Ok(Wrote {
+            relation,
+            reading: super::contract::written(
+                &out,
+                &symbols,
+                (&paths, &[b'x'; 32]),
+                (ryo_language::SourcePath::from("a/src/b.rs"), relation),
+                &[],
+            ),
+        })
+    })
+}

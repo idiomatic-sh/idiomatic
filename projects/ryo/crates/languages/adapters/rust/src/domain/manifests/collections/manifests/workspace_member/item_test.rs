@@ -1,41 +1,40 @@
-//! Unit tests for the `workspace_member` manifest item.
+//! The `workspace_member` reader's decoded rows and partial reports.
 
 use super::item::WorkspaceMemberItem;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{ManifestItem, Relation, RelationsItem};
+use crate::fixtures::project::{RepositoryCase, TWO_MEMBERS, Wrote, read_item};
 
-/// Test scenario for `WorkspaceMemberItem`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Checks that the item targets `Relation::WorkspaceMember`.
-    RelationKind,
-}
+type Input = RepositoryCase;
+type Value = Wrote;
+type Failure = ryo_language::ProjectError;
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = Relation;
-/// Case failure type.
-type Failure = ();
+/// The expected result of reading just this item from the repository.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("lists_both_members_of_the_workspace"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Linked,
+        expect: Expect::Value(TWO_MEMBERS),
+    },
+    Case {
+        name: CaseName("a_refused_manifest_reports_the_reason_for_missing_rows"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Broken,
+        expect: Expect::Value(Wrote {
+            relation: ryo_language::Relation::WorkspaceMember,
+            reading: crate::fixtures::contract::Reading {
+                rows: &[],
+                causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
+            },
+        }),
+    },
+];
 
-/// Case table for `workspace_member`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("binds_workspace_member_relation"),
-    word: Word::Succeeds,
-    input: || Scenario::RelationKind,
-    expect: Expect::Value(Relation::WorkspaceMember),
-}];
-
-/// Runs one `workspace_member` test scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::RelationKind => {
-            <<WorkspaceMemberItem as ManifestItem>::Relation as RelationsItem>::relation()
-        }
-    }
+fn subject(input: Input) -> Result<Value, Failure> {
+    read_item::<WorkspaceMemberItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, subject);
 }

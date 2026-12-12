@@ -1,41 +1,41 @@
-//! Unit tests for the `manifest_diagnostic` manifest item.
+//! The `manifest_diagnostic` reader's decoded rows and partial reports.
 
 use super::item::ManifestDiagnosticItem;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{ManifestItem, Relation, RelationsItem};
+use crate::fixtures::contract::{Reading, want_file, want_name, want_span};
+use crate::fixtures::project::{RepositoryCase, Wrote, read_item};
 
-/// Test scenario for `ManifestDiagnosticItem`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Checks that the item targets `Relation::ManifestDiagnostic`.
-    RelationKind,
-}
+type Input = RepositoryCase;
+type Value = Wrote;
+type Failure = ryo_language::ProjectError;
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = Relation;
-/// Case failure type.
-type Failure = ();
-
-/// Case table for `manifest_diagnostic`.
+/// The expected result of reading just this item from the repository.
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("binds_manifest_diagnostic_relation"),
+    name: CaseName("describes_the_refused_manifest_at_its_origin"),
     word: Word::Succeeds,
-    input: || Scenario::RelationKind,
-    expect: Expect::Value(Relation::ManifestDiagnostic),
+    input: || RepositoryCase::Broken,
+    expect: Expect::Value(Wrote {
+        relation: ryo_language::Relation::ManifestDiagnostic,
+        reading: Reading {
+            rows: &[&[
+                want_file("Cargo.toml"),
+                want_span((1, 1), (1, 1)),
+                want_name("file-origin"),
+                want_name("parse"),
+                want_name("cargo-manifest"),
+                want_name("unreadable-manifest"),
+                want_name("unclosed table, expected `]`"),
+            ]],
+            causes: &[],
+        },
+    }),
 }];
 
-/// Runs one `manifest_diagnostic` test scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::RelationKind => {
-            <<ManifestDiagnosticItem as ManifestItem>::Relation as RelationsItem>::relation()
-        }
-    }
+fn subject(input: Input) -> Result<Value, Failure> {
+    read_item::<ManifestDiagnosticItem>(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, subject);
 }
