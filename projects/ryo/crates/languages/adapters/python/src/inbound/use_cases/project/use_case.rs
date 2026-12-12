@@ -1,8 +1,6 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
-use super::service::{
-    ProjectPorts, ReaderFactory, check_missing_pyprojects, classify_demand, record_reading,
-};
+use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
 use crate::domain::links::interface::ResolveLinks as _;
@@ -19,39 +17,26 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::merging::interface::Merging as _;
-use crate::domain::packages::types::{ManifestValidations, MetadataDemand, PackageSet};
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, MembershipState,
 };
-use crate::outbound::manifest_reading::types::ManifestRead;
 use crate::outbound::module_context::interface::ModuleContextPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::types::PythonPoint;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
-    ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestFile, ManifestName,
-    ManifestReader, MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState,
-    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
-    ProjectEntries, ProjectError, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
-    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
-    RowWriter, Rows, SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols,
-    ToolMessage,
+    ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
+    MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,
+    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries, ProjectError,
+    ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
+    ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved, RowWriter, Rows,
+    SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols, ToolMessage,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 pub(crate) struct ProjectContract<R, C, N, I> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
     ports: ProjectPorts<R, C, N, I>,
-}
-
-/// Manifest reading outputs bundled with all consulted manifest dependencies.
-#[derive(Default)]
-struct ReadPackages {
-    /// Linked package and validation data.
-    linked: Linked,
-    /// Manifest dependencies consulted during reading (such as `-r` includes).
-    consulted: Vec<ProjectDependency>,
 }
 
 impl<R, C, N, I> ProjectContract<R, C, N, I>
@@ -65,72 +50,6 @@ where
     #[must_use = "returns a value that should be used by the caller"]
     pub(crate) const fn new(ports: ProjectPorts<R, C, N, I>) -> Self {
         Self { ports }
-    }
-
-    /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
-    fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {
-        let Some(classification) = classify_demand(request.wanted) else {
-            return ReadPackages::default();
-        };
-        let demand = classification.demand;
-        let projection_wanted = classification.projection == ryo_language::Flag::Raised;
-        let diagnostics_wanted = classification.diagnostics == ryo_language::Flag::Raised;
-        let mark = self
-            .ports
-            .instruments
-            .enter(PointName::from(PythonPoint::ProjectManifest));
-        let mut validation = ManifestValidations::default();
-        let mut found = Vec::new();
-        let mut refused = Vec::new();
-        let mut consulted = Vec::new();
-        let mut read_count = 0_u64;
-
-        let mut demand_for = |manifest: &ManifestFile| -> Option<MetadataDemand> {
-            if request.files.contains(&manifest.path) {
-                Some(demand)
-            } else if projection_wanted {
-                Some(MetadataDemand::Projection)
-            } else {
-                None
-            }
-        };
-        let mut on_reading = |manifest: &ManifestFile, mut reading: ManifestRead| {
-            read_count = read_count.saturating_add(1_u64);
-            consulted.append(&mut reading.consulted);
-            record_reading(
-                request.files,
-                manifest,
-                reading,
-                &mut found,
-                &mut refused,
-                &mut validation,
-            );
-        };
-        self.ports
-            .readers
-            .read_all(request.manifests, &mut demand_for, &mut on_reading);
-        if diagnostics_wanted {
-            check_missing_pyprojects(request.files, &mut validation);
-        }
-        self.ports.instruments.leave(
-            mark,
-            &[MeasurementCount {
-                name: CountName::from(crate::domain::language::constants::COUNT_MANIFESTS),
-                value: read_count.into(),
-            }],
-        );
-        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        ReadPackages {
-            linked: Linked {
-                packages: PackageSet {
-                    packages: self.ports.merging.merged(found),
-                    refused,
-                },
-                manifest_validation: validation,
-                ..Linked::default()
-            },
-            consulted,
-        }
     }
 
     /// Determines whether `path` is provably an existing or absent directory from observed entries,
@@ -420,7 +339,7 @@ where
                     ..
                 },
             mut consulted,
-        } = self.read_packages(request);
+        } = self.ports.read_packages(request);
         let refused = packages
             .refused
             .iter()

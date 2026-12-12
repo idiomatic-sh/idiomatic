@@ -1,12 +1,17 @@
-//! Pure manifest-reading orchestration helpers and injected port types for `ProjectContract`.
+//! Manifest reading for `ProjectContract`, from classifying demand through collecting adapter results.
 
-use crate::domain::packages::types::{FileValidation, ManifestValidations, MetadataDemand};
-
+use crate::domain::links::types::Linked;
+use crate::domain::merging::interface::Merging as _;
 use crate::domain::packages::types::{
-    ManifestPath, Package, PythonManifestRefusal, Reason as Said,
+    FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageSet,
+    PythonManifestRefusal, Reason as Said,
 };
 use crate::outbound::manifest_reading::types::ManifestRead;
-use ryo_language::{FileId, FilePath, ManifestFile, ManifestName, Relation};
+use crate::types::PythonPoint;
+use ryo_language::{
+    CountName, FileId, FilePath, Instruments, ManifestFile, ManifestName, MeasurementCount,
+    PointName, ProjectDependency, ProjectRequest, Relation,
+};
 
 /// Builds request-scoped manifest readers and invokes matching adapters without trait-object erasure.
 pub(crate) trait ReaderFactory: Send + Sync {
@@ -42,20 +47,99 @@ pub(crate) struct ProjectPorts<R, C, N, I> {
     pub(crate) instruments: I,
 }
 
+/// Manifest reading outputs bundled with all consulted manifest dependencies.
+#[derive(Default)]
+pub(super) struct ReadPackages {
+    /// Linked package and validation data.
+    pub(super) linked: Linked,
+    /// Manifest dependencies consulted during reading (such as `-r` includes).
+    pub(super) consulted: Vec<ProjectDependency>,
+}
+
+impl<R, C, N, I> ProjectPorts<R, C, N, I>
+where
+    R: ReaderFactory,
+    I: Instruments,
+{
+    /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
+    pub(super) fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {
+        let Some(classification) = classify_demand(request.wanted) else {
+            return ReadPackages::default();
+        };
+        let demand = classification.demand;
+        let projection_wanted = classification.projection == ryo_language::Flag::Raised;
+        let diagnostics_wanted = classification.diagnostics == ryo_language::Flag::Raised;
+        let mark = self
+            .instruments
+            .enter(PointName::from(PythonPoint::ProjectManifest));
+        let mut validation = ManifestValidations::default();
+        let mut found = Vec::new();
+        let mut refused = Vec::new();
+        let mut consulted = Vec::new();
+        let mut read_count = 0_u64;
+
+        let mut demand_for = |manifest: &ManifestFile| -> Option<MetadataDemand> {
+            if request.files.contains(&manifest.path) {
+                Some(demand)
+            } else if projection_wanted {
+                Some(MetadataDemand::Projection)
+            } else {
+                None
+            }
+        };
+        let mut on_reading = |manifest: &ManifestFile, mut reading: ManifestRead| {
+            read_count = read_count.saturating_add(1_u64);
+            consulted.append(&mut reading.consulted);
+            record_reading(
+                request.files,
+                manifest,
+                reading,
+                &mut found,
+                &mut refused,
+                &mut validation,
+            );
+        };
+        self.readers
+            .read_all(request.manifests, &mut demand_for, &mut on_reading);
+        if diagnostics_wanted {
+            check_missing_pyprojects(request.files, &mut validation);
+        }
+        self.instruments.leave(
+            mark,
+            &[MeasurementCount {
+                name: CountName::from(crate::domain::language::constants::COUNT_MANIFESTS),
+                value: read_count.into(),
+            }],
+        );
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        ReadPackages {
+            linked: Linked {
+                packages: PackageSet {
+                    packages: self.merging.merged(found),
+                    refused,
+                },
+                manifest_validation: validation,
+                ..Linked::default()
+            },
+            consulted,
+        }
+    }
+}
+
 /// Classified manifest metadata demand for one project request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DemandClassification {
+struct DemandClassification {
     /// Combined metadata demand mode for files in the request.
-    pub(crate) demand: MetadataDemand,
+    demand: MetadataDemand,
     /// Whether dependency/workspace projection was requested.
-    pub(crate) projection: ryo_language::Flag,
+    projection: ryo_language::Flag,
     /// Whether manifest validation diagnostics were requested.
-    pub(crate) diagnostics: ryo_language::Flag,
+    diagnostics: ryo_language::Flag,
 }
 
 /// Classifies the manifest metadata demand implied by `wanted` relations.
 #[must_use = "returns the metadata demand and whether projection/diagnostics are requested"]
-pub(crate) fn classify_demand(wanted: &[Relation]) -> Option<DemandClassification> {
+fn classify_demand(wanted: &[Relation]) -> Option<DemandClassification> {
     let projection_wanted = wanted.iter().any(|relation| {
         matches!(
             relation,
@@ -89,7 +173,7 @@ pub(crate) fn classify_demand(wanted: &[Relation]) -> Option<DemandClassificatio
 }
 
 /// Records one manifest adapter reading into `found`, `refused`, and `validation`.
-pub(crate) fn record_reading(
+fn record_reading(
     files: &[FilePath],
     manifest: &ManifestFile,
     reading: ManifestRead,
@@ -131,7 +215,7 @@ pub(crate) fn record_reading(
 }
 
 /// Marks any `pyproject.toml` file in `files` not observed by a metadata validator as incomplete.
-pub(crate) fn check_missing_pyprojects(files: &[FilePath], validation: &mut ManifestValidations) {
+fn check_missing_pyprojects(files: &[FilePath], validation: &mut ManifestValidations) {
     for (index, file) in files.iter().enumerate() {
         if file.as_ref().rsplit('/').next() == Some(crate::domain::packages::constants::PYPROJECT)
             && !validation.files.iter().any(|observed| {
