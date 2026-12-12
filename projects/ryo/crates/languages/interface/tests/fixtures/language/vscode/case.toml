@@ -52,6 +52,7 @@ roles = ["expected"]
 sha256 = "1284d430ec0493e713d0607e2a11b64db08df374b2c8635d058685e17cfdb299"
 
 [components]
+"language.project.candidates" = "src/author/concepts/project_context/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
 "language.token_words" = "src/author/concepts/symbol_table/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
@@ -62,6 +63,7 @@ sha256 = "1284d430ec0493e713d0607e2a11b64db08df374b2c8635d058685e17cfdb299"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.project.candidates" = 1
 "language.vocabulary.freeze" = 1
 "language.token_words" = 1
 "language.project.delivery" = 1
@@ -282,7 +284,20 @@ point = "language.vocabulary.freeze"
 calls = 1
 counts = { entries = 2 }
 
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.candidates"
+calls = 1
+counts = { entries = 5 }
+
+[[points]]
+operation = "language.project.candidates"
+point = "language.project.candidates"
+calls = 1
+counts = { entries = 6 }
+
 [expected_outputs]
+"language.project.candidates" = ["distinct-sorted-paths"]
 "language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]
 "language.token_words" = ["visit-completed", "path-notes", "numbered-elements"]
 "language.project.delivery" = ["analyzed-sources", "no-extra-deliveries", "project-answer"]

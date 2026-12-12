@@ -9,96 +9,14 @@ use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, FileId, FilePath, GivenProjectInventory, LinkedProject,
     ManifestDispatcher, ManifestFile, ManifestInput, ManifestItem as _, ManifestRoute,
-    ManifestText, Missing, ObservedEntries, PackageDependencyRow, ProjectEngine as _,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation,
-    ReportText, Repository, Resolved, RootPath, Rows, Symbols, WorkspaceMemberRow,
+    ManifestText, ObservedEntries, ProjectEngine as _, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, Resolved, RootPath,
+    Rows as _, Symbols, WorkspaceMemberRow,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
 
-use crate::linked_fake::{BenchProject, MANIFEST_NAMES, WorkspaceMembersReader};
-
-/// Counts manifest rows and retains the ordered source file identities.
-#[derive(Default)]
-pub(crate) struct ProjectRowCounter {
-    /// Source identifiers in delivery order.
-    sources: Vec<FileId>,
-    /// An unrequested row or partial report was observed.
-    unexpected: bool,
-    /// Total `workspace-member` rows observed.
-    workspace_rows: u64,
-    /// Total `package-dependency` rows observed.
-    dep_rows: u64,
-}
-
-/// Reject all other deliveries when verifying a source-only request.
-macro_rules! project_sink_arm {
-    (workspace_member $($rest:tt)*) => {};
-    (analyzed_source $($rest:tt)*) => {};
-    (package_dependency $($rest:tt)*) => {};
-    ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::$module::$row> for ProjectRowCounter {
-            fn write(&mut self, _row: ::ryo_relations::$module::$row) {
-                self.unexpected = true;
-            }
-            fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
-                self.unexpected = true;
-            }
-            fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
-                self.unexpected = true;
-            }
-        }
-    };
-}
-
-/// Expands `project_sink_arm` across the catalog.
-macro_rules! project_sink_other_rows {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!(project_sink_arm, $module); )* )*
-    };
-}
-
-ryo_relations::each_relation!(project_sink_other_rows);
-
-impl Rows<ryo_language::AnalyzedSourceRow> for ProjectRowCounter {
-    fn write(&mut self, row: ryo_language::AnalyzedSourceRow) {
-        self.sources.push(row.path);
-    }
-    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-}
-
-impl Rows<WorkspaceMemberRow> for ProjectRowCounter {
-    fn write(&mut self, _row: WorkspaceMemberRow) {
-        self.workspace_rows = self.workspace_rows.saturating_add(1_u64);
-    }
-
-    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-
-    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-}
-
-impl Rows<PackageDependencyRow> for ProjectRowCounter {
-    fn write(&mut self, _row: PackageDependencyRow) {
-        self.dep_rows = self.dep_rows.saturating_add(1_u64);
-    }
-
-    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-
-    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
-        self.unexpected = true;
-    }
-}
+use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
 
 /// Observed totals from one `ProjectReplay` run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -591,7 +509,32 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
+        EntryInput::prepare(Self::OPERATION, capture, &kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.port.project_entries(&state.borrowed())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "distinct-sorted-paths",
+            (actual.0 == *expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("project entry inventory differs")),
+        );
+    }
+}
+
+impl EntryInput {
+    /// Select the port or candidate inventory within the same request.
+    fn prepare(
+        operation: OperationId,
+        capture: &Capture,
+        kit: &RecordingKit,
+    ) -> Result<Preparation<Self, Vec<FilePath>>, ReplayError> {
+        check_operation_count(capture, operation, 1)?;
         let fixture = decode_capture(capture)?;
         let files = fixture
             .files
@@ -606,7 +549,7 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
             .cloned()
             .ok_or_else(|| ReplayError::new("missing project manifest"))?;
         request.manifests.push(first);
-        let kit = kit.at_point("language.project_entries");
+        let kit = kit.at_point(operation.into());
         let connection = ryo_language::link!(
             "entries",walk:crate::connection_fake::ConnWalk,
             project:BenchProject{manifests:fixture.manifests},
@@ -632,23 +575,7 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
             expected,
         })
     }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.port.project_entries(&state.borrowed())
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        checks.check(
-            "distinct-sorted-paths",
-            (actual.0 == *expected)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("project entry inventory differs")),
-        );
-    }
-}
 
-impl EntryInput {
     /// Borrow the captured manifest and file inventory for one port request.
     fn borrowed(&self) -> ProjectToRead<'_> {
         let request = &self.request;
@@ -770,5 +697,29 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
                 }),
             );
         }
+    }
+}
+
+/// Isolate normalization of the candidate paths requested by the linked project.
+pub(crate) struct CandidateReplay;
+impl ReplayCase<RecordingKit> for CandidateReplay {
+    const OPERATION: OperationId = OperationId::new("language.project.candidates");
+    type Prepared = EntryInput;
+    type Expected = Vec<FilePath>;
+    type Output<'a> = ProjectEntries;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        EntryInput::prepare(Self::OPERATION, capture, &kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        EntriesReplay::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        EntriesReplay::verify(expected, actual, checks);
     }
 }

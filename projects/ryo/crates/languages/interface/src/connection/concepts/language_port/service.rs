@@ -7,7 +7,9 @@ use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
 use crate::author::concepts::project_context::interface::ProjectContext as _;
-use crate::author::concepts::project_context::service::ProjectContextService;
+use crate::author::concepts::project_context::service::{
+    CandidateInventory, ProjectContextService,
+};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -293,8 +295,7 @@ where
             let request = borrowed_project_request(project, &notes_buf);
             language.project().project_entries(&request, &mut collected);
         }
-        collected.0.sort();
-        collected.0.dedup();
+        CandidateInventory::new(&self.instruments).normalize(&mut collected);
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
         self.instruments.leave(
             start,

@@ -257,3 +257,86 @@ impl ProjectUseCase for BenchProject {
         absent(AbsenceCause::NoManifests)
     }
 }
+
+use ryo_language::{Missing, PackageDependencyRow, ReportText};
+/// Counts manifest rows and retains the ordered source file identities.
+#[derive(Default)]
+pub(crate) struct ProjectRowCounter {
+    /// Source identifiers in delivery order.
+    pub(crate) sources: Vec<FileId>,
+    /// An unrequested row or partial report was observed.
+    pub(crate) unexpected: bool,
+    /// Total `workspace-member` rows observed.
+    pub(crate) workspace_rows: u64,
+    /// Total `package-dependency` rows observed.
+    pub(crate) dep_rows: u64,
+}
+
+/// Reject all other deliveries when verifying a source-only request.
+macro_rules! project_sink_arm {
+    (workspace_member $($rest:tt)*) => {};
+    (analyzed_source $($rest:tt)*) => {};
+    (package_dependency $($rest:tt)*) => {};
+    ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
+        impl Rows<::ryo_relations::$module::$row> for ProjectRowCounter {
+            fn write(&mut self, _row: ::ryo_relations::$module::$row) {
+                self.unexpected = true;
+            }
+            fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
+                self.unexpected = true;
+            }
+            fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
+                self.unexpected = true;
+            }
+        }
+    };
+}
+
+/// Expands `project_sink_arm` across the catalog.
+macro_rules! project_sink_other_rows {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(project_sink_arm, $module); )* )*
+    };
+}
+
+ryo_relations::each_relation!(project_sink_other_rows);
+
+impl Rows<ryo_language::AnalyzedSourceRow> for ProjectRowCounter {
+    fn write(&mut self, row: ryo_language::AnalyzedSourceRow) {
+        self.sources.push(row.path);
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+}
+
+impl Rows<WorkspaceMemberRow> for ProjectRowCounter {
+    fn write(&mut self, _row: WorkspaceMemberRow) {
+        self.workspace_rows = self.workspace_rows.saturating_add(1_u64);
+    }
+
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+}
+
+impl Rows<PackageDependencyRow> for ProjectRowCounter {
+    fn write(&mut self, _row: PackageDependencyRow) {
+        self.dep_rows = self.dep_rows.saturating_add(1_u64);
+    }
+
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
+        self.unexpected = true;
+    }
+}

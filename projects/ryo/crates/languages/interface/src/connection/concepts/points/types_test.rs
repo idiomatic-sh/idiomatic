@@ -58,10 +58,6 @@ fn language_points_map_to_stable_names() {
             LanguagePoint::SubmitColumns,
             point_literal(b"language.columns.submit"),
         ),
-        (
-            LanguagePoint::ProjectDelivery,
-            point_literal(b"language.project.delivery"),
-        ),
         (LanguagePoint::Notes, point_literal(b"language.notes")),
         (
             LanguagePoint::Fill(Relation::SyntaxError),
@@ -71,6 +67,23 @@ fn language_points_map_to_stable_names() {
         (
             LanguagePoint::Projection(Relation::SyntaxError),
             point_literal(b"language.projection.syntax_error"),
+        ),
+    ];
+    for (point, expected) in cases {
+        assert_eq!(PointName::from(point), expected);
+    }
+}
+
+#[test]
+fn project_points_map_to_stable_names() {
+    let cases = [
+        (
+            LanguagePoint::ProjectDelivery,
+            point_literal(b"language.project.delivery"),
+        ),
+        (
+            LanguagePoint::ProjectCandidates,
+            point_literal(b"language.project.candidates"),
         ),
         (LanguagePoint::Project, point_literal(b"language.project")),
         (
