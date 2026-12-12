@@ -6,6 +6,10 @@
     reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
 )]
 
+/// Inputs shared with the load adapter tests.
+#[path = "../tests/support/load/queries.rs"]
+pub(crate) mod load_queries;
+
 /// Shared observations for the disk and memory corpus adapters.
 #[path = "../tests/support/corpus/walk.rs"]
 pub(crate) mod corpus_walk;

@@ -57,9 +57,7 @@ impl LoadEnv for ReplayLoadEnv {
     type Instruments = InnerOff;
 }
 
-#[path = "../../tests/support/load/queries.rs"]
-mod queries;
-use queries::real_ryoql_for_rule;
+use crate::load_queries::real_ryoql_for_rule;
 
 /// The captured rules, independent of the input text passed to the real loader.
 pub(crate) struct LoadExpected {
