@@ -184,6 +184,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
     ryo_replay::manifest_cases!(
         suite, Provider, super::conformance::LoadedManifestCase,
         super::conformance::load_replay_manifest, super::conformance::replay_manifest;
+        WorkspaceMember, "workspace_member", "packages",
+            "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates" as "workspaces.candidates";
         AnalyzedSource, "analyzed_source", "packages",
             "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read";
         FilePackage, "file_package", "packages",

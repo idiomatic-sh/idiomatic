@@ -278,6 +278,14 @@ fn settled(looking: &Looking) -> Settlement {
 pub(crate) struct WorkspacesService;
 
 impl super::interface::Workspaces for WorkspacesService {
+    type Inputs<'i, I: ryo_language::Instruments + 'i> = super::types::WorkspaceInputs<'i, I>;
+    fn inputs<'i, I>(&self, instruments: &'i I) -> Self::Inputs<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::WorkspaceInputs { instruments }
+    }
+
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason> {
         load(looking, path)
     }
@@ -313,5 +321,28 @@ impl super::interface::Workspaces for WorkspacesService {
 
     fn settled(&self, looking: &Looking) -> Settlement {
         settled(looking)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::Inputs
+    for super::types::WorkspaceInputs<'_, I>
+{
+    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WorkspaceInputs.candidates)
+            )),
+            || {
+                supplied
+                    .iter()
+                    .map(|manifest| RepoPath(manifest.path.as_ref().into()))
+                    .filter(|path| {
+                        *PathsService.name_of(path).0 == *crate::domain::paths::constants::MANIFEST
+                    })
+                    .collect()
+            },
+        )
     }
 }

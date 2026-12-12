@@ -18,7 +18,6 @@ use crate::domain::manifests::collections::manifests::{
 use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::module_tree::types::ModuleSegment;
-use crate::domain::package_index::constants::MANIFEST;
 use crate::domain::package_index::interface::BuildIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
@@ -31,7 +30,7 @@ use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
 use crate::domain::rust_targets::types::Manifest as TargetManifest;
-use crate::domain::workspaces::interface::Workspaces as _;
+use crate::domain::workspaces::interface::{Inputs as _, Workspaces as _};
 use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
 use crate::outbound::conditions::interface::ConditionsPort;
@@ -247,11 +246,9 @@ impl<E: ProjectPorts> ProjectContract<E> {
         consulted: &mut Vec<ConsultedRead>,
     ) -> Packages {
         let repository = self.env.open_repository(root);
-        let paths: Vec<RepoPath> = supplied
-            .iter()
-            .map(|manifest| RepoPath(manifest.path.as_ref().into()))
-            .filter(|path| *PathsService.name_of(path).0 == *MANIFEST)
-            .collect();
+        let paths = WorkspacesService
+            .inputs(self.env.instruments())
+            .candidates(supplied);
         let mut looking = Looking::default();
         looking
             .manifests

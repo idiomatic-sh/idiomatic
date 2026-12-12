@@ -2,7 +2,7 @@
 
 use super::errors::WorkspacesError;
 use super::fixtures::{Files, answering};
-use crate::domain::workspaces::interface::Workspaces as _;
+use crate::domain::workspaces::interface::{Inputs as _, Workspaces as _};
 use crate::domain::workspaces::service::WorkspacesService;
 
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
@@ -13,6 +13,8 @@ use crate::domain::workspaces::types::Exclusion;
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Keep only Cargo manifest paths among mixed inputs.
+    Candidates,
     /// The workspace of a package below a workspace's directory.
     RootOfMember,
     /// The workspace a package says it is in.
@@ -77,6 +79,28 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         })
     };
     match scenario {
+        Scenario::Candidates => {
+            let inputs = [
+                "b/Cargo.toml",
+                "other/NotCargo.toml",
+                "a/Cargo.toml",
+                "Cargo.lock",
+            ]
+            .map(|name| ryo_language::ManifestFile {
+                path: ryo_language::FilePath::from(name.to_owned()),
+                text: ryo_language::ManifestText::from(String::new()),
+            });
+            let candidates = WorkspacesService
+                .inputs(&crate::fixtures::contract::QuietKit)
+                .candidates(&inputs);
+            Ok(
+                if candidates == [path("b/Cargo.toml"), path("a/Cargo.toml")] {
+                    "ordered"
+                } else {
+                    "wrong candidates"
+                },
+            )
+        }
         Scenario::RootOfMember => Ok(shown(
             answering(FILES, |looking| {
                 WorkspacesService.root_of(looking, &path("crates/a/Cargo.toml"))
@@ -121,6 +145,12 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("workspace_candidates_keep_only_cargo_manifests_in_supply_order"),
+        word: Word::Succeeds,
+        input: || Scenario::Candidates,
+        expect: Expect::Value("ordered"),
+    },
     Case {
         name: CaseName("a_package_below_a_workspace_is_in_the_nearest_one"),
         word: Word::Succeeds,

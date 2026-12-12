@@ -84,3 +84,10 @@ pub(crate) struct WorkspaceMembers {
     /// Files declared or discovered as members.
     pub members: std::collections::BTreeSet<RepoPath>,
 }
+
+/// A project operation borrowing the requesting worker's kit.
+#[derive(Debug)]
+pub(crate) struct WorkspaceInputs<'i, I> {
+    /// Instruments selected by the provider.
+    pub(crate) instruments: &'i I,
+}
