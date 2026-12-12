@@ -47,3 +47,4 @@ TYPED-SOURCE	steps=1	headings=id,kind,text,file,span
 TYPED-EXTEND	steps=2	headings=id,file,span,tag
 TYPED-BOUNDS	steps=2	headings=id,file,span,lo,hi
 TYPED-AXIS	steps=3	headings=id,file,span,related
+TYPED-REPLACE	steps=2	headings=id,text,file,span,out

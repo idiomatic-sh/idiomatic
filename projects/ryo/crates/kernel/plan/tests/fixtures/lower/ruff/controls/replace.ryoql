@@ -1,0 +1,3 @@
+let hits = select d.id, d.text, d.file, d.span from "syntax-tree" as d where d.kind = "bin-expr";
+let replaced = replace(from=hits, text="text", pattern="a+", replacement="b", output="out");
+emit replaced subject file key(span);

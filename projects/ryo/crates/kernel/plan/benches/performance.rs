@@ -111,6 +111,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::typing::ReshapeTypesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::typing::BoundsTypesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::typing::AxisTypesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::typing::ReplaceTypesReplay>(&subject_dir)?;
     suite.finish()
 }
 

@@ -40,7 +40,8 @@ let tagged = extend(from=pair, values={"tag": "ok"});
 let bounded = span-bounds(from=tagged, span="span", start-output="lo", end-output="hi");
 let domain_nodes = select id from "syntax-tree";
 let ancestors = axis(from=bounded, relation="syntax-child", direction=ancestor, domain=domain_nodes);
-emit ancestors subject file key(span);
+let replaced = replace(from=ancestors, text="tag", pattern="a+", replacement="b", output="out");
+emit replaced subject file key(span);
 "#,
     );
     let judged = service
@@ -83,6 +84,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
+        "ryo_plan::typing::concepts::patterns::service::type_replace",
         "ryo_plan::typing::concepts::graph::service::type_axis",
         "ryo_plan::typing::concepts::grouping::service::type_span_bounds",
         "ryo_plan::typing::concepts::reshape::service::type_reshape",

@@ -15,6 +15,7 @@ use crate::typing::types::{
     ArgPresence, ArgWord, CaptureGroup, CapturePresence, ColumnKey, NativeEdges, SlotName,
     TypedStep, TypingState, UniqueArgError,
 };
+use instrumentation::Instruments;
 use regex_syntax::hir::{Hir, HirKind};
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
@@ -142,37 +143,55 @@ pub(crate) fn type_source_matches(
     })
 }
 
-/// Type `replace`, validating literal regex syntax.
-pub(crate) fn type_replace(
-    state: &TypingState<'_>,
-    name: &StepName,
-    call: &Call,
-) -> Result<TypedStep, TypingError> {
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let text_name = arg_word(call, SlotName(ARG_TEXT))?;
-    let text = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
-    if !matches!(text.kind, CellKind::Symbol | CellKind::File) {
-        return Err(TypingError::KindMismatch { span: call.span });
+/// Check regex replacement typing and its appended text column.
+#[derive(Debug)]
+pub(crate) struct ReplaceTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> ReplaceTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
-    let _replacement = arg_word(call, SlotName(ARG_REPLACEMENT))?;
-    let output = arg_word(call, SlotName(ARG_OUTPUT))?;
-    ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-    drop(
-        regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
-            TypingError::InvalidRegex {
-                reason: WrittenText::from(err.to_string()),
-                span: call.span,
+
+    /// Type `replace`, validating literal regex syntax.
+    pub(crate) fn type_replace(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_replace)).into();
+        self.instruments.measure(point, || {
+            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+            let text_name = arg_word(call, SlotName(ARG_TEXT))?;
+            let text = find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+            if !matches!(text.kind, CellKind::Symbol | CellKind::File) {
+                return Err(TypingError::KindMismatch { span: call.span });
             }
-        })?,
-    );
-    from.fields.push(open_col(output, CellKind::Symbol));
-    Ok(TypedStep {
-        name: Some(name.clone()),
-        fields: from.fields,
-        scope: from.scope,
-        native_edges: NativeEdges::Other,
-    })
+            let pattern = arg_word(call, SlotName(ARG_PATTERN))?;
+            let _replacement = arg_word(call, SlotName(ARG_REPLACEMENT))?;
+            let output = arg_word(call, SlotName(ARG_OUTPUT))?;
+            ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+            drop(
+                regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
+                    TypingError::InvalidRegex {
+                        reason: WrittenText::from(err.to_string()),
+                        span: call.span,
+                    }
+                })?,
+            );
+            from.fields.push(open_col(output, CellKind::Symbol));
+            Ok(TypedStep {
+                name: Some(name.clone()),
+                fields: from.fields,
+                scope: from.scope,
+                native_edges: NativeEdges::Other,
+            })
+        })
+    }
 }
 
 /// Validate uniqueness and append output columns for `source-matches`.

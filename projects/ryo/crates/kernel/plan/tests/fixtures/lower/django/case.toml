@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.replace" = "src/typing/concepts/patterns/service.rs"
 "plan.typing.axis" = "src/typing/concepts/graph/service.rs"
 "plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
@@ -67,6 +68,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
@@ -192,6 +194,11 @@ path = "controls/axis.ryoql"
 roles = ["input"]
 sha256 = "825b7feb94f2360c190658955bb1fb2053fbbc7acfc933af97d073852c5a2a4b"
 
+[[files]]
+path = "controls/replace.ryoql"
+roles = ["input"]
+sha256 = "d5b31714bd6a0626e2b84107a01ae872f3ffa22fccad0794f38ac981d64497f1"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -280,7 +287,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "be87fe4edc9cdd8f0bfe4b59909d2ee8ed8ec4f5606d0d208166639a1585e0a7"
+sha256 = "79e11e7efcd7ab00a7a2956a9e10c4294200e89f9c832c95be301ae9b495718b"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1735,7 +1742,32 @@ point = "ryo_plan::typing::concepts::graph::service::type_axis"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.typing.replace"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 7
+counts = {}
+
 [expected_outputs]
+"plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]

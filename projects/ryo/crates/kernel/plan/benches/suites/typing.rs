@@ -546,3 +546,40 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisTypesReplay {
         verify_typed("axis-headings", "TYPED-AXIS", expected, &actual, checks);
     }
 }
+
+/// Check regex replacement typing and its appended text column.
+pub(crate) struct ReplaceTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for ReplaceTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.replace");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/replace.ryoql",
+            "TYPED-REPLACE\t",
+            kit.at_point("ryo_plan::typing::concepts::patterns::service::type_replace"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed(
+            "replacement-headings",
+            "TYPED-REPLACE",
+            expected,
+            &actual,
+            checks,
+        );
+    }
+}

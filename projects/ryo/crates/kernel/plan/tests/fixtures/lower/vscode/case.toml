@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.replace" = "src/typing/concepts/patterns/service.rs"
 "plan.typing.axis" = "src/typing/concepts/graph/service.rs"
 "plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
@@ -67,6 +68,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
@@ -191,6 +193,11 @@ path = "controls/axis.ryoql"
 roles = ["input"]
 sha256 = "549b8e666cb168409100347215601f63783fe19b8e3b4e3df0bb9405adb46542"
 
+[[files]]
+path = "controls/replace.ryoql"
+roles = ["input"]
+sha256 = "35546bb476b54457e9f524291a4ab64c1983c3aa0ef6326950d7ae1acb8c8dcf"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -284,7 +291,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "aadb18238d841fbb0c3c51dd0ff0114969fc70ceecf2a32cbd7b1ece28abf24b"
+sha256 = "8d4849dbaf260143629c8dbbb6a3e688b743943da90e00a84ab73069283a0632"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1663,7 +1670,32 @@ point = "ryo_plan::typing::concepts::graph::service::type_axis"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.typing.replace"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::patterns::service::type_replace"
+calls = 6
+counts = {}
+
 [expected_outputs]
+"plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
