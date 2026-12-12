@@ -151,12 +151,13 @@ impl Fillers for ConnWalk {
     ryo_relations::each_relation!(conn_no_fillers_except_token_link);
 
     fn token_link(
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled_keyed::<ConnTokenLinkFill>(file, words, demand, rows)
+        ConnectionService.filled_keyed::<ConnTokenLinkFill>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

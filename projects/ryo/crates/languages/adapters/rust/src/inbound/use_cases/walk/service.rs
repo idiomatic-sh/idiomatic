@@ -41,6 +41,7 @@ macro_rules! written {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
+                _instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
@@ -62,6 +63,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
+                _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,

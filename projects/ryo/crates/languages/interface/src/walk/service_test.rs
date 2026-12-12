@@ -79,6 +79,7 @@ impl Fillers for CountingWalk {
     ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
 
     fn syntax_error(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,

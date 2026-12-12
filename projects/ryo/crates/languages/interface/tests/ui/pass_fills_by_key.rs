@@ -121,6 +121,7 @@ fn main() {
 
     let mut whole = Kept::default();
     let fill = ConnectionService.filled_keyed::<Links>(
+        &instrumentation::Off,
         &mut file,
         &mut words,
         &Demand::Exists,
@@ -134,6 +135,7 @@ fn main() {
         CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
     let fill = ConnectionService.filled_keyed::<Links>(
+        &instrumentation::Off,
         &mut file,
         &mut words,
         &Demand::Key {

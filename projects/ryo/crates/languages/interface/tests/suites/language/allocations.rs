@@ -98,8 +98,8 @@ impl Fillers for AllocatingLanguage {
     ryo_language::each_relation!(all_but_function);
 
     compact_methods! {
-        fn function(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<FunctionFiller>(file, words, demand, rows)
+        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ConnectionService.filled::<FunctionFiller>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

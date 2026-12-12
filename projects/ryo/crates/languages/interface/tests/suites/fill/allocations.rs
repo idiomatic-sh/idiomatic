@@ -135,11 +135,11 @@ impl Fillers for PooledFillWalk {
     ryo_language::each_relation!(all_but_pooled);
 
     compact_methods! {
-        fn function(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<PooledFunctionItem>(file, words, demand, rows)
+        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ConnectionService.filled::<PooledFunctionItem>(instruments, file, words, demand, rows)
         }
-        fn token_link(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<PooledTokenLinkItem>(file, words, demand, rows)
+        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ConnectionService.filled_keyed::<PooledTokenLinkItem>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

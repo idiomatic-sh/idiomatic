@@ -320,8 +320,8 @@ impl Fillers for MockWalk {
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
     compact_methods! {
-        fn token_link(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<TokenLinkFill>(file, words, demand, rows)
+        fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ConnectionService.filled_keyed::<TokenLinkFill>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

@@ -98,13 +98,14 @@ macro_rules! written {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
+                instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 $with(file, |target| {
-                    ConnectionService.filled::<$item>(target, words, demand, rows)
+                    ConnectionService.filled::<$item>(instruments, target, words, demand, rows)
                 })
             }
         )*
@@ -116,13 +117,14 @@ macro_rules! keyed {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
+                instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 $with(file, |target| {
-                    ConnectionService.filled_keyed::<$item>(target, words, demand, rows)
+                    ConnectionService.filled_keyed::<$item>(instruments, target, words, demand, rows)
                 })
             }
         )*
@@ -134,6 +136,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
+                _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,
@@ -570,6 +573,7 @@ where
     python_fillers_body!(with_python_file);
 
     fn brace_format_parse(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -583,6 +587,7 @@ where
     }
 
     fn brace_format_field(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -596,6 +601,7 @@ where
     }
 
     fn format_parse(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -609,6 +615,7 @@ where
     }
 
     fn format_field(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -622,6 +629,7 @@ where
     }
 
     fn format_specification(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -635,6 +643,7 @@ where
     }
 
     fn literal_expression_parse(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -648,6 +657,7 @@ where
     }
 
     fn raw_format_segment(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
@@ -660,6 +670,7 @@ where
     }
 
     fn raw_format_field(
+        _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,

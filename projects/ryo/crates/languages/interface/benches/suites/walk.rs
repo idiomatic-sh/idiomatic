@@ -51,6 +51,7 @@ where
     type Relation = TokenLink;
 
     fn fill(
+        _instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
         _words: &mut Dictionary,
         rows: &mut impl Rows<TokenLinkRow>,
@@ -100,12 +101,13 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
     ryo_relations::each_relation!(walk_no_fillers_except_token_link);
 
     fn token_link(
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<BatchTokenLinkFill<I>>(file, words, demand, rows)
+        ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {

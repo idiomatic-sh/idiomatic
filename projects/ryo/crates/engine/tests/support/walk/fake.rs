@@ -120,12 +120,13 @@ impl Fillers for DemoWalk {
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
+        instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem>(file, words, demand, rows)
+        ConnectionService.filled::<DemoFunctionItem>(instruments, file, words, demand, rows)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
