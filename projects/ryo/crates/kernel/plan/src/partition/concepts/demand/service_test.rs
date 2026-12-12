@@ -1,6 +1,9 @@
 //! Unit tests for unified keyed crossing demand proofs across selects and hierarchy axes.
 
-use crate::cases::{ALPHA_ROOT_QUERY, lower_service, sample_kinds, single_pack};
+use crate::cases::{
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, sample_kinds,
+    single_pack,
+};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::lower::interface::Lower as _;
@@ -8,7 +11,7 @@ use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::demand::service::{
-    collect_ancestor_domains, collect_keyed_domains, collect_reach_domains,
+    CrossingDemand, collect_ancestor_domains, collect_reach_domains,
 };
 use crate::partition::concepts::locality::service::compute_local_steps;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
@@ -32,7 +35,16 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let local = compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
     let reached = vec![StepReach::Reached; calls(&expanded.steps).len()];
     let empty_cut = BTreeSet::new();
-    assert!(collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty());
+    let log = TestEventLog::default();
+    let owner = CrossingDemand::new(log.clone());
+    assert!(
+        owner
+            .collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
+            .is_empty()
+    );
+    let point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     assert!(
         collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty()
     );
@@ -183,7 +195,7 @@ fn axis_from_equal_to_source_is_refused() {
     let reached = vec![StepReach::Reached; inner.calls.len()];
     let mut inputs = BTreeSet::new();
     let _ins = inputs.insert(base_step);
-    let keyed = collect_keyed_domains(
+    let keyed = CrossingDemand::new(Off).collect_keyed_domains(
         &expanded.steps,
         RuleOrdinal::from(99_u32),
         &local,

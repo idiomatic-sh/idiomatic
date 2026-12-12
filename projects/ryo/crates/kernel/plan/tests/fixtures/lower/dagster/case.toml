@@ -12,6 +12,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.keyed-demand" = "src/partition/concepts/demand/service.rs"
 "plan.project-crossing" = "src/partition/concepts/filters/service.rs"
 "plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
@@ -29,6 +30,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.keyed-demand" = 1
 "plan.project-crossing" = 1
 "plan.dependency-cut" = 1
 "plan.rule-cut" = 1
@@ -50,6 +52,12 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.kind_check" = 2
 "plan.typing" = 3
 
+# The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
+[[files]]
+path = "controls/children.ryoql"
+roles = ["input"]
+sha256 = "9e9b10a550d644613bbf6c63252d12f04214b59a278b1d36e1ceed30127ac695"
+
 [[files]]
 path = "controls/dependency.ryoql"
 roles = ["input"]
@@ -63,7 +71,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "922bad611a7e2187dea07979a0a3be66740e27ed9cc1d6e27e62e435e3c5eddd"
+sha256 = "1800c9ba20af3d97841e917bba479926027ce6a68080972c716b59fa3926bc47"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -604,8 +612,15 @@ point = "ryo_plan::partition::concepts::filters::service::project_crossing"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.keyed-demand"
+point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains"
+calls = 1
+counts = {}
+
 # The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.keyed-demand" = ["parent-column-demand"]
 "plan.project-crossing" = ["dependency-crossing"]
 "plan.dependency-cut" = ["dependency-crossing"]
 "plan.rule-cut" = ["primary-rule", "primary-partition"]

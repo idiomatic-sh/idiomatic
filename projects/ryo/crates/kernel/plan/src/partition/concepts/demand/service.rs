@@ -15,6 +15,7 @@ use crate::partition::concepts::origin::service::{
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::constants::ID_COLUMN;
 use crate::partition::types::NodeDemand;
+use instrumentation::Instruments;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
@@ -25,51 +26,71 @@ use ryo_relations::NodeExtent;
 use ryo_table::{CellKind, ColumnNumber, Count};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
-pub(crate) fn collect_keyed_domains(
-    steps: &Steps,
-    rule: RuleOrdinal,
-    local: &[Locality],
-    reached: &[StepReach],
-    inputs: &BTreeSet<StepNumber>,
-) -> BTreeMap<StepNumber, KeyedDemand> {
-    let mut found = BTreeMap::new();
-    for &source in inputs {
-        if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source) {
-            continue;
-        }
-        let extent = native_child_extent(steps, source);
-        let mut binding: Option<ColumnNumber> = None;
-        let mut parts = Vec::new();
-        let bounded = readers(steps, source)
-            .iter()
-            .copied()
-            .filter(|&reader| {
-                reach_at(reached, reader) == StepReach::Reached
-                    && locality_at(local, reader) != Locality::Local
-            })
-            .all(|reader| {
-                let demand = join_reader_demand(steps, local, source, reader).or_else(|| {
-                    let ext = extent?;
-                    axis_reader_demand(steps, local, source, reader, ext)
-                });
-                let Some(demand) = demand else {
-                    return false;
-                };
-                parts.push(demand.nodes);
-                *binding.get_or_insert(demand.column) == demand.column
-            });
-        if bounded && let Some(column) = binding {
-            drop(found.insert(
-                source,
-                KeyedDemand {
-                    column,
-                    nodes: union_demands(parts),
-                },
-            ));
-        }
+/// Infer how a crossing can restrict the set of requested nodes.
+#[derive(Debug)]
+pub(crate) struct CrossingDemand<I> {
+    /// Shared with the rule cut owner.
+    instruments: I,
+}
+
+impl<I: Instruments> CrossingDemand<I> {
+    /// Bind the measurement adapter before traversing rules.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    found
+
+    /// Prove keyed node domains for crossing inputs read by cross-file selects and/or native hierarchy axes.
+    pub(crate) fn collect_keyed_domains(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        local: &[Locality],
+        reached: &[StepReach],
+        inputs: &BTreeSet<StepNumber>,
+    ) -> BTreeMap<StepNumber, KeyedDemand> {
+        let point = concat!(module_path!(), stringify!(::collect_keyed_domains)).into();
+        self.instruments.measure(point, || {
+            let mut found = BTreeMap::new();
+            for &source in inputs {
+                if matches!(emit(steps, rule), RuleEmit::Written(written) if written.step == source)
+                {
+                    continue;
+                }
+                let extent = native_child_extent(steps, source);
+                let mut binding: Option<ColumnNumber> = None;
+                let mut parts = Vec::new();
+                let bounded = readers(steps, source)
+                    .iter()
+                    .copied()
+                    .filter(|&reader| {
+                        reach_at(reached, reader) == StepReach::Reached
+                            && locality_at(local, reader) != Locality::Local
+                    })
+                    .all(|reader| {
+                        let demand =
+                            join_reader_demand(steps, local, source, reader).or_else(|| {
+                                let ext = extent?;
+                                axis_reader_demand(steps, local, source, reader, ext)
+                            });
+                        let Some(demand) = demand else {
+                            return false;
+                        };
+                        parts.push(demand.nodes);
+                        *binding.get_or_insert(demand.column) == demand.column
+                    });
+                if bounded && let Some(column) = binding {
+                    drop(found.insert(
+                        source,
+                        KeyedDemand {
+                            column,
+                            nodes: union_demands(parts),
+                        },
+                    ));
+                }
+            }
+            found
+        })
+    }
 }
 
 /// Prove one 2-way total cross-file select reader's keyed node demand on `source`.
