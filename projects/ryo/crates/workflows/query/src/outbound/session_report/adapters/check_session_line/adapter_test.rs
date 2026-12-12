@@ -104,7 +104,10 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         total_rounds * 3,
         total_rounds * 2,
     );
-    assert_eq!(text, expected, "all cumulative totals and last-round fields");
+    assert_eq!(
+        text, expected,
+        "all cumulative totals and last-round fields"
+    );
 
     let mut via_adapter = Vec::new();
     adapter

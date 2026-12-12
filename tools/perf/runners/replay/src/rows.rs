@@ -618,9 +618,14 @@ macro_rules! decoded_manifest_rows {
             relation: Relation,
         ) -> Result<String, String> {
             let paths: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
-            let files: Vec<FilePath> = paths.iter().map(|path| FilePath::from((*path).to_owned())).collect();
+            let files: Vec<FilePath> = paths
+                .iter()
+                .map(|path| FilePath::from((*path).to_owned()))
+                .collect();
             let notes: Vec<ByteSlice<'_>> = loaded.notes.iter().map(Bytes::as_slice).collect();
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/manifests").join(folder);
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/manifests")
+                .join(folder);
             let request = ProjectRequest {
                 root: &RootPath::from(root.to_string_lossy().into_owned()),
                 repository: Repository::Disk,
@@ -634,13 +639,30 @@ macro_rules! decoded_manifest_rows {
             };
             let mut symbols = Symbols::default();
             let mut out = Collect::default();
-            let _resolved = linked.project().project(&request, &mut symbols, &mut out)
+            let _resolved = linked
+                .project()
+                .project(&request, &mut symbols, &mut out)
                 .map_err(|error| error.to_string())?;
-            let answer = decoded_collected_with_bytes(&out, &symbols, &paths, &loaded.file_bytes, "", relation);
-            if answer.is_empty() || out.rows.len() != 1 || out.partials.keys().any(|key| *key != relation) {
-                return Err(format!("expected one nonempty manifest relation, got {out:?}"));
+            let answer = decoded_collected_with_bytes(
+                &out,
+                &symbols,
+                &paths,
+                &loaded.file_bytes,
+                "",
+                relation,
+            );
+            if answer.is_empty()
+                || out.rows.len() != 1
+                || out.partials.keys().any(|key| *key != relation)
+            {
+                return Err(format!(
+                    "expected one nonempty manifest relation, got {out:?}"
+                ));
             }
-            Ok(format!("{answer:?}\npartials {:?}\n", out.partials.get(&relation)))
+            Ok(format!(
+                "{answer:?}\npartials {:?}\n",
+                out.partials.get(&relation)
+            ))
         }
     };
 }
