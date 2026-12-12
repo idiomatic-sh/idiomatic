@@ -180,13 +180,16 @@ fn joined_rows(
     Ok(rows)
 }
 
-/// Verify both original requests, including the result reused by repeat memoization.
-fn verify_join(
+/// Verify all original requests, including the result reused by repeat memoization.
+fn verify_join<const REQUESTS: usize>(
     expected: &[(String, [u64; 5])],
     actual: Option<CrossFileAnswers<BenchStore>>,
 ) -> Result<(), ReplayError> {
     let answers = actual.ok_or_else(|| ReplayError::new("cross-file run failed"))?;
-    if !answers.unread.is_empty() || answers.rules.len() != 2 || answers.dependencies.len() != 2 {
+    if !answers.unread.is_empty()
+        || answers.rules.len() != REQUESTS
+        || answers.dependencies.len() != REQUESTS
+    {
         return Err(ReplayError::new(
             "missing requests or unexpected unread files",
         ));
@@ -277,8 +280,8 @@ where
     CrossFilePrepared(svc, programs, present.to_owned(), files, inv)
 }
 
-/// Executes `project_population`, multi-worker `receive`, and two-request `cross_file`.
-fn run_cross_file_pass<I>(
+/// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
+fn run_cross_file_pass<I, const REQUESTS: usize>(
     state: &CrossFilePrepared<I>,
     mut handovers: Vec<Handover<BenchStore>>,
 ) -> CrossFileObserved
@@ -338,11 +341,16 @@ where
         files: &req_files,
         hosted: &[],
     };
-    let (requests, mut retained) = ([mk_req(0), mk_req(1)], ClosedPopulations::new());
+    let (requests, mut retained) = (
+        std::array::from_fn::<_, REQUESTS, _>(|index| {
+            mk_req(u32::try_from(index).unwrap_or(u32::MAX))
+        }),
+        ClosedPopulations::new(),
+    );
     let run = CrossFileRun {
         requests: &requests,
         bindings: &bindings,
-        registered_work: Count::from(2),
+        registered_work: Count::from(REQUESTS),
     };
     let Ok(answers) = state.0.cross_file(run, Handovers(handovers), &mut retained) else {
         return CrossFileObserved::default();
@@ -367,8 +375,8 @@ where
 }
 
 /// Replay `CrossFileService` (`project_population`, `receive`, `cross_file`) across the four corpora.
-pub(crate) struct CrossFileReplay;
-impl<I> ReplayCase<I> for CrossFileReplay
+pub(crate) struct CrossFileReplay<const REQUESTS: usize = 2>;
+impl<I, const REQUESTS: usize> ReplayCase<I> for CrossFileReplay<REQUESTS>
 where
     I: Instruments + Clone,
 {
@@ -394,13 +402,26 @@ where
                 fixture.memberships,
                 kit,
             ),
-            expected: ([exp[12], exp[13], exp[14], exp[15]], rows),
+            expected: (
+                if REQUESTS == 1 {
+                    [
+                        1,
+                        u64::try_from(rows.len())
+                            .map_err(|err| ReplayError::new(err.to_string()))?,
+                        1,
+                        exp[15],
+                    ]
+                } else {
+                    [exp[12], exp[13], exp[14], exp[15]]
+                },
+                rows,
+            ),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         carry_files_into_handovers(&state.2, &state.3, &state.1).map_or_else(
             |_| CrossFileObserved::default(),
-            |handovers| run_cross_file_pass(state, handovers),
+            |handovers| run_cross_file_pass::<_, REQUESTS>(state, handovers),
         )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -416,7 +437,7 @@ where
         check_all(checks, &NAMES, &expected.0, &actual.0);
         checks.check(
             "cross-file-joined-answers",
-            verify_join(&expected.1, actual.1),
+            verify_join::<REQUESTS>(&expected.1, actual.1),
         );
     }
 }
@@ -430,7 +451,7 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     let state = build_cross_file_state("target", files, memberships, Off);
     bencher.bench_local(|| {
         if let Ok(handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1) {
-            let _observed = black_box(run_cross_file_pass(&state, handovers));
+            let _observed = black_box(run_cross_file_pass::<_, 2>(&state, handovers));
         }
     });
 }

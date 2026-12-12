@@ -15,13 +15,15 @@ use crate::cross_file::constants::{
     LOCATE_DISK_BYTE_BUDGET, MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN,
     MSG_UNDECLARED_PATH_PREFIX, MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
 };
-use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile};
+use crate::cross_file::types::{
+    CrossFileCount, CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile,
+};
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::{FileBytes, RequestPlace};
-use instrumentation::Instruments;
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FilePath, SourcePath, ToolMessage};
 use ryo_operators::{
@@ -154,6 +156,36 @@ where
     ///
     /// Returns [`FileRefusal::Answer`] if any span cell has `end < start`.
     pub(crate) fn locate_emit_candidates<S, O>(
+        &mut self,
+        buffers: &mut FileBuffers<S>,
+        table: &S::Table,
+        shape: &Shape,
+        emit: &BoundEmit,
+        file_sources: &FxHashMap<FileId, FileSource<'_>>,
+        observe: &O,
+    ) -> Result<Vec<AnswerPlace>, FileRefusal>
+    where
+        S: Tables,
+        O: CrossFileSource,
+    {
+        let loc_start = self
+            .locators
+            .instruments
+            .enter(CrossFilePoint::Locate.into());
+        let located = self.candidate_places(buffers, table, shape, emit, file_sources, observe);
+        let rows_len = located.as_ref().map_or(0_usize, Vec::len);
+        self.locators.instruments.leave(
+            loc_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(rows_len).unwrap_or(u64::MAX)),
+            }],
+        );
+        located
+    }
+
+    /// Resolve spans in candidate order before the caller deduplicates them.
+    fn candidate_places<S, O>(
         &mut self,
         buffers: &mut FileBuffers<S>,
         table: &S::Table,

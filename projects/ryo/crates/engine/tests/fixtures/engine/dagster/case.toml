@@ -41,6 +41,9 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.screen.prepare.proof" = "src/screen/concepts/roots/service.rs"
 "engine.scan.evaluate-fold" = "src/scan/concepts/rule_dispatch/service.rs"
 "engine.scan.locate-fold" = "src/scan/concepts/rule_eval/service.rs"
+"engine.cross_file.budget.check" = "src/cross_file/concepts/budget/service.rs"
+"engine.cross_file.joined.number" = "src/cross_file/concepts/framing/service.rs"
+"engine.cross_file.locate" = "src/cross_file/concepts/readiness/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 10
@@ -69,6 +72,9 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.screen.prepare.proof" = 1
 "engine.scan.evaluate-fold" = 1
 "engine.scan.locate-fold" = 1
+"engine.cross_file.budget.check" = 1
+"engine.cross_file.joined.number" = 1
+"engine.cross_file.locate" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -586,6 +592,25 @@ point = "execute.rule.locate"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "engine.cross_file.budget.check"
+point = "cross_file.budget.check"
+calls = 1
+counts = {}
+outcomes = { fits = 1 }
+
+[[points]]
+operation = "engine.cross_file.joined.number"
+point = "cross_file.joined.number"
+calls = 1
+counts = { rows_in = 10 }
+
+[[points]]
+operation = "engine.cross_file.locate"
+point = "cross_file.locate"
+calls = 1
+counts = { rows_in = 28 }
+
 [expected_outputs]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.visit_and_publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
@@ -613,3 +638,6 @@ counts = {}
 "engine.screen.prepare.proof" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.evaluate-fold" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.locate-fold" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.cross_file.budget.check" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.joined.number" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.locate" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
