@@ -557,6 +557,10 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
         PackageDependency, "pep621-valid", "pep621-valid",
+            "python.project.manifest" as "project.manifest.valid";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-project",
+            "python.project.manifest" as "project.manifest.invalid";
+        PackageDependency, "pep621-valid", "pep621-valid",
             "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read" as "parser.pep621.valid";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-project",
             "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read" as "parser.pep621.invalid";

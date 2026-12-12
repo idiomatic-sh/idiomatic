@@ -481,9 +481,10 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
         1_usize,
         "happy project should leave ProjectContext once"
     );
-    assert!(
-        log.total_count("manifests") >= 1_u64,
-        "expected manifests count >= 1"
+    assert_eq!(
+        log.total_count("manifests"),
+        3,
+        "the pep621, uv and Poetry readers each inspect pyproject.toml once"
     );
     assert!(
         log.total_count("consulted") >= 1_u64,
@@ -551,6 +552,11 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
         0,
         "unexpected namespace resolutions for bad manifest"
     );
+    assert_eq!(
+        log.total_count("manifests"),
+        3,
+        "a malformed manifest must still reach all three project readers"
+    );
     log.assert_balanced_and_reset("bad manifest");
 
     // Error path 4: ProjectContext error (NUL byte in disk root) balances ProjectContext before returning Err.
@@ -586,6 +592,11 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
         log.leaves(PythonPoint::ProjectContext),
         1_usize,
         "project context error should leave ProjectContext once"
+    );
+    assert_eq!(
+        log.enters(PythonPoint::ProjectManifest),
+        0,
+        "module identity alone must skip manifest reading"
     );
     log.assert_balanced_and_reset("project context error");
 }
