@@ -35,10 +35,4 @@ counts = {}
 operation = "fill.constant_key.key"
 point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill_key"
 calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.constant_key.key"
-point = "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.key_dispatch"
-calls = 1
 counts = { key_count = 1, key_ordinal = 1 }

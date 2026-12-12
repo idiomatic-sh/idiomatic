@@ -42,22 +42,10 @@ counts = {}
 operation = "fill.token_link.key.source"
 point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.fill_key"
 calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.token_link.key.target"
-point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.fill_key"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "fill.token_link.key.source"
-point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.key_dispatch"
-calls = 1
 counts = { key_count = 2, key_ordinal = 1 }
 
 [[points]]
 operation = "fill.token_link.key.target"
-point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.key_dispatch"
+point = "ryo_python::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem.fill_key"
 calls = 1
 counts = { key_count = 2, key_ordinal = 2 }
