@@ -406,3 +406,57 @@ pub(crate) trait FitsRenderedKernel {
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Retain every row tied for the minimum signed order in its group.
+pub(crate) trait GroupMinKernel {
+    /// Grouping keys and signed order column.
+    type Arguments;
+    /// Retain every row tied for the minimum signed order in its group.
+    fn group_min(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Retain every row tied for the maximum signed order in its group.
+pub(crate) trait GroupMaxKernel {
+    /// Grouping keys and signed order column.
+    type Arguments;
+    /// Retain every row tied for the maximum signed order in its group.
+    fn group_max(
+        &self,
+        source: &impl TableColumns,
+        shape: &Shape,
+        arguments: &Self::Arguments,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Keep distinct left rows missing from the right input.
+pub(crate) trait DifferenceKernel {
+    /// Keep distinct left rows missing from the right input.
+    fn difference(
+        &self,
+        left: &impl TableColumns,
+        right: &impl TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Keep distinct left rows found in the right input.
+pub(crate) trait IntersectionKernel {
+    /// Keep distinct left rows found in the right input.
+    fn intersection(
+        &self,
+        left: &impl TableColumns,
+        right: &impl TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}

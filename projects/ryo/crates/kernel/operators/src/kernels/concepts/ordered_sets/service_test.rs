@@ -1,5 +1,5 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::service::{as_of, membership, ordered_match, rows};
+use super::service::{as_of, ordered_match, rows};
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
@@ -46,12 +46,6 @@ fn runs_ordered_and_set_kernels_end_to_end() {
         ""
     );
     assert_ne!(
-        std::any::type_name_of_val(&|run: &mut Eval<'_>, step, left, right, hit| {
-            membership(run, step, left, right, hit)
-        }),
-        ""
-    );
-    assert_ne!(
         std::any::type_name_of_val(
             &|run: &mut Eval<'_>,
               node,
@@ -69,8 +63,6 @@ fn runs_ordered_and_set_kernels_end_to_end() {
     );
     for name in [
         OperatorName::Union,
-        OperatorName::Intersection,
-        OperatorName::Difference,
         OperatorName::Antijoin,
         OperatorName::AsOf,
         OperatorName::OrderedMatch,
@@ -81,5 +73,27 @@ fn runs_ordered_and_set_kernels_end_to_end() {
             output,
             NodeTable::Materialized(_) | NodeTable::Empty
         ));
+    }
+}
+
+/// Both set operators align the right input and publish distinct left rows in encounter order.
+#[test]
+fn membership_partitions_the_left_rows() {
+    for (name, expected) in [
+        (OperatorName::Intersection, [0, 1]),
+        (OperatorName::Difference, [2, 3]),
+    ] {
+        let mut work = workload(name, 4, Off).expect("left input binds");
+        let right = workload(name, 2, Off).expect("right input binds");
+        work.input.tables[1] = right.input.tables[1].clone();
+        let NodeTable::Materialized(table) = execute(&mut work).expect("membership executes")
+        else {
+            panic!("missing {name:?} output");
+        };
+        let left = work.input.tables[0].rows_as_words();
+        assert_eq!(
+            table.rows_as_words(),
+            expected.map(|index: usize| left[index].clone())
+        );
     }
 }

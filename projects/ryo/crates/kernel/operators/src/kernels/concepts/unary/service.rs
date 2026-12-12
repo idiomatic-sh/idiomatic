@@ -12,15 +12,15 @@ use crate::operator_catalog::collections::operators::interface::{
     SpanBoundsKernel as _,
 };
 use crate::operator_catalog::collections::operators::interface::{
-    FitsRenderedKernel as _, GroupCountKernel as _, GroupDigestKernel as _,
-    GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _, SourceMatchesKernel as _,
-    WordsKernel as _,
+    FitsRenderedKernel as _, GroupCountKernel as _, GroupDigestKernel as _, GroupMaxKernel as _,
+    GroupMinKernel as _, GroupOrdinalKernel as _, PrefixesKernel as _, RankKernel as _,
+    SourceMatchesKernel as _, WordsKernel as _,
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall as Call, SortDirection};
+use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
@@ -316,19 +316,11 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
             Call::GroupCount(arguments) => {
                 self.group_count(source, shape, arguments, ctx.file_domain, out)
             }
-            Call::GroupMin(arguments) | Call::GroupMax(arguments) => {
-                operators::group_min::item::run(
-                    source,
-                    shape,
-                    arguments,
-                    if matches!(operation, Call::GroupMax(_)) {
-                        SortDirection::Descending
-                    } else {
-                        SortDirection::Ascending
-                    },
-                    ctx.file_domain,
-                    out,
-                )
+            Call::GroupMin(arguments) => {
+                self.group_min(source, shape, arguments, ctx.file_domain, out)
+            }
+            Call::GroupMax(arguments) => {
+                self.group_max(source, shape, arguments, ctx.file_domain, out)
             }
             Call::GroupOrdinal(arguments) => self.group_ordinal(source, shape, arguments, out),
             Call::GroupDigest(arguments) => self.group_digest(

@@ -27,7 +27,7 @@ pub(crate) fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape
 }
 
 /// Keep complete rows belonging to the indicated set, once each in left-input order.
-pub(crate) fn run(
+pub(in crate::operator_catalog::collections::operators) fn members(
     left: &impl ryo_table::TableColumns,
     right: &impl ryo_table::TableColumns,
     order: &[ryo_table::ColumnNumber],
@@ -90,4 +90,23 @@ pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
         return Err(OperatorFault::ShapeMismatch);
     }
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(order.into()))
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::DifferenceKernel for Owner
+{
+    /// Keep distinct left rows missing from the right input.
+    fn difference(
+        &self,
+        left: &impl ryo_table::TableColumns,
+        right: &impl ryo_table::TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                members(left, right, order, ryo_table::RowHit::Miss, writer)
+            })
+    }
 }

@@ -648,7 +648,7 @@ fn ref_project(args: &ProjectArguments, src: &RefTable) -> RefTable {
 }
 
 /// Evaluate `GroupMin` or `GroupMax` using plain linear group lists.
-/// Contract (`group_min::item::run`): compares order cells as signed `i64` (`cast_signed`) and retains all ties.
+/// Contract (`group_min::item::extreme`): compares order cells as signed `i64` (`cast_signed`) and retains all ties.
 fn ref_group_extreme(args: &GroupOrderArguments, src: &RefTable, pick_max: bool) -> RefTable {
     let key_cols: Vec<usize> = args
         .keys

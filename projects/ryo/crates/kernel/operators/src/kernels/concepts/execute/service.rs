@@ -2,6 +2,7 @@
 use super::schema::{KernelDispatch, PullKind, PullRequest};
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
+use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
@@ -674,7 +675,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                sets::membership(run, step, left, right, hit)
+                self.membership(run, step, left, right, hit)
             }
             Call::SubtreeClass(args) => {
                 let Some(input) = primary else {
