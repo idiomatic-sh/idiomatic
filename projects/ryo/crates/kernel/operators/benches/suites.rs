@@ -274,12 +274,23 @@ pub(crate) fn prepare<I>(
 where
     I: Instruments,
 {
+    prepare_invocation(invocation(cap, project, op)?, kit)
+}
+
+/// Restore a decoded worker with one supplied source per captured table.
+pub(crate) fn prepare_invocation<I>(
+    data: Invocation,
+    kit: I,
+) -> Result<Preparation<builder::Work<I>, Oracle>, ReplayError>
+where
+    I: Instruments,
+{
     let Invocation {
         call,
         shapes,
         tables,
         oracle,
-    } = invocation(cap, project, op)?;
+    } = data;
     let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
     Ok(Preparation {
         prepared: builder::restore(&call, sources, &shapes, tables, kit).map_err(err)?,

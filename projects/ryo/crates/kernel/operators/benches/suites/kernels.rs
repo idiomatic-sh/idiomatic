@@ -475,24 +475,10 @@ impl<I: Instruments> ReplayCase<I> for BandReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let crate::suites::Invocation {
-            call,
-            shapes,
-            tables,
-            oracle: expected,
-        } = band_invocation(capture, <Self as ReplayCase<I>>::OPERATION)?;
-        let prepared = builder::restore(
-            &call,
-            [
-                op::PlanInput::Supplied(0.into()),
-                op::PlanInput::Supplied(1.into()),
-            ],
-            &shapes,
-            tables,
+        crate::suites::prepare_invocation(
+            band_invocation(capture, <Self as ReplayCase<I>>::OPERATION)?,
             kit,
         )
-        .map_err(crate::suites::err)?;
-        Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
