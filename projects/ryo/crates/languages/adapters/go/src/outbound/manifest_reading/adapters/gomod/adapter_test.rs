@@ -167,14 +167,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((kind, text): Input) -> Result<Value, Failure> {
-    ManifestReadingGomodAdapter
-        .declared(kind, &ManifestText::from(text.to_owned()))
-        .map(|declared| &*Box::leak(summary(&declared).into_boxed_str()))
+    ManifestReadingGomodAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .declared(kind, &ManifestText::from(text.to_owned()))
+    .map(|declared| &*Box::leak(summary(&declared).into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
-    check(&ManifestReadingGomodAdapter);
+    check(&ManifestReadingGomodAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }
 

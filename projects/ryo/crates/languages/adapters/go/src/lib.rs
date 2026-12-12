@@ -76,7 +76,7 @@ where
     ProjectContract::new(
         instruments.clone(),
         GoProjectPorts {
-            manifest: gomod(),
+            manifest: gomod(instruments.clone()),
             notes: postcard(instruments),
         },
     )

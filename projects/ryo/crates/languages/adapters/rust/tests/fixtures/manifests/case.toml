@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -82,7 +82,20 @@ path = "workspace_member.txt"
 roles = ["expected"]
 sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
 
+[[files]]
+path = "toml-valid/Cargo.toml"
+roles = ["input"]
+sha256 = "c14630cf0d3ea8be17d145a82f158f47b642c6a0364ac75e09a196521f062ac6"
+
+# Parser cases recorded at ad635e6a3a1b285981c1425ad146f10053a3fc63 before adapter instrumentation.
+[[files]]
+path = "toml-valid.txt"
+roles = ["expected"]
+sha256 = "2f95f582a77f9005d06167d23e19d3d00a5a1b4beb4fc388c64f164fe30ba113"
+
 [components]
+"parser.toml.valid" = "src/outbound/manifest/adapters/toml/adapter.rs"
+"parser.toml.invalid" = "src/outbound/manifest/adapters/toml/adapter.rs"
 "manifest.analyzed_source" = "src/domain/links/collections/links/analyzed_source/item.rs"
 "manifest.file_package" = "src/domain/links/collections/links/file_package/item.rs"
 "manifest.source_dependency" = "src/domain/links/collections/links/source_dependency/item.rs"
@@ -91,6 +104,8 @@ sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"parser.toml.valid" = 1
+"parser.toml.invalid" = 1
 "manifest.analyzed_source" = 1
 "manifest.file_package" = 1
 "manifest.source_dependency" = 1
@@ -99,6 +114,8 @@ sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"parser.toml.valid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
+"parser.toml.invalid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 "manifest.analyzed_source" = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
 "manifest.file_package" = "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read"
 "manifest.source_dependency" = "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read"
@@ -139,5 +156,17 @@ counts = {}
 [[points]]
 operation = "manifest.workspace_member"
 point = "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.toml.valid"
+point = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.toml.invalid"
+point = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 calls = 1
 counts = {}

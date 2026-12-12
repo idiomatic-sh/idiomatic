@@ -4,6 +4,11 @@
 
 /// The `gomod` manifest reading adapter: the manifests of Go, `go.mod` and `go.work`, read by the line grammar `cmd/go` reads them with.
 #[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn gomod() -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort {
-    super::adapters::gomod::adapter::ManifestReadingGomodAdapter
+pub(crate) fn gomod<I>(
+    instruments: I,
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::gomod::adapter::ManifestReadingGomodAdapter { instruments }
 }

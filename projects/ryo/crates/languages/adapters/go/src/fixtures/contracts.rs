@@ -62,7 +62,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
     ProjectContract::new(
         QuietKit,
         NativeProjectPorts {
-            manifest: gomod(),
+            manifest: gomod(QuietKit),
             notes: postcard(QuietKit),
         },
     )

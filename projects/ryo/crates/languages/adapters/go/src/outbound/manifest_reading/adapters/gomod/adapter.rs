@@ -21,7 +21,10 @@ use crate::outbound::manifest_reading::types::{DirectiveVerb, ManifestLine};
 
 /// The `gomod` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingGomodAdapter;
+pub(crate) struct ManifestReadingGomodAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
 /// Reads the words of a line, and its comment.
 fn words_of(text: LineText<'_>, number: LineNumber) -> Result<ModLine, ManifestReadingError> {
@@ -170,53 +173,62 @@ fn declare(
     Ok(())
 }
 
-impl ManifestReadingPort for ManifestReadingGomodAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingGomodAdapter<I> {
     fn declared(
         &self,
         kind: Manifestness,
         text: &ManifestText,
     ) -> Result<Declared, ManifestReadingError> {
-        let mut declared = Declared::default();
-        let mut block: Option<Block> = None;
-        for (place, each) in text.as_ref().lines().enumerate() {
-            let number = LineNumber(place + 1);
-            let ModLine {
-                mut words,
-                indirect,
-            } = words_of(LineText(each), number)?;
-            if words.is_empty() {
-                continue;
-            }
-            // `)` closes the open block.
-            if words.first().is_some_and(|word| word.0 == CLOSE) {
-                if block.take().is_none() {
-                    return Err(ManifestReadingError::Unopened {
-                        line: ManifestLine(number.0),
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingGomodAdapter.declared)
+            )),
+            || {
+                let mut declared = Declared::default();
+                let mut block: Option<Block> = None;
+                for (place, each) in text.as_ref().lines().enumerate() {
+                    let number = LineNumber(place + 1);
+                    let ModLine {
+                        mut words,
+                        indirect,
+                    } = words_of(LineText(each), number)?;
+                    if words.is_empty() {
+                        continue;
+                    }
+                    // `)` closes the open block.
+                    if words.first().is_some_and(|word| word.0 == CLOSE) {
+                        if block.take().is_none() {
+                            return Err(ManifestReadingError::Unopened {
+                                line: ManifestLine(number.0),
+                            });
+                        }
+                        continue;
+                    }
+                    let (verb, arguments) = if let Some(open) = &block {
+                        (open.verb.clone(), words)
+                    } else {
+                        let verb = words.remove(0);
+                        if words.first().is_some_and(|word| word.0 == OPEN) {
+                            block = Some(Block { verb, line: number });
+                            continue;
+                        }
+                        (verb, words)
+                    };
+                    declare(&mut declared, kind, &verb, &arguments, number, indirect)?;
+                }
+                if let Some(open) = block {
+                    return Err(ManifestReadingError::Unclosed {
+                        line: ManifestLine(open.line.0),
+                        verb: DirectiveVerb(open.verb.0.into_boxed_str()),
                     });
                 }
-                continue;
-            }
-            let (verb, arguments) = if let Some(open) = &block {
-                (open.verb.clone(), words)
-            } else {
-                let verb = words.remove(0);
-                if words.first().is_some_and(|word| word.0 == OPEN) {
-                    block = Some(Block { verb, line: number });
-                    continue;
+                if kind == Manifestness::Module && declared.module.is_none() {
+                    return Err(ManifestReadingError::NoModule);
                 }
-                (verb, words)
-            };
-            declare(&mut declared, kind, &verb, &arguments, number, indirect)?;
-        }
-        if let Some(open) = block {
-            return Err(ManifestReadingError::Unclosed {
-                line: ManifestLine(open.line.0),
-                verb: DirectiveVerb(open.verb.0.into_boxed_str()),
-            });
-        }
-        if kind == Manifestness::Module && declared.module.is_none() {
-            return Err(ManifestReadingError::NoModule);
-        }
-        Ok(declared)
+                Ok(declared)
+            },
+        )
     }
 }
