@@ -5,14 +5,15 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
-use ryo_language::{Flow as _, FlowService, Integer};
+use ryo_language::author::concepts::flow::service::FlowWordsService;
+use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-step` rows of one TypeScript file from the graphs its read kept.
 pub(crate) struct FlowStepItem;
 
 // The engine fills `flow-step` from the walked file: every step that is a node, once.
 ryo_language::fills! {
-    FlowStepItem => ryo_language::FlowStep, walk(TypeScriptWalk) |file, words, rows| {
+    FlowStepItem => ryo_language::FlowStep, walk(TypeScriptWalk) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowStep as ryo_language::RelationsItem>::Row;
         let file = &*file;
@@ -21,11 +22,12 @@ ryo_language::fills! {
         let Some(flow) = &file.flow else {
             return;
         };
+        let vocabulary = FlowWordsService::new(worker);
         for step in &flow.steps {
             rows.write(Row {
                 block: Integer::from(i64::from(u32::from(step.block))),
                 ordinal: Integer::from(i64::from(u32::from(step.ordinal))),
-                step_kind: SyntaxReadingService.derived(&mut words, FlowService.flow_step_word(step.kind)),
+                step_kind: SyntaxReadingService.derived(&mut words, vocabulary.flow_step_word(step.kind)),
                 node: FileViewService.node_cell(file, step.node),
                 file: file.file,
             });

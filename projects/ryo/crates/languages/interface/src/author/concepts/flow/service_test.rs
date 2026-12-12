@@ -55,7 +55,12 @@ fn each_edge_kind_has_its_catalog_word() {
         FlowEdgeKind::ErrorExplicit,
         FlowEdgeKind::ErrorImplicit,
     ];
-    let words = kinds.map(|kind| <&str>::from(FlowService.flow_edge_word(kind)));
+    let vocabulary = super::service::FlowWordsService::new(&instrumentation::Off);
+    let words = kinds.map(|kind| {
+        let measured = vocabulary.flow_edge_word(kind);
+        assert_eq!(measured, FlowService.flow_edge_word(kind));
+        <&str>::from(measured)
+    });
     assert_eq!(
         words,
         [
@@ -88,7 +93,12 @@ fn each_step_kind_has_its_catalog_word() {
         FlowStepKind::IterationOf,
         FlowStepKind::IterationIn,
     ];
-    let words = kinds.map(|kind| <&str>::from(FlowService.flow_step_word(kind)));
+    let vocabulary = super::service::FlowWordsService::new(&instrumentation::Off);
+    let words = kinds.map(|kind| {
+        let measured = vocabulary.flow_step_word(kind);
+        assert_eq!(measured, FlowService.flow_step_word(kind));
+        <&str>::from(measured)
+    });
     assert_eq!(
         words,
         [

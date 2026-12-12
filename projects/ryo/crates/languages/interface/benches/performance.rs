@@ -79,6 +79,14 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/direct_token/case.toml"),
     )?;
+    suite.run::<author_requests::FlowStepReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/flow_step/case.toml"),
+    )?;
+    suite.run::<author_requests::FlowEdgeReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/flow_edge/case.toml"),
+    )?;
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
     suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;

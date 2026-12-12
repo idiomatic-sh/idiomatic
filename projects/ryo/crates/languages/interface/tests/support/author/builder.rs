@@ -292,3 +292,75 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         );
     }
 }
+
+use ryo_language::author::concepts::flow::service::FlowWordsService;
+use ryo_language::{Flow as _, FlowEdgeKind, FlowStepKind};
+
+/// One typed graph cell, as emitted by the one-statement TypeScript point test.
+macro_rules! flow_case {
+    ($case:ident, $op:literal, $point:literal, $kind:ident, $variant:ident, $method:ident) => {
+        /// Resolve one selected graph cell and compare the entire spelling.
+        pub(crate) struct $case;
+        impl ReplayCase<RecordingKit> for $case {
+            const OPERATION: OperationId = OperationId::new($op);
+            type Prepared = ($kind, ComponentKit);
+            type Expected = Vec<u8>;
+            type Output<'a> = NameText<'static>;
+
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                check_operation_count(capture, Self::OPERATION, 1)?;
+                if capture.file("kind.txt")? != stringify!($variant).as_bytes() {
+                    return Err(ReplayError::new(concat!(
+                        "expected a ",
+                        stringify!($variant),
+                        " graph cell"
+                    )));
+                }
+                Ok(Preparation {
+                    prepared: ($kind::$variant, kit.at_point($point)),
+                    expected: capture.file("word.txt")?.to_vec(),
+                })
+            }
+            fn run((kind, kit): &mut Self::Prepared) -> Self::Output<'_> {
+                FlowWordsService::new(kit).$method(*kind)
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                checks.check(
+                    "word",
+                    (<&str>::from(actual).as_bytes() == expected)
+                        .then_some(())
+                        .ok_or_else(|| {
+                            ReplayError::new(format!("unexpected graph spelling {actual:?}"))
+                        }),
+                );
+            }
+        }
+    };
+}
+
+flow_case!(
+    FlowStepReplay,
+    "language.flow.step_word",
+    "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word",
+    FlowStepKind,
+    Statement,
+    flow_step_word
+);
+
+flow_case!(
+    FlowEdgeReplay,
+    "language.flow.edge_word",
+    "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word",
+    FlowEdgeKind,
+    ErrorImplicit,
+    flow_edge_word
+);

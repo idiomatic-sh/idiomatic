@@ -42,6 +42,10 @@ impl PointLog {
 impl Instruments for PointLog {
     type Start = PointName;
 
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure(point, operation)
+    }
+
     fn enter(&self, point: PointName) -> Self::Start {
         if let Ok(mut guard) = self.events.lock() {
             guard.push(Event::Enter(point));
@@ -310,6 +314,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
 /// Compare repeated ordered rows on a populated document and a file without matching syntax.
 fn check_writer_rounds() -> Result<(), String> {
+    check_flow_words()?;
     let writers = [
         (
             Relation::StaticImport,
@@ -671,5 +676,74 @@ fn check_field_projections() -> Result<(), String> {
         ],
         "type parameters and operators belong to the second write, two callees and one argument to the third"
     );
+    Ok(())
+}
+
+/// A single expression contributes one statement and one implicit error edge.
+/// Each vocabulary call must belong to the matching worker's relation fill.
+fn check_flow_words() -> Result<(), String> {
+    use super::contract::Cell;
+    use ryo_language::Integer;
+    use std::collections::BTreeSet;
+    let number = |value: i64| Cell::Number(Integer::from(value));
+    let file = Cell::File("call.ts".to_owned());
+    for (relation, item, word, row) in [
+        (
+            Relation::FlowStep,
+            "ryo_typescript::domain::relations::collections::relations::flow_step::item::FlowStepItem.fill",
+            "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word",
+            [
+                number(1),
+                number(0),
+                Cell::Name("statement".to_owned()),
+                Cell::Node(1),
+                file.clone(),
+            ],
+        ),
+        (
+            Relation::FlowEdge,
+            "ryo_typescript::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem.fill",
+            "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word",
+            [
+                number(1),
+                number(0),
+                Cell::Name("error-implicit".to_owned()),
+                number(0),
+                file,
+            ],
+        ),
+    ] {
+        let log = PointLog::default();
+        let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+        let rows = super::conformance::read_relation_file(
+            &linked,
+            relation,
+            "call.ts",
+            b"f();",
+            &mut BTreeSet::new(),
+        )?;
+        assert_eq!(rows, [row], "{relation:?}");
+        let item = PointName::from(item);
+        let word = PointName::from(word);
+        let events: Vec<_> = log
+            .snapshot()?
+            .into_iter()
+            .filter(|event| {
+                let (Event::Enter(point) | Event::Leave(point)) = event;
+                *point == item
+                    || <&str>::from(*point).starts_with("ryo_language::author::concepts::flow::")
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                Event::Enter(item),
+                Event::Enter(word),
+                Event::Leave(word),
+                Event::Leave(item)
+            ],
+            "{relation:?}"
+        );
+    }
     Ok(())
 }

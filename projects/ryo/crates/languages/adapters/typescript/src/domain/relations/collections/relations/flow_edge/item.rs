@@ -3,14 +3,15 @@
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
-use ryo_language::{Flow as _, FlowService, Integer};
+use ryo_language::author::concepts::flow::service::FlowWordsService;
+use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
 pub(crate) struct FlowEdgeItem;
 
 // The engine fills `flow-edge` from the walked file: every edge of the file's control flow graphs, once.
 ryo_language::fills! {
-    FlowEdgeItem => ryo_language::FlowEdge, walk(TypeScriptWalk) |file, words, rows| {
+    FlowEdgeItem => ryo_language::FlowEdge, walk(TypeScriptWalk) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowEdge as ryo_language::RelationsItem>::Row;
         let file = &*file;
@@ -19,11 +20,12 @@ ryo_language::fills! {
         let Some(flow) = &file.flow else {
             return;
         };
+        let vocabulary = FlowWordsService::new(worker);
         for edge in &flow.edges {
             rows.write(Row {
                 source: Integer::from(i64::from(u32::from(edge.source))),
                 target: Integer::from(i64::from(u32::from(edge.target))),
-                edge_kind: SyntaxReadingService.derived(&mut words, FlowService.flow_edge_word(edge.kind)),
+                edge_kind: SyntaxReadingService.derived(&mut words, vocabulary.flow_edge_word(edge.kind)),
                 ordinal: Integer::from(i64::from(u32::from(edge.ordinal))),
                 file: file.file,
             });
