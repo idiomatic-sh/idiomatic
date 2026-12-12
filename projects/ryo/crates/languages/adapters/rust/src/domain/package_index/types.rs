@@ -1,6 +1,7 @@
 //! The types of the `package_index` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::paths::types::RepoPath;
+use std::collections::BTreeSet;
 
 /// The packages of the repository: for each, its directory and the root files of its crates, and the directories each reaches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,4 +43,20 @@ pub(crate) enum ExtentReach {
     Target,
     /// The package's own directory.
     Own,
+}
+
+/// Builds a repository's package index with the kit selected by the provider.
+#[derive(Debug)]
+pub(crate) struct PackageIndexBuilder<I> {
+    /// Measuring kit supplied by the composition root.
+    pub(crate) instruments: I,
+}
+
+/// Files kept for linking and the package ownership derived from them.
+#[derive(Debug)]
+pub(crate) struct IndexedProject {
+    /// Paths outside build output trees.
+    pub(crate) kept: BTreeSet<RepoPath>,
+    /// Package roots and the directories each package owns.
+    pub(crate) owners: Index,
 }

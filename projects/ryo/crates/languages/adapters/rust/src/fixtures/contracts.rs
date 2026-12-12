@@ -4,6 +4,9 @@ use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
+use crate::domain::package_index::{
+    interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
+};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -28,6 +31,8 @@ use ryo_language::{Instruments, RootPath};
 
 /// Test project environment backed by real outbound adapters and `QuietKit`.
 struct NativeProjectPorts<M, P, S, C, N> {
+    /// Indexes retained repository files before linking.
+    indexer: PackageIndexBuilder<QuietKit>,
     /// Serial project link merger.
     merger: LinkMerger<QuietKit>,
     /// Cargo manifest parser.
@@ -57,6 +62,7 @@ where
     type Scheduler = S;
     type Conditions = C;
     type Notes = N;
+    type Indexer = PackageIndexBuilder<QuietKit>;
     type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
 
@@ -82,6 +88,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn indexer(&self) -> &Self::Indexer {
+        &self.indexer
     }
 
     fn merger(&self) -> &Self::Merger {
@@ -124,6 +134,7 @@ where
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
+        indexer: PackageIndexService.builder(QuietKit),
         merger: LinksService.merger(QuietKit),
         manifest: toml(QuietKit),
         matching: globset(QuietKit),

@@ -13,6 +13,9 @@ use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
+use crate::domain::package_index::{
+    interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
+};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -39,6 +42,8 @@ use ryo_language::{
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
 struct RustProjectPorts<M, P, S, C, N, I> {
+    /// Indexes retained repository files before linking.
+    indexer: PackageIndexBuilder<I>,
     /// Serial project link merger.
     merger: LinkMerger<I>,
     /// Cargo manifest parser.
@@ -69,6 +74,7 @@ where
     type Scheduler = S;
     type Conditions = C;
     type Notes = N;
+    type Indexer = PackageIndexBuilder<I>;
     type Merger = LinkMerger<I>;
     type Kit = I;
 
@@ -94,6 +100,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn indexer(&self) -> &Self::Indexer {
+        &self.indexer
     }
 
     fn merger(&self) -> &Self::Merger {
@@ -129,6 +139,7 @@ where
     I: Instruments,
 {
     ProjectContract::new(RustProjectPorts {
+        indexer: PackageIndexService.builder(instruments.clone()),
         merger: LinksService.merger(instruments.clone()),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),
