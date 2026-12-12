@@ -2,6 +2,7 @@
 
 pub(crate) mod composition;
 pub(crate) mod connections;
+pub(crate) mod constants;
 pub(crate) mod entry;
 pub(crate) mod schemas;
 pub(crate) mod types;

@@ -192,6 +192,7 @@ fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut suite = Suite::from_env(std::io::stdout())?;
     suite.run::<ValidationReplay>(&Capture::manifest(&dir.join("validate")))?;
+    suite.run::<CacheReplay>(&Capture::manifest(&dir.join("cache")))?;
     suite.run::<ReportReplay>(&Capture::manifest(&dir.join("report")))?;
     suite.finish()
 }
@@ -273,6 +274,91 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
                     Err(ReplayError::new(format!(
                         "unexpected validation verdict {found}"
                     )))
+                }
+            }),
+        );
+    }
+}
+
+use ryo_query::CachePort as _;
+use ryo_query::outbound::cache::types::{
+    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+};
+
+/// Measure construction alone. Independently exercise the returned store after the selected clock closes.
+struct CacheReplay;
+impl ReplayCase<RecordingKit> for CacheReplay {
+    const OPERATION: OperationId = OperationId::new("sdk.cache.memory");
+    type Prepared = (ComponentKit, Vec<Kept>);
+    type Expected = Vec<u8>;
+    type Output<'a> = Result<Vec<u8>, ReplayError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = str::from_utf8(capture.file("updates.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let mut updates = Vec::new();
+        for line in data.lines() {
+            let Some((&tag, record)) = line.as_bytes().split_first() else {
+                return Err(ReplayError::new("missing scope tag"));
+            };
+            updates.push(Kept {
+                scopes: vec![KeptEntry {
+                    key: KeptKey([tag; 16]),
+                    scope: KeptScope {
+                        whole: KeptRecord::from(record.to_vec()),
+                    },
+                }],
+            });
+        }
+        Ok(Preparation {
+            prepared: (kit.at_point("sdk.cache.memory"), updates),
+            expected: capture.file("reads.expected")?.to_vec(),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let store = cache::memory_with(state.0.clone());
+        let read = || {
+            store
+                .read()
+                .map_err(|error| ReplayError::new(error.to_string()))
+        };
+        if store.persistence() != CachePersistence::Active || !read()?.scopes.is_empty() {
+            return Err(ReplayError::new(
+                "new memory cache must be active and empty",
+            ));
+        }
+        let mut observed = Vec::new();
+        for update in &state.1 {
+            store
+                .keep(update)
+                .map_err(|error| ReplayError::new(error.to_string()))?;
+            let snapshot = read()?;
+            for entry in snapshot.scopes {
+                let [tag, ..] = entry.key.0;
+                if entry.key.0 != [tag; 16] {
+                    return Err(ReplayError::new("scope key changed"));
+                }
+                observed.push(tag);
+                observed.extend_from_slice(&entry.scope.whole.0);
+                observed.push(b';');
+            }
+            observed.push(b'\n');
+        }
+        Ok(observed)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "initial-and-replaced-records",
+            actual.and_then(|bytes| {
+                if &bytes == expected {
+                    Ok(())
+                } else {
+                    Err(ReplayError::new("cache snapshots differ"))
                 }
             }),
         );

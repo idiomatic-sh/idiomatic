@@ -134,3 +134,20 @@ impl<I: Instruments, C: CachePort> KeptRun for FileCache<I, C> {
         self.inner.pack_cache()
     }
 }
+
+/// Instrumented SDK cache selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CachePoint {
+    /// Construct the retained in-process store.
+    Memory,
+}
+
+impl From<CachePoint> for instrumentation::PointName {
+    fn from(point: CachePoint) -> Self {
+        match point {
+            CachePoint::Memory => {
+                const { instrumentation::point_literal(super::constants::MEMORY) }
+            }
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 use super::composition::{build_at, build_at_silent, build_memory, build_memory_silent, build_off};
 use super::connections::connect;
-use super::types::{FileCache, MemoryCache, OffCache};
+use super::types::{CachePoint, FileCache, MemoryCache, OffCache};
 // ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_query::outbound::cache::interface::CachePort;
@@ -26,7 +26,8 @@ pub fn memory_with<I>(kit: I) -> MemoryCache<I, impl CachePort>
 where
     I: Instruments,
 {
-    build_memory(kit)
+    kit.clone()
+        .measure(CachePoint::Memory.into(), || build_memory(kit))
 }
 
 /// Returns a persistent store at `directory` scoped to the running binary's build identity.
