@@ -1,9 +1,13 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
+use crate::kernels::concepts::ordered_sets::interface::SetKernels;
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
+use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
@@ -127,46 +131,6 @@ where
     Ok(())
 }
 
-/// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
-pub(crate) fn union_many<D, S, P, R>(
-    instruments: &impl instrumentation::Instruments,
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    step: &StepRecipe,
-    sources: &[operators::union::item::UnionSource<S::Reader<'_>>],
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let BoundOperation::Columns(columns) = &step.data else {
-        return Err(OperatorFault::Unbound);
-    };
-    let width = ryo_table::Count::from(ryo_table::table::service::columns(&node.shape).len());
-    let borrowed: Vec<operators::union::item::UnionSource<&S::Reader<'_>>> = sources
-        .iter()
-        .map(|source| operators::union::item::UnionSource {
-            input: source.input,
-            reader: &source.reader,
-        })
-        .collect();
-    let state = run.buffers.as_mut();
-    let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
-    let Some(prepared) = state.prepared_shapes.get(slot.0) else {
-        return Err(OperatorFault::NotRun);
-    };
-    let result = operators::union::item::union_many(
-        instruments,
-        &mut state.store,
-        prepared,
-        width,
-        &borrowed,
-        columns,
-        &mut state.numbers,
-    )?;
-    publish(run, result);
-    Ok(())
-}
-
 /// Test left rows for whole-row membership on the right.
 pub(crate) fn membership<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -186,70 +150,6 @@ where
         let outcome = operators::difference::item::run(left, right, order, expected, &mut out);
         finish_lazy(out, outcome)?
     };
-    publish_optional(run, result);
-    Ok(())
-}
-
-/// Finish an antijoin once both left and right readers are available.
-pub(crate) fn finish_antijoin<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &AntijoinArguments,
-    left: &impl TableRead,
-    right: &impl TableRead,
-    right_table: Option<&S::Table>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: crate::run::interface::PlanInputs<S>,
-{
-    use crate::kernels::concepts::band::schema::PairPhase;
-    use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let (file_domain, phase) = match run.inputs.phase() {
-        crate::run::types::RunPhase::File(_) => {
-            if node.profile.file_domain == FileDomain::SingleFileClean {
-                (FileDomain::SingleFileClean, PairPhase::SingleFileClean)
-            } else {
-                (FileDomain::General, PairPhase::SingleFile)
-            }
-        }
-        crate::run::types::RunPhase::AfterLastFile(_) => {
-            (FileDomain::General, PairPhase::CrossFile)
-        }
-    };
-    if arguments.left_on.len() != arguments.right_on.len() {
-        return Err(OperatorFault::ShapeMismatch);
-    }
-    let right_reaches: Vec<ryo_table::KeyReach> = if phase == PairPhase::CrossFile
-        && let Some(tbl) = right_table
-        && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
-            right_shape,
-            &arguments.right_on,
-        ) {
-        let store = &run.buffers.as_ref().store;
-        ords.into_iter().map(|col| store.reach(tbl, col)).collect()
-    } else {
-        Vec::new()
-    };
-    let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-    let answer = operators::antijoin::item::run_with_context(
-        arguments,
-        left,
-        right,
-        left_shape,
-        right_shape,
-        AntijoinContext {
-            file_domain,
-            phase,
-            right_reaches: &right_reaches,
-        },
-        &mut out,
-    );
-    let result = finish_lazy(out, answer)?;
     publish_optional(run, result);
     Ok(())
 }
@@ -278,4 +178,111 @@ where
         );
     }
     Ok(())
+}
+
+impl<Owner: OperationInstruments> SetKernels for Owner {
+    /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
+    fn union_many<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        sources: &[operators::union::types::UnionSource<S::Reader<'_>>],
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let BoundOperation::Columns(columns) = &step.data else {
+            return Err(OperatorFault::Unbound);
+        };
+        let width = ryo_table::Count::from(ryo_table::table::service::columns(&node.shape).len());
+        let borrowed: Vec<operators::union::types::UnionSource<&S::Reader<'_>>> = sources
+            .iter()
+            .map(|source| operators::union::types::UnionSource {
+                input: source.input,
+                reader: &source.reader,
+            })
+            .collect();
+        let state = run.buffers.as_mut();
+        let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let result = self.append_union(
+            &mut state.store,
+            prepared,
+            width,
+            &borrowed,
+            columns,
+            &mut state.numbers,
+        )?;
+        publish(run, result);
+        Ok(())
+    }
+    /// Finish an antijoin once both left and right readers are available.
+    fn finish_antijoin<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &AntijoinArguments,
+        left: &impl TableRead,
+        right: &impl TableRead,
+        right_table: Option<&S::Table>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        P: crate::run::interface::PlanInputs<S>,
+    {
+        use crate::kernels::concepts::band::schema::PairPhase;
+        use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+        use crate::operator_catalog::concepts::arguments::types::FileDomain;
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let (file_domain, phase) = match run.inputs.phase() {
+            crate::run::types::RunPhase::File(_) => {
+                if node.profile.file_domain == FileDomain::SingleFileClean {
+                    (FileDomain::SingleFileClean, PairPhase::SingleFileClean)
+                } else {
+                    (FileDomain::General, PairPhase::SingleFile)
+                }
+            }
+            crate::run::types::RunPhase::AfterLastFile(_) => {
+                (FileDomain::General, PairPhase::CrossFile)
+            }
+        };
+        if arguments.left_on.len() != arguments.right_on.len() {
+            return Err(OperatorFault::ShapeMismatch);
+        }
+        let right_reaches: Vec<ryo_table::KeyReach> = if phase == PairPhase::CrossFile
+            && let Some(tbl) = right_table
+            && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
+                right_shape,
+                &arguments.right_on,
+            ) {
+            let store = &run.buffers.as_ref().store;
+            ords.into_iter().map(|col| store.reach(tbl, col)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+        let answer = self.antijoin_with_context(
+            arguments,
+            left,
+            right,
+            operators::antijoin::types::AntijoinShapes {
+                left: left_shape,
+                right: right_shape,
+            },
+            AntijoinContext {
+                file_domain,
+                phase,
+                right_reaches: &right_reaches,
+            },
+            &mut out,
+        );
+        let result = finish_lazy(out, answer)?;
+        publish_optional(run, result);
+        Ok(())
+    }
 }

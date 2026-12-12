@@ -24,13 +24,15 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
+    compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<compare::CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
     suite.run_corpus_matrix::<prepare::PrepareReplay>(&run_dir)?;
     suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
     suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
     suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
-    suite.run_corpus_matrix::<run::UnionItemReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<run::BoundItemReplay<true>>(&run_dir)?;
+    suite.run_corpus_matrix::<run::BoundItemReplay<false>>(&run_dir)?;
     suite.run::<kernels::SelectReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("select"),
     ))?;
@@ -41,6 +43,12 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     ))?;
     suite.run::<kernels::CaptureReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("capture"),
+    ))?;
+    suite.run::<run::IsolatedReplay<kernels::CaptureReplay>>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("capture"),
+    ))?;
+    suite.run::<run::IsolatedReplay<kernels::AntijoinReplay>>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("antijoin"),
     ))?;
     suite.finish()?;
     Ok(())

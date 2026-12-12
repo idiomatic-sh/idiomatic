@@ -1,10 +1,15 @@
 //! Arguments of the capture operator.
 use crate::compare::types::LiteralText;
+use crate::operator_catalog::collections::operators::interface::CaptureKernel;
 use crate::operator_catalog::concepts::arguments::types::CaptureSeparator;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::types::RunPhase;
+use instrumentation::Instruments as _;
+use ryo_symbols::Lookup as _;
+use ryo_table::{CellWord, ColumnRead as _};
 
 /// `capture`: every input row whose text column a pattern matches, with its named captures as columns.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,7 +32,9 @@ pub(crate) fn inputs(arguments: &CaptureArguments) -> StepInputs {
 }
 
 use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
+use crate::operator_catalog::concepts::columns::service::{
+    all_columns, append, field, first, ordinal, row_numbers,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
@@ -185,112 +192,116 @@ fn match_groups(
     }
 }
 
-/// Enumerate capture slots and intern the matching spellings for this file.
-pub(crate) fn run(
-    arguments: &CaptureArguments,
-    source: &impl ryo_table::TableColumns,
-    shape: &Shape,
-    phase: &RunPhase<'_>,
-    resources: &mut impl Resources,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, ordinal, row_numbers};
-    use ryo_symbols::Lookup as _;
-    use ryo_table::{CellWord, ColumnRead as _};
-    let captures = columns(arguments);
-    let sep = match &arguments.separator {
-        CaptureSeparator::Unwritten => PathFragment::default(),
-        CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
-    };
-    let project = matches!(phase, RunPhase::AfterLastFile(_));
-    let path_column = ordinal(shape, &arguments.path)?;
-    let file = source.kind(path_column) == CellKind::File;
-    let path = source.column(path_column);
-    let output_columns = all_columns(source)?;
-    let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
-    let mut recent = std::collections::VecDeque::with_capacity(2);
-    let mut slots = Vec::new();
-    let mut spelling = Vec::new();
-    for at in row_numbers(source.rows())? {
-        let key = path.at(at);
-        if u64::from(key) == u64::MAX {
-            continue;
-        }
-        if !project && recent.front() == Some(&key) && recent.len() == 2 {
-            recent.swap(0, 1);
-        }
-        if !cache.contains_key(&key) {
-            spelling.clear();
-            if file {
-                let frozen = resources.capture_path(key)?;
-                spelling.extend_from_slice(
-                    crate::run::concepts::resources::service::bytes(&frozen).into(),
-                );
-            } else {
-                let identifier = u32::try_from(u64::from(key))
-                    .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
-                if identifier == u32::from(resources.absent_word()) {
-                    continue;
-                }
-                let symbols = resources.symbols();
-                if u64::from(identifier) >= u64::from(symbols.count()) {
-                    return Err(OperatorFault::UnboundCaptureText);
-                }
-                spelling.extend_from_slice(symbols.text(identifier.into()).into());
-            }
-            let Ok(text) = std::str::from_utf8(&spelling) else {
-                continue;
-            };
-            let groups = match_groups(
-                arguments,
-                sep,
-                PathFragment(text),
-                &captures,
-                &mut slots,
-                resources.symbols(),
-            );
-            if !project {
-                if recent.len() == 2
-                    && let Some(old) = recent.pop_front()
-                {
-                    let _expired = cache.remove(&old);
-                }
-                recent.push_back(key);
-            }
-            let _previous = cache.insert(key, groups);
-        }
-        if let Some(captured) = cache.get(&key) {
-            if captures.is_empty() {
-                for _ in 0..usize::from(captured.matches) {
-                    crate::operator_catalog::concepts::columns::service::selected(
-                        writer,
-                        source,
-                        &output_columns,
-                        at,
-                    );
-                }
-            } else {
-                for capture in captured.ids.chunks_exact(captures.len()) {
-                    crate::operator_catalog::concepts::columns::service::with_fields(
-                        writer,
-                        source,
-                        &output_columns,
-                        at,
-                        capture.len().into(),
-                        |_| CellKind::Symbol,
-                        |index| {
-                            capture
-                                .get(usize::from(index))
-                                .map_or_else(CellWord::default, |id| {
-                                    u64::from(u32::from(*id)).into()
-                                })
-                        },
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 item!(Capture, CaptureArguments);
+
+impl<Owner: OperationInstruments> CaptureKernel for Owner {
+    type Arguments = CaptureArguments;
+    /// Enumerate capture slots and intern the matching spellings for this file.
+    fn capture(
+        &self,
+        arguments: &CaptureArguments,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        phase: &RunPhase<'_>,
+        resources: &mut impl Resources,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let captures = columns(arguments);
+                let sep = match &arguments.separator {
+                    CaptureSeparator::Unwritten => PathFragment::default(),
+                    CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
+                };
+                let project = matches!(phase, RunPhase::AfterLastFile(_));
+                let path_column = ordinal(shape, &arguments.path)?;
+                let file = source.kind(path_column) == CellKind::File;
+                let path = source.column(path_column);
+                let output_columns = all_columns(source)?;
+                let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
+                let mut recent = std::collections::VecDeque::with_capacity(2);
+                let mut slots = Vec::new();
+                let mut spelling = Vec::new();
+                for at in row_numbers(source.rows())? {
+                    let key = path.at(at);
+                    if u64::from(key) == u64::MAX {
+                        continue;
+                    }
+                    if !project && recent.front() == Some(&key) && recent.len() == 2 {
+                        recent.swap(0, 1);
+                    }
+                    if !cache.contains_key(&key) {
+                        spelling.clear();
+                        if file {
+                            let frozen = resources.capture_path(key)?;
+                            spelling.extend_from_slice(
+                                crate::run::concepts::resources::service::bytes(&frozen).into(),
+                            );
+                        } else {
+                            let identifier = u32::try_from(u64::from(key))
+                                .map_err(|_cause| OperatorFault::UnboundCaptureText)?;
+                            if identifier == u32::from(resources.absent_word()) {
+                                continue;
+                            }
+                            let symbols = resources.symbols();
+                            if u64::from(identifier) >= u64::from(symbols.count()) {
+                                return Err(OperatorFault::UnboundCaptureText);
+                            }
+                            spelling.extend_from_slice(symbols.text(identifier.into()).into());
+                        }
+                        let Ok(text) = std::str::from_utf8(&spelling) else {
+                            continue;
+                        };
+                        let groups = match_groups(
+                            arguments,
+                            sep,
+                            PathFragment(text),
+                            &captures,
+                            &mut slots,
+                            resources.symbols(),
+                        );
+                        if !project {
+                            if recent.len() == 2
+                                && let Some(old) = recent.pop_front()
+                            {
+                                let _expired = cache.remove(&old);
+                            }
+                            recent.push_back(key);
+                        }
+                        let _previous = cache.insert(key, groups);
+                    }
+                    if let Some(captured) = cache.get(&key) {
+                        if captures.is_empty() {
+                            for _ in 0..usize::from(captured.matches) {
+                                crate::operator_catalog::concepts::columns::service::selected(
+                                    writer,
+                                    source,
+                                    &output_columns,
+                                    at,
+                                );
+                            }
+                        } else {
+                            for capture in captured.ids.chunks_exact(captures.len()) {
+                                crate::operator_catalog::concepts::columns::service::with_fields(
+                                    writer,
+                                    source,
+                                    &output_columns,
+                                    at,
+                                    capture.len().into(),
+                                    |_| CellKind::Symbol,
+                                    |index| {
+                                        capture
+                                            .get(usize::from(index))
+                                            .map_or_else(CellWord::default, |id| {
+                                                u64::from(u32::from(*id)).into()
+                                            })
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })
+    }
+}

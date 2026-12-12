@@ -1,11 +1,12 @@
 //! Typed scalar operations.
+#[macro_use]
+pub(crate) mod interface;
 pub(crate) mod camel;
 pub(crate) mod concat;
 pub(crate) mod ends_with;
 pub(crate) mod float_text_gte;
 pub(crate) mod glob_any;
 pub(crate) mod integer_successor;
-pub(crate) mod interface;
 pub(crate) mod kebab;
 pub(crate) mod lower;
 pub(crate) mod matches;

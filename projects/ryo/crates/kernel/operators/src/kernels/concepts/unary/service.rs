@@ -1,10 +1,15 @@
 //! Run single-input operations that do not require kernel instrumentation.
+use super::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::kernels::concepts::traversal::service as graph;
+use crate::kernels::concepts::unary::interface::UnaryKernels;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::collections::operators;
+use crate::operator_catalog::collections::operators::interface::CaptureKernel as _;
+use crate::operator_catalog::collections::operators::interface::ProjectKernel as _;
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, SortDirection};
 use crate::run::concepts::resources::interface::Resources;
@@ -80,26 +85,6 @@ pub(crate) fn lazy_room(operation: &Call, source_rows: ryo_table::RowCount) -> r
     } else {
         source_rows
     }
-}
-
-/// Reusable worker scratch fields borrowed disjointly from `WorkerStorage::store` for unary ops.
-pub(crate) struct UnaryScratch<'a> {
-    /// Adjacency and reachability scratch for `Closure` / `Follow` / `Cycles`.
-    pub graph: &'a mut crate::kernels::schema::GraphScratch,
-    /// Distinct-row table for `Project`.
-    pub projected: &'a mut crate::run::concepts::row_groups::schema::DistinctRows,
-    /// Scratch row ordinals for `Project`.
-    pub numbers: &'a mut Vec<ryo_table::RowNumber>,
-}
-
-/// Immutable evaluation context for unary operators disjoint from `WorkerStorage`.
-pub(crate) struct UnaryContext<'a, R> {
-    /// Active execution phase (`File` vs `AfterLastFile`).
-    pub phase: RunPhase<'a>,
-    /// Effective file-domain guarantee for grouping operators.
-    pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
-    /// Worker resources (source bytes and symbol dictionary).
-    pub resources: &'a mut R,
 }
 
 /// Reserve only the columns actually filled through the row writer.
@@ -253,124 +238,6 @@ where
     }
 }
 
-/// Evaluate a row-emitting unary operator against its borrowed input.
-pub(crate) fn execute_unary<S, R>(
-    ctx: &mut UnaryContext<'_, R>,
-    scratch: &mut UnaryScratch<'_>,
-    operation: &Call,
-    step: &StepRecipe,
-    source: &S::Reader<'_>,
-    shape: &ryo_table::Shape,
-    out: &mut impl RowWrite,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    R: Resources,
-{
-    match operation {
-        Call::Project(_) => project(source, step, scratch, out),
-        Call::Closure(arguments) | Call::Follow(arguments) => {
-            let partitions = match &arguments.keys {
-                EdgeKeys::Written(names) => names.as_slice(),
-                EdgeKeys::Unwritten => &[],
-            };
-            let destinations = if matches!(operation, Call::Closure(_)) {
-                Destinations::Reachable
-            } else {
-                Destinations::Fixed
-            };
-            graph::traverse(
-                scratch.graph,
-                Endpoints {
-                    start: &arguments.source,
-                    end: &arguments.destination,
-                },
-                partitions,
-                source,
-                shape,
-                out,
-                destinations,
-            )
-            .map_err(graph::graph_fault)
-        }
-        Call::Cycles(arguments) => graph::cycles(
-            scratch.graph,
-            Endpoints {
-                start: &arguments.source,
-                end: &arguments.destination,
-            },
-            source,
-            shape,
-            out,
-        )
-        .map_err(graph::graph_fault),
-        Call::GroupCount(arguments) => {
-            operators::group_count::item::run(source, shape, arguments, ctx.file_domain, out)
-        }
-        Call::GroupMin(arguments) | Call::GroupMax(arguments) => operators::group_min::item::run(
-            source,
-            shape,
-            arguments,
-            if matches!(operation, Call::GroupMax(_)) {
-                SortDirection::Descending
-            } else {
-                SortDirection::Ascending
-            },
-            ctx.file_domain,
-            out,
-        ),
-        Call::GroupOrdinal(arguments) => {
-            operators::group_ordinal::item::run(source, shape, arguments, out)
-        }
-        Call::GroupDigest(arguments) => operators::group_digest::item::run(
-            source,
-            shape,
-            arguments,
-            ctx.resources,
-            digest_file(&ctx.phase),
-            out,
-        ),
-        Call::Capture(_)
-        | Call::SourceMatches(_)
-        | Call::Words(_)
-        | Call::Prefixes(_)
-        | Call::Rank(_)
-        | Call::FitsRendered(_) => transform(ctx, operation, step, source, shape, out),
-        Call::Antijoin(_)
-        | Call::AsOf(_)
-        | Call::Axis(_)
-        | Call::Base(_)
-        | Call::Difference(_)
-        | Call::Extend(_)
-        | Call::Intersection(_)
-        | Call::Order(_)
-        | Call::OrderedDfs(_)
-        | Call::OrderedMatch(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::SubtreeClass(_)
-        | Call::Union(_)
-        | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
-    }
-}
-
-/// Use the worker’s project scratch for the bound source columns.
-fn project(
-    source: &impl ryo_table::TableColumns,
-    step: &StepRecipe,
-    scratch: &mut UnaryScratch<'_>,
-    writer: &mut impl RowWrite,
-) -> Result<(), OperatorFault> {
-    let BoundOperation::Columns(columns) = &step.data else {
-        return Err(OperatorFault::Unbound);
-    };
-    operators::project::item::project(source, columns, writer, scratch.projected, scratch.numbers)
-}
-
 /// A cross-file digest uses the original all-ones file identity.
 fn digest_file(phase: &RunPhase<'_>) -> ryo_table::CellWord {
     match phase {
@@ -389,70 +256,195 @@ fn pattern(
     Ok(pattern)
 }
 
-/// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
-fn transform<R>(
-    ctx: &mut UnaryContext<'_, R>,
-    operation: &Call,
-    step: &StepRecipe,
-    source: &impl ryo_table::TableRead,
-    shape: &ryo_table::Shape,
-    out: &mut impl RowWrite,
-) -> Result<(), OperatorFault>
-where
-    R: Resources,
-{
-    let phase = &ctx.phase;
-    let resources = &mut *ctx.resources;
-    match operation {
-        Call::Capture(arguments) => {
-            operators::capture::item::run(arguments, source, shape, phase, resources, out)
+impl<Owner: OperationInstruments> UnaryKernels for Owner {
+    /// Evaluate a row-emitting unary operator against its borrowed input.
+    fn execute_unary<S, R>(
+        &self,
+        ctx: &mut UnaryContext<'_, R>,
+        scratch: &mut UnaryScratch<'_>,
+        operation: &Call,
+        step: &StepRecipe,
+        source: &S::Reader<'_>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        R: Resources,
+    {
+        let shape = ctx.shape;
+        match operation {
+            Call::Project(_) => self.project_bound(source, step, scratch, out),
+            Call::Closure(arguments) | Call::Follow(arguments) => {
+                let partitions = match &arguments.keys {
+                    EdgeKeys::Written(names) => names.as_slice(),
+                    EdgeKeys::Unwritten => &[],
+                };
+                let destinations = if matches!(operation, Call::Closure(_)) {
+                    Destinations::Reachable
+                } else {
+                    Destinations::Fixed
+                };
+                graph::traverse(
+                    scratch.graph,
+                    Endpoints {
+                        start: &arguments.source,
+                        end: &arguments.destination,
+                    },
+                    partitions,
+                    source,
+                    shape,
+                    out,
+                    destinations,
+                )
+                .map_err(graph::graph_fault)
+            }
+            Call::Cycles(arguments) => graph::cycles(
+                scratch.graph,
+                Endpoints {
+                    start: &arguments.source,
+                    end: &arguments.destination,
+                },
+                source,
+                shape,
+                out,
+            )
+            .map_err(graph::graph_fault),
+            Call::GroupCount(arguments) => {
+                operators::group_count::item::run(source, shape, arguments, ctx.file_domain, out)
+            }
+            Call::GroupMin(arguments) | Call::GroupMax(arguments) => {
+                operators::group_min::item::run(
+                    source,
+                    shape,
+                    arguments,
+                    if matches!(operation, Call::GroupMax(_)) {
+                        SortDirection::Descending
+                    } else {
+                        SortDirection::Ascending
+                    },
+                    ctx.file_domain,
+                    out,
+                )
+            }
+            Call::GroupOrdinal(arguments) => {
+                operators::group_ordinal::item::run(source, shape, arguments, out)
+            }
+            Call::GroupDigest(arguments) => operators::group_digest::item::run(
+                source,
+                shape,
+                arguments,
+                ctx.resources,
+                digest_file(&ctx.phase),
+                out,
+            ),
+            Call::Capture(_)
+            | Call::SourceMatches(_)
+            | Call::Words(_)
+            | Call::Prefixes(_)
+            | Call::Rank(_)
+            | Call::FitsRendered(_) => self.transform(ctx, operation, step, source, shape, out),
+            Call::Antijoin(_)
+            | Call::AsOf(_)
+            | Call::Axis(_)
+            | Call::Base(_)
+            | Call::Difference(_)
+            | Call::Extend(_)
+            | Call::Intersection(_)
+            | Call::Order(_)
+            | Call::OrderedDfs(_)
+            | Call::OrderedMatch(_)
+            | Call::RenderSyntax(_)
+            | Call::Replace(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::SubtreeClass(_)
+            | Call::Union(_)
+            | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
         }
-        Call::SourceMatches(arguments) => {
-            let pattern = pattern(&step.data)?;
-            operators::source_matches::item::run(arguments, pattern, source, shape, resources, out)
+    }
+    /// Use the worker’s project scratch for the bound source columns.
+    fn project_bound(
+        &self,
+        source: &impl ryo_table::TableColumns,
+        step: &StepRecipe,
+        scratch: &mut UnaryScratch<'_>,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault> {
+        let BoundOperation::Columns(columns) = &step.data else {
+            return Err(OperatorFault::Unbound);
+        };
+        self.project(source, columns, writer, scratch.projected, scratch.numbers)
+    }
+    /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
+    fn transform<R>(
+        &self,
+        ctx: &mut UnaryContext<'_, R>,
+        operation: &Call,
+        step: &StepRecipe,
+        source: &impl ryo_table::TableRead,
+        shape: &ryo_table::Shape,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        R: Resources,
+    {
+        let phase = &ctx.phase;
+        let resources = &mut *ctx.resources;
+        match operation {
+            Call::Capture(arguments) => {
+                self.capture(arguments, source, shape, phase, resources, out)
+            }
+            Call::SourceMatches(arguments) => {
+                let pattern = pattern(&step.data)?;
+                operators::source_matches::item::run(
+                    arguments, pattern, source, shape, resources, out,
+                )
+            }
+            Call::Words(arguments) => {
+                operators::words::item::run(arguments, source, shape, resources, out)
+            }
+            Call::Prefixes(arguments) => {
+                operators::prefixes::item::run(arguments, source, shape, resources, out)
+            }
+            Call::Rank(arguments) => {
+                let BoundOperation::Ranks(ranks) = &step.data else {
+                    return Err(OperatorFault::Unbound);
+                };
+                operators::rank::item::run(arguments, ranks, source, shape, resources, out)
+            }
+            Call::FitsRendered(arguments) => {
+                operators::fits_rendered::item::run(arguments, source, shape, resources, out)
+            }
+            Call::Antijoin(_)
+            | Call::AsOf(_)
+            | Call::Axis(_)
+            | Call::Base(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Difference(_)
+            | Call::Extend(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Intersection(_)
+            | Call::Order(_)
+            | Call::OrderedDfs(_)
+            | Call::OrderedMatch(_)
+            | Call::Project(_)
+            | Call::RenderSyntax(_)
+            | Call::Replace(_)
+            | Call::Rows(_)
+            | Call::Select(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::SubtreeClass(_)
+            | Call::Union(_)
+            | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
         }
-        Call::Words(arguments) => {
-            operators::words::item::run(arguments, source, shape, resources, out)
-        }
-        Call::Prefixes(arguments) => {
-            operators::prefixes::item::run(arguments, source, shape, resources, out)
-        }
-        Call::Rank(arguments) => {
-            let BoundOperation::Ranks(ranks) = &step.data else {
-                return Err(OperatorFault::Unbound);
-            };
-            operators::rank::item::run(arguments, ranks, source, shape, resources, out)
-        }
-        Call::FitsRendered(arguments) => {
-            operators::fits_rendered::item::run(arguments, source, shape, resources, out)
-        }
-        Call::Antijoin(_)
-        | Call::AsOf(_)
-        | Call::Axis(_)
-        | Call::Base(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Difference(_)
-        | Call::Extend(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Intersection(_)
-        | Call::Order(_)
-        | Call::OrderedDfs(_)
-        | Call::OrderedMatch(_)
-        | Call::Project(_)
-        | Call::RenderSyntax(_)
-        | Call::Replace(_)
-        | Call::Rows(_)
-        | Call::Select(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::SubtreeClass(_)
-        | Call::Union(_)
-        | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
     }
 }

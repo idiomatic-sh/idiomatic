@@ -11,17 +11,17 @@ pub(crate) fn holds(
     }
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate};
 
 /// The scalar implementation registered for this function.
 pub(crate) struct StartsWithItem;
 impl FunctionsItem for StartsWithItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::StartsWith;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
+    scalar_operation!(Predicate(|right| {
         Ok(BoundComparison::from(BoundPredicate::Prefix(
             crate::compare::types::BoundBytes(<&[u8]>::from(right).into()),
         )))
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::STARTS_WITH;
 }

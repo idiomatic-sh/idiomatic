@@ -1,5 +1,6 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::service::{as_of, finish_antijoin, membership, ordered_match, rows, union_many};
+use super::service::{as_of, membership, ordered_match, rows};
+use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
@@ -36,7 +37,11 @@ fn runs_ordered_and_set_kernels_end_to_end() {
     );
     assert_ne!(
         std::any::type_name_of_val(&|run: &mut Eval<'_>, node, step, sources| {
-            union_many(&Off, run, node, step, sources)
+            crate::kernels::service::KernelsService::new(
+                crate::compare::service::CompareService::new(Off),
+                Off,
+            )
+            .union_many(run, node, step, sources)
         }),
         ""
     );
@@ -53,7 +58,11 @@ fn runs_ordered_and_set_kernels_end_to_end() {
               args,
               left: &crate::test_tables::TestReader<'_>,
               right: &crate::test_tables::TestReader<'_>| {
-                finish_antijoin(run, node, args, left, right, None)
+                crate::kernels::service::KernelsService::new(
+                    crate::compare::service::CompareService::new(Off),
+                    Off,
+                )
+                .finish_antijoin(run, node, args, left, right, None)
             }
         ),
         ""

@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent pascal write invocation over captured symbol spellings."
+source = "src/compare/collections/functions/pascal/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "31344b567c3a5a090fc425bda5c393020556347a130412c75495142b0a3494e2"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "90ecb6031502ef3149415cb7276c41300141dc58dfe506f5bf43905d911a367d"
+
+[components]
+"scalar.pascal.write" = "src/compare/collections/functions/pascal/item.rs"
+
+[operations]
+"scalar.pascal.write" = 1
+
+[[points]]
+operation = "scalar.pascal.write"
+point = "ryo_operators::compare::collections::functions::pascal::item::write"
+calls = 1
+counts = {}

@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent concat write invocation over captured symbol spellings."
+source = "src/compare/collections/functions/concat/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "81993fb5224094481045a2594509b47bd49aabc086e71ddde1dad00d97f6ac3d"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "d5296133ed40211091ae696c25a4e03b4fcfbac86f911f8f967b4bbe2d5414d2"
+
+[components]
+"scalar.concat.write" = "src/compare/collections/functions/concat/item.rs"
+
+[operations]
+"scalar.concat.write" = 1
+
+[[points]]
+operation = "scalar.concat.write"
+point = "ryo_operators::compare::collections::functions::concat::item::write"
+calls = 1
+counts = {}

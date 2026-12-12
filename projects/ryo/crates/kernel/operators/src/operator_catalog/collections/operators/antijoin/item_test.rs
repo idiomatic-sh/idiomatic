@@ -1,5 +1,6 @@
 //! Observe the operation through its real file-worker and store ports.
 
+use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 #[test]
 fn physical_probe() -> Result<(), crate::OperatorFault> {
     let source = "crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/probe/item_test.rs";
@@ -210,12 +211,18 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
-    super::item::run_with_elision(
+    crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_elision(
         &args,
         &left.reader(),
         &right.reader(),
-        &left_shape,
-        &right_shape,
+        super::types::AntijoinShapes {
+            left: &left_shape,
+            right: &right_shape,
+        },
         crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
         &mut writer,
     )?;
@@ -366,12 +373,18 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
         let mut store = crate::test_tables::Store::<false>::default();
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
-        super::item::run_with_elision(
+        crate::kernels::service::KernelsService::new(
+            crate::compare::service::CompareService::new(instrumentation::Off),
+            instrumentation::Off,
+        )
+        .antijoin_with_elision(
             &args,
             &left.reader(),
             &counted_right,
-            &schema,
-            &schema,
+            super::types::AntijoinShapes {
+                left: &schema,
+                right: &schema,
+            },
             crate::operator_catalog::concepts::arguments::types::FileDomain::General,
             &mut writer,
         )?;
@@ -506,12 +519,18 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
-    super::item::run_with_elision(
+    crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_elision(
         &args,
         &left,
         &right,
-        &shape,
-        &shape,
+        super::types::AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
         crate::operator_catalog::concepts::arguments::types::FileDomain::General,
         &mut writer,
     )?;
@@ -658,12 +677,18 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
-    super::item::run_with_context(
+    crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_context(
         &args,
         &left,
         &right,
-        &shape,
-        &shape,
+        super::types::AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
         AntijoinContext {
             file_domain: FileDomain::General,
             phase: PairPhase::CrossFile,
@@ -688,12 +713,18 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         rows: right_all.len(),
     };
     let mut early_writer = store.write(&prepared, 6.into());
-    super::item::run_with_context(
+    crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .antijoin_with_context(
         &args,
         &left,
         &right_early,
-        &shape,
-        &shape,
+        super::types::AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
         AntijoinContext {
             file_domain: FileDomain::General,
             phase: PairPhase::CrossFile,

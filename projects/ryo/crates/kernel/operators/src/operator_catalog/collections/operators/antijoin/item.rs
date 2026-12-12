@@ -4,13 +4,16 @@ use super::types::{
     ProbePolicy, RightKeyEntry, ScanDecision, SelectivityRank,
 };
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::operator_catalog::collections::operators::interface::AntijoinKernel;
 use crate::operator_catalog::concepts::arguments::types::{FileDomain, StepInputs};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     all_columns, cursors, first, ordinals, row_numbers, selected,
 };
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::StepNumber;
+use instrumentation::Instruments as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, DirectSlice, KeyReach, RowCount,
     RowHit, RowNumber, Shape, TableColumns, TableRead, table::service::columns,
@@ -37,26 +40,6 @@ pub(crate) fn inputs(arguments: &AntijoinArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 pub(crate) fn shape(_: &AntijoinArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
-}
-
-/// Exclude a left row when the right-hand store finds its complete key.
-pub(crate) fn run(
-    arguments: &AntijoinArguments,
-    left: &impl TableColumns,
-    right: &impl TableRead,
-    left_shape: &Shape,
-    right_shape: &Shape,
-    writer: &mut impl RowWrite,
-) -> Result<(), OperatorFault> {
-    run_with_elision(
-        arguments,
-        left,
-        right,
-        left_shape,
-        right_shape,
-        FileDomain::General,
-        writer,
-    )
 }
 
 /// Compute an order-sensitive Fx hash over two or more key columns at `row`.
@@ -639,115 +622,147 @@ fn order_key_pairs(
     pairs
 }
 
-/// Exclude a left row when the right-hand store finds its complete key, with optional `File` elision.
-pub(crate) fn run_with_elision(
-    arguments: &AntijoinArguments,
-    left: &impl TableColumns,
-    right: &impl TableRead,
-    left_shape: &Shape,
-    right_shape: &Shape,
-    file_domain: FileDomain,
-    writer: &mut impl RowWrite,
-) -> Result<(), OperatorFault> {
-    let phase = match file_domain {
-        FileDomain::SingleFileClean => PairPhase::SingleFileClean,
-        FileDomain::General => PairPhase::SingleFile,
-    };
-    run_with_context(
-        arguments,
-        left,
-        right,
-        left_shape,
-        right_shape,
-        AntijoinContext {
-            file_domain,
-            phase,
-            right_reaches: &[],
-        },
-        writer,
-    )
-}
-
-/// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
-/// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
-pub(crate) fn run_with_context(
-    arguments: &AntijoinArguments,
-    left: &impl TableColumns,
-    right: &impl TableRead,
-    left_shape: &Shape,
-    right_shape: &Shape,
-    ctx: AntijoinContext<'_>,
-    writer: &mut impl RowWrite,
-) -> Result<(), OperatorFault> {
-    if arguments.left_on.len() != arguments.right_on.len() {
-        return Err(OperatorFault::ShapeMismatch);
-    }
-    let left_ords = ordinals(left_shape, &arguments.left_on)?;
-    let right_ords = ordinals(right_shape, &arguments.right_on)?;
-    if usize::from(left.rows()) == 0 {
-        return Ok(());
-    }
-    let output_columns = all_columns(left)?;
-    if usize::from(right.rows()) == 0 {
-        for number in row_numbers(left.rows())? {
-            selected(writer, left, &output_columns, number);
-        }
-        return Ok(());
-    }
-    if let ([left_ord], [right_ord]) = (left_ords.as_slice(), right_ords.as_slice()) {
-        let policy = ProbePolicy {
-            kind: PairKind::Mismatched,
-            reach: ctx
-                .right_reaches
-                .first()
-                .copied()
-                .unwrap_or(KeyReach::EveryPiece),
-            phase: ctx.phase,
-        };
-        return run_single_key(
-            left,
-            right,
-            left.column(*left_ord),
-            *right_ord,
-            policy,
-            &output_columns,
-            writer,
-        );
-    }
-    let pairs = order_key_pairs(left_ords, right_ords, left_shape, right_shape, ctx);
-    let policy = ProbePolicy {
-        kind: pairs.first().map_or(PairKind::Mismatched, |pair| pair.kind),
-        reach: pairs
-            .first()
-            .map_or(KeyReach::EveryPiece, |pair| pair.reach),
-        phase: ctx.phase,
-    };
-    let (ordered_left, ordered_right): (Vec<_>, Vec<_>) = pairs
-        .into_iter()
-        .map(|pair| (pair.left, pair.right))
-        .unzip();
-    let lhs = cursors(left, &ordered_left);
-    match (lhs.as_slice(), ordered_right.as_slice()) {
-        ([], []) => Ok(()),
-        ([left_col], [right_col]) => run_single_key(
-            left,
-            right,
-            *left_col,
-            *right_col,
-            policy,
-            &output_columns,
-            writer,
-        ),
-        _ => run_multi_key_probe(
-            left,
-            right,
-            policy,
-            &ordered_right,
-            &lhs,
-            &output_columns,
-            writer,
-        ),
-    }
-}
-
 item!(Antijoin, AntijoinArguments);
+
+impl<Owner: OperationInstruments> AntijoinKernel for Owner {
+    type Arguments = AntijoinArguments;
+    /// Exclude a left row when the right-hand store finds its complete key.
+    fn antijoin(
+        &self,
+        arguments: &AntijoinArguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        left_shape: &Shape,
+        right_shape: &Shape,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault> {
+        self.antijoin_with_elision(
+            arguments,
+            left,
+            right,
+            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
+                left: left_shape,
+                right: right_shape,
+            },
+            FileDomain::General,
+            writer,
+        )
+    }
+    /// Exclude a left row when the right-hand store finds its complete key, with optional `File` elision.
+    fn antijoin_with_elision(
+        &self,
+        arguments: &AntijoinArguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
+            '_,
+        >,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault> {
+        let phase = match file_domain {
+            FileDomain::SingleFileClean => PairPhase::SingleFileClean,
+            FileDomain::General => PairPhase::SingleFile,
+        };
+        self.antijoin_with_context(
+            arguments,
+            left,
+            right,
+            shapes,
+            AntijoinContext {
+                file_domain,
+                phase,
+                right_reaches: &[],
+            },
+            writer,
+        )
+    }
+    /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
+    /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
+    fn antijoin_with_context(
+        &self,
+        arguments: &AntijoinArguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
+            '_,
+        >,
+        ctx: AntijoinContext<'_>,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault> {
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run_with_context)).into(),
+            || {
+                if arguments.left_on.len() != arguments.right_on.len() {
+                    return Err(OperatorFault::ShapeMismatch);
+                }
+                let left_ords = ordinals(shapes.left, &arguments.left_on)?;
+                let right_ords = ordinals(shapes.right, &arguments.right_on)?;
+                if usize::from(left.rows()) == 0 {
+                    return Ok(());
+                }
+                let output_columns = all_columns(left)?;
+                if usize::from(right.rows()) == 0 {
+                    for number in row_numbers(left.rows())? {
+                        selected(writer, left, &output_columns, number);
+                    }
+                    return Ok(());
+                }
+                if let ([left_ord], [right_ord]) = (left_ords.as_slice(), right_ords.as_slice()) {
+                    let policy = ProbePolicy {
+                        kind: PairKind::Mismatched,
+                        reach: ctx
+                            .right_reaches
+                            .first()
+                            .copied()
+                            .unwrap_or(KeyReach::EveryPiece),
+                        phase: ctx.phase,
+                    };
+                    return run_single_key(
+                        left,
+                        right,
+                        left.column(*left_ord),
+                        *right_ord,
+                        policy,
+                        &output_columns,
+                        writer,
+                    );
+                }
+                let pairs = order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ctx);
+                let policy = ProbePolicy {
+                    kind: pairs.first().map_or(PairKind::Mismatched, |pair| pair.kind),
+                    reach: pairs
+                        .first()
+                        .map_or(KeyReach::EveryPiece, |pair| pair.reach),
+                    phase: ctx.phase,
+                };
+                let (ordered_left, ordered_right): (Vec<_>, Vec<_>) = pairs
+                    .into_iter()
+                    .map(|pair| (pair.left, pair.right))
+                    .unzip();
+                let lhs = cursors(left, &ordered_left);
+                match (lhs.as_slice(), ordered_right.as_slice()) {
+                    ([], []) => Ok(()),
+                    ([left_col], [right_col]) => run_single_key(
+                        left,
+                        right,
+                        *left_col,
+                        *right_col,
+                        policy,
+                        &output_columns,
+                        writer,
+                    ),
+                    _ => run_multi_key_probe(
+                        left,
+                        right,
+                        policy,
+                        &ordered_right,
+                        &lhs,
+                        &output_columns,
+                        writer,
+                    ),
+                }
+            },
+        )
+    }
+}

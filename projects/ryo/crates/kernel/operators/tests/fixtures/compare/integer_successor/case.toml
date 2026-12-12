@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent integer_successor bind invocation over captured symbol spellings."
+source = "src/compare/collections/functions/integer_successor/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "493fe0cd93448e0ecd1333ff3dae665905c80fdcc0682eb97d24e1b1eaa95be0"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
+
+[components]
+"scalar.integer_successor.bind" = "src/compare/collections/functions/integer_successor/item.rs"
+
+[operations]
+"scalar.integer_successor.bind" = 1
+
+[[points]]
+operation = "scalar.integer_successor.bind"
+point = "ryo_operators::compare::collections::functions::integer_successor::item::bind"
+calls = 1
+counts = {}

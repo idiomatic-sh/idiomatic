@@ -488,6 +488,15 @@ pub struct RunService<K, T, I> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
+impl<K, T, I: Instruments>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for RunService<K, T, I>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
 impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
     /// Install the same kernels, early checks and observer for all nested producer calls.
     pub fn new(kernels: K, stops: T, instruments: I) -> Self {
@@ -509,11 +518,6 @@ impl<K, T, I> RunService<K, T, I> {
     fn stops(&self) -> &T {
         &self.stops
     }
-
-    /// Borrow the installed observer.
-    fn instruments(&self) -> &I {
-        &self.instruments
-    }
 }
 
 /// Borrow the installed kernel service from `RunService` for split `impl` blocks.
@@ -528,7 +532,7 @@ pub(crate) fn stops_of<K, T, I>(service: &RunService<K, T, I>) -> &T {
 
 /// Borrow the installed instruments from `RunService` for split `impl` blocks.
 pub(crate) fn instruments_of<K, T, I>(service: &RunService<K, T, I>) -> &I {
-    service.instruments()
+    &service.instruments
 }
 
 /// Install the worker-local table store and empty memo slots.

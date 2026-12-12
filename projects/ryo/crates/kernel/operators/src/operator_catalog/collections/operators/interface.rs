@@ -102,3 +102,111 @@ macro_rules! item {
         }
     };
 }
+
+use super::antijoin::types::AntijoinContext;
+use crate::operator_catalog::concepts::arguments::types::FileDomain;
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
+use ryo_table::TableColumns;
+use ryo_table::TableRead;
+/// Run ordinary and restricted antijoin probes.
+pub(crate) trait AntijoinKernel {
+    /// Bound arguments supplied for this item.
+    type Arguments;
+    /// Exclude a left row when the right-hand store finds its complete key.
+    fn antijoin(
+        &self,
+        arguments: &Self::Arguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        left_shape: &Shape,
+        right_shape: &Shape,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+    /// Exclude a left row when the right-hand store finds its complete key, with optional `File` elision.
+    fn antijoin_with_elision(
+        &self,
+        arguments: &Self::Arguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
+            '_,
+        >,
+        file_domain: FileDomain,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+    /// Exclude a left row when the right-hand store finds its complete key, honoring cross-file
+    /// `KeyReach` metadata to flip asymmetric `EveryPiece` probes to build-left / stream-scan-right.
+    fn antijoin_with_context(
+        &self,
+        arguments: &Self::Arguments,
+        left: &impl TableColumns,
+        right: &impl TableRead,
+        shapes: crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes<
+            '_,
+        >,
+        ctx: AntijoinContext<'_>,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+use crate::run::concepts::resources::interface::Resources;
+use crate::run::types::RunPhase;
+/// Expand pattern captures on a materialized source.
+pub(crate) trait CaptureKernel {
+    /// Bound arguments supplied for this item.
+    type Arguments;
+    /// Enumerate capture slots and intern the matching spellings for this file.
+    fn capture(
+        &self,
+        arguments: &Self::Arguments,
+        source: &impl TableColumns,
+        shape: &Shape,
+        phase: &RunPhase<'_>,
+        resources: &mut impl Resources,
+        writer: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Project and deduplicate rows from a bound input.
+pub(crate) trait ProjectKernel {
+    /// Emit the first occurrence of each projection using one store gather in input order.
+    fn project<W>(
+        &self,
+        source: &impl TableColumns,
+        selected: &[ryo_table::ColumnNumber],
+        writer: &mut W,
+        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+        kept: &mut Vec<ryo_table::RowNumber>,
+    ) -> Result<(), OperatorFault>
+    where
+        W: RowWrite;
+}
+
+use super::union::types::UnionSource;
+/// Append and deduplicate aligned materialized inputs.
+pub(crate) trait UnionKernel {
+    /// Append both inputs in encounter order and deduplicate complete rows in the store.
+    fn union<S>(
+        &self,
+        store: &mut S,
+        prepared: &S::Prepared,
+        lhs: &impl TableColumns,
+        rhs: &impl TableColumns,
+        right_columns: &[ryo_table::ColumnNumber],
+        numbers: &mut Vec<ryo_table::RowNumber>,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: ryo_table::Tables;
+    /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
+    fn append_union<S>(
+        &self,
+        store: &mut S,
+        prepared: &S::Prepared,
+        width: ryo_table::Count,
+        sources: &[UnionSource<&S::Reader<'_>>],
+        column_mappings: &[ryo_table::ColumnNumber],
+        numbers: &mut Vec<ryo_table::RowNumber>,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: ryo_table::Tables;
+}

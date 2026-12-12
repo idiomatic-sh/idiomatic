@@ -1,5 +1,6 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
-use super::service::{execute_unary, open};
+use super::service::open;
+use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
@@ -9,15 +10,18 @@ use instrumentation::Off;
 fn runs_unary_kernels_end_to_end() {
     assert_ne!(
         std::any::type_name_of_val(
-            &|ctx: &mut super::service::UnaryContext<'_, crate::test_worker::Context>,
-              scratch: &mut super::service::UnaryScratch<'_>,
+            &|ctx: &mut super::types::UnaryContext<'_, crate::test_worker::Context>,
+              scratch: &mut super::types::UnaryScratch<'_>,
               op,
               recipe,
               source: &crate::test_tables::TestReader<'_, false>,
-              shape,
               out: &mut crate::test_tables::TestWriter| {
-                execute_unary::<crate::test_tables::Store, _>(
-                    ctx, scratch, op, recipe, source, shape, out,
+                crate::kernels::service::KernelsService::new(
+                    crate::compare::service::CompareService::new(Off),
+                    Off,
+                )
+                .execute_unary::<crate::test_tables::Store, _>(
+                    ctx, scratch, op, recipe, source, out,
                 )
             }
         ),

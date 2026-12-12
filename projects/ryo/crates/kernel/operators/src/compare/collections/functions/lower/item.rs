@@ -6,13 +6,13 @@ pub(crate) fn make(
     value.0.to_lowercase().into()
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
 pub(crate) struct LowerItem;
 impl FunctionsItem for LowerItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Lower;
-    const OPERATION: FunctionOperation = FunctionOperation::MakeText(|operands, scratch| {
+    scalar_operation!(MakeText(|operands, scratch| {
         let [value] = operands else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
@@ -21,6 +21,6 @@ impl FunctionsItem for LowerItem {
         )))
         .into_bytes();
         Ok(())
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::LOWER;
 }

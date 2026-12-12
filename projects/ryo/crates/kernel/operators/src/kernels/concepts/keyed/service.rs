@@ -3,9 +3,14 @@ use super::schema::{
     AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
+use crate::kernels::concepts::keyed::interface::KeyedKernels;
+use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
-use crate::operator_catalog::collections::operators::{antijoin, select, union};
+use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
+use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
+use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::CountMark;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -120,67 +125,6 @@ where
     }))
 }
 
-/// Restrict both aligned union inputs before combining their retained rows.
-pub(crate) fn finish_restricted_union<S>(
-    instruments: &impl instrumentation::Instruments,
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'_, S>,
-    mapping: &[ColumnNumber],
-    lhs: &S::Reader<'_>,
-    rhs: &S::Reader<'_>,
-) -> Result<Option<S::Table>, OperatorFault>
-where
-    S: Tables,
-{
-    let RestrictedTarget {
-        id,
-        node,
-        column,
-        keys,
-    } = target;
-    let source_rows = usize::from(lhs.rows()).saturating_add(usize::from(rhs.rows()));
-    if source_rows != 0 && keys.len() >= source_rows {
-        return Ok(None);
-    }
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(&right_column) = mapping
-        .get(usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::ShapeMismatch)?)
-    else {
-        return Err(OperatorFault::ShapeMismatch);
-    };
-    let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
-    let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
-        Ok(right) => {
-            let state = buffers.as_mut();
-            let slot = ensure_output_slot(state, id, &node.shape);
-            let combined = state
-                .prepared_shapes
-                .get(slot.0)
-                .ok_or(OperatorFault::NotRun)
-                .and_then(|prepared| {
-                    let left_read = state.store.read(&left);
-                    let right_read = state.store.read(&right);
-                    union::item::union(
-                        instruments,
-                        &mut state.store,
-                        prepared,
-                        &left_read,
-                        &right_read,
-                        mapping,
-                        &mut state.numbers,
-                    )
-                });
-            state.store.release(right);
-            combined
-        }
-        Err(fault) => Err(fault),
-    };
-    buffers.as_mut().store.release(left);
-    result.map(Some)
-}
-
 /// Gather the restricted left table for a nested antijoin if keys are smaller than `whole`.
 pub(crate) fn gather_anti_left<S>(
     buffers: &mut FileBuffers<S>,
@@ -202,59 +146,6 @@ where
     };
     let left = gather_keys(buffers, left_shape, whole, column, keys)?;
     Ok(Some(left))
-}
-
-/// Complete a nested restricted antijoin once its right reader is available.
-pub(crate) fn finish_restricted_anti<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Table,
-    right: &impl TableRead,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let left_read = buffers.as_ref().store.read(left);
-    let mut writer = temporary_writer(
-        buffers,
-        WriterSlot::Output(id),
-        &node.shape,
-        left_read.rows(),
-    )?;
-    let outcome = antijoin::item::run(
-        args,
-        &left_read,
-        right,
-        left_shape,
-        right_shape,
-        &mut writer,
-    );
-    finish(&mut buffers.as_mut().store, writer, outcome)
-}
-
-/// Complete a nested restricted antijoin against an owned right table, releasing that right table.
-pub(crate) fn finish_restricted_anti_owned<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Table,
-    right: S::Table,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let outcome = {
-        let right_read = buffers.as_ref().store.read(&right);
-        finish_restricted_anti(buffers, id, node, args, left, &right_read)
-    };
-    buffers.as_mut().store.release(right);
-    outcome
 }
 
 /// Gather the restricted table for one select input using already-opened readers (zero extra `read`).
@@ -332,62 +223,6 @@ where
     }
 }
 
-/// Complete one popped antijoin frame against either an owned restricted right table or a fallback reader,
-/// releasing the frame's restricted left table and counting the producer node.
-pub(crate) fn unwind_anti_frame<S>(
-    buffers: &mut FileBuffers<S>,
-    frame: PendingAnti<'_, S>,
-    right_owned: Option<S::Table>,
-    right_fallback: Option<&S::Reader<'_>>,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let next = match (right_owned, right_fallback) {
-        (Some(inner_right), _) => finish_restricted_anti_owned(
-            buffers,
-            frame.id,
-            frame.node,
-            frame.args,
-            &frame.left,
-            inner_right,
-        ),
-        (None, Some(fallback)) => finish_restricted_anti(
-            buffers,
-            frame.id,
-            frame.node,
-            frame.args,
-            &frame.left,
-            fallback,
-        ),
-        (None, None) => Err(OperatorFault::MissingInput),
-    };
-    buffers.as_mut().store.release(frame.left);
-    let table = next?;
-    crate::run::service::counted(buffers, frame.id);
-    Ok(table)
-}
-
-/// Complete a restricted union probe and transition into unwind.
-pub(crate) fn apply_union_probe<'r, S>(
-    instruments: &impl instrumentation::Instruments,
-    buffers: &mut FileBuffers<S>,
-    target: RestrictedTarget<'r, S>,
-    mapping: &[ColumnNumber],
-    lhs: &S::Reader<'_>,
-    rhs: &S::Reader<'_>,
-) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
-where
-    S: Tables,
-{
-    let id = target.id;
-    let ans = finish_restricted_union(instruments, buffers, target, mapping, lhs, rhs)?;
-    if ans.is_some() {
-        crate::run::service::counted(buffers, id);
-    }
-    Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
-}
-
 /// Complete one nested antijoin probe step and return the next `AntiPhase`.
 pub(crate) fn apply_anti_probe<'r, S>(
     buffers: &mut FileBuffers<S>,
@@ -413,33 +248,6 @@ where
             },
         },
     )
-}
-
-/// Finish an antijoin against an owned restricted right table, always releasing `owned`.
-pub(crate) fn finish_anti_owned<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Reader<'_>,
-    owned: S::Table,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: crate::run::interface::PlanInputs<S>,
-{
-    let outcome = {
-        let right = run.buffers.as_ref().store.read(&owned);
-        crate::kernels::concepts::ordered_sets::service::finish_antijoin(
-            run,
-            node,
-            args,
-            left,
-            &right,
-            Some(&owned),
-        )
-    };
-    run.buffers.as_mut().store.release(owned);
-    outcome
 }
 
 /// Open readers for every select input handle, substituting `filtered` at `source`.
@@ -673,36 +481,228 @@ pub(crate) fn release_pending_pairs<S>(
     }
 }
 
-/// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
-pub(crate) fn finish_restricted_anti_elided<S>(
-    buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
-    node: &BoundNode,
-    args: &AntijoinArguments,
-    left: &S::Table,
-    right: &impl TableRead,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
-{
-    let [left_shape, right_shape] = node.source_shapes.as_slice() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let left_read = buffers.as_ref().store.read(left);
-    let mut writer = temporary_writer(
-        buffers,
-        WriterSlot::Output(id),
-        &node.shape,
-        left_read.rows(),
-    )?;
-    let outcome = antijoin::item::run_with_elision(
-        args,
-        &left_read,
-        right,
-        left_shape,
-        right_shape,
-        node.profile.file_domain,
-        &mut writer,
-    );
-    finish(&mut buffers.as_mut().store, writer, outcome)
+impl<Owner: OperationInstruments> KeyedKernels for Owner {
+    /// Restrict both aligned union inputs before combining their retained rows.
+    fn finish_restricted_union<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        target: RestrictedTarget<'_, S>,
+        mapping: &[ColumnNumber],
+        lhs: &S::Reader<'_>,
+        rhs: &S::Reader<'_>,
+    ) -> Result<Option<S::Table>, OperatorFault>
+    where
+        S: Tables,
+    {
+        let RestrictedTarget {
+            id,
+            node,
+            column,
+            keys,
+        } = target;
+        let source_rows = usize::from(lhs.rows()).saturating_add(usize::from(rhs.rows()));
+        if source_rows != 0 && keys.len() >= source_rows {
+            return Ok(None);
+        }
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let Some(&right_column) = mapping.get(
+            usize::try_from(u32::from(column)).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        ) else {
+            return Err(OperatorFault::ShapeMismatch);
+        };
+        let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
+        let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
+            Ok(right) => {
+                let state = buffers.as_mut();
+                let slot = ensure_output_slot(state, id, &node.shape);
+                let combined = state
+                    .prepared_shapes
+                    .get(slot.0)
+                    .ok_or(OperatorFault::NotRun)
+                    .and_then(|prepared| {
+                        let left_read = state.store.read(&left);
+                        let right_read = state.store.read(&right);
+                        self.union(
+                            &mut state.store,
+                            prepared,
+                            &left_read,
+                            &right_read,
+                            mapping,
+                            &mut state.numbers,
+                        )
+                    });
+                state.store.release(right);
+                combined
+            }
+            Err(fault) => Err(fault),
+        };
+        buffers.as_mut().store.release(left);
+        result.map(Some)
+    }
+    /// Complete a nested restricted antijoin once its right reader is available.
+    fn finish_restricted_anti<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        id: PlanNodeId,
+        node: &BoundNode,
+        args: &AntijoinArguments,
+        left: &S::Table,
+        right: &impl TableRead,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: Tables,
+    {
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let left_read = buffers.as_ref().store.read(left);
+        let mut writer = temporary_writer(
+            buffers,
+            WriterSlot::Output(id),
+            &node.shape,
+            left_read.rows(),
+        )?;
+        let outcome = self.antijoin(
+            args,
+            &left_read,
+            right,
+            left_shape,
+            right_shape,
+            &mut writer,
+        );
+        finish(&mut buffers.as_mut().store, writer, outcome)
+    }
+    /// Complete a nested restricted antijoin against an owned right table, releasing that right table.
+    fn finish_restricted_anti_owned<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        id: PlanNodeId,
+        node: &BoundNode,
+        args: &AntijoinArguments,
+        left: &S::Table,
+        right: S::Table,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: Tables,
+    {
+        let outcome = {
+            let right_read = buffers.as_ref().store.read(&right);
+            self.finish_restricted_anti(buffers, id, node, args, left, &right_read)
+        };
+        buffers.as_mut().store.release(right);
+        outcome
+    }
+    /// Complete one popped antijoin frame against either an owned restricted right table or a fallback reader,
+    /// releasing the frame's restricted left table and counting the producer node.
+    fn unwind_anti_frame<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        frame: PendingAnti<'_, S>,
+        right_owned: Option<S::Table>,
+        right_fallback: Option<&S::Reader<'_>>,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: Tables,
+    {
+        let next = match (right_owned, right_fallback) {
+            (Some(inner_right), _) => self.finish_restricted_anti_owned(
+                buffers,
+                frame.id,
+                frame.node,
+                frame.args,
+                &frame.left,
+                inner_right,
+            ),
+            (None, Some(fallback)) => self.finish_restricted_anti(
+                buffers,
+                frame.id,
+                frame.node,
+                frame.args,
+                &frame.left,
+                fallback,
+            ),
+            (None, None) => Err(OperatorFault::MissingInput),
+        };
+        buffers.as_mut().store.release(frame.left);
+        let table = next?;
+        crate::run::service::counted(buffers, frame.id);
+        Ok(table)
+    }
+    /// Complete a restricted union probe and transition into unwind.
+    fn apply_union_probe<'r, S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        target: RestrictedTarget<'r, S>,
+        mapping: &[ColumnNumber],
+        lhs: &S::Reader<'_>,
+        rhs: &S::Reader<'_>,
+    ) -> Result<crate::kernels::concepts::execute::schema::AntiPhase<'r, S>, OperatorFault>
+    where
+        S: Tables,
+    {
+        let id = target.id;
+        let ans = self.finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
+        if ans.is_some() {
+            crate::run::service::counted(buffers, id);
+        }
+        Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
+    }
+    /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
+    fn finish_anti_owned<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        args: &AntijoinArguments,
+        left: &S::Reader<'_>,
+        owned: S::Table,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        P: crate::run::interface::PlanInputs<S>,
+    {
+        let outcome = {
+            let right = run.buffers.as_ref().store.read(&owned);
+            self.finish_antijoin(run, node, args, left, &right, Some(&owned))
+        };
+        run.buffers.as_mut().store.release(owned);
+        outcome
+    }
+    /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
+    fn finish_restricted_anti_elided<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        id: PlanNodeId,
+        node: &BoundNode,
+        args: &AntijoinArguments,
+        left: &S::Table,
+        right: &impl TableRead,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: Tables,
+    {
+        let [left_shape, right_shape] = node.source_shapes.as_slice() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let left_read = buffers.as_ref().store.read(left);
+        let mut writer = temporary_writer(
+            buffers,
+            WriterSlot::Output(id),
+            &node.shape,
+            left_read.rows(),
+        )?;
+        let outcome = self.antijoin_with_elision(
+            args,
+            &left_read,
+            right,
+            crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes {
+                left: left_shape,
+                right: right_shape,
+            },
+            node.profile.file_domain,
+            &mut writer,
+        );
+        finish(&mut buffers.as_mut().store, writer, outcome)
+    }
 }

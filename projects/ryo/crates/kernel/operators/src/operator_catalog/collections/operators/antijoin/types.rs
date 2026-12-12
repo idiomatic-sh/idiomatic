@@ -120,3 +120,12 @@ pub(super) enum ScanDecision {
     /// Probe `right` via postings (`find`) or composite fallback.
     ProbeRight,
 }
+
+/// Shapes aligned with the left and right readers of one bound antijoin.
+#[derive(Clone, Copy)]
+pub(crate) struct AntijoinShapes<'a> {
+    /// Shape of the left input.
+    pub left: &'a ryo_table::Shape,
+    /// Shape of the right input.
+    pub right: &'a ryo_table::Shape,
+}

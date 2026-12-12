@@ -2,11 +2,15 @@
 
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::types::{PrefixFingerprint, PrefixMatcherId};
 use crate::prepare::types::{Gate, PlanNodeId, PreparedProgram, Producer, RelationInput};
-use crate::run::concepts::{prefix_eval, prefix_materialize, resources::interface::Resources};
+use crate::run::concepts::prefix::interface::PrefixExecution;
+use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
+use crate::run::concepts::prefix_union::interface::PrefixUnion as _;
+use crate::run::concepts::{prefix_eval, resources::interface::Resources};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, PrefixPassInput, TableHandle};
 use ryo_table::{Count, Tables};
@@ -378,83 +382,6 @@ where
     }
 }
 
-/// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
-pub(crate) fn try_materialize<S>(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
-where
-    S: Tables,
-{
-    if let crate::run::types::RunPhase::File(file) = inputs.phase()
-        && buffers
-            .as_ref()
-            .prefix_ref()
-            .is_some_and(|scratch| scratch.suspended_depth.0 == 0)
-    {
-        let prefix = &program.as_ref().prefix;
-        if let Some(binding) = prefix
-            .node_to_binding
-            .get(plan_index(node).0)
-            .and_then(Option::as_ref)
-        {
-            let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-            if let Some(matcher) = prefix.matchers.get(mid)
-                && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
-                    &matcher.plan
-            {
-                let Some(scratch) = buffers.as_ref().prefix_ref() else {
-                    return Ok(None);
-                };
-                let Some(&entry) = scratch.states.get(mid) else {
-                    return Ok(None);
-                };
-                if entry.epoch != scratch.file_epoch
-                    || scratch.evaluated_fingerprint != prefix.fingerprint
-                {
-                    return Ok(None);
-                }
-                let Some(extent) =
-                    crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-                        prefix,
-                        matcher,
-                        &mut |rel| inputs.native_extent(rel),
-                    )
-                else {
-                    return Ok(None);
-                };
-                if matches!(
-                    (entry.status, extent),
-                    (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-                ) {
-                    return Ok(Some(NodeTable::Empty));
-                }
-                if entry.status == MatcherEvalStatus::Fallback
-                    || binding.mode
-                        != crate::prepare::concepts::prefix::types::PrefixMaterializeMode::Direct
-                {
-                    return Ok(None);
-                }
-                let ctx = crate::run::concepts::prefix_union::service::UnionMaterialize {
-                    program,
-                    node,
-                    branches,
-                    extent,
-                    file,
-                };
-                return crate::run::concepts::prefix_union::service::materialize_union(
-                    &ctx, buffers, inputs, resources,
-                );
-            }
-        }
-    }
-    prefix_materialize::service::try_materialize(program, node, buffers, inputs, resources)
-}
-
 /// Clear per-file prefix state in O(1) without releasing cross-file caches.
 pub(crate) fn clear_file(scratch: &mut PrefixScratch) {
     let _epoch = prefix_eval::service::bump_file_epoch(scratch);
@@ -499,4 +426,82 @@ pub(crate) fn clear_request(scratch: &mut PrefixScratch) {
     scratch.root_matchers.clear();
     scratch.root_cache_fp = PrefixFingerprint(0);
     scratch.dispatch_cache = PrefixKindDispatch::default();
+}
+
+impl<Owner: OperationInstruments> PrefixExecution for Owner {
+    /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
+    fn try_materialize<S>(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> Result<Option<NodeTable<TableHandle<S::Table>>>, OperatorFault>
+    where
+        S: Tables,
+    {
+        if let crate::run::types::RunPhase::File(file) = inputs.phase()
+            && buffers
+                .as_ref()
+                .prefix_ref()
+                .is_some_and(|scratch| scratch.suspended_depth.0 == 0)
+        {
+            let prefix = &program.as_ref().prefix;
+            if let Some(binding) = prefix
+                .node_to_binding
+                .get(plan_index(node).0)
+                .and_then(Option::as_ref)
+            {
+                let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
+                if let Some(matcher) = prefix.matchers.get(mid)
+                    && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
+                        &matcher.plan
+                {
+                    let Some(scratch) = buffers.as_ref().prefix_ref() else {
+                        return Ok(None);
+                    };
+                    let Some(&entry) = scratch.states.get(mid) else {
+                        return Ok(None);
+                    };
+                    if entry.epoch != scratch.file_epoch
+                        || scratch.evaluated_fingerprint != prefix.fingerprint
+                    {
+                        return Ok(None);
+                    }
+                    let Some(extent) =
+                        crate::run::concepts::prefix_union::service::resolve_matcher_extent(
+                            prefix,
+                            matcher,
+                            &mut |rel| inputs.native_extent(rel),
+                        )
+                    else {
+                        return Ok(None);
+                    };
+                    if matches!(
+                        (entry.status, extent),
+                        (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+                    ) {
+                        return Ok(Some(NodeTable::Empty));
+                    }
+                    if entry.status == MatcherEvalStatus::Fallback
+                    || binding.mode
+                        != crate::prepare::concepts::prefix::types::PrefixMaterializeMode::Direct
+                {
+                    return Ok(None);
+                }
+                    let ctx = crate::run::concepts::prefix_union::types::UnionMaterialize {
+                        program,
+                        node,
+                        branches,
+                        extent,
+                        file,
+                    };
+                    return self.materialize_union(&ctx, buffers, inputs, resources);
+                }
+            }
+        }
+        self.materialize_prefix(program, node, buffers, inputs, resources)
+    }
 }

@@ -1,0 +1,34 @@
+//! Output specifications for materializing prefix matches.
+use crate::prepare::concepts::prefix::types::ChildCountSpec;
+use crate::prepare::concepts::prefix::types::PrefixDedup;
+use crate::prepare::concepts::prefix::types::PrefixOutCol;
+use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
+use crate::prepare::types::PlanNodeId;
+use crate::run::types::NativeExtent;
+use ryo_table::CellWord;
+use ryo_table::Count;
+use ryo_table::Shape;
+use ryo_tree::Presence;
+/// Output specification for materializing prefix hit tuples.
+pub(crate) struct WriteSpec<'a> {
+    /// Compiled prefix program supplying predicates and constant texts.
+    pub program: &'a SyntaxPrefixProgram,
+    /// Target plan node whose output slot receives the finalized table.
+    pub node: PlanNodeId,
+    /// Declared output schema.
+    pub shape: &'a Shape,
+    /// Output columns in physical table order.
+    pub output: &'a [PrefixOutCol],
+    /// Direct child-count specifications of the active `TreePattern` (empty for `SingleNode`).
+    pub child_counts: &'a [ChildCountSpec],
+    /// Number of `Position` words stored per hit tuple (`1..=MAX_PATTERN_REGS`).
+    pub stride: Count,
+    /// Whether output rows must be deduplicated in encounter order.
+    pub dedup: PrefixDedup,
+    /// Whether base text spans must be validated even when `Text` is not projected.
+    pub validate_base_text: Presence,
+    /// Active native tree extent (`Own` vs `Whole`).
+    pub extent: NativeExtent,
+    /// Active open file word.
+    pub file: CellWord,
+}

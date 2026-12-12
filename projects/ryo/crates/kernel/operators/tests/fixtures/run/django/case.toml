@@ -26,12 +26,14 @@ roles = ["expected"]
 sha256 = "f09c970e37404799325e7fadd85ab9e7aeebe7d9342acaa134c0c39a06c4dc14"
 
 [components]
+"item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
 prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"item.project" = 1
 "item.union" = 1
 # These three contracts use the same captured inputs and independent answer.
 # They exercise the admitted source, bound shape and catalog at their own public boundaries.
@@ -113,5 +115,17 @@ counts = {}
 [[points]]
 operation = "item.union"
 point = "ryo_operators::operator_catalog::collections::operators::union::item::union_many"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project"
+point = "ryo_operators::operator_catalog::collections::operators::project::item::project"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.project"
+point = "ryo_operators::operator_catalog::collections::operators::project::item::project"
 calls = 1
 counts = {}

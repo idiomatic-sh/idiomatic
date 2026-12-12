@@ -10,15 +10,15 @@ pub(crate) fn make<'a>(
     }
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
 pub(crate) struct ConcatItem;
 impl FunctionsItem for ConcatItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Concat;
-    const OPERATION: FunctionOperation = FunctionOperation::MakeText(|operands, scratch| {
+    scalar_operation!(MakeText(|operands, scratch| {
         make(operands.iter().copied(), scratch);
         Ok(())
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::CONCAT;
 }

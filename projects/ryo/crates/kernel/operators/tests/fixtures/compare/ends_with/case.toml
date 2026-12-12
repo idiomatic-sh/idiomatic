@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent ends_with bind invocation over captured symbol spellings."
+source = "src/compare/collections/functions/ends_with/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "ee36bddbcb3f659a68a68e8af05ee32cd34d78f48636f65d73f1701928e93171"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
+
+[components]
+"scalar.ends_with.bind" = "src/compare/collections/functions/ends_with/item.rs"
+
+[operations]
+"scalar.ends_with.bind" = 1
+
+[[points]]
+operation = "scalar.ends_with.bind"
+point = "ryo_operators::compare::collections::functions::ends_with::item::bind"
+calls = 1
+counts = {}

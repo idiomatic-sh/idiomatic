@@ -5,20 +5,22 @@ use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::{
-    compare, compare_cells, make_text, matched, read_row_cell, scalar_function, spelling,
-    spelling_id, test_scalar, verdict,
+    compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::kernels::concepts::execute::interface::StandardKernels as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
+use crate::kernels::concepts::keyed::interface::KeyedKernels as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
     SelectProbe,
 };
 use crate::kernels::concepts::keyed::service as keyed;
+use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
@@ -62,8 +64,17 @@ use std::cell::OnceCell;
 pub struct KernelsService<C, I> {
     /// Scalar evaluation supplied by the composition root.
     compare: C,
-    /// Observer supplied by the composition root.
-    instruments: I,
+    /// Scalar operations bound to the worker's selected instrumentation.
+    functions: crate::compare::service::ScalarFunctions<I>,
+}
+impl<C, I: Instruments>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for KernelsService<C, I>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        self.functions.instruments()
+    }
 }
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
@@ -355,7 +366,7 @@ pub(crate) fn compare_of<C, I>(service: &KernelsService<C, I>) -> &C {
 
 /// Borrow the observer installed on `service` for sibling concept trait impls.
 pub(crate) fn instruments_of<C, I>(service: &KernelsService<C, I>) -> &I {
-    &service.instruments
+    service.functions.instruments()
 }
 
 impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
@@ -363,7 +374,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     pub const fn new(compare: C, instruments: I) -> Self {
         Self {
             compare,
-            instruments,
+            functions: crate::compare::service::ScalarFunctions::new(instruments),
         }
     }
 
@@ -386,10 +397,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 let reader = if run.buffers.as_ref().fills.contains(&fact.relation) {
                     read_filled_fact(run.buffers, run.inputs, fact, slot)?
                 } else {
-                    let start = self.instruments.enter(crate::run::constants::FILL.into());
+                    let start = self
+                        .functions
+                        .instruments()
+                        .enter(crate::run::constants::FILL.into());
                     let filled =
                         fill_and_read_fact(run.buffers, run.inputs, run.resources, fact, slot);
-                    self.instruments
+                    self.functions
+                        .instruments()
                         .leave(start, &execute::fill_rows_count(&filled));
                     filled?
                 };
@@ -481,7 +496,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Store: Tables,
     {
         if let Some(span) = state.probe_span.take() {
-            self.instruments.leave(span, &[]);
+            self.functions.instruments().leave(span, &[]);
         }
     }
 
@@ -555,14 +570,15 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let item = scalar_function(*function);
+                let item =
+                    crate::compare::service::ScalarFunctions::<I>::scalar_function(*function);
                 match item.operation {
                     FunctionOperation::MakeText(write) => {
                         let mut values = Vec::with_capacity(arguments.len());
                         for argument in arguments {
                             values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
                         }
-                        make_text(write, &values, res)?
+                        self.functions.make_text(write, &values, res)?
                     }
                     FunctionOperation::Predicate(_) => {
                         let [left_arg, right_arg] = arguments.as_slice() else {
@@ -1129,7 +1145,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             }
         };
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
-            self.instruments
+            self.functions
+                .instruments()
                 .enter(crate::kernels::constants::SELECT_BAND.into())
         });
         let result = {
@@ -1157,7 +1174,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 &mut scratch,
             );
             if let Some(start) = band {
-                self.instruments.leave(start, &[]);
+                self.functions.instruments().leave(start, &[]);
             }
             finish_lazy(out, answer)?
         };
@@ -1430,7 +1447,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let next = if let Some(right_owned) = current {
             let out = {
                 let right_read = run.buffers.as_ref().store.read(&right_owned);
-                keyed::finish_restricted_anti_elided(
+                self.finish_restricted_anti_elided(
                     run.buffers,
                     id,
                     node,
@@ -1444,7 +1461,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         } else {
             let slot = OnceCell::new();
             match self.pull_ready(run, id, 1.into(), &slot) {
-                Ok(fallback) => keyed::finish_restricted_anti_elided(
+                Ok(fallback) => self.finish_restricted_anti_elided(
                     run.buffers,
                     id,
                     node,
@@ -2192,14 +2209,15 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(run, target.closure_id, 0.into(), &e_slot)?;
             let start = self
-                .instruments
+                .functions
+                .instruments()
                 .enter(crate::kernels::constants::ADJACENCY.into());
             let dest = select_kernel::index_seeded::<Store>(
                 &mut run.buffers.as_mut().graph,
                 &target,
                 &edges,
             );
-            self.instruments.leave(start, &[]);
+            self.functions.instruments().leave(start, &[]);
             select_kernel::finish_seeded_table(run, &target, &driving, &dest?)?;
             return Ok(KernelProgress::Done);
         }
@@ -2324,7 +2342,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     column,
                     keys,
                 };
-                keyed::apply_union_probe(&self.instruments, run.buffers, rt, mapping, &lhs, &rhs)?
+                self.apply_union_probe(run.buffers, rt, mapping, &lhs, &rhs)?
             }
             Form::Select(selection_key) => {
                 let count = node.producers.len();
@@ -2387,7 +2405,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         if state.probe_span.is_none() {
             state.probe_span = Some(
-                self.instruments
+                self.functions
+                    .instruments()
                     .enter(crate::kernels::constants::ANTI_PROBE.into()),
             );
             state.anti_phase = Some(AntiPhase::Probe { owner, args });
@@ -2428,7 +2447,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         let Some(frame) = state.anti_stack.pop() else {
                             return Err(OperatorFault::NotRun);
                         };
-                        current = Some(keyed::unwind_anti_frame(
+                        current = Some(self.unwind_anti_frame(
                             run.buffers,
                             frame,
                             current,
@@ -2440,7 +2459,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     if let Some(owned) = current {
                         self.leave_probe(state);
                         let left = execute::take_primary(run)?;
-                        keyed::finish_anti_owned(run, node, args, &left, owned)?;
+                        self.finish_anti_owned(run, node, args, &left, owned)?;
                         return Ok(KernelProgress::Done);
                     }
                     if let Some(id) = execute::missing_node(run, owner, 1.into())? {
@@ -2451,7 +2470,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     let right = self.pull_ready(run, owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = execute::take_primary(run)?;
-                    sets::finish_antijoin(run, node, args, &left, &right, slot.get())?;
+                    self.finish_antijoin(run, node, args, &left, &right, slot.get())?;
                     return Ok(KernelProgress::Done);
                 }
                 None => return Err(OperatorFault::NotRun),
@@ -2485,13 +2504,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
             let mut non_empty = Vec::with_capacity(2);
             if usize::from(left.rows()) > 0 {
-                non_empty.push(operators::union::item::UnionSource {
+                non_empty.push(operators::union::types::UnionSource {
                     input: 0.into(),
                     reader: left,
                 });
             }
             if usize::from(right.rows()) > 0 {
-                non_empty.push(operators::union::item::UnionSource {
+                non_empty.push(operators::union::types::UnionSource {
                     input: 1.into(),
                     reader: right,
                 });
@@ -2500,7 +2519,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            sets::union_many(&self.instruments, run, node, step, &non_empty)?;
+            self.union_many(run, node, step, &non_empty)?;
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
@@ -2533,7 +2552,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         for (&ord, slot) in active_ords.iter().zip(&handles) {
             let reader = self.pull_ready(run, owner, ord.into(), slot)?;
             if usize::from(reader.rows()) > 0 {
-                non_empty.push(operators::union::item::UnionSource {
+                non_empty.push(operators::union::types::UnionSource {
                     input: ord.into(),
                     reader,
                 });
@@ -2543,7 +2562,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        sets::union_many(&self.instruments, run, node, step, &non_empty)?;
+        self.union_many(run, node, step, &non_empty)?;
         Ok(KernelProgress::Done)
     }
 
@@ -2600,10 +2619,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 }
                 let source = execute::take_primary(run)?;
                 let start = self
-                    .instruments
+                    .functions
+                    .instruments()
                     .enter(crate::kernels::constants::RENDER.into());
                 let answer = unary::run_render(run, node, args, &source);
-                self.instruments.leave(start, &[]);
+                self.functions.instruments().leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
             }
@@ -2633,7 +2653,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         execute::push_extra(&mut extras, reader)?;
                     }
                 }
-                execute::run_standard(run, node, step, primary.as_ref(), extras)?;
+                self.run_standard(run, node, step, primary.as_ref(), extras)?;
                 Ok(KernelProgress::Done)
             }
         }

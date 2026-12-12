@@ -78,25 +78,22 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let rows: Vec<[String; 3]> =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
         let expected = std::str::from_utf8(capture.file("expected.capture")?)
-            .map_err(crate::suites::err)?
+            .map_err(err)?
             .lines()
             .map(|line| {
                 let (name, result) = line
                     .split_once('\t')
-                    .ok_or_else(|| crate::suites::err("bad original scalar answer"))?;
-                Ok((
-                    name.to_owned(),
-                    result.parse::<bool>().map_err(crate::suites::err)?,
-                ))
+                    .ok_or_else(|| err("bad original scalar answer"))?;
+                Ok((name.to_owned(), result.parse::<bool>().map_err(err)?))
             })
             .collect::<Result<Vec<_>, ReplayError>>()?;
-        if u64::try_from(rows.len()).map_err(crate::suites::err)?
+        if u64::try_from(rows.len()).map_err(err)?
             != capture.operation_count(<Self as ReplayCase<I>>::OPERATION)?
             || expected.len() != rows.len()
         {
-            return Err(crate::suites::err("original scalar case count differs"));
+            return Err(err("original scalar case count differs"));
         }
         Ok(Preparation {
             prepared: (CompareService::new(kit), rows),
@@ -119,14 +116,14 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
         Self::Prepared: 'a,
     {
         match actual {
-            Err(fault) => checks.check("bind-original-prefixes", Err(crate::suites::err(fault))),
+            Err(fault) => checks.check("bind-original-prefixes", Err(err(fault))),
             Ok(rows) => {
                 checks.check(
                     "original-answer-count",
                     if rows.len() == expected.len() {
                         Ok(())
                     } else {
-                        Err(crate::suites::err("scalar result length differs"))
+                        Err(err("scalar result length differs"))
                     },
                 );
                 for (want, got) in expected.iter().zip(rows) {
@@ -135,9 +132,7 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
                         if want == &got {
                             Ok(())
                         } else {
-                            Err(crate::suites::err(
-                                "answer differs from the original executor",
-                            ))
+                            Err(err("answer differs from the original executor"))
                         },
                     );
                 }
@@ -145,3 +140,211 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
         }
     }
 }
+
+use crate::{builder, suites::err, tables::TestTable};
+use ryo_operators as op;
+use ryo_replay::{ComponentKit, RecordingKit, Suite};
+use ryo_symbols::{Intern as _, Lookup as _};
+use std::{marker::PhantomData, path::Path};
+
+/// Typed selection shared by the capture, oracle and production caller.
+trait ScalarCase {
+    /// Closed compiler identifier supplied to the production port.
+    const FUNCTION: Function;
+    /// Independent replay selector.
+    const OPERATION: OperationId;
+}
+
+/// One binding and the subjects on which its result must be correct.
+#[derive(serde::Deserialize)]
+struct PredicateInput {
+    /// Constant right operand.
+    right: String,
+    /// Subjects evaluated against the completed binding.
+    subjects: Vec<String>,
+}
+
+/// Bind once with the selected kit. Evaluate the resulting predicate on independent subject spellings.
+struct PredicateReplay<T>(PhantomData<T>);
+impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = (CompareService<ComponentKit>, PredicateInput);
+    type Expected = Vec<bool>;
+    type Output<'a> = Result<Vec<bool>, op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let input: PredicateInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected: Vec<bool> =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?;
+        if input.subjects.is_empty() || input.subjects.len() != expected.len() {
+            return Err(err(
+                "every captured scalar subject needs an expected verdict",
+            ));
+        }
+        Ok(Preparation {
+            prepared: (CompareService::new(kit.component()), input),
+            expected,
+        })
+    }
+    fn run((service, input): &mut Self::Prepared) -> Self::Output<'_> {
+        let bound = service.bind(T::FUNCTION, input.right.as_bytes().into())?;
+        Ok(input
+            .subjects
+            .iter()
+            .map(|value| holds(&bound, value.as_bytes().into()) == op::PredicateOutcome::Holds)
+            .collect())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "bound-verdicts",
+            actual.map_err(err).and_then(|actual| {
+                if &actual == expected {
+                    Ok(())
+                } else {
+                    Err(err(format!("expected {expected:?}, got {actual:?}")))
+                }
+            }),
+        );
+    }
+}
+
+/// Restore one real select projection on materialized symbol columns so the kernel calls its text writer.
+struct TextReplay<T>(PhantomData<T>);
+impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = builder::Work<ComponentKit>;
+    type Expected = String;
+    type Output<'a> =
+        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let operands: Vec<String> =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected: String =
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?;
+        let mut dictionary =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let mut columns = Vec::new();
+        let mut row = Vec::new();
+        let mut arguments = Vec::new();
+        for (index, operand) in operands.iter().enumerate() {
+            let name: ryo_table::ColumnName = format!("operand{index}").into();
+            columns.push(ryo_table::ShapeColumn {
+                name: name.clone(),
+                kind: ryo_table::CellKind::Symbol,
+            });
+            row.push(u64::from(u32::from(
+                dictionary.intern(operand.as_bytes().into()),
+            )));
+            arguments.push(op::PlanExpression::Column(op::ExpressionColumn {
+                alias: op::SourceAlias::Unwritten,
+                column: name,
+            }));
+        }
+        let shape = ryo_table::Shape::from(columns);
+        let table = TestTable::from_rows(&shape, &[&row]);
+        let call = op::OperatorCall::Select(op::SelectArguments {
+            sources: vec![op::SelectSource {
+                step: 0.into(),
+                alias: op::SourceAlias::Unwritten,
+            }],
+            columns: op::SelectedColumns::Items(
+                vec![op::SelectItem {
+                    value: op::PlanExpression::Call(op::FunctionCall {
+                        function: T::FUNCTION,
+                        arguments,
+                    }),
+                    name: "answer".to_owned().into(),
+                }]
+                .into(),
+            ),
+            condition: op::RowCondition::Every,
+            probe: op::ProbeMark::Unmarked,
+            count: op::CountMark::Unmarked,
+        });
+        let prepared = builder::using_dictionary(
+            &[(&call, &[op::PlanInput::Supplied(0.into())])],
+            &[shape],
+            vec![table],
+            kit.component(),
+            dictionary,
+        )
+        .map_err(err)?;
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        Ok((builder::execute(state)?, &state.context.dictionary))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "projected-spelling",
+            actual.map_err(err).and_then(|(output, dictionary)| {
+                let op::NodeTable::Materialized(table) = output else {
+                    return Err(err("missing scalar output"));
+                };
+                let rows = table.rows_as_words();
+                let [row] = rows.as_slice() else {
+                    return Err(err("expected exactly one scalar output row"));
+                };
+                let [word] = row.as_slice() else {
+                    return Err(err("expected exactly one scalar output column"));
+                };
+                let value = u32::try_from(*word).map_err(err)?;
+                if u64::from(value) >= u64::from(dictionary.count()) {
+                    return Err(err("scalar returned an unknown symbol"));
+                }
+                let spelling: &[u8] = dictionary.text(value.into()).into();
+                if table.names().eq(["answer"]) && spelling == expected.as_bytes() {
+                    Ok(())
+                } else {
+                    Err(err(format!(
+                        "expected {expected:?}, decoded {:?}",
+                        String::from_utf8_lossy(spelling)
+                    )))
+                }
+            }),
+        );
+    }
+}
+
+/// Each selected operation has a distinct typed case and digest-pinned input/output.
+macro_rules! scalar_cases {
+    ($($case:ident($variant:ident, $directory:ident, $action:ident)),+ $(,)?) => {
+        $(struct $variant;
+        impl ScalarCase for $variant {
+            const FUNCTION: Function = Function::$variant;
+            const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
+        })+
+        pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+            $(suite.run::<$case<$variant>>(Capture::manifest(&root.join(stringify!($directory))))?;)+
+            Ok(())
+        }
+    };
+}
+scalar_cases!(
+    TextReplay(Camel, camel, write),
+    TextReplay(Concat, concat, write),
+    TextReplay(Kebab, kebab, write),
+    TextReplay(Lower, lower, write),
+    TextReplay(Pascal, pascal, write),
+    TextReplay(Snake, snake, write),
+    PredicateReplay(StartsWith, starts_with, bind),
+    PredicateReplay(EndsWith, ends_with, bind),
+    PredicateReplay(FloatTextGreaterOrEqual, float_text_gte, bind),
+    PredicateReplay(NumericGreaterOrEqual, numeric_gte, bind),
+    PredicateReplay(IntegerSuccessor, integer_successor, bind),
+    PredicateReplay(NaturalLess, natural_lt, bind),
+    PredicateReplay(GlobAny, glob_any, bind),
+    PredicateReplay(Matches, matches, bind),
+);

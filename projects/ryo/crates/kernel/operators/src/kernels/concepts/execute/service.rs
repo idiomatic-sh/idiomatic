@@ -1,12 +1,15 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
 use crate::kernels::concepts::axis::service as axis_kernel;
+use crate::kernels::concepts::execute::interface::StandardKernels;
 use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::traversal::service as traversal;
+use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::concepts::columns::service::position;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
@@ -503,178 +506,6 @@ where
     }
 }
 
-/// Run a unary operator over its already-opened primary `source` reader and publish its result.
-fn run_unary<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    step: &StepRecipe,
-    primary: Option<&S::Reader<'_>>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
-    R: Resources,
-{
-    let Some(source) = primary else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let Some(shape) = node.source_shapes.first() else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let file_domain = unary::effective_file_domain(run);
-    let phase = run.inputs.phase();
-    if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
-        let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-        let mut ctx = unary::UnaryContext {
-            phase,
-            file_domain,
-            resources: run.resources,
-        };
-        unary::execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
-        let result = ryo_table::TableWrite::finish(out);
-        publish(run, result);
-        return Ok(());
-    }
-    let result = {
-        let state = run.buffers.as_mut();
-        let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
-        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
-            return Err(OperatorFault::NotRun);
-        };
-        let mut out = lazy_writer_from(
-            &mut state.store,
-            prepared,
-            unary::lazy_room(&node.call, source.rows()),
-        );
-        let mut ctx = unary::UnaryContext {
-            phase,
-            file_domain,
-            resources: run.resources,
-        };
-        let mut scratch = unary::UnaryScratch {
-            graph: &mut state.graph,
-            projected: &mut state.projected,
-            numbers: &mut state.numbers,
-        };
-        let outcome = unary::execute_unary::<S, R>(
-            &mut ctx,
-            &mut scratch,
-            &node.call,
-            step,
-            source,
-            shape,
-            &mut out,
-        );
-        finish_lazy(out, outcome)?
-    };
-    publish_optional(run, result);
-    Ok(())
-}
-
-/// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
-pub(crate) fn run_standard<'r, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    step: &StepRecipe,
-    primary: Option<&S::Reader<'_>>,
-    extras: [Option<S::Reader<'r>>; 3],
-) -> Result<(), OperatorFault>
-where
-    S: Tables + 'r,
-    P: PlanInputs<S>,
-    R: Resources,
-{
-    match &node.call {
-        Call::Rows(_) => sets::rows(run, step),
-        Call::Intersection(_) | Call::Difference(_) => {
-            let hit = if matches!(node.call, Call::Intersection(_)) {
-                RowHit::Hit
-            } else {
-                RowHit::Miss
-            };
-            let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
-                return Err(OperatorFault::MissingInput);
-            };
-            sets::membership(run, step, left, right, hit)
-        }
-        Call::SubtreeClass(args) => {
-            let Some(input) = primary else {
-                return Err(OperatorFault::MissingInput);
-            };
-            match &extras {
-                [None, None, None] => traversal::subtree_class(run, node, args, input, None),
-                [Some(edges), Some(nodes), Some(leaves)] => traversal::subtree_class(
-                    run,
-                    node,
-                    args,
-                    input,
-                    Some(SubtreeTables {
-                        edges,
-                        nodes,
-                        leaves,
-                    }),
-                ),
-                _ => Err(OperatorFault::MissingInput),
-            }
-        }
-        Call::OrderedDfs(args) => {
-            let (Some(roots), [Some(edges), None, None]) = (primary, &extras) else {
-                return Err(OperatorFault::MissingInput);
-            };
-            traversal::ordered_dfs(run, node, args, roots, edges)
-        }
-        Call::Worklist(args) => {
-            let roots_pos = position(&args.written_inputs, args.from)?;
-            let edges_pos = position(&args.written_inputs, args.edges)?;
-            let lattice_pos = position(&args.written_inputs, args.lattice)?;
-            let [Some(edges), Some(lattice), Some(roots)] = &extras else {
-                return Err(OperatorFault::MissingInput);
-            };
-            traversal::worklist(
-                run,
-                node,
-                args,
-                [roots_pos, edges_pos, lattice_pos],
-                [roots, edges, lattice],
-            )
-        }
-        Call::Axis(args) => {
-            let Some(source) = primary else {
-                return Err(OperatorFault::MissingInput);
-            };
-            let [domain, edge_rows, _] = extras;
-            run_axis(run, node, args, source, domain, edge_rows)
-        }
-        Call::Base(_)
-        | Call::AsOf(_)
-        | Call::OrderedMatch(_)
-        | Call::Select(_)
-        | Call::Antijoin(_)
-        | Call::RenderSyntax(_)
-        | Call::Union(_) => Err(OperatorFault::WrongOperation),
-        Call::Capture(_)
-        | Call::Closure(_)
-        | Call::Cycles(_)
-        | Call::Extend(_)
-        | Call::FitsRendered(_)
-        | Call::Follow(_)
-        | Call::GroupCount(_)
-        | Call::GroupDigest(_)
-        | Call::GroupMax(_)
-        | Call::GroupMin(_)
-        | Call::GroupOrdinal(_)
-        | Call::Order(_)
-        | Call::Prefixes(_)
-        | Call::Project(_)
-        | Call::Rank(_)
-        | Call::Replace(_)
-        | Call::SourceMatches(_)
-        | Call::SpanBetween(_)
-        | Call::SpanBounds(_)
-        | Call::Words(_) => run_unary(run, node, step, primary),
-    }
-}
-
 /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
 fn run_axis<'r, D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -746,4 +577,180 @@ where
     };
     publish_optional(run, result);
     Ok(())
+}
+
+impl<Owner: OperationInstruments> StandardKernels for Owner {
+    /// Run a unary operator over its already-opened primary `source` reader and publish its result.
+    fn run_unary<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        primary: Option<&S::Reader<'_>>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        let Some(source) = primary else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let Some(shape) = node.source_shapes.first() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let file_domain = unary::effective_file_domain(run);
+        let phase = run.inputs.phase();
+        if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
+            let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
+            let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                shape,
+                phase,
+                file_domain,
+                resources: run.resources,
+            };
+            unary::execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
+            let result = ryo_table::TableWrite::finish(out);
+            publish(run, result);
+            return Ok(());
+        }
+        let result = {
+            let state = run.buffers.as_mut();
+            let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+            let Some(prepared) = state.prepared_shapes.get(slot.0) else {
+                return Err(OperatorFault::NotRun);
+            };
+            let mut out = lazy_writer_from(
+                &mut state.store,
+                prepared,
+                unary::lazy_room(&node.call, source.rows()),
+            );
+            let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                shape,
+                phase,
+                file_domain,
+                resources: run.resources,
+            };
+            let mut scratch = crate::kernels::concepts::unary::types::UnaryScratch {
+                graph: &mut state.graph,
+                projected: &mut state.projected,
+                numbers: &mut state.numbers,
+            };
+            let outcome = self.execute_unary::<S, R>(
+                &mut ctx,
+                &mut scratch,
+                &node.call,
+                step,
+                source,
+                &mut out,
+            );
+            finish_lazy(out, outcome)?
+        };
+        publish_optional(run, result);
+        Ok(())
+    }
+    /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
+    fn run_standard<'r, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        primary: Option<&S::Reader<'_>>,
+        extras: [Option<S::Reader<'r>>; 3],
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables + 'r,
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        match &node.call {
+            Call::Rows(_) => sets::rows(run, step),
+            Call::Intersection(_) | Call::Difference(_) => {
+                let hit = if matches!(node.call, Call::Intersection(_)) {
+                    RowHit::Hit
+                } else {
+                    RowHit::Miss
+                };
+                let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                sets::membership(run, step, left, right, hit)
+            }
+            Call::SubtreeClass(args) => {
+                let Some(input) = primary else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                match &extras {
+                    [None, None, None] => traversal::subtree_class(run, node, args, input, None),
+                    [Some(edges), Some(nodes), Some(leaves)] => traversal::subtree_class(
+                        run,
+                        node,
+                        args,
+                        input,
+                        Some(SubtreeTables {
+                            edges,
+                            nodes,
+                            leaves,
+                        }),
+                    ),
+                    _ => Err(OperatorFault::MissingInput),
+                }
+            }
+            Call::OrderedDfs(args) => {
+                let (Some(roots), [Some(edges), None, None]) = (primary, &extras) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                traversal::ordered_dfs(run, node, args, roots, edges)
+            }
+            Call::Worklist(args) => {
+                let roots_pos = position(&args.written_inputs, args.from)?;
+                let edges_pos = position(&args.written_inputs, args.edges)?;
+                let lattice_pos = position(&args.written_inputs, args.lattice)?;
+                let [Some(edges), Some(lattice), Some(roots)] = &extras else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                traversal::worklist(
+                    run,
+                    node,
+                    args,
+                    [roots_pos, edges_pos, lattice_pos],
+                    [roots, edges, lattice],
+                )
+            }
+            Call::Axis(args) => {
+                let Some(source) = primary else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let [domain, edge_rows, _] = extras;
+                run_axis(run, node, args, source, domain, edge_rows)
+            }
+            Call::Base(_)
+            | Call::AsOf(_)
+            | Call::OrderedMatch(_)
+            | Call::Select(_)
+            | Call::Antijoin(_)
+            | Call::RenderSyntax(_)
+            | Call::Union(_) => Err(OperatorFault::WrongOperation),
+            Call::Capture(_)
+            | Call::Closure(_)
+            | Call::Cycles(_)
+            | Call::Extend(_)
+            | Call::FitsRendered(_)
+            | Call::Follow(_)
+            | Call::GroupCount(_)
+            | Call::GroupDigest(_)
+            | Call::GroupMax(_)
+            | Call::GroupMin(_)
+            | Call::GroupOrdinal(_)
+            | Call::Order(_)
+            | Call::Prefixes(_)
+            | Call::Project(_)
+            | Call::Rank(_)
+            | Call::Replace(_)
+            | Call::SourceMatches(_)
+            | Call::SpanBetween(_)
+            | Call::SpanBounds(_)
+            | Call::Words(_) => self.run_unary(run, node, step, primary),
+        }
+    }
 }

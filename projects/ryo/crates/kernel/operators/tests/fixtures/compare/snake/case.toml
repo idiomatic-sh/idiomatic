@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent snake write invocation over captured symbol spellings."
+source = "src/compare/collections/functions/snake/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "d4bc8d14e00134d18d7ce578e6e2d24004ef41c30f2b72c9d2a3e876b398e557"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "6cbb26eae600d213d69eddba621a311750fbc83144d58d3596e593eb965958d0"
+
+[components]
+"scalar.snake.write" = "src/compare/collections/functions/snake/item.rs"
+
+[operations]
+"scalar.snake.write" = 1
+
+[[points]]
+operation = "scalar.snake.write"
+point = "ryo_operators::compare::collections::functions::snake::item::write"
+calls = 1
+counts = {}

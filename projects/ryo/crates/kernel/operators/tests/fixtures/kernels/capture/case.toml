@@ -15,7 +15,11 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "6f5ab4acf3734da0e47637ebbd2d9843bc2ee6009934fb2ff4beef03027c7819"
 
+[components]
+"item.capture" = "src/operator_catalog/collections/operators/capture/item.rs"
+
 [operations]
+"item.capture" = 1
 capture = 1
 
 [[points]]
@@ -36,3 +40,15 @@ operation = "capture"
 point = "operators.kernel.capture"
 calls = 1
 counts = { rows_in = 16, rows_out = 60 }
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::operator_catalog::collections::operators::capture::item::run"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.capture"
+point = "ryo_operators::operator_catalog::collections::operators::capture::item::run"
+calls = 1
+counts = {}

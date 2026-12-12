@@ -6,6 +6,7 @@ use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, StepScope};
 use crate::run::concepts::inputs::service::{
     fill_and_read_fact, lent_relation, read_filled_fact, read_held, stored,
 };
+use crate::run::concepts::prefix::interface::PrefixExecution as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
 use crate::run::service::{counted, install, instruments_of, kernels_of, rows, stops_of, table};
@@ -283,9 +284,8 @@ macro_rules! evaluate_demanded {
                 return Ok(());
             }
             if excluded.is_none()
-                && let Some(output) = crate::run::concepts::prefix::service::try_materialize(
-                    $program, $node, $buffers, $inputs, $resources,
-                )?
+                && let Some(output) =
+                    $self.try_materialize($program, $node, $buffers, $inputs, $resources)?
             {
                 install($buffers, $node, output, lifetime);
                 counted($buffers, $node);
