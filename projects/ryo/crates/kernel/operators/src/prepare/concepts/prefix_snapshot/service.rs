@@ -396,81 +396,94 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         prefix: &SyntaxPrefixProgram,
         pools: &mut PoolEncoder,
     ) -> SyntaxPrefixSnapshot {
-        let byte_predicates = prefix
-            .predicates
-            .iter()
-            .map(|pred| match pred {
-                BytePredicate::Eq(bytes) => {
-                    BytePredicateSnapshot::Eq(SnapshotBytes(bytes.0.to_vec()))
-                }
-                BytePredicate::Ne(bytes) => {
-                    BytePredicateSnapshot::Ne(SnapshotBytes(bytes.0.to_vec()))
-                }
-                BytePredicate::InSet(items) => BytePredicateSnapshot::InSet(
-                    items
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::snapshot_prefix)).into(),
+            || {
+                let byte_predicates = prefix
+                    .predicates
+                    .iter()
+                    .map(|pred| match pred {
+                        BytePredicate::Eq(bytes) => {
+                            BytePredicateSnapshot::Eq(SnapshotBytes(bytes.0.to_vec()))
+                        }
+                        BytePredicate::Ne(bytes) => {
+                            BytePredicateSnapshot::Ne(SnapshotBytes(bytes.0.to_vec()))
+                        }
+                        BytePredicate::InSet(items) => BytePredicateSnapshot::InSet(
+                            items
+                                .iter()
+                                .map(|item| SnapshotBytes(item.0.to_vec()))
+                                .collect(),
+                        ),
+                        BytePredicate::NotInSet(items) => BytePredicateSnapshot::NotInSet(
+                            items
+                                .iter()
+                                .map(|item| SnapshotBytes(item.0.to_vec()))
+                                .collect(),
+                        ),
+                        BytePredicate::StartsWith(bytes) => {
+                            BytePredicateSnapshot::StartsWith(SnapshotBytes(bytes.0.to_vec()))
+                        }
+                        BytePredicate::EndsWith(bytes) => {
+                            BytePredicateSnapshot::EndsWith(SnapshotBytes(bytes.0.to_vec()))
+                        }
+                        BytePredicate::Regex(regex) => BytePredicateSnapshot::Regex(intern_regex(
+                            pools,
+                            PatternString(regex.as_str().to_owned()),
+                        )),
+                        BytePredicate::Glob(glob) => {
+                            BytePredicateSnapshot::Glob(intern_glob(pools, glob))
+                        }
+                    })
+                    .collect();
+                let const_texts = prefix
+                    .texts
+                    .iter()
+                    .map(|text| SnapshotBytes(text.0.to_vec()))
+                    .collect();
+                let matchers = snap_matchers(&prefix.matchers);
+                let node_bindings = prefix
+                    .node_to_binding
+                    .iter()
+                    .map(|entry| match entry {
+                        None => OptionalNodeBinding::Absent,
+                        Some(binding) => OptionalNodeBinding::Bound(PrefixNodeBindingSnapshot {
+                            bound_matcher: MatcherIndex(binding.matcher.0),
+                            bound_output: binding
+                                .output
+                                .iter()
+                                .copied()
+                                .map(snap_out_col)
+                                .collect(),
+                            bound_dedup: snap_dedup(binding.dedup),
+                            bound_mode: snap_mode(binding.mode),
+                        }),
+                    })
+                    .collect();
+                let node_matchers = prefix
+                    .node_to_matcher
+                    .iter()
+                    .map(|entry| match entry {
+                        None => OptionalMatcherIndex::Absent,
+                        Some(id) => OptionalMatcherIndex::Matcher(MatcherIndex(id.0)),
+                    })
+                    .collect();
+                SyntaxPrefixSnapshot {
+                    prefix_fingerprint: PrefixFingerprintValue(prefix.fingerprint.0),
+                    kind_words: prefix
+                        .kind_words_snapshot
                         .iter()
-                        .map(|item| SnapshotBytes(item.0.to_vec()))
+                        .map(|word| SnapshotWord(word.0))
                         .collect(),
-                ),
-                BytePredicate::NotInSet(items) => BytePredicateSnapshot::NotInSet(
-                    items
-                        .iter()
-                        .map(|item| SnapshotBytes(item.0.to_vec()))
-                        .collect(),
-                ),
-                BytePredicate::StartsWith(bytes) => {
-                    BytePredicateSnapshot::StartsWith(SnapshotBytes(bytes.0.to_vec()))
+                    byte_predicates,
+                    const_texts,
+                    matchers,
+                    node_bindings,
+                    node_matchers,
                 }
-                BytePredicate::EndsWith(bytes) => {
-                    BytePredicateSnapshot::EndsWith(SnapshotBytes(bytes.0.to_vec()))
-                }
-                BytePredicate::Regex(regex) => BytePredicateSnapshot::Regex(intern_regex(
-                    pools,
-                    PatternString(regex.as_str().to_owned()),
-                )),
-                BytePredicate::Glob(glob) => BytePredicateSnapshot::Glob(intern_glob(pools, glob)),
-            })
-            .collect();
-        let const_texts = prefix
-            .texts
-            .iter()
-            .map(|text| SnapshotBytes(text.0.to_vec()))
-            .collect();
-        let matchers = snap_matchers(&prefix.matchers);
-        let node_bindings = prefix
-            .node_to_binding
-            .iter()
-            .map(|entry| match entry {
-                None => OptionalNodeBinding::Absent,
-                Some(binding) => OptionalNodeBinding::Bound(PrefixNodeBindingSnapshot {
-                    bound_matcher: MatcherIndex(binding.matcher.0),
-                    bound_output: binding.output.iter().copied().map(snap_out_col).collect(),
-                    bound_dedup: snap_dedup(binding.dedup),
-                    bound_mode: snap_mode(binding.mode),
-                }),
-            })
-            .collect();
-        let node_matchers = prefix
-            .node_to_matcher
-            .iter()
-            .map(|entry| match entry {
-                None => OptionalMatcherIndex::Absent,
-                Some(id) => OptionalMatcherIndex::Matcher(MatcherIndex(id.0)),
-            })
-            .collect();
-        SyntaxPrefixSnapshot {
-            prefix_fingerprint: PrefixFingerprintValue(prefix.fingerprint.0),
-            kind_words: prefix
-                .kind_words_snapshot
-                .iter()
-                .map(|word| SnapshotWord(word.0))
-                .collect(),
-            byte_predicates,
-            const_texts,
-            matchers,
-            node_bindings,
-            node_matchers,
-        }
+            },
+        )
     }
 }
 

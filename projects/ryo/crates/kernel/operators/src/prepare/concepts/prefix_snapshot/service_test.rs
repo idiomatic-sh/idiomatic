@@ -84,10 +84,17 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
     assert_ne!(restored.fingerprint.0, 42_u64);
 
     let mut pools = PoolEncoder::default();
+    let kit = instrumentation::recording::Recorder::default();
     let round_tripped =
-        crate::PreparedSnapshots::new(instrumentation::Off).snapshot_prefix(&restored, &mut pools);
+        crate::PreparedSnapshots::new(kit.clone()).snapshot_prefix(&restored, &mut pools);
     snap.prefix_fingerprint = PrefixFingerprintValue(restored.fingerprint.0);
     assert_eq!(round_tripped, snap);
+    let recorded = kit.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix"].calls,
+        1
+    );
 
     let mut bad = snap;
     bad.node_bindings = vec![OptionalNodeBinding::Bound(PrefixNodeBindingSnapshot {
