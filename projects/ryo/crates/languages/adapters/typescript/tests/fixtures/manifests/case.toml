@@ -179,6 +179,7 @@ roles = ["expected"]
 sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 
 [components]
+"manifests.links_demand" = "src/domain/manifests/service.rs"
 "catalogs.resolve" = "src/domain/catalogs/service.rs"
 "packages.assemble" = "src/domain/packages/service.rs"
 "links.resolve" = "src/domain/links/service.rs"
@@ -198,6 +199,7 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"manifests.links_demand" = 1
 "catalogs.resolve" = 1
 "packages.assemble" = 1
 "links.resolve" = 1
@@ -217,6 +219,7 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"manifests.links_demand" = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand"
 "catalogs.resolve" = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
 "packages.assemble" = "ryo_typescript::domain::packages::service::PackageAssembler.assembled"
 "links.resolve" = "ryo_typescript::domain::links::service::LinkResolver.linked"
@@ -320,6 +323,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"manifests.links_demand" = ["project-answer"]
 "catalogs.resolve" = ["project-answer"]
 "packages.assemble" = ["project-answer"]
 "links.resolve" = ["project-answer"]
@@ -353,5 +357,11 @@ counts = {}
 [[points]]
 operation = "catalogs.resolve"
 point = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifests.links_demand"
+point = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand"
 calls = 1
 counts = {}

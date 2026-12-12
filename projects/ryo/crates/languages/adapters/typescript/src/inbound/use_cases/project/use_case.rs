@@ -43,6 +43,8 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
 pub(crate) struct ProjectPorts<R, N, I> {
+    /// Select whether project resolution must link source imports.
+    pub(crate) manifests: ManifestsService<I>,
     /// Assembles package facts from all manifest readers.
     pub(crate) packages: PackageAssembler<I>,
     /// Resolves dependencies against workspace catalogs.
@@ -130,7 +132,7 @@ where
             .refused
             .sort_by(|left, right| left.path.as_ref().cmp(right.path.as_ref()));
         let refused = packages.refused.clone();
-        let derived = if ManifestsService.links_demand(request.wanted) == LinksDemand::Needed {
+        let derived = if self.ports.manifests.links_demand(request.wanted) == LinksDemand::Needed {
             let mut notes = Vec::with_capacity(request.notes.len());
             for &bytes in request.notes {
                 if let Ok(note) = self.ports.notes.note_in(bytes) {

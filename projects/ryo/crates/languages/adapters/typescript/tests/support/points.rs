@@ -211,11 +211,12 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
+    // The project linker binary-searches the inventory. Keep notes in matching path order.
     let sources: [(&str, &[u8]); 4] = [
-        ("src/index.ts", b"import { helper } from './helper';\nexport function run(): number { return helper(); }\n"),
-        ("src/helper.ts", b"export function helper(): number { return 1; }\n"),
         ("src/App.vue", b"<template><p>hi</p></template>\n<script lang=\"ts\">\nexport const x: number = 1;\n</script>\n"),
         ("src/Card.svelte", include_bytes!("../fixtures/relations/embedded/input.svelte")),
+        ("src/helper.ts", b"export function helper(): number { return 1; }\n"),
+        ("src/index.ts", b"import { helper } from './helper';\nexport function run(): number { return helper(); }\n"),
     ];
     let mut notes = Vec::with_capacity(sources.len() + 1);
     notes.push(Bytes::default());
@@ -252,10 +253,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     }];
     let files = [
         FilePath::from("package.json".to_owned()),
-        FilePath::from("src/index.ts".to_owned()),
-        FilePath::from("src/helper.ts".to_owned()),
         FilePath::from("src/App.vue".to_owned()),
         FilePath::from("src/Card.svelte".to_owned()),
+        FilePath::from("src/helper.ts".to_owned()),
+        FilePath::from("src/index.ts".to_owned()),
     ];
     let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let wanted = [
@@ -274,6 +275,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         notes: &note_slices,
         wanted: &wanted,
     };
+    check_link_demand(&req)?;
     let mut proj_symbols = Symbols::default();
     let mut out = Collect::default();
     let resolved = linked
@@ -534,6 +536,53 @@ fn check_writer_batches<const N: usize>(
             .flat_map(|(_, point)| [point, point])
             .collect();
         assert_eq!(actual, ordered, "one writer per request for {source}");
+    }
+    Ok(())
+}
+
+/// Only source readers should trigger the import linker, after a single demand check.
+fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
+    let demand = PointName::from(
+        "ryo_typescript::domain::manifests::service::ManifestsService.links_demand",
+    );
+    let link = PointName::from("ryo_typescript::domain::links::service::LinkResolver.linked");
+    for (relation, points) in [
+        (Relation::FilePackage, &[demand][..]),
+        (Relation::SourceDependency, &[demand, link][..]),
+        (Relation::AnalyzedSource, &[demand, link][..]),
+    ] {
+        let log = PointLog::default();
+        let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+        let req = ProjectRequest {
+            wanted: &[relation],
+            ..*request
+        };
+        let mut out = Collect::default();
+        let resolved = linked
+            .project()
+            .project(&req, &mut Symbols::default(), &mut out)
+            .map_err(|err| format!("select {relation:?}: {err}"))?;
+        assert!(
+            resolved.refused.is_empty(),
+            "unexpected project refusal for {relation:?}"
+        );
+        assert!(
+            out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+            "missing {relation:?} rows"
+        );
+        let observed: Vec<_> = log
+            .snapshot()?
+            .into_iter()
+            .filter(|event| {
+                let (Event::Enter(point) | Event::Leave(point)) = event;
+                *point == demand || *point == link
+            })
+            .collect();
+        let expected: Vec<_> = points
+            .iter()
+            .flat_map(|&point| [Event::Enter(point), Event::Leave(point)])
+            .collect();
+        assert_eq!(observed, expected, "project phases for {relation:?}");
     }
     Ok(())
 }

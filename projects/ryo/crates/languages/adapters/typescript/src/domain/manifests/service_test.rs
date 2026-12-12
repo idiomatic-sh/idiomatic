@@ -31,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(wanted: Input) -> Value {
-    ManifestsService.links_demand(wanted)
+    ManifestsService::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
 }
 
 #[test]

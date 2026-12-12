@@ -32,6 +32,7 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     ProjectContract::new(
         QuietKit,
         ProjectPorts {
+            manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
             packages: PackagesService.assembler(QuietKit),
             catalogs: CatalogsService.resolver(QuietKit),
             links: LinksService.resolver(QuietKit),

@@ -204,6 +204,7 @@ where
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
+            manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
             packages: PackagesService.assembler(instruments.clone()),
             catalogs: CatalogsService.resolver(instruments.clone()),
             links: LinksService.resolver(instruments.clone()),
