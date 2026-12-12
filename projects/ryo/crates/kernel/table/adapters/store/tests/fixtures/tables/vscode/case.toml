@@ -23,9 +23,9 @@ sha256 = "b3b6cb1a6209cce1c23b69201dc61638248e464ce756a142168ebe751eea2375"
 
 # Expected ordinary batch widths, from the original capture's column kind vectors.
 [[files]]
-path = "pool-expected-widths.json"
+path = "pool-expected-widths.txt"
 roles = ["expected"]
-sha256 = "08a45c60e24390f3bb2d64dc9e55d5937ee81f4d47a160f6942605cfc60ca548"
+sha256 = "2f2a88d2df18d473b92ac3ad7ad8a410a41ad1c3b68db9b122255a2363a60cd6"
 
 [components]
 "store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"

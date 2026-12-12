@@ -19,7 +19,7 @@ use std::thread::ThreadId;
 
 impl PoolColumns {
     /// Number of column buffers currently held by the batch.
-    #[must_use]
+    #[must_use = "read the width to determine how many column buffers this batch holds"]
     pub fn width(&self) -> Count {
         Count::from(self.columns.len())
     }

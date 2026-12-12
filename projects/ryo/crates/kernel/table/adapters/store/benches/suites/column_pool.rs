@@ -104,11 +104,16 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let prepared = prepare_pool(capture, kit, <Self as ReplayCase<I>>::OPERATION)?;
-        let widths: Vec<usize> = serde_json::from_slice(capture.file("pool-expected-widths.json")?)
-            .map_err(|error| ReplayError::new(format!("invalid expected pool widths: {error}")))?;
+        let text = std::str::from_utf8(capture.file("pool-expected-widths.txt")?)
+            .map_err(|error| ReplayError::new(format!("invalid pool width text: {error}")))?;
+        let expected = text
+            .lines()
+            .map(|line| line.parse::<usize>().map(Count::from))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| ReplayError::new(format!("invalid expected pool width: {error}")))?;
         let output = Vec::with_capacity(prepared.widths.len());
         Ok(Preparation {
-            expected: widths.into_iter().map(Count::from).collect(),
+            expected,
             prepared: (prepared, output),
         })
     }
