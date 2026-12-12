@@ -73,3 +73,10 @@ point = "ryo_operators::kernels::concepts::unary::service::execute_unary"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

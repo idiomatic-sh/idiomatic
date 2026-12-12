@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
 
 [components]
+"run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/resources/service.rs"
 "kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
 "prepare.graph" = "src/prepare/concepts/binding/service.rs"
@@ -37,6 +38,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"run.resolve-input" = 1
 "run.first-rows" = 1
 "kernel.bind-project" = 1
 "prepare.graph" = 1
@@ -202,3 +204,24 @@ operation = "item.project"
 point = "ryo_operators::run::concepts::resources::service::first_rows"
 calls = 1
 counts = { rows_out = 9 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "union"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "run.resolve-input"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
