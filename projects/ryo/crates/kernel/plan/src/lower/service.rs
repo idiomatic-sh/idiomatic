@@ -544,3 +544,12 @@ pub fn node(nodes: &StepNodes, binding: BindingNumber, step: StepNumber) -> Plan
     let steps = std::ops::Index::index(&nodes.as_ref().bindings, &binding);
     *std::ops::Index::index(steps, usize::from(step))
 }
+
+/// Borrow the ordered [`PlanNodeId`] list for `binding`, if present in `nodes`.
+#[must_use = "Remap or inspect the binding's merged node addresses."]
+pub fn binding_nodes(nodes: &StepNodes, binding: BindingNumber) -> super::types::BindingNodes<'_> {
+    match nodes.as_ref().bindings.get(&binding) {
+        Some(list) => super::types::BindingNodes::Present(list.as_slice()),
+        None => super::types::BindingNodes::Absent,
+    }
+}

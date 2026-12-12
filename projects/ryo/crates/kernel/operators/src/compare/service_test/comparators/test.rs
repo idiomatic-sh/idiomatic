@@ -247,7 +247,7 @@ fn compares_with_the_current_rows_pattern() {
             &[0.into()],
             &mut worker
         ),
-        Err(crate::OperatorFault::InvalidPattern { .. })
+        Err(crate::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
         SOURCE,

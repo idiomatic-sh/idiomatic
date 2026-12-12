@@ -110,7 +110,7 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
     for _file in 0_u8..2 {
         assert!(matches!(
             builder::execute(&mut work),
-            Err(crate::OperatorFault::InvalidPattern { .. })
+            Err(crate::OperatorFault::InvalidPattern(_))
         ));
         assert_eq!(prepared(), (1, 1), "the shared refused literal was rebound");
         ended(&mut work.worker);

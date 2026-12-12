@@ -62,7 +62,7 @@ fn refused_filter_has_no_partial_answer() {
         let error = output(&mut w, tail).unwrap_err();
         assert!(matches!(rows(&w.worker, tail.into()), NodeRows::Absent));
         assert!(
-            matches!(&error,OperatorFault::InvalidPattern{pattern,reason} if pattern.as_ref()=="[" && reason.as_ref().contains("unclosed character class")),
+            matches!(&error,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="[" && detail.reason.as_ref().contains("unclosed character class")),
             "{error:?}"
         );
         let source = output(&mut w, 0).unwrap();
@@ -125,17 +125,17 @@ fn malformed_join_precedes_later_work() {
         .unwrap();
         let last = u32::try_from(calls.len() - 1).unwrap();
         let refusal = output(&mut work, last).unwrap_err();
-        let OperatorFault::NoColumnNamed { name, .. } = &refusal else {
+        let OperatorFault::NoColumnNamed(detail) = &refusal else {
             panic!("{refusal:?}");
         };
-        let bad = name.as_ref();
+        let bad = detail.name.as_ref();
         crate::cases::check(SOURCE, case, &"missing50", &bad);
         // Downstream static validation takes precedence, but the independently demanded upstream faults too.
         let selected_rows = output(&mut work, 0).unwrap();
         assert_eq!(selected_rows.len(), if middle_fault { 124 } else { 2 });
         let join_fault = output(&mut work, 1).unwrap_err();
         assert!(
-            matches!(&join_fault, OperatorFault::NoColumnNamed{name: bad_key,..} if bad_key.as_ref()=="missing99"),
+            matches!(&join_fault, OperatorFault::NoColumnNamed(join_detail) if join_detail.name.as_ref()=="missing99"),
             "{join_fault:?}"
         );
         assert!(matches!(rows(&work.worker, 1.into()), NodeRows::Absent));
@@ -184,7 +184,7 @@ fn upstream_probe_visits_all_pairs() {
     .unwrap();
     let refused = output(&mut w, 2).unwrap_err();
     assert!(
-        matches!(&refused,OperatorFault::InvalidPattern{pattern,..} if pattern.as_ref()=="["),
+        matches!(&refused,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="["),
         "{refused:?}"
     );
     let pairs = output(&mut w, 1).unwrap();
@@ -221,9 +221,10 @@ fn unavailable_later_relation_is_unread() {
     ];
     let mut bad = file(&calls, &["["], [("[", 0)], instrumentation::Off).unwrap();
     let refusal = output(&mut bad, 3).unwrap_err();
-    let OperatorFault::InvalidPattern { pattern, .. } = refusal else {
+    let OperatorFault::InvalidPattern(detail) = refusal else {
         panic!("{refusal:?}");
     };
+    let pattern = detail.pattern;
     assert!(matches!(rows(&bad.worker, 0.into()), NodeRows::Absent));
     let mut good = file(&calls, &["a"], [("a", 0)], instrumentation::Off).unwrap();
     assert_eq!(output(&mut good, 2).unwrap(), [vec![0]]);

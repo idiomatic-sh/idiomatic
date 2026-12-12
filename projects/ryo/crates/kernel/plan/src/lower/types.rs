@@ -361,6 +361,15 @@ impl From<StepNodesData> for StepNodes {
     }
 }
 
+/// Lookup result for a binding's merged plan nodes inside [`StepNodes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingNodes<'a> {
+    /// The binding is present with its ordered merged plan node identifiers.
+    Present(&'a [PlanNodeId]),
+    /// The binding has no entry in [`StepNodes`].
+    Absent,
+}
+
 impl AsRef<StepNodesData> for StepNodes {
     fn as_ref(&self) -> &StepNodesData {
         &self.0

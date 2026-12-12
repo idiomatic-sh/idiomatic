@@ -266,10 +266,10 @@ fn check_project_columns(
                 step: StepNumber::from(index),
                 origin: Attribution::Unlocated,
                 span: call.span,
-                fault: OperatorFault::NoColumnNamed {
+                fault: OperatorFault::NoColumnNamed(Box::new(ryo_operators::NoColumnNamedFault {
                     name: ColumnName::from(col_name.to_owned()),
                     shape: Shape::from(Vec::new()),
-                },
+                })),
             });
         }
         projected.push(col_name.to_owned());

@@ -1,6 +1,8 @@
 //! Intermediate assembly payload handed to [`crate::load::service::programs`].
 
-use crate::load::types::{AdmittedRecord, RefusedRule, RuleCoverage, RuleRefusal};
+use crate::load::types::{
+    AdmittedRecord, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
+};
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingSlice, Plan, PlanEmit, StepNodes, WorkerRule};
 use ryo_symbols::{FrozenDictionary, TextId};
@@ -81,4 +83,6 @@ pub(crate) struct AssembledLoad {
     pub entries: Vec<AssembledEntry>,
     /// Ordered refusals for reported rules.
     pub refused: Vec<RefusedRule>,
+    /// Shared load-time prepared graph retained for zero-copy reuse in `BindService::bind`.
+    pub shared_build: Option<SharedLoadedPlan>,
 }

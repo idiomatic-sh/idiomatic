@@ -20,7 +20,7 @@ use crate::scan::concepts::file_relations::types::{
     NamedReadResult,
 };
 use crate::scan::concepts::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, ScanScratch, ScanScratchCore,
+    FileDemand, FrozenScan, GroupKey, ReleaseSchedule, ScanScratch, ScanScratchCore,
 };
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
@@ -865,6 +865,12 @@ where
             .filter(|key| key.language == loop_ctx.file.language)
             .count()
             > 1_usize;
+        let canonical_order = is_canonical_binding_order(
+            loop_ctx.file.rules.rules,
+            loop_ctx.file.language,
+            state.shared,
+        );
+        let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
             if multi_load
@@ -892,11 +898,134 @@ where
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
+            if canonical_order == BindingOrder::Canonical
+                && let Some(spec) = state
+                    .shared
+                    .state()
+                    .bindings
+                    .get(usize::from(enabled.binding.0))
+            {
+                let key = GroupKey {
+                    load: spec.load,
+                    language: loop_ctx.file.language,
+                };
+                if let (Some(group), Some(worker_group)) = (
+                    state.shared.state().groups.get(&key),
+                    state.groups.get_mut(&key),
+                ) && let Some(&binding_num) = group.place_to_binding.get(&enabled.binding)
+                {
+                    release_turns_through(
+                        &group.release_schedule,
+                        &mut worker_group.buffers,
+                        key,
+                        crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(
+                            binding_num.0,
+                        )),
+                        &mut next_unreleased,
+                    );
+                }
+            }
         }
         DispatchedRules {
             group_batches,
             queued_frontiers,
             certified_rules,
         }
+    }
+}
+
+/// Whether enabled rules visit each prepared group's bindings in strictly ascending order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BindingOrder {
+    /// Every group's bindings appear in strictly ascending dense order.
+    Canonical,
+    /// At least one group's bindings repeat or appear out of dense order.
+    NonCanonical,
+}
+
+/// Per-group dense release-turn cursor.
+#[derive(Clone, Copy)]
+struct GroupTurnCursor {
+    /// Target group tracked by this cursor.
+    group: GroupKey,
+    /// Next unreleased or last observed turn for `group`.
+    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+}
+
+/// Checks whether `rules` visits each prepared group's dense `BindingNumber`s in strictly ascending order.
+fn is_canonical_binding_order<H>(
+    rules: &[EnabledRule],
+    language: FileLanguage,
+    shared: &FrozenScan<'_, H>,
+) -> BindingOrder {
+    let mut last_by_group: Vec<GroupTurnCursor> = Vec::new();
+    for enabled in rules {
+        let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language,
+        };
+        let Some(group) = shared.state().groups.get(&key) else {
+            continue;
+        };
+        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+            continue;
+        };
+        let turn =
+            crate::scan::concepts::file_visit::types::ReleaseTurn(usize::from(binding_num.0));
+        if let Some(entry) = last_by_group.iter_mut().find(|cursor| cursor.group == key) {
+            if turn <= entry.turn {
+                return BindingOrder::NonCanonical;
+            }
+            entry.turn = turn;
+        } else {
+            last_by_group.push(GroupTurnCursor { group: key, turn });
+        }
+    }
+    BindingOrder::Canonical
+}
+
+/// Releases all materialized per-file plan nodes scheduled up through `turn` for `key`.
+fn release_turns_through<S>(
+    schedule: &ReleaseSchedule,
+    buffers: &mut FileBuffers<S>,
+    key: GroupKey,
+    turn: crate::scan::concepts::file_visit::types::ReleaseTurn,
+    next_unreleased: &mut Vec<GroupTurnCursor>,
+) where
+    S: Tables,
+{
+    if schedule.offsets.is_empty() {
+        return;
+    }
+    let start_turn = if let Some(entry) = next_unreleased
+        .iter_mut()
+        .find(|cursor| cursor.group == key)
+    {
+        let prev = entry.turn.0;
+        if turn.0 < prev {
+            return;
+        }
+        entry.turn = crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize);
+        prev
+    } else {
+        next_unreleased.push(GroupTurnCursor {
+            group: key,
+            turn: crate::scan::concepts::file_visit::types::ReleaseTurn(turn.0 + 1_usize),
+        });
+        0_usize
+    };
+    let Some(&lo) = schedule.offsets.get(start_turn) else {
+        return;
+    };
+    let Some(&hi) = schedule.offsets.get(turn.0 + 1_usize) else {
+        return;
+    };
+    if lo < hi
+        && let Some(slice) = schedule.nodes.get(lo.0..hi.0)
+    {
+        ryo_operators::run::service::release_frame_nodes(buffers, slice);
     }
 }

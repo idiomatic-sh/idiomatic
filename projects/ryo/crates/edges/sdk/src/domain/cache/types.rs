@@ -1,7 +1,7 @@
 //! The `KeptRun` port that connects a caller-chosen findings store to SDK composition.
 
 use ryo_language::RootPath;
-use ryo_query::outbound::cache::types::Kept;
+use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::{CacheError, CachePort, Message, SkippedDirectories, WorkerCount};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -93,6 +93,10 @@ impl<C> InProcessStore<C> {
 }
 
 impl<C: CachePort> CachePort for InProcessStore<C> {
+    fn persistence(&self) -> CachePersistence {
+        self.inner.persistence()
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         self.inner.read()
     }
@@ -154,6 +158,10 @@ impl<C> Clone for SharedKeptRun<C> {
 }
 
 impl<C: CachePort> CachePort for SharedKeptRun<C> {
+    fn persistence(&self) -> CachePersistence {
+        self.inner.persistence()
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         let result = self.inner.read();
         if let Err(err) = &result

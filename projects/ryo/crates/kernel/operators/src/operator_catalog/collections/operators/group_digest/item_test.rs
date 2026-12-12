@@ -102,9 +102,10 @@ fn refuses() {
         &OperatorFault::NotRun,
         &digest(&[&[1, 10], &[1, 20], &[2, 30]], "value", false).unwrap_err(),
     );
-    let Err(OperatorFault::NoColumnNamed { name, .. }) = digest(&[&[1, 10]], "9", true) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = digest(&[&[1, 10]], "9", true) else {
         panic!("expected missing digest column")
     };
+    let name = detail.name;
     crate::cases::check(
         EXEC,
         "a_column_the_input_lacks_is_refused",

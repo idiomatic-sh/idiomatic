@@ -8,7 +8,7 @@ use super::interface::Load;
 use super::types::{
     Admission, AdmittedRecord, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
     Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule,
-    RuleCoverage, RuleRefusal, SharedPrograms,
+    RuleCoverage, RuleRefusal, SharedLoadedPlan, SharedPrograms,
 };
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
 use crate::load::concepts::assembly::service::{
@@ -227,12 +227,35 @@ impl<E: LoadEnv> LoadService<E> {
 
         let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
         let catalogs = vec![plan];
+        let reusable_build = shared_build.and_then(|build| {
+            let Ok(shared_plan) = build.prepared else {
+                return None;
+            };
+            let mut rule_bindings = HashMap::with_capacity(workers.len());
+            for (dense_idx, worker) in workers.iter().enumerate() {
+                if let Ok(dense_raw) = u32::try_from(dense_idx) {
+                    let _prev = rule_bindings.insert(
+                        worker.rule,
+                        crate::load::types::LoadedRuleBinding {
+                            binding: worker.binding,
+                            dense: RuleOrdinal::from(dense_raw),
+                        },
+                    );
+                }
+            }
+            Some(SharedLoadedPlan {
+                plan: shared_plan,
+                nodes: build.nodes,
+                rule_bindings,
+            })
+        });
         AssembledLoad {
             symbols: frozen,
             absent: seeded.absent,
             catalogs,
             entries,
             refused,
+            shared_build: reusable_build,
         }
     }
 }
@@ -339,6 +362,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
             assembled.absent,
             assembled.catalogs,
             assembled.entries,
+            assembled.shared_build,
         );
         let accepted_count = Count::from(built.as_ref().admitted.len());
         let loaded = LoadedRules {
@@ -362,6 +386,7 @@ fn build_programs(
     absent: TextId,
     catalogs: Vec<Plan>,
     rules: Vec<AssembledEntry>,
+    shared_build: Option<SharedLoadedPlan>,
 ) -> Programs {
     let mut refusals = BTreeMap::new();
     let mut admitted_index = BTreeMap::new();
@@ -441,6 +466,7 @@ fn build_programs(
         slice_coverage,
         coverages,
         plan_index,
+        shared_build,
     })))
 }
 
@@ -523,6 +549,7 @@ pub fn programs(
         slice_coverage,
         coverages,
         plan_index,
+        shared_build: None,
     })))
 }
 

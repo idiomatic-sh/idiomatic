@@ -15,6 +15,7 @@ use ryo_relations::Relation;
 use ryo_symbols::Intern;
 use ryo_table::{ColumnNumber, Count, NameText};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Convert a [`RelationInput`] into a slice index.
 pub(crate) fn relation_index(input: RelationInput) -> Count {
@@ -160,8 +161,9 @@ fn resolve_filled_reads(
 pub(crate) fn publish_entries(
     slots: Vec<BindingSlot>,
     attempts: Vec<PreparedAttempt>,
-    merged: &Result<PreparedProgram, OperatorFault>,
+    merged: &Result<Arc<PreparedProgram>, OperatorFault>,
     nodes: &StepNodes,
+    dense_ordinals: Option<&[RuleOrdinal]>,
 ) -> Vec<BindEntry> {
     let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
     if let Ok(program) = merged {
@@ -174,7 +176,9 @@ pub(crate) fn publish_entries(
 
     let mut attempt_results: Vec<Option<BindEntry>> = Vec::with_capacity(attempts.len());
     for (dense_index, attempt) in attempts.into_iter().enumerate() {
-        let dense_ordinal = RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX));
+        let dense_ordinal = dense_ordinals
+            .and_then(|ordinals| ordinals.get(dense_index).copied())
+            .unwrap_or_else(|| RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX)));
         let result = match merged {
             Err(global_fault) => Err(RuleRefusal::Operator(global_fault.clone())),
             Ok(program) => {

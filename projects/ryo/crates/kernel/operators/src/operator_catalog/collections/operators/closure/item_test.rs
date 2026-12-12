@@ -187,10 +187,10 @@ fn closure_refuses() {
     check(
         CLOSURE,
         "a_missing_column_is_refused",
-        &crate::OperatorFault::NoColumnNamed {
+        &crate::OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: "sixth".to_owned().into(),
             shape: input,
-        },
+        })),
         &result,
     );
 }
@@ -361,10 +361,10 @@ fn closure_partitions_refuses() {
         check(
             PARTITIONS,
             name,
-            &crate::OperatorFault::NoColumnNamed {
+            &crate::OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
                 name: missing.to_owned().into(),
                 shape: input,
-            },
+            })),
             &result,
         );
     }

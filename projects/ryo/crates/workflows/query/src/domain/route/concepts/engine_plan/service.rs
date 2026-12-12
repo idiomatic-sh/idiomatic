@@ -8,8 +8,8 @@ use crate::domain::admit::service::parameter_value_to_constant;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, QueryApplicability, ResolvedSourceLanguage,
 };
-use crate::domain::route::service::{build_request_hosts, pack_shards};
-use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, ShardBudget};
+use crate::domain::route::service::{build_request_hosts, file_weight, pack_shards};
+use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, Shard, ShardBudget};
 use rustc_hash::FxHashMap;
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
@@ -413,11 +413,54 @@ pub(crate) fn build_routed_shards_with_keeping(
         selection_per_file.push(sel_num);
     }
 
-    let shards = pack_shards(&route_files, shard_budget);
+    let mut shards = pack_shards(&route_files, shard_budget);
+    stagger_shards(&mut shards, &route_files);
     RoutedShards {
         selections,
         selection_per_file,
         shards,
+    }
+}
+
+/// Phase-shifts multi-worker shards by moving a small cumulative-weight prefix of trailing small
+/// files to the front of shards `1..W` so workers do not open the `W` largest files at `t = 0`.
+/// Keeps every shard's largest file inside the first third of total shard weight to avoid tail skew.
+fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
+    let shard_count = shards.len();
+    if shard_count <= 1_usize {
+        return;
+    }
+    let denom = u128::try_from(shard_count.saturating_sub(1_usize)).unwrap_or(1_u128);
+    for (shard_idx, shard) in shards.iter_mut().enumerate() {
+        if shard_idx == 0_usize || shard.files.len() < 8_usize {
+            continue;
+        }
+        let max_prefix_weight = u128::from(shard.total_weight.0) / 3_u128;
+        let target_weight =
+            max_prefix_weight.saturating_mul(u128::try_from(shard_idx).unwrap_or(0_u128)) / denom;
+        if target_weight == 0_u128 {
+            continue;
+        }
+        let max_prefix_files = shard.files.len().saturating_sub(1_usize);
+        let mut prefix_files = 0_usize;
+        let mut acc_weight = 0_u128;
+        for &file_idx in shard.files.iter().rev() {
+            if prefix_files >= max_prefix_files {
+                break;
+            }
+            let w = route_files
+                .get(usize::from(file_idx))
+                .map_or(1_u64, |rf| file_weight(rf.length, rf.distinct_bindings).0);
+            let next_weight = acc_weight.saturating_add(u128::from(w));
+            if next_weight > target_weight {
+                break;
+            }
+            acc_weight = next_weight;
+            prefix_files = prefix_files.saturating_add(1_usize);
+        }
+        if prefix_files > 0_usize {
+            shard.files.rotate_right(prefix_files);
+        }
     }
 }
 

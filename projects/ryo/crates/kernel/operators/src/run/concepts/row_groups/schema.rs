@@ -45,15 +45,35 @@ pub(crate) struct Groups<T> {
     pub entries: Vec<Group<T>>,
 }
 
-/// The projected row stays in its input table; only a full hash and original ordinal live here.
-#[derive(Debug, Default)]
-pub(crate) struct DistinctRows(pub hashbrown::HashTable<FirstRow>);
-
-/// The source position representing one unique key.
-#[derive(Debug)]
-pub(crate) struct FirstRow {
-    /// Hash of the ordered projected cells.
-    pub hash: GroupHash,
+/// One slot in the generation-stamped distinct-row table.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DistinctSlot {
+    /// Generation stamp matching `DistinctRows::epoch` when occupied.
+    pub epoch: u32,
     /// First input row with this projection.
     pub row: RowNumber,
+    /// Hash of the ordered projected cells.
+    pub hash: GroupHash,
+}
+
+/// The projected row stays in its input table; a generation-stamped open-addressed table
+/// resets in O(1) without memsetting retained capacity, shrinking only past high-water cap.
+#[derive(Debug)]
+pub(crate) struct DistinctRows {
+    /// Power-of-two slot array (empty until first insertion).
+    pub slots: Vec<DistinctSlot>,
+    /// Number of occupied slots in the current epoch.
+    pub len: usize,
+    /// Active generation stamp (always >= 1 when slots are live).
+    pub epoch: u32,
+}
+
+impl Default for DistinctRows {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+            epoch: 1,
+        }
+    }
 }

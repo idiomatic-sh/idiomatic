@@ -193,10 +193,10 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
         .zip([&number, &number, &span, &span])
     {
         let kind = catalog.name(&call);
-        let missing = OperatorFault::NoColumnNamed {
+        let missing = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: "99".to_owned().into(),
             shape: shape.clone(),
-        };
+        }));
         let declaration = catalog.shape(&call, &[shape]);
         if matches!(kind, Select | Project) {
             assert_eq!(declaration, Err(missing.clone()));
@@ -224,10 +224,10 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
 
     let join = test_streams::join("0", "0", &[("missing", "l", "99")]);
     let pair = [number.clone(), number.clone()];
-    let expected = OperatorFault::NoColumnNamed {
+    let expected = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
         name: "99".to_owned().into(),
         shape: number.clone(),
-    };
+    }));
     assert_eq!(
         catalog.shape(&join, &[&number, &number]),
         Err(expected.clone())
@@ -241,10 +241,10 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
         right: 1.into(),
     });
     let incompatible = named("span", CellKind::Span);
-    let wrong = OperatorFault::NoColumnNamed {
+    let wrong = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
         name: "0".to_owned().into(),
         shape: incompatible.clone(),
-    };
+    }));
     assert_eq!(
         physical(&union, &[number.clone(), incompatible]).expect_err("missing named right column"),
         wrong

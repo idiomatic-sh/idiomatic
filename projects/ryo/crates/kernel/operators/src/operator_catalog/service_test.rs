@@ -150,23 +150,21 @@ fn fault_messages_preserve_external_diagnostics() {
         (OperatorFault::WrongOperation, "wrong operation"),
         (OperatorFault::WrongTest, "wrong test"),
         (
-            OperatorFault::NoColumnNamed {
+            OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
                 name: "missing".to_owned().into(),
                 shape: schema(&[("second", CellKind::File), ("first", CellKind::Number)]),
-            },
+            })),
             "no column missing in [\"second\", \"first\"]",
         ),
         (
-            OperatorFault::InvalidPattern {
+            OperatorFault::InvalidPattern(Box::new(crate::InvalidPatternFault {
                 pattern: "[".to_owned().into(),
                 reason: "unclosed class".to_owned().into(),
-            },
+            })),
             "regex [: unclosed class",
         ),
         (
-            OperatorFault::MissingCapture {
-                capture: "word".to_owned().into(),
-            },
+            OperatorFault::MissingCapture(Box::new("word".to_owned().into())),
             "missing capture word",
         ),
         (
@@ -174,10 +172,10 @@ fn fault_messages_preserve_external_diagnostics() {
             "no column 98",
         ),
         (
-            OperatorFault::UnsupportedRender {
+            OperatorFault::UnsupportedRender(Box::new(crate::UnsupportedRenderFault {
                 context: "annotation".to_owned().into(),
                 reason: 7.into(),
-            },
+            })),
             "unresolved render in annotation: 7",
         ),
         (

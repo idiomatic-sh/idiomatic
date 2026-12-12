@@ -109,14 +109,15 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
         std::thread::scope(|scope| {
             scope
                 .spawn(move || {
-                    let _share = pool.share(WorkerShare(Count::from(1)));
+                    let share = pool.share(WorkerShare(Count::from(1)));
+                    let bound = pool.for_share(&share);
                     let mut completed = 0_usize;
                     for &width in widths {
-                        let mut batch = pool.list(width);
+                        let mut batch = bound.list(width);
                         if usize::from(width) > 0 {
-                            pool.take(rows, width, &mut batch);
+                            bound.take(rows, width, &mut batch);
                         }
-                        pool.give(batch);
+                        bound.give(batch);
                         completed += 1;
                     }
                     completed
@@ -142,12 +143,13 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
 /// Divan growth workload exercising size-class pool `list` -> `take` -> `give` at `count` rows.
 pub(crate) fn pool_round(bencher: Bencher<'_, '_>, count: u32) {
     let pool = ColumnPoolService::new(instrumentation::Off);
-    let _share = pool.share(WorkerShare(Count::from(1)));
+    let share = pool.share(WorkerShare(Count::from(1)));
+    let bound = pool.for_share(&share);
     let rows = RowCount::from(usize::try_from(count).unwrap_or(usize::MAX));
     let width = Count::from(4);
     bencher.bench_local(|| {
-        let mut batch = pool.list(width);
-        pool.take(rows, width, &mut batch);
-        pool.give(black_box(batch));
+        let mut batch = bound.list(width);
+        bound.take(rows, width, &mut batch);
+        bound.give(black_box(batch));
     });
 }

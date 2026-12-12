@@ -268,21 +268,24 @@ fn schema_fault(
 ) -> Option<OperatorFault> {
     use crate::operator_catalog::types::OperatorCall as Call;
     match (call, fault) {
-        (Call::Select(select), OperatorFault::InvalidPattern { pattern, reason }) => {
+        (Call::Select(select), OperatorFault::InvalidPattern(detail)) => {
+            let crate::operator_catalog::errors::InvalidPatternFault { pattern, reason } = *detail;
             let index = u32::from(node);
             let sources = select
                 .sources
                 .iter()
                 .map(|source| usize::from(source.step))
                 .collect::<Vec<_>>();
-            Some(OperatorFault::InvalidPattern {
-                pattern,
-                reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
-            })
+            Some(OperatorFault::InvalidPattern(Box::new(
+                crate::operator_catalog::errors::InvalidPatternFault {
+                    pattern,
+                    reason: format!("{} in step {index} over {sources:?}", reason.as_ref()).into(),
+                },
+            )))
         }
         (
             Call::Union(_) | Call::Difference(_) | Call::Intersection(_),
-            fault @ (OperatorFault::NoColumnNamed { .. }
+            fault @ (OperatorFault::NoColumnNamed(_)
             | OperatorFault::MissingInput
             | OperatorFault::ShapeMismatch),
         ) => Some(fault),

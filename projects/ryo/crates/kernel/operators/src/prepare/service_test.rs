@@ -186,6 +186,9 @@ fn inbound_use_cases_plan_use_case_test_refuses() {
 #[test]
 fn domain_physical_plan_service_test_succeeds() {
     let plan = planned(0, 0).unwrap();
+    assert_eq!(service::node_count(&plan), ryo_table::Count::from(2_usize));
+    assert_eq!(service::scope(&plan, 0.into()), crate::StepScope::PerFile);
+    assert_eq!(service::relation_inputs(&plan, 0.into()).count(), 0);
     crate::cases::check(
         PHYSICAL_CASES,
         "a_node_reading_only_a_relation_is_planned",

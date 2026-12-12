@@ -276,7 +276,7 @@ pub(crate) fn check_pattern_site(total: usize, at: usize) {
     let mut work = faulting(total, usize::MAX, at);
     let failure = output(&mut work, 1).unwrap_err();
     assert!(
-        matches!(&failure, OperatorFault::InvalidPattern {pattern,..} if pattern.as_ref()=="["),
+        matches!(&failure, OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="["),
         "{failure:?}"
     );
     let source = output(&mut work, 0).unwrap();

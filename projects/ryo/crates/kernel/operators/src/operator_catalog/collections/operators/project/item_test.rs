@@ -50,9 +50,10 @@ fn domain_project_service_test_succeeds() {
 }
 #[test]
 fn domain_project_service_test_refuses() {
-    let Err(OperatorFault::NoColumnNamed { name, .. }) = project(&[0, 3, 2]) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = project(&[0, 3, 2]) else {
         panic!("expected the first missing column")
     };
+    let name = detail.name;
     crate::cases::check(
         SOURCE,
         "first_missing_column_is_reported",
@@ -220,9 +221,10 @@ fn rowsets_refuses() {
     let wider = [(1, &[&[1][..], &[2]][..]), (2, &[&[1, 2][..]][..])];
     assert_eq!(hosted_rowset(&union, &wider).unwrap(), [vec![1], vec![2]]);
     let error = hosted_rowset(&union, &[wider[1], wider[0]]).unwrap_err();
-    let OperatorFault::NoColumnNamed { name, shape } = error else {
+    let OperatorFault::NoColumnNamed(detail) = error else {
         panic!("expected missing right column")
     };
+    let crate::NoColumnNamedFault { name, shape } = *detail;
     assert_eq!(shape, numeric_shape(1));
     crate::cases::check(
         ROWSETS,
@@ -251,13 +253,15 @@ fn rowsets_refuses() {
         } else {
             inputs
         };
-        let OperatorFault::NoColumnNamed {
-            name: missing,
-            shape: actual,
-        } = hosted_rowset(&operation, used).unwrap_err()
+        let OperatorFault::NoColumnNamed(hosted_detail) =
+            hosted_rowset(&operation, used).unwrap_err()
         else {
             panic!("wrong missing-column fault")
         };
+        let crate::NoColumnNamedFault {
+            name: missing,
+            shape: actual,
+        } = *hosted_detail;
         assert_eq!(actual, numeric_shape(2));
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }

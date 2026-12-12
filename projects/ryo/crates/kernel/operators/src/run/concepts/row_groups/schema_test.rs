@@ -45,7 +45,7 @@ fn posting_rows() {
     for row in 0_u32..4 {
         assert!(first(&mut scratch, &distinct_cols, row.into()) == Occurrence::First);
     }
-    let capacity = scratch.0.capacity();
+    let capacity = scratch.slots.capacity();
     assert!(capacity >= 4);
     clear(&mut scratch);
     assert!(first(&mut scratch, &distinct_cols, 0.into()) == Occurrence::First);
@@ -53,7 +53,7 @@ fn posting_rows() {
         EQUALITY,
         "a_recycled_index_keeps_the_capacity_it_grew",
         &capacity,
-        &scratch.0.capacity(),
+        &scratch.slots.capacity(),
     );
 }
 
@@ -69,9 +69,10 @@ fn absent_column_is_refused() {
         Off,
     )
     .unwrap();
-    let Err(OperatorFault::NoColumnNamed { name, .. }) = test_worker::execute(&mut work) else {
+    let Err(OperatorFault::NoColumnNamed(detail)) = test_worker::execute(&mut work) else {
         panic!("missing column must refuse before scanning")
     };
+    let name = detail.name;
     crate::cases::check(
         EQUALITY,
         "a_column_the_rows_lack_is_refused",

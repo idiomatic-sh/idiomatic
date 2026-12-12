@@ -7,6 +7,7 @@ use ryo_relations::{Relation, RelationName};
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The owner's selected bindings for one language and compatible load.
 #[derive(Clone, Copy, Debug)]
@@ -143,8 +144,8 @@ pub struct BoundPrograms(BoundState);
 /// Private backing storage for [`BoundPrograms`].
 #[derive(Debug)]
 pub(crate) struct BoundState {
-    /// Merged prepared program shared by workers.
-    pub plan: PreparedProgram,
+    /// Merged prepared program shared by workers (reused via `Arc` from load when eligible).
+    pub plan: Arc<PreparedProgram>,
     /// Mapping from `(BindingNumber, StepNumber)` to merged `PlanNodeId`.
     pub nodes: StepNodes,
     /// Ordinary unaliased input classifications indexed by `RelationInput`.

@@ -64,10 +64,10 @@ fn prepared_and_refused_metadata() {
         .find(|rule| u32::from(rule.rule) == 1)
         .unwrap()
         .fault;
-    let expected = OperatorFault::NoColumnNamed {
+    let expected = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
         name: "3".to_owned().into(),
         shape: shape.clone(),
-    };
+    }));
     for (origin, label) in [
         (
             METADATA,

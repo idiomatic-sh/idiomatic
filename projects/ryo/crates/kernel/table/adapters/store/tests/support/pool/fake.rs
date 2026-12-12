@@ -71,6 +71,10 @@ impl ColumnPool for CountingPool {
         }
     }
 
+    fn for_share(&self, _share: &Self::Share) -> Self {
+        self.clone()
+    }
+
     fn list(&self, columns: Count) -> PoolColumns {
         if let Ok(mut book) = self.book.lock() {
             book.calls.lists += 1;

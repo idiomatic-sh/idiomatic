@@ -362,8 +362,12 @@ where
     let mut advanced = false;
     for (depth, index) in order.iter().enumerate().rev() {
         let slot = usize::from(*index);
-        let position = current.get_mut(slot).ok_or(OperatorFault::MissingInput)?;
-        let source = inputs.get(slot).ok_or(OperatorFault::MissingInput)?;
+        let Some(position) = current.get_mut(slot) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let Some(source) = inputs.get(slot) else {
+            return Err(OperatorFault::MissingInput);
+        };
         if !(probe_mode == ProbeMode::StopOnFirst && hit && depth == 1)
             && let Some(following) = u32::from(*position).checked_add(1)
             && usize::try_from(following).is_ok_and(|offset| offset < usize::from(source.rows()))
@@ -497,10 +501,12 @@ pub(crate) fn projected(
             return Ok(CellKind::Symbol);
         }
         Err(match matched_source {
-            Some(shape) => OperatorFault::NoColumnNamed {
-                name: reference.column.clone(),
-                shape: shape.clone(),
-            },
+            Some(shape) => OperatorFault::NoColumnNamed(Box::new(
+                crate::operator_catalog::errors::NoColumnNamedFault {
+                    name: reference.column.clone(),
+                    shape: shape.clone(),
+                },
+            )),
             None => OperatorFault::MissingInput,
         })
     };

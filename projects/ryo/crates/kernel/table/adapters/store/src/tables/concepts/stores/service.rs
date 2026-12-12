@@ -37,8 +37,9 @@ impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {
     fn worker(&self, share: WorkerShare) -> Store<P, I> {
         let start = self.instruments().enter(StorePoint::FactoryWorker.into());
         let guard = self.pool().share(share);
+        let worker_pool = self.pool().for_share(&guard);
         let store = Store::from_parts(
-            self.pool().clone(),
+            worker_pool,
             self.instruments().clone(),
             Rc::new(WorkerRoom::default()),
             guard,

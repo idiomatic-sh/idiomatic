@@ -34,15 +34,15 @@ fn admission_order_refuses() {
         let expected = if supply != Supply::Present {
             OperatorFault::MissingInput
         } else if matches!(kind, Kind::Select | Kind::Project | Kind::Join) {
-            OperatorFault::NoColumnNamed {
+            OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
                 name: "99".to_owned().into(),
                 shape: shape(Relation::Function),
-            }
+            }))
         } else {
-            OperatorFault::NoColumnNamed {
+            OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
                 name: "id".to_owned().into(),
                 shape: shape(Relation::Resolves),
-            }
+            }))
         };
         crate::cases::check(ORIGINAL, label, &expected, &fault.fault);
     }
@@ -205,9 +205,10 @@ fn original_rule_faults(plan: &ops::PreparedProgram) {
         [7, 8, 1, 2]
     );
     for refusal in refused {
-        let OperatorFault::InvalidPattern { pattern, reason } = &refusal.fault else {
+        let OperatorFault::InvalidPattern(detail) = &refusal.fault else {
             panic!("expected the invalid bound regex")
         };
+        let (pattern, reason) = (&detail.pattern, &detail.reason);
         assert_eq!(pattern.as_ref(), "[");
         assert!(
             reason.as_ref().ends_with(" in step 1 over [17]"),

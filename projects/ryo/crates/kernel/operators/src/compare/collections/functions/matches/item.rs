@@ -3,9 +3,13 @@ use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 /// Compile a byte regex once, retaining the authored expression and compiler reason on refusal.
 pub(crate) fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Regex, OperatorFault> {
-    Regex::new(pattern.0).map_err(|error| OperatorFault::InvalidPattern {
-        pattern: pattern.0.to_owned().into(),
-        reason: error.to_string().into(),
+    Regex::new(pattern.0).map_err(|error| {
+        OperatorFault::InvalidPattern(Box::new(
+            crate::operator_catalog::errors::InvalidPatternFault {
+                pattern: pattern.0.to_owned().into(),
+                reason: error.to_string().into(),
+            },
+        ))
     })
 }
 

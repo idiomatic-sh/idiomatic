@@ -91,9 +91,10 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
     assert!(work.worker.as_ref().steps.is_empty());
     for _file in 0_u8..2 {
         let error = test_worker::execute(&mut work).expect_err("invalid reached regex");
-        let crate::OperatorFault::InvalidPattern { pattern, reason } = error else {
+        let crate::OperatorFault::InvalidPattern(detail) = error else {
             panic!("invalid regex fault")
         };
+        let (pattern, reason) = (detail.pattern, detail.reason);
         assert_eq!(pattern.as_ref(), "[");
         assert!(reason.as_ref().contains("unclosed character class"));
         crate::run::service::ended(&mut work.worker);
@@ -206,10 +207,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         .bind(Function::GlobAny, "α?".as_bytes().into())
         .unwrap();
     let bad = compare.bind(Function::Matches, b"*".as_slice().into());
-    assert!(matches!(
-        bad,
-        Err(crate::OperatorFault::InvalidPattern { .. })
-    ));
+    assert!(matches!(bad, Err(crate::OperatorFault::InvalidPattern(_))));
     let positive = holds(&star, "αβ".as_bytes().into());
     let unicode = holds(&letter, "αβ".as_bytes().into());
     let (words, ids) = dictionary(&["αβ"]);

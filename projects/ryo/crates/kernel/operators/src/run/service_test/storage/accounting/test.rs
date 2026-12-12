@@ -310,7 +310,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
         &mut work.context,
     );
     let calls = PORTS.take().expect("started failing select trace");
-    assert!(matches!(outcome, Err(OperatorFault::InvalidPattern { .. })));
+    assert!(matches!(outcome, Err(OperatorFault::InvalidPattern(_))));
     assert!(matches!(
         crate::run::service::table(&worker, work.node),
         NodeTable::Absent

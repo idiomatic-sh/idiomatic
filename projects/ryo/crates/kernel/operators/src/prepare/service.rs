@@ -90,6 +90,19 @@ pub(crate) fn bound_node(program: &PreparedProgram, node: PlanNodeId) -> &BoundN
 pub fn call(program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall {
     &bound_node(program, node).call
 }
+/// Number of bound nodes in `program`.
+#[must_use = "the node count bounds valid plan node ordinals"]
+pub fn node_count(program: &PreparedProgram) -> ryo_table::Count {
+    ryo_table::Count::from(program.as_ref().nodes.len())
+}
+/// Storage scope of `node` (`PerFile` vs `CrossFile`).
+///
+/// # Panics
+/// Panics if the node ordinal is outside this program.
+#[must_use = "the scope indicates whether the node lives in the per-file frame"]
+pub fn scope(program: &PreparedProgram, node: PlanNodeId) -> crate::prepare::types::StepScope {
+    bound_node(program, node).lifetime
+}
 /// Node-valued inputs in the call's written order.
 ///
 /// # Panics
@@ -105,6 +118,30 @@ pub fn inputs(program: &PreparedProgram, node: PlanNodeId) -> &[PlanNodeId] {
 #[must_use = "these sources include borrowed relations as well as nodes"]
 pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
     &bound_node(program, node).sources
+}
+/// Pairs each direct relation producer of `node` with its catalog `Relation` identity.
+///
+/// # Panics
+/// Panics if the node ordinal is outside this program.
+pub fn relation_inputs(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) -> impl Iterator<Item = crate::prepare::types::DirectRelationInput> + '_ {
+    let bound = bound_node(program, node);
+    bound
+        .producers
+        .iter()
+        .zip(&bound.sources)
+        .filter_map(|(producer, source)| match (producer, source) {
+            (
+                crate::prepare::types::Producer::Relation(rel_input),
+                BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
+            ) => Some(crate::prepare::types::DirectRelationInput {
+                input: *rel_input,
+                relation: *relation,
+            }),
+            _ => None,
+        })
 }
 /// Read the resolved output shape.
 ///

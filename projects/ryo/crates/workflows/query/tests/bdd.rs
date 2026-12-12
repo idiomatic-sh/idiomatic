@@ -724,6 +724,10 @@ struct BddCache {
 }
 
 impl CachePort for BddCache {
+    fn persistence(&self) -> ryo_query::outbound::cache::types::CachePersistence {
+        ryo_query::outbound::cache::types::CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         if let Some(err) = &self.lookup_error {
             return Err(err.clone());

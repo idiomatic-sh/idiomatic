@@ -28,6 +28,6 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
     let invalid = LiteralText::from(String::from("[unclosed"));
     assert!(matches!(
         compile(&invalid),
-        Err(OperatorFault::InvalidPattern { .. })
+        Err(OperatorFault::InvalidPattern(_))
     ));
 }

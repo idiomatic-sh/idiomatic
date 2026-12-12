@@ -38,6 +38,10 @@ impl ColumnPool for ShareRecordingPool {
         self.inner.as_ref().expect("inner pool").share(share)
     }
 
+    fn for_share(&self, _share: &Self::Share) -> Self {
+        self.clone()
+    }
+
     fn list(&self, columns: Count) -> PoolColumns {
         self.inner.as_ref().expect("inner pool").list(columns)
     }

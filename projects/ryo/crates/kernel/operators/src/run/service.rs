@@ -56,7 +56,7 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    state.known.clear();
+    clear_known(&mut state.known, &mut state.known_epoch);
     replace(
         &mut state.store,
         &mut state.constants,
@@ -70,10 +70,10 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.frame);
+    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
     state.fills.clear();
     state.lines.clear();
-    state.known.clear();
+    clear_known(&mut state.known, &mut state.known_epoch);
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
@@ -108,6 +108,27 @@ where
         }
     }
 }
+/// Release materialized file-local node tables whose static final consumer turn has finished.
+/// Protected nodes, empty markers, and request-wide constants are preserved.
+pub fn release_frame_nodes<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    for &node in nodes {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        if state.protected.get(ordinal) == Some(&super::types::Retention::Complete) {
+            continue;
+        }
+        if let Some(slot) = state.frame.get_mut(ordinal)
+            && matches!(slot, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
+            && let TableHandle::Owned(table) = handle
+        {
+            state.store.release(table);
+        }
+    }
+}
 /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
 pub fn with_restricted_frame<S, R>(
     buffers: &mut FileBuffers<S>,
@@ -116,13 +137,23 @@ pub fn with_restricted_frame<S, R>(
 where
     S: Tables,
 {
-    let original = std::mem::take(&mut buffers.as_mut().frame);
-    let known = std::mem::take(&mut buffers.as_mut().known);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let state = buffers.as_mut();
-    clear(&mut state.store, &mut state.frame);
-    state.frame = original;
-    state.known = known;
+    let original = std::mem::take(&mut state.frame);
+    let original_dirty = std::mem::take(&mut state.frame_dirty);
+    let known = std::mem::take(&mut state.known);
+    let known_epoch = state.known_epoch;
+    state.known_epoch = super::types::StopEpoch(1);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
+    let restored = buffers.as_mut();
+    clear_dirty(
+        &mut restored.store,
+        &mut restored.frame,
+        &mut restored.frame_dirty,
+    );
+    restored.frame = original;
+    restored.frame_dirty = original_dirty;
+    restored.known = known;
+    restored.known_epoch = known_epoch;
     match result {
         Ok(answer) => answer,
         Err(panic) => std::panic::resume_unwind(panic),
@@ -335,8 +366,10 @@ where
     FileBuffers::from(super::types::WorkerStorage {
         store,
         frame: Vec::new(),
+        frame_dirty: Vec::new(),
         fills: rustc_hash::FxHashSet::default(),
         known: Vec::new(),
+        known_epoch: super::types::StopEpoch(1),
         constants: Vec::new(),
         protected: Vec::new(),
         made: Vec::new(),
@@ -361,6 +394,39 @@ where
     })
 }
 
+/// Advance the `known` epoch in O(1), zeroing stored epochs only on 32-bit wraparound.
+fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut super::types::StopEpoch) {
+    let next = epoch.0.wrapping_add(1);
+    if next == 0 {
+        for entry in known {
+            entry.epoch = super::types::StopEpoch(0);
+        }
+        *epoch = super::types::StopEpoch(1);
+    } else {
+        *epoch = super::types::StopEpoch(next);
+    }
+}
+
+/// Sparsely release only the file-local frame slots written during the current file,
+/// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
+fn clear_dirty<S>(
+    store: &mut S,
+    frame: &mut [NodeTable<TableHandle<S::Table>>],
+    dirty: &mut Vec<PlanNodeId>,
+) where
+    S: Tables,
+{
+    for node in dirty.drain(..) {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        if let Some(slot) = frame.get_mut(ordinal)
+            && let NodeTable::Materialized(TableHandle::Owned(value)) =
+                std::mem::replace(slot, NodeTable::Absent)
+        {
+            store.release(value);
+        }
+    }
+}
+
 /// Return uniquely owned result storage to this worker.
 pub(super) fn clear<S>(store: &mut S, frame: &mut Vec<NodeTable<TableHandle<S::Table>>>)
 where
@@ -383,11 +449,45 @@ pub(crate) fn install<S>(
     S: Tables,
 {
     let state = buffers.as_mut();
-    let frame = match scope {
-        StepScope::CrossFile => &mut state.constants,
-        StepScope::PerFile => &mut state.frame,
-    };
-    replace(&mut state.store, frame, node, value);
+    match scope {
+        StepScope::CrossFile => replace(&mut state.store, &mut state.constants, node, value),
+        StepScope::PerFile => replace_frame(
+            &mut state.store,
+            &mut state.frame,
+            &mut state.frame_dirty,
+            node,
+            value,
+        ),
+    }
+}
+
+/// Replace one file-local frame entry and record its node in `dirty` when first populated.
+fn replace_frame<S>(
+    store: &mut S,
+    frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
+    dirty: &mut Vec<PlanNodeId>,
+    node: PlanNodeId,
+    value: NodeTable<TableHandle<S::Table>>,
+) where
+    S: Tables,
+{
+    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+    let is_present = !matches!(value, NodeTable::Absent);
+    if let Some(slot) = frame.get_mut(ordinal) {
+        let was_absent = matches!(slot, NodeTable::Absent);
+        if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
+            store.release(old);
+        }
+        if was_absent && is_present {
+            dirty.push(node);
+        }
+    } else {
+        frame.resize_with(ordinal, || NodeTable::Absent);
+        frame.push(value);
+        if is_present {
+            dirty.push(node);
+        }
+    }
 }
 
 /// Replace one owned result without stranding the previous table in a transient frame.

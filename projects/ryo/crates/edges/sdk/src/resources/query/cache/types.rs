@@ -5,7 +5,7 @@ use crate::domain::cache::types::{InProcessStore, KeptRun};
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
-use ryo_query::outbound::cache::types::Kept;
+use ryo_query::outbound::cache::types::{CachePersistence, Kept};
 use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
 use std::path::PathBuf;
 
@@ -31,6 +31,10 @@ pub struct OffCache<I: Instruments, C> {
 }
 
 impl<I: Instruments, C: CachePort> CachePort for OffCache<I, C> {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Discard
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         self.inner.read()
     }
@@ -60,6 +64,10 @@ pub struct MemoryCache<I: Instruments, C> {
 }
 
 impl<I: Instruments, C: CachePort> CachePort for MemoryCache<I, C> {
+    fn persistence(&self) -> CachePersistence {
+        self.inner.persistence()
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         self.inner.read()
     }
@@ -89,6 +97,10 @@ pub struct FileCache<I: Instruments, C> {
 }
 
 impl<I: Instruments, C: CachePort> CachePort for FileCache<I, C> {
+    fn persistence(&self) -> CachePersistence {
+        self.inner.persistence()
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         self.inner.read()
     }

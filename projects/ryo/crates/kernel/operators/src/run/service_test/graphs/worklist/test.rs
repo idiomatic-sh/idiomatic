@@ -169,9 +169,9 @@ fn input_fault_order() {
     assert!(matches!(
         (&roots, &edges, &lattice),
         (
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. },
-            OperatorFault::InvalidPattern { .. }
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_),
+            OperatorFault::InvalidPattern(_)
         )
     ));
     assert_ne!(roots, edges);

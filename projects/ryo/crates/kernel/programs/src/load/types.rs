@@ -6,14 +6,14 @@ use ryo_operators::{
     RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit, RuleCut, RuleId,
-    RuleRole,
+    BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit,
+    RuleCut, RuleId, RuleRole, StepNodes,
 };
 use ryo_relations::{HostedRelation, KindVocabulary, Relation, RelationName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Private alias keeping the signed `(BindingSlice, RuleCoverage)` public layout.
@@ -250,6 +250,26 @@ pub struct Programs(SharedPrograms);
 #[derive(Clone, Debug)]
 pub(crate) struct SharedPrograms(pub Arc<ProgramsState>);
 
+/// Load-time merged binding and dense rule ordinal for one original rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadedRuleBinding {
+    /// Load-time dense binding number in the shared prepared graph.
+    pub binding: BindingNumber,
+    /// Load-time dense rule ordinal in the shared prepared graph.
+    pub dense: RuleOrdinal,
+}
+
+/// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
+#[derive(Debug)]
+pub(crate) struct SharedLoadedPlan {
+    /// Merged prepared operator graph built once during `LoadService::load`.
+    pub plan: Arc<PreparedProgram>,
+    /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
+    pub nodes: StepNodes,
+    /// Mapping from original `RuleOrdinal` to its load-time binding and dense ordinal.
+    pub rule_bindings: HashMap<RuleOrdinal, LoadedRuleBinding>,
+}
+
 /// Private backing storage shared across clones of [`Programs`].
 #[derive(Debug)]
 pub(crate) struct ProgramsState {
@@ -277,6 +297,8 @@ pub(crate) struct ProgramsState {
     pub coverages: Vec<RuleCoverage>,
     /// Original load ordinal to its catalog and planned-rule positions.
     pub plan_index: BTreeMap<RuleOrdinal, PlanLocation>,
+    /// Shared load-time prepared program reusable by `BindService::bind` without duplicating the DAG.
+    pub shared_build: Option<SharedLoadedPlan>,
 }
 
 /// Position of a planned rule within [`ProgramsState::catalogs`].

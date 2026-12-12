@@ -9,8 +9,8 @@ use super::writer::{
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::interface::CachePort;
 use crate::outbound::cache::types::{
-    BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePoint, Kept,
-    RecordBytes,
+    BuildIdentity, CacheCount, CacheDirectory, CacheLocation, CacheOutcome, CachePersistence,
+    CachePoint, Kept, RecordBytes,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -120,6 +120,10 @@ impl<I: Instruments> CacheFileAdapter<I> {
 }
 
 impl<I: Instruments> CachePort for CacheFileAdapter<I> {
+    fn persistence(&self) -> CachePersistence {
+        CachePersistence::Active
+    }
+
     fn read(&self) -> Result<Kept, CacheError> {
         let point = PointName::from(CachePoint::Read);
         let start = self.instruments.enter(point);

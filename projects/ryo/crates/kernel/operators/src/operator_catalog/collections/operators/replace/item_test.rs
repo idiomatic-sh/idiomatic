@@ -119,7 +119,7 @@ fn replace_succeeds() {
 fn refuses() {
     let fault = replaced("alpha", "[", "").unwrap_err();
     let refused =
-        matches!(fault,OperatorFault::InvalidPattern{pattern,..} if pattern.as_ref()=="[");
+        matches!(fault,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="[");
     crate::cases::check(EXECUTION, "invalid_pattern_refused", &true, &refused);
 }
 

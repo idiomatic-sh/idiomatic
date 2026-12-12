@@ -76,8 +76,11 @@ impl<I: Instruments> StopsService<I> {
         if bound.lifetime == StepScope::CrossFile || bound.fault.is_some() {
             return StopAnswer::Proceed;
         }
-        if let Some(answer) = buffers.as_ref().known.get(index).copied().flatten() {
-            return answer;
+        let state = buffers.as_ref();
+        if let Some(entry) = state.known.get(index)
+            && entry.epoch == state.known_epoch
+        {
+            return entry.answer;
         }
         let select = condition(bound);
         let known_empty = select.is_some_and(|test| {
@@ -95,12 +98,22 @@ impl<I: Instruments> StopsService<I> {
         } else {
             StopAnswer::Proceed
         };
-        let known = &mut buffers.as_mut().known;
-        if let Some(slot) = known.get_mut(index) {
-            *slot = Some(decision);
+        let writable = buffers.as_mut();
+        let entry = crate::run::types::KnownStop {
+            epoch: writable.known_epoch,
+            answer: decision,
+        };
+        if let Some(slot) = writable.known.get_mut(index) {
+            *slot = entry;
         } else {
-            known.resize(index, None);
-            known.push(Some(decision));
+            writable.known.resize(
+                index,
+                crate::run::types::KnownStop {
+                    epoch: crate::run::types::StopEpoch(0),
+                    answer: StopAnswer::Proceed,
+                },
+            );
+            writable.known.push(entry);
         }
         decision
     }

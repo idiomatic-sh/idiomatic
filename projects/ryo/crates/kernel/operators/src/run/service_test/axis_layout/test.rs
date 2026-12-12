@@ -230,10 +230,10 @@ fn missing_projections() {
         assert_eq!(shape(&empty, 4).last(), Some(&CellKind::Node));
         graph[0].0 = all_selected();
         let mut worker = prepared(&graph);
-        let expected = OperatorFault::NoColumnNamed {
+        let expected = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
             name: "id".to_owned().into(),
             shape: crate::prepare::service::shape(&worker.plan, malformed.into()).clone(),
-        };
+        }));
         crate::cases::check(SOURCE, label, &Err(expected), &output(&mut worker, 4));
     }
     // Main accepted positional projections on Axis itself. The current plan puts them in source or consumer nodes.
@@ -250,7 +250,7 @@ fn missing_projections() {
         (bad_domain, 6, "missing98"),
     ] {
         assert!(
-            matches!(output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed { name,.. }) if name.as_ref()==missing)
+            matches!(output(&mut prepared(&graph),consumer), Err(OperatorFault::NoColumnNamed(detail)) if detail.name.as_ref()==missing)
         );
     }
 }

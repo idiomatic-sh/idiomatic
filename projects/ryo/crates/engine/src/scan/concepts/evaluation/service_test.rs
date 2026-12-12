@@ -314,6 +314,7 @@ fn empty_group() -> PreparedGroup {
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
         asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -402,6 +403,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
         asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(places.len()),
         requirement_programs: Count::from(0_usize),
     }

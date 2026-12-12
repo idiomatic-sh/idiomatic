@@ -36,7 +36,7 @@ pub fn bytes(path: &super::types::CapturePath) -> ryo_symbols::TextBytes<'_> {
 
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::{
-    Bucket, DistinctRows, FirstRow, Group, GroupHash, GroupIndex, Groups, Occurrence,
+    Bucket, DistinctRows, DistinctSlot, Group, GroupHash, GroupIndex, Groups, Occurrence,
 };
 use ryo_table::{ColumnRead, RowCount, RowNumber};
 use std::hash::Hasher as _;
@@ -136,9 +136,76 @@ pub(crate) fn first_rows(
     output.extend(input.filter(|&row| first(keys, columns, row) == Occurrence::First));
 }
 
-/// Start a new projection within the worker's retained table capacity.
+/// Maximum distinct-row slot capacity retained between calls (4096 × 16B = 64 KiB, L1/L2 friendly).
+const MAX_RETAINED_DISTINCT_SLOTS: usize = 4_096;
+
+/// Initial power-of-two slot count when allocating a `DistinctRows` table.
+const INITIAL_DISTINCT_SLOTS: usize = 16;
+
+/// Start a new projection within the worker's retained table capacity without memsetting slots.
 pub(crate) fn clear(keys: &mut DistinctRows) {
-    keys.0.clear();
+    if keys.len == 0 {
+        return;
+    }
+    keys.len = 0;
+    if keys.slots.len() > MAX_RETAINED_DISTINCT_SLOTS {
+        keys.slots = Vec::new();
+        keys.epoch = 1;
+        return;
+    }
+    keys.epoch = keys.epoch.wrapping_add(1);
+    if keys.epoch == 0 {
+        for slot in &mut keys.slots {
+            slot.epoch = 0;
+        }
+        keys.epoch = 1;
+    }
+}
+
+/// Bitmask for a power-of-two open-addressed distinct-row table.
+#[derive(Clone, Copy)]
+struct DistinctMask(usize);
+
+/// Slot offset within an open-addressed distinct-row table.
+#[derive(Clone, Copy)]
+struct DistinctIndex(usize);
+
+/// Mask a 64-bit hash into a power-of-two slot index without lossy casts.
+#[inline]
+fn slot_index(hash: GroupHash, mask: DistinctMask) -> DistinctIndex {
+    let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
+    DistinctIndex(usize::try_from(hash.0 & mask_u64).unwrap_or(0))
+}
+
+/// Grow `keys.slots` to the next power of two and reinsert only entries from the current epoch.
+fn grow_distinct(keys: &mut DistinctRows) {
+    let next_len = if keys.slots.is_empty() {
+        INITIAL_DISTINCT_SLOTS
+    } else {
+        keys.slots.len().saturating_mul(2)
+    };
+    let empty = DistinctSlot {
+        epoch: 0,
+        row: RowNumber::from(0_u32),
+        hash: GroupHash(0),
+    };
+    let mut next = vec![empty; next_len];
+    let mask = next_len - 1;
+    let epoch = keys.epoch;
+    for slot in &keys.slots {
+        if slot.epoch != epoch {
+            continue;
+        }
+        let mut idx = slot_index(slot.hash, DistinctMask(mask)).0;
+        while let Some(target) = next.get_mut(idx) {
+            if target.epoch != epoch {
+                *target = *slot;
+                break;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+    keys.slots = next;
 }
 
 /// Test a projected key from another table against the original retained row for each hash.
@@ -148,25 +215,28 @@ pub(crate) fn membership(
     probe: &[impl ColumnRead],
     row: RowNumber,
 ) -> ryo_table::RowHit {
-    if stored.len() != probe.len() {
+    if stored.len() != probe.len() || keys.len == 0 || keys.slots.is_empty() {
         return ryo_table::RowHit::Miss;
     }
     let hash = row_hash(probe, row);
-    if keys
-        .0
-        .find(hash.0, |first| {
-            first.hash == hash
-                && stored
-                    .iter()
-                    .zip(probe)
-                    .all(|(left, right)| left.at(first.row) == right.at(row))
-        })
-        .is_some()
-    {
-        ryo_table::RowHit::Hit
-    } else {
-        ryo_table::RowHit::Miss
+    let mask = keys.slots.len() - 1;
+    let epoch = keys.epoch;
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
+    while let Some(slot) = keys.slots.get(idx) {
+        if slot.epoch != epoch {
+            return ryo_table::RowHit::Miss;
+        }
+        if slot.hash == hash
+            && stored
+                .iter()
+                .zip(probe)
+                .all(|(left, right)| left.at(slot.row) == right.at(row))
+        {
+            return ryo_table::RowHit::Hit;
+        }
+        idx = (idx + 1) & mask;
     }
+    ryo_table::RowHit::Miss
 }
 
 /// Keep only the first input row for each projected tuple, comparing actual cells on a collision.
@@ -175,22 +245,31 @@ pub(crate) fn first(
     columns: &[impl ColumnRead],
     row: RowNumber,
 ) -> Occurrence {
-    let hash = row_hash(columns, row);
-    if let hashbrown::hash_table::Entry::Vacant(slot) = keys.0.entry(
-        hash.0,
-        |first| {
-            first.hash == hash
-                && columns
-                    .iter()
-                    .all(|column| column.at(row) == column.at(first.row))
-        },
-        |first| first.hash.0,
-    ) {
-        let _unique = slot.insert(FirstRow { hash, row });
-        Occurrence::First
-    } else {
-        Occurrence::Repeated
+    if keys.slots.is_empty()
+        || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+    {
+        grow_distinct(keys);
     }
+    let hash = row_hash(columns, row);
+    let mask = keys.slots.len() - 1;
+    let epoch = keys.epoch;
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
+    while let Some(slot) = keys.slots.get_mut(idx) {
+        if slot.epoch != epoch {
+            *slot = DistinctSlot { epoch, row, hash };
+            keys.len += 1;
+            return Occurrence::First;
+        }
+        if slot.hash == hash
+            && columns
+                .iter()
+                .all(|column| column.at(row) == column.at(slot.row))
+        {
+            return Occurrence::Repeated;
+        }
+        idx = (idx + 1) & mask;
+    }
+    Occurrence::Repeated
 }
 
 /// Publish a group's first key row and its computed number fields in the aggregate's declared order.

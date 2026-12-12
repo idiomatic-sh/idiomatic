@@ -225,8 +225,8 @@ pub(super) fn occurrences(
             regex
                 .capture_names()
                 .position(|group| group == Some(name.as_ref()))
-                .ok_or_else(|| OperatorFault::MissingCapture {
-                    capture: name.as_ref().to_owned().into(),
+                .ok_or_else(|| {
+                    OperatorFault::MissingCapture(Box::new(name.as_ref().to_owned().into()))
                 })?,
         ),
     };
