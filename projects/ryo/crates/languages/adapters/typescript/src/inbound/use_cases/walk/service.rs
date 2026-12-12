@@ -3,9 +3,8 @@
 //! serialization, and vocabulary.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{EmbeddedReaders, WalkPorts};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
+use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
+use crate::domain::fact_notes::interface::ExtractNote as _;
 use crate::domain::fields::interface::Fields as _;
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{
@@ -708,7 +707,7 @@ where
     I: Instruments,
 {
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Scratch, N>
+        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, I>>
     where
         Self: 'f;
 
@@ -751,8 +750,8 @@ where
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
         let notes = file.notes;
         with_syntax_only(file, |view| {
-            let note = FactNotesService.noted(view);
-            notes.write(&note, out);
+            let note = notes.facts.noted(view);
+            notes.codec.write(&note, out);
         });
     }
 

@@ -4,6 +4,8 @@
 //! file to the caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_extraction::interface::FactExtraction;
+use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::interface::{FieldTree, Fields as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{RustFile, RustWalk};
@@ -397,13 +399,28 @@ pub(super) fn ensure_elements<N>(file: &mut WalkFile<'_, N>) {
     file.elements_ready = Flag::Raised;
 }
 
+/// Collaborators lent together when the visitor requests project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, I>
+where
+    I: Instruments,
+{
+    /// Extract file facts using the linked provider's instruments.
+    pub(crate) facts: <FactExtractionService as FactExtraction>::Extractor<I>,
+    /// Encode the extracted facts.
+    pub(crate) codec: N,
+}
+
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I> {
+pub(crate) struct WalkPorts<S, N, I>
+where
+    I: Instruments,
+{
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Per-file project notes codec, composed once at link time.
-    pub(crate) notes: N,
+    /// Per-file project note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, I>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }

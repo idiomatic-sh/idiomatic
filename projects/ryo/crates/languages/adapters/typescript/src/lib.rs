@@ -18,6 +18,8 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 
+use crate::domain::fact_notes::interface::FactNotes as _;
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
@@ -28,6 +30,7 @@ use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::{
     EmbeddedReaders, WalkPorts, blocks_to_stretches, markup_of,
 };
@@ -166,7 +169,10 @@ where
             views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(instruments.clone()),
             embedded: TypeScriptEmbeddedReaders,
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactNotesService.extractor(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments,
         },
     }

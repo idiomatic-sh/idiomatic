@@ -72,6 +72,14 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "input.ts",
         "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
     );
+    ryo_replay::note_case!(
+        suite,
+        root,
+        Provider,
+        "input.ts",
+        "notes.extract",
+        "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
+    );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.ts"),
     );

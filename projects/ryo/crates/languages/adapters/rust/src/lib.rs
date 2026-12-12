@@ -9,9 +9,12 @@ mod types;
 
 pub use types::RustPoint;
 
+use crate::domain::fact_extraction::interface::FactExtraction as _;
+use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
 use crate::outbound::conditions::interface::ConditionsPort;
@@ -102,7 +105,10 @@ where
     RustWalk {
         ports: WalkPorts {
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactExtractionService.extractor(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments,
         },
     }

@@ -1,11 +1,14 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::domain::fact_notes::interface::FactNotes as _;
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::links::types::Linked;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
@@ -23,7 +26,10 @@ pub(crate) fn walk() -> TypeScriptWalk<
             views: FileViewService.opener(QuietKit),
             syntax: oxc_parser(QuietKit),
             embedded: crate::TypeScriptEmbeddedReaders,
-            notes: postcard(QuietKit),
+            notes: WalkNotes {
+                facts: FactNotesService.extractor(QuietKit),
+                codec: postcard(QuietKit),
+            },
             instruments: QuietKit,
         },
     }
