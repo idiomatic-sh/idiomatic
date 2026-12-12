@@ -18,6 +18,7 @@ counts = {}
 outcomes = { complete = 1 }
 
 [operations]
+reader-batch = 2
 miscounted-dispatch = 2
 nested-entry = 1
 miscounted-entry = 2
@@ -27,6 +28,7 @@ wrong-component = 1
 extra-calls = 1
 
 [components]
+reader-batch = "src/registration_test.rs"
 miscounted-dispatch = "src/registration_test.rs"
 nested-entry = "src/registration_test.rs"
 miscounted-entry = "src/registration_test.rs"
@@ -91,4 +93,10 @@ counts = {}
 operation = "miscounted-entry"
 point = "component.outer"
 calls = 1
+counts = {}
+
+[[points]]
+operation = "reader-batch"
+point = "component.read"
+calls = 2
 counts = {}

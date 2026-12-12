@@ -375,3 +375,16 @@ fn an_enclosing_production_clock_cannot_be_priced_as_two_operations() {
         .expect_err("an enclosing point cannot price two operations");
     assert!(error.to_string().contains("component-dispatch-count"));
 }
+
+#[test]
+fn batch_replay_preserves_two_independent_production_calls() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("captured reader");
+    let kit = RecordingKit::default();
+    for _ in 0_usize..2_usize {
+        let start = kit.enter("component.read".into());
+        kit.leave(start, &[]);
+    }
+    kit.verify_points(&capture, OperationId::new("reader-batch"))
+        .expect("each call in the batch ran");
+}
