@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
 "plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
@@ -55,6 +56,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
 "plan.expansion.call-arguments" = 1
@@ -148,6 +150,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
 
+# Join syntax nodes to comments and retain the right-hand span.
+[[files]]
+path = "controls/join.ryoql"
+roles = ["input"]
+sha256 = "6ffe7d56697ff1c946b6dd07a6d005cfb0b9abf4b6382b125dafb81b342845eb"
+
 # The last columns argument replaces the first.
 [[files]]
 path = "controls/repeated.ryoql"
@@ -202,7 +210,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "1f1c6edaf2511c4e44d8e03b615d3f144b57da1f1983953a3787387a7cdb4864"
+sha256 = "fb175e9dc9650ce97b0626807a5f1efb5210983e4d8a1cbbfc8764f3fbf46358"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1351,7 +1359,14 @@ point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition
 calls = 130
 counts = {}
 
+[[points]]
+operation = "plan.expansion.join-call"
+point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]
 "plan.expansion.call-arguments" = ["ordered-projection"]

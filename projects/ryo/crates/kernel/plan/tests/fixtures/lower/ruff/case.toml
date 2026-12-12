@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
 "plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
@@ -55,6 +56,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
 "plan.expansion.call-arguments" = 1
@@ -147,6 +149,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "cca4b39994aaccbad87f07b233b22d3942310782b5cad291a36b5113575ada5b"
 
+# Join syntax nodes to comments and retain the right-hand span.
+[[files]]
+path = "controls/join.ryoql"
+roles = ["input"]
+sha256 = "6ffe7d56697ff1c946b6dd07a6d005cfb0b9abf4b6382b125dafb81b342845eb"
+
 # The last columns argument replaces the first.
 [[files]]
 path = "controls/repeated.ryoql"
@@ -206,7 +214,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "7cf36541306a0edc2ebf19069488df8ad76276e4279af91beef5a3de14d6a592"
+sha256 = "599c7b93c8f444f453f9784d998be0d5b49a0720ac6d722040d43ae0261051da"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1330,7 +1338,14 @@ point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition
 calls = 118
 counts = {}
 
+[[points]]
+operation = "plan.expansion.join-call"
+point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]
 "plan.expansion.call-arguments" = ["ordered-projection"]

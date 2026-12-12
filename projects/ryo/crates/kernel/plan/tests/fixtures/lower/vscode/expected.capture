@@ -35,3 +35,4 @@ JOIN-FILTER	key=a.id=b.id	test=b.kind=identifier-token
 EMIT	step=1	subject=file	column=1	keys=span
 PROJECT	from=1	columns=span,file	emit=2
 CATALOG-INPUT	index=0	name=syntax-tree	shape=id:Node,kind:Symbol,text:Symbol,file:File,span:Span
+JOIN-CALL	sources=0,1	key=l.file=r.file	outputs=id=l.id,file=l.file,span=r.span

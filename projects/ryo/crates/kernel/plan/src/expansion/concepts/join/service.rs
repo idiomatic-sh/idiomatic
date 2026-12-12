@@ -11,6 +11,7 @@ use crate::expansion::constants::{
 };
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use instrumentation::Instruments;
 use ryo_operators::{
     AliasName, Comparator, CountMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
     RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
@@ -19,31 +20,49 @@ use ryo_operators::{
 use ryo_ryoql::Argument;
 use ryo_table::ColumnName;
 
-/// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
-pub(crate) fn lower_join_select(
-    join_word: OperatorSpelling<'_>,
-    left: StepNumber,
-    right: StepNumber,
-    arguments: &[Argument],
-    scope: &ProgramScope<'_>,
-) -> Result<OperatorCall, ExpandedFailure> {
-    let left_on = lower_constant(
-        require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
-        &scope.parameters,
-    )
-    .map_err(ExpandedFailure::Lowering)?;
-    let right_on = lower_constant(
-        require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
-        &scope.parameters,
-    )
-    .map_err(ExpandedFailure::Lowering)?;
-    let output = lower_constant(
-        require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
-        &scope.parameters,
-    )
-    .map_err(ExpandedFailure::Lowering)?;
-    build_join_select(join_word, left, right, &left_on, &right_on, &output)
-        .map_err(ExpandedFailure::Lowering)
+/// Translate named join arguments into two-source select expressions.
+#[derive(Debug)]
+pub(crate) struct JoinSelects<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+
+impl<I: Instruments> JoinSelects<I> {
+    /// Bind this operation to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
+    pub(crate) fn lower_join_select(
+        &self,
+        join_word: OperatorSpelling<'_>,
+        left: StepNumber,
+        right: StepNumber,
+        arguments: &[Argument],
+        scope: &ProgramScope<'_>,
+    ) -> Result<OperatorCall, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::lower_join_select)).into();
+        self.instruments.measure(point, || {
+            let left_on = lower_constant(
+                require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+                &scope.parameters,
+            )
+            .map_err(ExpandedFailure::Lowering)?;
+            let right_on = lower_constant(
+                require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+                &scope.parameters,
+            )
+            .map_err(ExpandedFailure::Lowering)?;
+            let output = lower_constant(
+                require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+                &scope.parameters,
+            )
+            .map_err(ExpandedFailure::Lowering)?;
+            build_join_select(join_word, left, right, &left_on, &right_on, &output)
+                .map_err(ExpandedFailure::Lowering)
+        })
+    }
 }
 
 /// Construct the two-source [`OperatorCall::Select`] corresponding to `join(...)`.

@@ -4,7 +4,7 @@ use crate::expansion::concepts::arguments::service::CallArguments;
 use crate::expansion::concepts::filters::service::{
     SelectConditions, lower_constant, lower_selected_columns,
 };
-use crate::expansion::concepts::join::service::lower_join_select;
+use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::operators::service::OperatorCalls;
 use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
 use crate::expansion::concepts::relations::service::{
@@ -152,6 +152,8 @@ pub struct ExpansionService<C, O, I> {
     operators: O,
     /// Resolve observations and written output columns.
     outputs: PackOutputs<I>,
+    /// Translate named join arguments into two-source select expressions.
+    joins: JoinSelects<I>,
     /// Lower join keys and scalar filters into a single row condition.
     conditions: SelectConditions<I>,
     /// Bind imported modules and rule parameters.
@@ -179,6 +181,7 @@ where
             calls: OperatorCalls::new(instruments.clone()),
             scopes: RuleScopes::new(instruments.clone()),
             conditions: SelectConditions::new(instruments.clone()),
+            joins: JoinSelects::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
             operators,
             instruments,
@@ -616,7 +619,9 @@ where
             span,
         )?;
         let join_word = OperatorSpelling(self.operators.word(OperatorName::Join).into());
-        let call = lower_join_select(join_word, left, right, arguments, scope)?;
+        let call = self
+            .joins
+            .lower_join_select(join_word, left, right, arguments, scope)?;
         self.push_step(expander, call, None, None, origin, span)
     }
 

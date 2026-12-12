@@ -504,3 +504,85 @@ impl ReplayCase<RecordingKit> for SelectConditionsReplay {
         verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
     }
 }
+
+/// Translate named join arguments into two-source select expressions.
+pub(crate) struct JoinSelectsReplay;
+
+impl ReplayCase<RecordingKit> for JoinSelectsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.join-call");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/join.ryoql",
+            "JOIN-CALL\t",
+            kit.at_point("ryo_plan::expansion::concepts::join::service::lower_join_select"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::compare::service::expression;
+        use ryo_operators::operator_catalog::service::items;
+        use ryo_operators::{
+            Comparator, OperatorCall, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
+        };
+        let mut found = Vec::new();
+        if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
+            && let [
+                OperatorCall::Base(_),
+                OperatorCall::Base(_),
+                OperatorCall::Select(join),
+            ] = ryo_plan::expansion::service::calls(&actual.steps)
+            && let [left, right] = join.sources.as_slice()
+            && let (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) =
+                (&left.alias, &right.alias)
+            && let RowCondition::Tested(condition) = &join.condition
+            && let PlanExpression::Compare(key) = expression(condition)
+            && key.comparator == Comparator::Equal
+            && let (PlanExpression::Column(first), PlanExpression::Column(second)) =
+                (key.left.as_ref(), key.right.as_ref())
+            && first.alias == left.alias
+            && second.alias == right.alias
+            && let SelectedColumns::Items(outputs) = &join.columns
+        {
+            let projected = items(outputs)
+                .iter()
+                .map(|item| {
+                    if let PlanExpression::Column(column) = &item.value
+                        && let SourceAlias::Written(alias) = &column.alias
+                    {
+                        format!(
+                            "{}={}.{}",
+                            item.name.as_ref(),
+                            alias.as_ref(),
+                            column.column.as_ref()
+                        )
+                    } else {
+                        String::from("unexpected column")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            found.push(format!(
+                "JOIN-CALL\tsources={},{}\tkey={}.{}={}.{}\toutputs={projected}",
+                usize::from(left.step),
+                usize::from(right.step),
+                lhs.as_ref(),
+                first.column.as_ref(),
+                rhs.as_ref(),
+                second.column.as_ref()
+            ));
+        }
+        matches_rows(checks, "join-sides", expected, &found);
+    }
+}

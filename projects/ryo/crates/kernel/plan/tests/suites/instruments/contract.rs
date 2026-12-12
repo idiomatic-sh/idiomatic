@@ -34,7 +34,11 @@ fn plan_enters_every_point() {
     });
     assert_eq!(node_count, 1);
 
-    let accepted_checked = check_query(valid_rule);
+    let accepted_checked = check_query(
+        r#"let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
+emit pair subject file key(span);
+"#,
+    );
     let judged = service
         .judge(&accepted_checked, &kinds)
         .expect("valid query judges");
@@ -64,6 +68,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.lower",
         "plan.lower.pack",
         "plan.expansion",
+        "ryo_plan::expansion::concepts::join::service::lower_join_select",
         "ryo_plan::expansion::concepts::filters::service::lower_select_condition",
         "ryo_plan::expansion::concepts::relations::service::resolve_relation",
         "ryo_plan::expansion::concepts::arguments::service::deduplicate_args",

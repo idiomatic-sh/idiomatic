@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
 "plan.expansion.relation-input" = "src/expansion/concepts/relations/service.rs"
 "plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
@@ -55,6 +56,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
 "plan.expansion.relation-input" = 1
 "plan.expansion.call-arguments" = 1
@@ -147,6 +149,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "424a33eafaf92bdf789849392487364cdd60d2799ae90976051e5c6fd7a1325a"
 
+# Join syntax nodes to comments and retain the right-hand span.
+[[files]]
+path = "controls/join.ryoql"
+roles = ["input"]
+sha256 = "6ffe7d56697ff1c946b6dd07a6d005cfb0b9abf4b6382b125dafb81b342845eb"
+
 # The last columns argument replaces the first.
 [[files]]
 path = "controls/repeated.ryoql"
@@ -206,7 +214,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "bd7f95393c4ea7718dfd48f2bec1a237cb1c8aa96415522f8fbf3d22569b2093"
+sha256 = "78192ade608a48a631970fde71b4b81cc13e47f03617f6cf1298e2f1ca12cf51"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1315,7 +1323,14 @@ point = "ryo_plan::expansion::concepts::filters::service::lower_select_condition
 calls = 125
 counts = {}
 
+[[points]]
+operation = "plan.expansion.join-call"
+point = "ryo_plan::expansion::concepts::join::service::lower_join_select"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]
 "plan.expansion.relation-input" = ["catalog-shape"]
 "plan.expansion.call-arguments" = ["ordered-projection"]

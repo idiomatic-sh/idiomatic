@@ -99,6 +99,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::expansion::CallArgumentsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::RelationInputsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::SelectConditionsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::expansion::JoinSelectsReplay>(&subject_dir)?;
     suite.finish()
 }
 
