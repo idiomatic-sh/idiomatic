@@ -4,6 +4,7 @@ use super::types::{PackService, Store};
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::answer_rows::service::AnswerService;
 use crate::tables::concepts::distinct::service::DistinctService;
+use crate::tables::concepts::packed_table::service::ReceiveService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
@@ -54,6 +55,7 @@ impl<P: ColumnPool, I> Store<P, I> {
         Self {
             shapes: ShapeService::new(context.instruments.clone()),
             answers: AnswerService::new(Rc::clone(&context.rooms)),
+            receiver: ReceiveService::new(context.rooms.share_room(), context.instruments.clone()),
             context,
             distinct,
             writers,
@@ -72,6 +74,11 @@ impl<P: ColumnPool, I> Store<P, I> {
     /// Open the worker’s answer writer with space for located rows.
     pub(crate) const fn answers(&self) -> &AnswerService<I> {
         &self.answers
+    }
+
+    /// Apply file and word maps while receiving a packed block.
+    pub(crate) const fn receiver(&self) -> &ReceiveService<I> {
+        &self.receiver
     }
 
     /// Borrows the measuring adapter.

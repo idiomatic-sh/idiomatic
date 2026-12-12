@@ -4,9 +4,7 @@ use super::types::{
     BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
     RoomStamp, WorkerRoom,
 };
-use crate::tables::concepts::packed_table::service::{
-    intern_shape, renumber as renumber_block, shape_hash,
-};
+use crate::tables::concepts::packed_table::service::{intern_shape, shape_hash};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable};
 use crate::tables::concepts::packed_words::service::{self as words_service, random_origin_id};
 use crate::tables::concepts::packed_words::types::{
@@ -16,10 +14,7 @@ use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::columns;
-use ryo_table::{
-    CellWord, ColumnNumber, Count, FileRenumbering, MatchedRows, RowCount, RowHit, RowNumber,
-    Shape, WordRenumbering,
-};
+use ryo_table::{CellWord, ColumnNumber, Count, MatchedRows, RowCount, RowHit, RowNumber, Shape};
 use std::cell::{OnceCell, RefMut};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -95,17 +90,6 @@ impl<I> RoomService<I> {
     /// Interns `shape` by content in the worker's schema interner.
     pub(crate) fn intern_shape(&self, shape: &Shape) -> Shape {
         intern_shape(&mut self.room.schemas.borrow_mut(), shape)
-    }
-
-    /// Remaps `packed` using the worker's schema interner.
-    #[must_use = "discarding the renumbered block drops the coordinator mapping"]
-    pub(crate) fn renumber(
-        &self,
-        packed: &PackedTable,
-        files: FileRenumbering<'_>,
-        words: WordRenumbering<'_>,
-    ) -> PackedTable {
-        renumber_block(packed, files, words, &mut self.room.schemas.borrow_mut())
     }
 
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across live populations.

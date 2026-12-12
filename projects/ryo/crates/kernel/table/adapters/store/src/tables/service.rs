@@ -206,12 +206,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         files: FileRenumbering<'_>,
         words: WordRenumbering<'_>,
     ) -> PackedTable {
-        let rows = packed.row_count();
-        let start = self.instruments().enter(StorePoint::TablesRenumber.into());
-        let remapped = self.room_service().renumber(&packed, files, words);
-        self.room_service()
-            .leave_rows(start, rows, remapped.row_count());
-        remapped
+        self.receiver().receive(&packed, files, words)
     }
 
     fn population(

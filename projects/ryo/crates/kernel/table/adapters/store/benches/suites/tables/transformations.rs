@@ -184,3 +184,60 @@ impl ReplayCase<RecordingKit> for AnswersReplay {
         );
     }
 }
+
+/// Receive a packed file from a worker whose file one is coordinator file two.
+pub(crate) struct ReceiveReplay;
+impl ReplayCase<RecordingKit> for ReceiveReplay {
+    const OPERATION: OperationId = OperationId::new("store.tables.renumber");
+    type Prepared = (MeasuredStore, Option<ryo_store::PackedTable>);
+    type Expected = Vec<u64>;
+    type Output<'a> = Option<(ryo_store::PackedTable, ryo_table::KeyReach)>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = source_rows(
+            capture,
+            Self::OPERATION,
+            kit.at_point("store.tables.renumber"),
+        )?;
+        let mut sender = super::write_rows(&source);
+        let packed = super::pack_file(&mut sender, 1_u64)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        sender.0.release(sender.1);
+        drop(sender.0);
+        let store = source.0.worker(WorkerShare(Count::from(1)));
+        Ok(Preparation {
+            prepared: (store, Some(packed)),
+            expected: source.1,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_table::{FileRenumbering, Half, WordRenumbering};
+        let received = state.0.renumber(
+            state.1.take()?,
+            FileRenumbering(&[Half::from(0), Half::from(2)]),
+            WordRenumbering(&[]),
+        );
+        let step = state.0.prepare(&super::file_word_shape());
+        let table = state.0.population(&step, &[&received]).ok()?;
+        Some((received, state.0.reach(&table, ColumnNumber::from(0))))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        super::verify_file_rows(
+            2_u64,
+            expected,
+            actual.as_ref().map(|(table, _)| table),
+            checks,
+        );
+        checks.check(
+            "remapped-home",
+            matches!(actual, Some((_, ryo_table::KeyReach::FilePieces)))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("remapped file no longer routes to its own piece")),
+        );
+    }
+}

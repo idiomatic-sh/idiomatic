@@ -504,7 +504,7 @@ where
     verify_file_rows(1_u64, expected, actual, checks);
 }
 
-/// Verify each stored key and its expected file after a constant replacement.
+/// Verify an ordered block after remapping the file namespace.
 fn verify_file_rows<R>(file: u64, expected: &[u64], actual: Option<&R>, checks: &mut OracleChecks)
 where
     R: StoredRead,
