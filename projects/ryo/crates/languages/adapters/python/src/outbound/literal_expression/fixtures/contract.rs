@@ -1,0 +1,28 @@
+//! Check both entry points against the same independent answers.
+use super::super::interface::LiteralExpressionPort;
+use crate::domain::literal_expression_parsing::types::{
+    CarrierInput, LiteralDialect, LiteralParseOutcome,
+};
+use ryo_language::NameText;
+
+/// A valid string can still contain a malformed annotation.
+pub(crate) fn check(adapter: &impl LiteralExpressionPort) {
+    for (source, expected) in [
+        ("'list[int]'", LiteralParseOutcome::Parsed),
+        ("'list['", LiteralParseOutcome::Malformed),
+    ] {
+        assert_eq!(
+            adapter.parse(CarrierInput(source), LiteralDialect::PythonStringAnnotation),
+            expected
+        );
+        let parsed = ruff_python_parser::parse_expression(source).expect("valid string literal");
+        let ruff_python_ast::Expr::StringLiteral(literal) = parsed.expr() else {
+            panic!("fixture must be a string");
+        };
+        assert_eq!(
+            adapter.parse_in_place(literal, NameText::from(source)),
+            expected
+        );
+    }
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}

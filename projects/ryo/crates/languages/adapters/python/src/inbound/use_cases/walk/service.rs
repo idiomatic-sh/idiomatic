@@ -30,9 +30,9 @@ use crate::inbound::use_cases::walk::readers::format_specification::composition:
 use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
 use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
 use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts, fixed_names};
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
@@ -546,9 +546,9 @@ where
     S: SyntaxPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
     F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
+    L: LiteralExpressionPort,
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
@@ -568,9 +568,9 @@ where
     S: SyntaxPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
     F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
+    L: LiteralExpressionPort,
 {
     type File<'f>
         = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L>

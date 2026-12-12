@@ -25,11 +25,11 @@ use crate::domain::nodes::types::Node;
 
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
-/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionSyntaxPort`.
+/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
 pub(crate) struct LiteralExpressionReader<'p, L> {
     /// Injected string-annotation parser port.
     pub(crate) port: &'p L,
@@ -37,7 +37,7 @@ pub(crate) struct LiteralExpressionReader<'p, L> {
 
 impl<L> LiteralExpressionReader<'_, L>
 where
-    L: LiteralExpressionSyntaxPort,
+    L: LiteralExpressionPort,
 {
     /// Evaluates whether the string literal at `node` parses as a Python type annotation expression.
     fn parsed_as_annotation(

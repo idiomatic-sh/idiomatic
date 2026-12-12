@@ -27,9 +27,9 @@ use crate::domain::model::types::TextBuffer;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatPort;
 
-/// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatSyntaxPort`.
+/// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
 pub(crate) struct BraceFormatReader<'p, B> {
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
@@ -161,7 +161,7 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
 
 impl<B> BraceFormatReader<'_, B>
 where
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
 {
     /// Hands `each` every string occurrence of a walked file with its brace-format parse.
     pub(crate) fn parsed_strings<F>(

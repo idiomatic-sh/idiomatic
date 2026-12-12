@@ -24,9 +24,9 @@ use crate::domain::string_annotations::service::StringAnnotationsService;
 
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
@@ -239,9 +239,9 @@ where
     S: SyntaxPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
     F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
+    L: LiteralExpressionPort,
 {
     type Scratch = PythonWalkScratch;
 
@@ -506,9 +506,9 @@ where
     S: SyntaxPort,
     N: NotesPort,
     I: Instruments,
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
     F: FormatSyntaxPort,
-    L: LiteralExpressionSyntaxPort,
+    L: LiteralExpressionPort,
 {
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(
