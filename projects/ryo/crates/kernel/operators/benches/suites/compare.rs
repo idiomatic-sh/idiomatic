@@ -288,6 +288,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
         })
     }
     fn run((state, observer): &mut Self::Prepared) -> Self::Output<'_> {
+        observer.begin_run();
         (
             builder::execute(state).map(|table| (table, &state.context.dictionary)),
             observer,

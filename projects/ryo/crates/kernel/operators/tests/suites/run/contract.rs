@@ -280,21 +280,58 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
     .unwrap();
     let caller = ProjectionKit::new(&RecordingKit::default());
     assert!(caller.verify_caller().is_err());
-    caller.measure(SELECT.into(), || ());
+    caller.begin_run();
+    caller.measure(SELECT.into(), || caller.measure(CAMEL.into(), || ()));
     caller.verify_caller().unwrap();
     caller.measure(SELECT.into(), || ());
     assert!(caller.verify_caller().is_err());
     for extra in [CAMEL, "unexpected.sibling"] {
         let recorder = RecordingKit::default();
         let kit = ProjectionKit::new(&recorder);
+        kit.begin_run();
         kit.measure(SELECT.into(), || {
             kit.measure(CAMEL.into(), || ());
             kit.measure(extra.into(), || ());
         });
-        kit.verify_caller().unwrap();
+        assert!(kit.verify_caller().is_err());
         let error = recorder
             .verify_points(&capture, OperationId::new("scalar.camel.write"))
             .unwrap_err();
         assert!(error.to_string().contains("observed 2"), "{error}");
     }
+}
+
+#[test]
+fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
+    use crate::projection::{ProjectionKit, SELECT};
+    const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
+    let kit = ProjectionKit::new(&ryo_replay::RecordingKit::default());
+    kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
+    kit.begin_run();
+    assert!(
+        kit.verify_caller().is_err(),
+        "preparation cannot supply the call"
+    );
+    kit.measure(SELECT.into(), || ());
+    kit.measure(CAMEL.into(), || ());
+    assert!(
+        kit.verify_caller().is_err(),
+        "a sibling writer is not a nested writer"
+    );
+    kit.begin_run();
+    kit.measure(SELECT.into(), || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| kit.measure(CAMEL.into(), || ()))
+                .join()
+                .unwrap();
+        });
+    });
+    assert!(
+        kit.verify_caller().is_err(),
+        "another thread cannot satisfy the select"
+    );
+    kit.begin_run();
+    kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
+    kit.verify_caller().unwrap();
 }
