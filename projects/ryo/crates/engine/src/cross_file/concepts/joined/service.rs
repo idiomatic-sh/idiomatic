@@ -3,8 +3,8 @@
 #[cfg(test)]
 use super::types::BlockPresence;
 use super::types::{
-    BlockKey, FrontierSlotKey, InventoryPresence, JoinedHandovers, OwnedCutFrontier, PhaseInputs,
-    PhaseRender, PhaseResources, ShardPaths,
+    BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
+    JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseRender, PhaseResources, ShardPaths,
 };
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
@@ -95,6 +95,20 @@ impl<S> JoinedHandovers<S>
 where
     S: Tables,
 {
+    /// Constructs an empty joined handover seeded with coordinator dictionary `words`.
+    pub(crate) fn with_words(words: Dictionary) -> Self {
+        Self {
+            words,
+            paths: Vec::new(),
+            path_ids: FxHashMap::default(),
+            blocks: std::sync::RwLock::new(FxHashMap::default()),
+            frontiers: std::sync::RwLock::new(FxHashMap::default()),
+            dispatched_requests: Vec::new(),
+            notes: FxHashMap::default(),
+            manifests: FxHashMap::default(),
+        }
+    }
+
     /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
     ///
     /// # Errors
@@ -109,6 +123,36 @@ where
         self.paths.push(owned.clone());
         let _prev = self.path_ids.insert(owned, id);
         Ok(id)
+    }
+
+    /// Reports whether scan dispatch delivered at least one frontier (possibly implicit empty) for
+    /// `(file, request)`.
+    pub(crate) fn is_dispatched(&self, file: FileId, request: RequestPlace) -> DispatchPresence {
+        if self
+            .dispatched_requests
+            .binary_search(&DispatchedRequest { file, request })
+            .is_ok()
+        {
+            DispatchPresence::Dispatched
+        } else {
+            DispatchPresence::Missing
+        }
+    }
+
+    /// Pre-reserves `blocks`, `frontiers`, and multi-worker `dispatched_requests` capacities before
+    /// coordinator handover renumbering.
+    pub(crate) fn reserve_for_join(&mut self, blocks: Count, frontiers: Count, dispatched: Count) {
+        self.blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(usize::from(blocks));
+        self.frontiers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(usize::from(frontiers));
+        if usize::from(dispatched) > 0_usize {
+            self.dispatched_requests.reserve(usize::from(dispatched));
+        }
     }
 
     /// Inserts one packed carried block before shard execution begins.
@@ -425,6 +469,9 @@ where
                 request,
             };
             let Some(frontier) = frontiers_guard.get(&key) else {
+                if joined.is_dispatched(file, request) == DispatchPresence::Dispatched {
+                    continue;
+                }
                 return Err(FileRefusal::Project(ProjectRefusal::from(
                     MSG_MISSING_FRONTIER.to_owned(),
                 )));

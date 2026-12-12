@@ -77,6 +77,24 @@ pub(crate) enum BlockPresence {
     Absent,
 }
 
+/// Per-file witness recording that scan dispatch delivered frontiers for `(file, request)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct DispatchedRequest {
+    /// File identifier in scan/request numbering.
+    pub file: FileId,
+    /// Request ordinal that completed cut dispatch on `file`.
+    pub request: RequestPlace,
+}
+
+/// Whether a `(file, request)` pair recorded cut-frontier dispatch completion during scanning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DispatchPresence {
+    /// Scan dispatch completed for `(file, request)`, so an absent frontier slot is proved empty.
+    Dispatched,
+    /// Scan dispatch never delivered any frontier for `(file, request)`.
+    Missing,
+}
+
 /// Whether the request declared a non-empty project inventory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InventoryPresence {
@@ -101,6 +119,8 @@ where
     pub blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
     /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, released concurrently once last reader completes.
     pub frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
+    /// Sorted, deduplicated `(FileId, RequestPlace)` pairs that completed cut dispatch during scan.
+    pub dispatched_requests: Vec<DispatchedRequest>,
     /// Per-file project notes keyed by `FileId`.
     pub notes: FxHashMap<FileId, LanguageNotes>,
     /// Per-file manifest text keyed by `FileId`.

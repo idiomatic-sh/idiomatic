@@ -148,8 +148,8 @@ where
     pub host_tables: BTreeMap<ShardHostKey, S::Table>,
     /// Cached materialized project tables keyed by `(population_slot, relation)`.
     pub project_tables: BTreeMap<ShardProjectKey, S::Table>,
-    /// Cached joined inventory numbering per request index.
-    pub inventory_numbers: FxHashMap<RequestIndex, Vec<FileId>>,
+    /// Cached joined inventory numbering keyed by content-interned inventory scope ordinal.
+    pub inventory_numbers: FxHashMap<Count, Arc<[FileId]>>,
     /// Cumulative cell count (`rows * width`) currently retained in `host_tables` and `project_tables`.
     pub cached_cells: Count,
 }

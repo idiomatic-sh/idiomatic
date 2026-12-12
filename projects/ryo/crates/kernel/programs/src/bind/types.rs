@@ -1,13 +1,13 @@
 //! Request, binding, read, crossing, and [`crate::BoundPrograms`] types.
 
-use crate::load::types::{LinkedLanguage, RuleRefusal};
+use crate::load::types::{LinkedLanguage, RuleRefusal, SharedLoadedPlan};
 use ryo_operators::{Demand, HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut, StepNodes, WorkerRule};
 use ryo_relations::{Relation, RelationName};
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// The owner's selected bindings for one language and compatible load.
 #[derive(Clone, Copy, Debug)]
@@ -169,11 +169,43 @@ pub struct BindEntry {
 #[derive(Debug)]
 pub struct BoundPrograms(BoundState);
 
+/// Deterministic 128-bit content fingerprint identifying one [`Programs`] load and its compact
+/// catalog for safe, pointer-free reuse of its shared `FileSlice` prepared graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SlicePlanFingerprint(pub [u64; 2]);
+
+/// Cached outcome for a load-wide `FileSlice` shared plan lookup.
+#[derive(Debug)]
+pub(crate) enum SliceCacheOutcome {
+    /// Weak handle to the load-wide `FileSlice` plan (expires as soon as all `BoundPrograms` drop).
+    Shared(Weak<SharedLoadedPlan>),
+    /// Canonical load-wide slice build failed or interned outside the seed; skip repeat attempts.
+    Failed,
+}
+
+/// Cache entry pairing a load's content fingerprint with its shared `FileSlice` plan outcome.
+#[derive(Debug)]
+pub(crate) struct WeakSlicePlan {
+    /// Deterministic content fingerprint of the load's symbols, relations, operators, and rules.
+    pub fingerprint: SlicePlanFingerprint,
+    /// Shared weak plan or cached build-failure sentinel.
+    pub outcome: SliceCacheOutcome,
+}
+
+/// Merged prepared program held by [`BoundState`], either directly or via a load-wide slice plan.
+#[derive(Debug)]
+pub(crate) enum BoundPlan {
+    /// Direct `Arc<PreparedProgram>` (load-shared ordinary plan or standalone fallback build).
+    Direct(Arc<PreparedProgram>),
+    /// Shared load-wide `FileSlice` plan keeping its remapping metadata alive for sibling groups.
+    SharedSlice(Arc<SharedLoadedPlan>),
+}
+
 /// Private backing storage for [`BoundPrograms`].
 #[derive(Debug)]
 pub(crate) struct BoundState {
     /// Merged prepared program shared by workers (reused via `Arc` from load when eligible).
-    pub plan: Arc<PreparedProgram>,
+    pub plan: BoundPlan,
     /// Mapping from `(BindingNumber, StepNumber)` to merged `PlanNodeId`.
     pub nodes: StepNodes,
     /// Ordinary unaliased input classifications indexed by `RelationInput`.

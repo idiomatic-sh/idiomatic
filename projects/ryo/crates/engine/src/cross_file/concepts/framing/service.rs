@@ -638,34 +638,35 @@ where
         })
     }
 
-    /// Resolves or caches the joined inventory numbering for `request_index` while recording
+    /// Resolves or caches the joined inventory numbering for `inventory_scope` while recording
     /// `CrossFilePoint::JoinedNumber`.
     fn resolve_inventory_numbers<S, L>(
         &self,
-        request_index: RequestIndex,
+        inventory_scope: Count,
         inventory: &[FilePath],
         scratch: &mut ShardScratch<'_, S, L, I>,
-    ) -> Result<Vec<FileId>, FileRefusal>
+    ) -> Result<Arc<[FileId]>, FileRefusal>
     where
         S: Tables,
     {
         let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result =
-            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&request_index) {
-                Ok(cached.clone())
+        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
+            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
+                Ok(Arc::clone(cached))
             } else {
-                let computed = number_inventory(inventory, &mut scratch.paths);
+                let computed =
+                    number_inventory(inventory, &mut scratch.paths).map(Arc::<[FileId]>::from);
                 if let Ok(numbers) = &computed
                     && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
                 {
                     let _prev = scratch
                         .table_cache
                         .inventory_numbers
-                        .insert(request_index, numbers.clone());
+                        .insert(inventory_scope, Arc::clone(numbers));
                 }
                 computed
             };
-        let inv_count = inv_result.as_ref().map_or(0_usize, Vec::len);
+        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
         self.instruments.leave(
             num_start,
             &[MeasurementCount {
@@ -691,7 +692,7 @@ where
         H: HostTables,
     {
         let inv_numbers = self.resolve_inventory_numbers(
-            input.entry.request_index,
+            input.entry.scope.inventory,
             input.req.inputs.inventory,
             scratch,
         )?;

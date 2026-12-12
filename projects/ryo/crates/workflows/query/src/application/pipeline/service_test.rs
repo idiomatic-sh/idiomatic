@@ -2465,3 +2465,76 @@ fn refuses_over_budget_without_panic_or_cache_publish() {
         "OverBudget refusal must never publish to cache"
     );
 }
+
+#[test]
+fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages_only() {
+    use super::service::{ClosedProjectNeeds, compute_closed_project_needs};
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use ryo_engine::{BindingPlace, ClosedRule, RowKeeping};
+    use ryo_language::LanguagePort as _;
+    use ryo_operators::{PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal};
+    use ryo_programs::{
+        Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+        ProgramBase, programs,
+    };
+    use ryo_relations::RelationName;
+    use ryo_symbols::{FrozenDictionary, TextId};
+
+    let lang_port = full_stack::ExtLanguagePort::new();
+    let connections = lang_port.connections();
+    let make_programs = |base_name: &str| {
+        let ord = RuleOrdinal::from(0_u32);
+        programs(
+            FrozenDictionary::default(),
+            TextId::from(0_u32),
+            Vec::new(),
+            vec![LoadEntry {
+                rule: ord,
+                result: Ok(AdmittedRule {
+                    plan: PreparedProgram::default(),
+                    bases: Box::from([ProgramBase {
+                        name: RelationName::from(base_name.to_owned()),
+                        input: RelationInput::from(0_u32),
+                        node: PlanNodeId::from(0_u32),
+                    }]),
+                    hosted: Box::new([]),
+                    admission: Admission {
+                        file_cells: HostFiles::Unkeyed,
+                        sliced_host: HostSlicing::Unsliced,
+                        file_inventory: InventoryNeed::Unneeded,
+                        layout: LayoutUse::Unproved,
+                    },
+                    coverage: Vec::new(),
+                }),
+            }],
+        )
+    };
+    let closed = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::OnePerKey,
+    }];
+
+    // Closed rule reading only filesystem.file needs neither notes nor manifests.
+    let fs_progs = make_programs("filesystem.file");
+    assert_eq!(
+        compute_closed_project_needs(&closed, &fs_progs, connections),
+        ClosedProjectNeeds::default(),
+        "filesystem.file closed rule must not request ProjectNotes or manifests"
+    );
+
+    // Closed rule reading source-dependency requests notes ONLY for languages that actually
+    // supply source-dependency (ExtLanguagePort's project engine declines source-dependency).
+    let dep_progs = make_programs("source-dependency");
+    let dep_needs = compute_closed_project_needs(&closed, &dep_progs, connections);
+    assert!(
+        dep_needs.notes_languages.is_empty() && dep_needs.manifest_languages.is_empty(),
+        "languages whose project engine declines source-dependency must not collect notes"
+    );
+
+    // Empty closed_rules never requests notes or manifests.
+    assert_eq!(
+        compute_closed_project_needs(&[], &dep_progs, connections),
+        ClosedProjectNeeds::default()
+    );
+}

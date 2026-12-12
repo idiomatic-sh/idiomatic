@@ -172,7 +172,7 @@ pub(crate) const MSG_UNREQUESTED_RELATION_PREFIX: &str = "unrequested project re
 /// Diagnostic prefix when a project relation row references an out-of-range file id.
 pub(crate) const MSG_UNBOUND_PROJECT_FILE_PREFIX: &str = "unbound project file in ";
 
-/// Diagnostic when a cut rule is missing one of its file frontiers.
+/// Diagnostic when a required file cut frontier was never dispatched during scanning.
 pub(crate) const MSG_MISSING_FRONTIER: &str = "missing file frontier";
 
 /// Diagnostic when a file frontier does not cover every crossing input.

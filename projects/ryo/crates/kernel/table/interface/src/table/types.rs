@@ -1,7 +1,7 @@
 //! Logical table data and symbol dictionaries.
 
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// UTF-8 bytes of a statically sized column name.
 pub(super) type EncodedColumnName<const N: usize> = [u8; N];
@@ -352,7 +352,7 @@ pub struct ReservedWords(ReservedDictionary);
 #[derive(Clone, Debug)]
 pub(super) struct ReservedDictionary {
     /// Run identifiers keyed by their representable reserved input.
-    pub words: Rc<FxHashMap<Half, Half>>,
+    pub words: Arc<FxHashMap<Half, Half>>,
     /// The run's missing-word identifier.
     pub absent: Half,
 }

@@ -148,7 +148,8 @@ where
     }
 }
 
-/// Finalizes counters, queues the cut rule's [`QueuedFrontier`], and returns its local [`RuleAnswer`].
+/// Finalizes counters, queues a non-empty or partial/refused [`QueuedFrontier`] (leaving
+/// partial-free empty cut frontiers implicit), and returns its local [`RuleAnswer`].
 fn finish_cut_rule_frontier<S, P, O, Loc>(
     target: &RuleTarget<'_, S, P, O>,
     carry_error: Option<FileRefusal>,
@@ -162,36 +163,66 @@ where
     let (frontier_kind, answer) = if let Some(refusal) = carry_error {
         inc_rule(&mut muts.counters.refused);
         (
-            QueuedFrontierKind::Refused(refusal.clone()),
+            Some(QueuedFrontierKind::Refused(refusal.clone())),
             RuleAnswer::Refused(refusal),
         )
     } else {
-        let frontier_partials = if partials.is_empty() {
-            Vec::new()
-        } else {
-            partials.clone()
-        };
         let kind = if let Some(inputs) = inputs_carried {
             inc_rule(&mut muts.counters.productive);
-            QueuedFrontierKind::Rows {
+            let frontier_partials = if partials.is_empty() {
+                Vec::new()
+            } else {
+                partials.clone()
+            };
+            Some(QueuedFrontierKind::Rows {
                 inputs,
                 partial: frontier_partials,
-            }
+            })
         } else {
             inc_rule(&mut muts.counters.empty);
-            QueuedFrontierKind::Empty {
-                partial: frontier_partials,
+            if partials.is_empty() {
+                maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
+                None
+            } else {
+                Some(QueuedFrontierKind::Empty {
+                    partial: partials.clone(),
+                })
             }
         };
         (kind, RuleAnswer::Empty { partial: partials })
     };
-    muts.queued_frontiers.push(QueuedFrontier {
-        binding: target.enabled.binding,
-        request: target.enabled.request,
-        group: Some(target.key),
-        kind: frontier_kind,
-    });
+    if let Some(kind) = frontier_kind {
+        muts.queued_frontiers.push(QueuedFrontier {
+            binding: target.enabled.binding,
+            request: target.enabled.request,
+            group: Some(target.key),
+            kind,
+        });
+    }
     answer
+}
+
+/// Records at most one partial-free `Empty` witness per `(file, request)` when no frontier has
+/// yet been queued for `enabled.request`, so `CrossFile` can distinguish a completed empty scan
+/// from an aborted or never-visited file without materializing one slot per empty cut rule.
+fn maybe_push_empty_request_witness(
+    enabled: &EnabledRule,
+    queued_frontiers: &mut Vec<QueuedFrontier>,
+) {
+    if queued_frontiers
+        .iter()
+        .any(|queued| queued.request == enabled.request)
+    {
+        return;
+    }
+    queued_frontiers.push(QueuedFrontier {
+        binding: enabled.binding,
+        request: enabled.request,
+        group: None,
+        kind: QueuedFrontierKind::Empty {
+            partial: Vec::new(),
+        },
+    });
 }
 
 /// Helper to increment a [`RuleCount`] by one.
@@ -514,14 +545,18 @@ where
             self.instruments
                 .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
             if target.is_cut == Presence::Present {
-                muts.queued_frontiers.push(QueuedFrontier {
-                    binding: target.enabled.binding,
-                    request: target.enabled.request,
-                    group: Some(target.key),
-                    kind: QueuedFrontierKind::Empty {
-                        partial: partials.clone(),
-                    },
-                });
+                if partials.is_empty() {
+                    maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
+                } else {
+                    muts.queued_frontiers.push(QueuedFrontier {
+                        binding: target.enabled.binding,
+                        request: target.enabled.request,
+                        group: Some(target.key),
+                        kind: QueuedFrontierKind::Empty {
+                            partial: partials.clone(),
+                        },
+                    });
+                }
             }
             return Ok(RuleAnswer::Empty { partial: partials });
         }

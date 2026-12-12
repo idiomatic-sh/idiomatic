@@ -68,13 +68,17 @@ pub(crate) struct RelationWriter<W> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RawWord(pub u64);
 
-/// Buffered raw row emitted by `RowWriter` during closed or precollected project reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StagedRow {
+/// Column width of one staged row stored in [`ProjectRowCollector::words`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RowWidth(pub usize);
+
+/// Descriptor for one staged row stored sequentially in [`ProjectRowCollector::words`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StagedRowSpan {
     /// Target catalog relation.
     pub relation: Relation,
-    /// Raw 64-bit cell payloads translated before reaching store writers.
-    pub words: Box<[RawWord]>,
+    /// Number of consecutive [`RawWord`] cells owned by this row in [`ProjectRowCollector::words`].
+    pub width: RowWidth,
 }
 
 /// Raw partial report buffered by [`ProjectRowCollector`].
@@ -93,8 +97,10 @@ pub(crate) struct StagedPartial {
 /// Implements `RowWriter` across all catalog relations via `each_relation!` and `RelationsItem`.
 #[derive(Default, Debug)]
 pub(crate) struct ProjectRowCollector {
-    /// Emitted rows in call order.
-    pub rows: Vec<StagedRow>,
+    /// Emitted row headers in call order.
+    pub rows: Vec<StagedRowSpan>,
+    /// Flat contiguous cell buffer backing all rows in [`Self::rows`].
+    pub words: Vec<RawWord>,
     /// Emitted partial reports in call order.
     pub partials: Vec<StagedPartial>,
 }

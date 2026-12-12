@@ -9,7 +9,8 @@ use super::types::{
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::joined::types::{
-    BlockCount, BlockKey, FrontierSlotKey, JoinedHandovers, LanguageNotes, OwnedCutFrontier,
+    BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
+    OwnedCutFrontier,
 };
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, Handovers};
 use crate::scan::concepts::answers::types::AbsentWord;
@@ -30,7 +31,6 @@ use ryo_table::{
     PackedColumn, RowNumber, StoredRead as _, TableColumns as _, TableError, Tables,
     WordRenumbering,
 };
-use std::sync::RwLock;
 
 impl<S> Handover<S>
 where
@@ -63,6 +63,7 @@ where
             paths: Vec::new(),
             path_ids: FxHashMap::default(),
             records: Vec::new(),
+            dispatched_requests: Vec::new(),
             reserved_prefix: PackedSuffix::default(),
             finalized_suffix: PackedSuffix::default(),
             finalized: FinalizeState::Open,
@@ -88,6 +89,7 @@ where
             frontiers: Vec::new(),
             notes: None,
             manifest: None,
+            last_dispatched_request: None,
         }
     }
 
@@ -382,18 +384,25 @@ where
         if self.intake == IntakeState::Finalized {
             return;
         }
-        self.file = Some(file);
+        if self.last_dispatched_request != Some(request) {
+            self.handover
+                .dispatched_requests
+                .push(DispatchedRequest { file, request });
+            self.last_dispatched_request = Some(request);
+        }
         let owned = match part {
             CutFrontier::Rows { inputs, partial } => OwnedCutFrontier::Rows {
                 inputs: Box::from(inputs),
                 partial: Box::from(partial),
             },
+            CutFrontier::Empty { partial: [] } => return,
             CutFrontier::Empty { partial } => OwnedCutFrontier::Empty {
                 partial: Box::from(partial),
             },
             CutFrontier::SyntaxRejected => OwnedCutFrontier::SyntaxRejected,
             CutFrontier::Refused(refusal) => OwnedCutFrontier::Refused(refusal.clone()),
         };
+        self.file = Some(file);
         self.frontiers.push(FrontierRecord {
             file,
             binding,
@@ -614,32 +623,34 @@ fn consume_renumbered_handovers<S>(
 where
     S: Tables,
 {
-    let shared_empty = std::sync::Arc::new(OwnedCutFrontier::Empty {
-        partial: Box::new([]),
-    });
     let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
-    let total_blocks: usize = handed
-        .0
-        .iter()
-        .flat_map(|handover| handover.records.iter())
-        .map(|rec| rec.blocks.len())
-        .sum();
-    let total_frontiers: usize = handed
-        .0
-        .iter()
-        .flat_map(|handover| handover.records.iter())
-        .map(|rec| rec.frontiers.len())
-        .sum();
-    joined
-        .blocks
-        .get_mut()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .reserve(total_blocks);
-    joined
-        .frontiers
-        .get_mut()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .reserve(total_frontiers);
+    let (mut total_blocks, mut total_frontiers, mut total_dispatched) = (0_usize, 0_usize, 0_usize);
+    for handover in &handed.0 {
+        total_dispatched += handover.dispatched_requests.len();
+        for rec in &handover.records {
+            total_blocks += rec.blocks.len();
+            total_frontiers += rec
+                .frontiers
+                .iter()
+                .filter(|frontier| {
+                    !matches!(
+                        &frontier.part,
+                        OwnedCutFrontier::Empty { partial } if partial.is_empty()
+                    )
+                })
+                .count();
+        }
+    }
+    let reserve_dispatched = if handed.0.len() > 1_usize {
+        total_dispatched
+    } else {
+        0_usize
+    };
+    joined.reserve_for_join(
+        Count::from(total_blocks),
+        Count::from(total_frontiers),
+        Count::from(reserve_dispatched),
+    );
 
     let mut wmap: Vec<Half> = Vec::new();
     let mut fmap: Vec<Half> = Vec::new();
@@ -649,6 +660,7 @@ where
         fill_worker_maps(&handover, joined, &mut wmap, &mut fmap)?;
         let Handover {
             records,
+            dispatched_requests,
             finalized_suffix,
             reserved_prefix,
             paths,
@@ -657,6 +669,11 @@ where
         drop(finalized_suffix);
         drop(reserved_prefix);
         drop(paths);
+        if joined.dispatched_requests.is_empty() {
+            joined.dispatched_requests = dispatched_requests;
+        } else {
+            joined.dispatched_requests.extend(dispatched_requests);
+        }
 
         let f_renum = FileRenumbering(&fmap);
         let w_renum = WordRenumbering(&wmap);
@@ -677,9 +694,7 @@ where
                     request: frontier.request,
                 };
                 match frontier.part {
-                    OwnedCutFrontier::Empty { partial } if partial.is_empty() => {
-                        joined.insert_frontier_arc(key, std::sync::Arc::clone(&shared_empty));
-                    }
+                    OwnedCutFrontier::Empty { partial } if partial.is_empty() => {}
                     OwnedCutFrontier::SyntaxRejected => {
                         joined.insert_frontier_arc(key, std::sync::Arc::clone(&shared_rejected));
                     }
@@ -696,6 +711,8 @@ where
             }
         }
     }
+    joined.dispatched_requests.sort_unstable();
+    joined.dispatched_requests.dedup();
     Ok(BlockCount(joined_blocks))
 }
 
@@ -755,15 +772,7 @@ where
             ensure_suffix(handover);
         }
 
-        let mut joined = JoinedHandovers {
-            words: seed_joined_words(&handed.0, base_prefix),
-            paths: Vec::new(),
-            path_ids: FxHashMap::default(),
-            blocks: RwLock::new(FxHashMap::default()),
-            frontiers: RwLock::new(FxHashMap::default()),
-            notes: FxHashMap::default(),
-            manifests: FxHashMap::default(),
-        };
+        let mut joined = JoinedHandovers::with_words(seed_joined_words(&handed.0, base_prefix));
 
         if let Err(err) = intern_canonical_vocabulary(&handed.0, &mut joined) {
             self.instruments.leave(start, &[]);

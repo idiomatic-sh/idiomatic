@@ -5,7 +5,8 @@
 
 use super::types::{
     ClosedCollectRequest, DigestState, DigestTag, InventoryInputs, ObservationFreshness,
-    ProjectRowCollector, RawWord, ReceiptCheck, RelationWriter, StagedPartial, StagedRow,
+    ProjectRowCollector, RawWord, ReceiptCheck, RelationWriter, RowWidth, StagedPartial,
+    StagedRowSpan,
 };
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::missing::interface::MissingContribution;
@@ -148,12 +149,13 @@ impl ProjectRowCollector {
     {
         let relation = R::relation();
         let raw = R::words(row);
-        let words: Box<[RawWord]> = raw
-            .as_ref()
-            .iter()
-            .map(|&word| RawWord(u64::from(word)))
-            .collect();
-        self.rows.push(StagedRow { relation, words });
+        let slice = raw.as_ref();
+        self.words
+            .extend(slice.iter().map(|&word| RawWord(u64::from(word))));
+        self.rows.push(StagedRowSpan {
+            relation,
+            width: RowWidth(slice.len()),
+        });
     }
 
     /// Records a repository-scoped partial report.
@@ -278,8 +280,14 @@ where
             .map(|&rel| vec![Vec::new(); target.catalog.kinds(rel).len()])
             .collect();
         let mut written_rows = 0_usize;
+        let mut word_offset = 0_usize;
+        let mut kept = Vec::new();
 
         'rows: for row in collector.rows {
+            let width = row.width.0;
+            let row_end = word_offset.saturating_add(width);
+            let row_words = collector.words.get(word_offset..row_end).unwrap_or(&[]);
+            word_offset = row_end;
             let Some(pos) = target
                 .visit_rels
                 .iter()
@@ -291,8 +299,8 @@ where
                 ))));
             };
             let kinds = target.catalog.kinds(row.relation);
-            let mut kept = Vec::with_capacity(kinds.len());
-            for (&kind, &raw_word) in kinds.iter().zip(row.words.iter()) {
+            kept.clear();
+            for (&kind, &raw_word) in kinds.iter().zip(row_words.iter()) {
                 let raw = raw_word.0;
                 let val = match kind {
                     CellKind::Symbol => u64::from(self.intern_language_symbol(
@@ -308,7 +316,7 @@ where
                 kept.push(val);
             }
             if let Some(cols_for_rel) = staged_cols.get_mut(pos) {
-                for (col_buf, val) in cols_for_rel.iter_mut().zip(kept) {
+                for (col_buf, &val) in cols_for_rel.iter_mut().zip(kept.iter()) {
                     col_buf.push(val);
                 }
             }
@@ -558,15 +566,21 @@ where
         S: Tables,
     {
         let no_file_raw = u64::from(u32::from(NO_FILE));
+        let mut word_offset = 0_usize;
+        let mut cells = Vec::new();
         for staged in collector.rows {
+            let width = staged.width.0;
+            let row_end = word_offset.saturating_add(width);
+            let row_words = collector.words.get(word_offset..row_end).unwrap_or(&[]);
+            word_offset = row_end;
             let Some(entry) = writers.get_mut(&staged.relation) else {
                 let name: &str = self.catalog.name(staged.relation).into();
                 return Err(FileRefusal::Project(ProjectRefusal::from(format!(
                     "{MSG_UNREQUESTED_RELATION_PREFIX}{name}"
                 ))));
             };
-            let mut cells = Vec::with_capacity(entry.kinds.len());
-            for (&kind, &raw_word) in entry.kinds.iter().zip(staged.words.iter()) {
+            cells.clear();
+            for (&kind, &raw_word) in entry.kinds.iter().zip(row_words.iter()) {
                 let raw = raw_word.0;
                 let translated = match kind {
                     CellKind::Symbol => {
@@ -619,7 +633,7 @@ where
 }
 
 /// Verifies whether a cached population's recorded entry observations still match live state.
-fn check_observation_freshness<P>(
+pub(crate) fn check_observation_freshness<P>(
     observe: &P,
     observed: &[EntryObservation],
 ) -> ObservationFreshness
@@ -925,6 +939,15 @@ where
         let answer = self
             .language
             .project(&read_req, &mut symbols, &mut collector);
+        // Drop cloned notes and manifests immediately after provider resolution finishes so
+        // they never coexist with writer draining and table packing.
+        let InventoryInputs {
+            notes: inv_notes,
+            manifests: inv_manifests,
+            extra_refused,
+        } = inv_inputs;
+        drop(inv_notes);
+        drop(inv_manifests);
         self.instruments.leave(provider_start, &[]);
         let answer = match answer {
             Ok(answer) => answer,
@@ -957,6 +980,7 @@ where
             release_writers(store, &mut writers, wanted);
             return Err(err);
         }
+        drop(symbols);
 
         let packed_tables = pack_collected_writers(store, &mut writers, wanted)?;
 
@@ -968,7 +992,7 @@ where
                 reason: item.reason,
             })
             .collect();
-        refused.extend(inv_inputs.extra_refused);
+        refused.extend(extra_refused);
 
         Ok(CollectedPopulation {
             tables: packed_tables,

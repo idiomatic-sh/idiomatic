@@ -5,24 +5,29 @@ use super::concepts::carry::service::CarryService;
 use super::concepts::carry::types::Handover;
 use super::concepts::evaluate::service::EvaluateService;
 use super::concepts::framing::service::FramingService;
-use super::concepts::framing::types::ShardData;
+use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
-    ClosedPopulations, CollectedRequests, ProjectPopulation, ProjectPopulationSlot,
+    ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
+    ProjectPopulation, ProjectPopulationSlot,
 };
-use super::concepts::project_collect::service::ProjectCollectService;
-use super::concepts::project_collect::types::ClosedCollectRequest;
+use super::concepts::project_collect::service::{
+    ProjectCollectService, check_observation_freshness,
+};
+use super::concepts::project_collect::types::{
+    ClosedCollectRequest, DigestState, ObservationFreshness,
+};
 use super::concepts::source_read::interface::CrossFileSource;
 use super::concepts::spread::interface::CrossFileSpread;
 use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
 use super::interface::CrossFile;
 use super::types::{
-    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectInputs,
-    RequestDependencies, RequestUnread,
+    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectAuthority,
+    ProjectInputs, RequestDependencies, RequestUnread,
 };
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::outcomes::types::RuleAnswer;
@@ -32,7 +37,7 @@ use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
-use ryo_table::{Count, PackTables, StoreFactory, StoredRead as _, WorkerShare};
+use ryo_table::{Count, PackTables, StoreFactory, StoredRead, Tables, WorkerShare};
 use ryo_tree::Locate;
 use std::sync::Arc;
 
@@ -172,6 +177,155 @@ where
     }
 }
 
+/// Whether two [`ProjectAuthority`] values denote the same repository authority.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthorityMatch {
+    /// Both requests read the same authority.
+    Same,
+    /// Requests target distinct authorities.
+    Different,
+}
+
+/// Whether two requests share identical closed-project collection inputs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputMatch {
+    /// Collection inputs match exactly and can share one closed collection pass.
+    Same,
+    /// Collection inputs differ and must be collected separately.
+    Different,
+}
+
+/// Compares two [`ProjectAuthority`] values by value.
+fn same_project_authority(
+    left: ProjectAuthority<'_>,
+    right: ProjectAuthority<'_>,
+) -> AuthorityMatch {
+    match (left, right) {
+        (ProjectAuthority::Given, ProjectAuthority::Given) => AuthorityMatch::Same,
+        (ProjectAuthority::Disk(left_path), ProjectAuthority::Disk(right_path)) => {
+            if left_path == right_path {
+                AuthorityMatch::Same
+            } else {
+                AuthorityMatch::Different
+            }
+        }
+        (ProjectAuthority::Given, ProjectAuthority::Disk(_))
+        | (ProjectAuthority::Disk(_), ProjectAuthority::Given) => AuthorityMatch::Different,
+    }
+}
+
+/// Reports whether two requests share identical closed-project collection inputs.
+fn same_collection_inputs<O>(
+    left: &ProjectInputs<'_, O>,
+    left_digest: InventoryInputsDigest,
+    right: &ProjectInputs<'_, O>,
+    right_digest: InventoryInputsDigest,
+) -> InputMatch {
+    if left_digest == right_digest
+        && left.root == right.root
+        && same_project_authority(left.authority, right.authority) == AuthorityMatch::Same
+        && left.root_check == right.root_check
+        && left.scope == right.scope
+        && left.given_inventory == right.given_inventory
+        && left.inventory == right.inventory
+    {
+        InputMatch::Same
+    } else {
+        InputMatch::Different
+    }
+}
+
+/// Group of requests sharing identical closed-project collection inputs whose wanted relations
+/// can be coalesced into one closed collection pass.
+struct CoalescedCollectionGroup {
+    /// Representative request index supplying the shared [`ProjectInputs`] and `inventory_files`.
+    representative: RequestIndex,
+    /// Content digest of the representative request's inventory inputs.
+    inputs_digest: InventoryInputsDigest,
+    /// Indices into `run.requests` belonging to this group.
+    members: Vec<RequestIndex>,
+    /// Sorted deduplicated union of wanted project relations across [`Self::members`].
+    union_wanted: Vec<ryo_relations::Relation>,
+}
+
+/// Mutable accumulators populated while resolving coalesced closed-project populations.
+struct CollectedRequestSlots<P>
+where
+    P: StoredRead + Send + Sync + 'static,
+{
+    /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
+    active_populations: Vec<Arc<CollectedPopulation<P>>>,
+    /// Per-request population slot assignments.
+    pop_slots: Vec<ProjectPopulationSlot>,
+    /// Per-request consulted/observed dependency metadata in original request order.
+    dependencies_by_req: Vec<Option<RequestDependencies>>,
+    /// Per-request unread file lists in original request order.
+    unread_by_req: Vec<Option<RequestUnread>>,
+}
+
+impl<P> CollectedRequestSlots<P>
+where
+    P: StoredRead + Send + Sync + 'static,
+{
+    /// Allocates empty per-request slots sized for `req_count`.
+    fn empty(req_count: Count) -> Self {
+        let len = usize::from(req_count);
+        Self {
+            active_populations: Vec::new(),
+            pop_slots: vec![ProjectPopulationSlot::None; len],
+            dependencies_by_req: vec![None; len],
+            unread_by_req: vec![None; len],
+        }
+    }
+
+    /// Records one collected population into `pop_slots`, `dependencies_by_req`, and `unread_by_req`.
+    fn record_member(
+        &mut self,
+        req_idx: RequestIndex,
+        req_place: crate::scan::types::RequestPlace,
+        slot: Count,
+        pop: &CollectedPopulation<P>,
+    ) {
+        if let Some(target) = self.pop_slots.get_mut(req_idx.0) {
+            *target = ProjectPopulationSlot::Active(slot);
+        }
+        if let Some(dep_slot) = self.dependencies_by_req.get_mut(req_idx.0) {
+            *dep_slot = Some(RequestDependencies {
+                request: req_place,
+                consulted: pop.consulted.clone(),
+                observed: pop.observed.clone(),
+            });
+        }
+        if !pop.refused.is_empty()
+            && let Some(unread_slot) = self.unread_by_req.get_mut(req_idx.0)
+        {
+            *unread_slot = Some(RequestUnread {
+                request: req_place,
+                files: pop.refused.clone().into_boxed_slice(),
+            });
+        }
+    }
+}
+
+/// Mutable coordinator context passed when resolving coalesced closed-project population groups.
+struct PopulationCollectContext<'a, S, H, O>
+where
+    S: Tables,
+{
+    /// Active cross-file run holding requests.
+    run: &'a CrossFileRun<'a, H, O>,
+    /// Per-request sorted wanted relation lists.
+    per_req_wanted: &'a [Vec<ryo_relations::Relation>],
+    /// Coordinator store used for packing newly collected project relations.
+    coord_store: &'a mut S,
+    /// Coordinator-joined handovers supplying per-file notes and manifests.
+    joined: &'a JoinedHandovers<S>,
+    /// Cross-run cache of retained closed project populations.
+    retained: &'a mut ClosedPopulations<S::Packed>,
+    /// Output accumulators for the active cross-file run.
+    slots: CollectedRequestSlots<S::Packed>,
+}
+
 impl<E> CrossFileService<E>
 where
     E: CrossFileEnv,
@@ -228,7 +382,131 @@ where
         }
     }
 
-    /// Collects or reuses closed project populations per request union of wanted project relations.
+    /// Collects one coalesced request group using its union `wanted` set, falling back to exact
+    /// per-member collection if distinct subsets hit a refusal or unread file.
+    fn resolve_coalesced_group<O>(
+        &self,
+        mut group: CoalescedCollectionGroup,
+        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
+    ) where
+        O: FileProject,
+    {
+        group.union_wanted.sort_unstable();
+        group.union_wanted.dedup();
+        let Some(rep_req) = ctx.run.requests.get(group.representative.0) else {
+            return;
+        };
+        let has_distinct_subsets = group.members.iter().any(|&idx| {
+            ctx.per_req_wanted
+                .get(idx.0)
+                .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
+        });
+        let union_will_refuse_files = has_distinct_subsets
+            && rep_req.inventory_files.iter().any(|file| {
+                matches!(
+                    file,
+                    crate::cross_file::types::RequestFile::Unread { .. }
+                        | crate::cross_file::types::RequestFile::Absent { .. }
+                )
+            });
+        let union_outcome = if union_will_refuse_files {
+            None
+        } else {
+            let union_collect = ClosedCollectRequest {
+                inputs: &rep_req.inputs,
+                inventory_files: rep_req.inventory_files,
+                joined: ctx.joined,
+                wanted: &group.union_wanted,
+            };
+            Some(self.project_collect.ensure_closed_population(
+                ctx.coord_store,
+                &union_collect,
+                ctx.retained,
+            ))
+        };
+        match union_outcome {
+            Some(Ok(pop))
+                if (!has_distinct_subsets || pop.refused.is_empty())
+                    && group.members.iter().all(|&member_idx| {
+                        member_idx == group.representative
+                            || ctx
+                                .run
+                                .requests
+                                .get(member_idx.0)
+                                .is_some_and(|member_req| {
+                                    check_observation_freshness(
+                                        member_req.inputs.observe,
+                                        &pop.observed,
+                                    ) == ObservationFreshness::Fresh
+                                })
+                    }) =>
+            {
+                let slot = Count::from(ctx.slots.active_populations.len());
+                for &member_idx in &group.members {
+                    if let Some(member_req) = ctx.run.requests.get(member_idx.0) {
+                        ctx.slots
+                            .record_member(member_idx, member_req.request, slot, pop.as_ref());
+                    }
+                }
+                ctx.slots.active_populations.push(pop);
+            }
+            Some(Err(refusal)) if !has_distinct_subsets => {
+                for &member_idx in &group.members {
+                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal.clone());
+                    }
+                }
+            }
+            None | Some(Ok(_) | Err(_)) => {
+                self.collect_group_members_individually(&group.members, ctx);
+            }
+        }
+    }
+
+    /// Collects each member request in `members` with its own exact `wanted` relation subset.
+    fn collect_group_members_individually<O>(
+        &self,
+        members: &[RequestIndex],
+        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
+    ) where
+        O: FileProject,
+    {
+        for &member_idx in members {
+            let (Some(member_req), Some(member_wanted)) = (
+                ctx.run.requests.get(member_idx.0),
+                ctx.per_req_wanted.get(member_idx.0),
+            ) else {
+                continue;
+            };
+            let collect_req = ClosedCollectRequest {
+                inputs: &member_req.inputs,
+                inventory_files: member_req.inventory_files,
+                joined: ctx.joined,
+                wanted: member_wanted,
+            };
+            match self.project_collect.ensure_closed_population(
+                ctx.coord_store,
+                &collect_req,
+                ctx.retained,
+            ) {
+                Ok(pop) => {
+                    let slot = Count::from(ctx.slots.active_populations.len());
+                    ctx.slots
+                        .record_member(member_idx, member_req.request, slot, pop.as_ref());
+                    ctx.slots.active_populations.push(pop);
+                }
+                Err(refusal) => {
+                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Collects or reuses closed project populations, coalescing requests that share identical
+    /// inventory inputs into one union collection pass (falling back to per-request exact `wanted`
+    /// collection if the union returns an error or refused files).
     fn collect_request_populations<O>(
         &self,
         run: &CrossFileRun<'_, E::Host, O>,
@@ -241,12 +519,9 @@ where
     where
         O: FileProject,
     {
-        let mut active_populations = Vec::new();
-        let mut pop_slots = Vec::with_capacity(run.requests.len());
-        let mut dependencies = Vec::new();
-        let mut unread = Vec::new();
-
-        for req in run.requests {
+        let mut per_req_wanted: Vec<Vec<ryo_relations::Relation>> = Vec::new();
+        let mut groups: Vec<CoalescedCollectionGroup> = Vec::new();
+        for (req_idx, req) in run.requests.iter().enumerate() {
             let mut wanted = Vec::new();
             for closed_rule in req.rules {
                 for rel in self
@@ -258,46 +533,69 @@ where
             }
             wanted.sort_unstable();
             wanted.dedup();
-            if wanted.is_empty() {
-                pop_slots.push(ProjectPopulationSlot::None);
-                continue;
-            }
-            let collect_req = ClosedCollectRequest {
-                inputs: &req.inputs,
-                inventory_files: req.inventory_files,
-                joined,
-                wanted: &wanted,
-            };
-            match self
-                .project_collect
-                .ensure_closed_population(coord_store, &collect_req, retained)
-            {
-                Ok(pop) => {
-                    dependencies.push(RequestDependencies {
-                        request: req.request,
-                        consulted: pop.consulted.clone(),
-                        observed: pop.observed.clone(),
-                    });
-                    if !pop.refused.is_empty() {
-                        unread.push(RequestUnread {
-                            request: req.request,
-                            files: pop.refused.clone().into_boxed_slice(),
-                        });
-                    }
-                    let slot = Count::from(active_populations.len());
-                    active_populations.push(pop);
-                    pop_slots.push(ProjectPopulationSlot::Active(slot));
+            if !wanted.is_empty() {
+                if per_req_wanted.is_empty() {
+                    per_req_wanted.resize_with(run.requests.len(), Vec::new);
                 }
-                Err(refusal) => {
-                    pop_slots.push(ProjectPopulationSlot::Refused(refusal));
+                let digest =
+                    DigestState::digest_inventory(&req.inputs, req.inventory_files, joined);
+                let req_index = RequestIndex(req_idx);
+                if let Some(group) = groups.iter_mut().find(|group| {
+                    run.requests.get(group.representative.0).is_some_and(|rep| {
+                        same_collection_inputs(
+                            &rep.inputs,
+                            group.inputs_digest,
+                            &req.inputs,
+                            digest,
+                        ) == InputMatch::Same
+                    })
+                }) {
+                    group.members.push(req_index);
+                    group.union_wanted.extend(wanted.iter().copied());
+                } else {
+                    groups.push(CoalescedCollectionGroup {
+                        representative: req_index,
+                        inputs_digest: digest,
+                        members: vec![req_index],
+                        union_wanted: wanted.clone(),
+                    });
+                }
+                if let Some(slot) = per_req_wanted.get_mut(req_idx) {
+                    *slot = wanted;
                 }
             }
         }
+        if groups.is_empty() {
+            return CollectedRequests {
+                active_populations: Vec::new(),
+                pop_slots: vec![ProjectPopulationSlot::None; run.requests.len()],
+                dependencies: Vec::new(),
+                unread: Vec::new(),
+            };
+        }
+
+        let mut ctx = PopulationCollectContext {
+            run,
+            per_req_wanted: &per_req_wanted,
+            coord_store,
+            joined,
+            retained,
+            slots: CollectedRequestSlots::empty(Count::from(run.requests.len())),
+        };
+        for group in groups {
+            self.resolve_coalesced_group(group, &mut ctx);
+        }
+
         CollectedRequests {
-            active_populations,
-            pop_slots,
-            dependencies,
-            unread,
+            active_populations: ctx.slots.active_populations,
+            pop_slots: ctx.slots.pop_slots,
+            dependencies: ctx
+                .slots
+                .dependencies_by_req
+                .into_iter()
+                .flatten()
+                .collect(),
+            unread: ctx.slots.unread_by_req.into_iter().flatten().collect(),
         }
     }
 }
@@ -388,6 +686,17 @@ where
         };
 
         self.last_reader.release_all(&work_plan.tracker, &joined);
+        drop(work_plan);
+        drop(shared_words);
+        drop(joined);
+        let CollectedRequests {
+            active_populations,
+            pop_slots,
+            dependencies,
+            unread,
+        } = collected;
+        drop(active_populations);
+        drop(pop_slots);
 
         let rules = spread_result?.into_ordered();
         let total_rows: u64 = rules
@@ -410,8 +719,8 @@ where
         );
         Ok(CrossFileAnswers {
             rules,
-            dependencies: collected.dependencies,
-            unread: collected.unread.into_boxed_slice(),
+            dependencies,
+            unread: unread.into_boxed_slice(),
         })
     }
 }

@@ -1,6 +1,8 @@
 //! Worker handover, file handover intake, transfer vocabulary, and packing helper types.
 
-use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier};
+use crate::cross_file::concepts::joined::types::{
+    DispatchedRequest, LanguageNotes, OwnedCutFrontier,
+};
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource};
 use crate::scan::concepts::outcomes::types::BindingPlace;
@@ -149,6 +151,8 @@ where
     pub(crate) path_ids: FxHashMap<FilePath, FileId>,
     /// Committed non-silent file records in worker visitation order.
     pub(crate) records: Vec<FileHandoverRecord<S>>,
+    /// Per-file request completion witnesses recorded whenever `FileHandover::frontier` is called.
+    pub(crate) dispatched_requests: Vec<DispatchedRequest>,
     /// Reserved vocabulary word spellings between `prefix.count()` and `prefix_count`, captured on finalization.
     pub(crate) reserved_prefix: PackedSuffix,
     /// Finalized suffix word spellings past `prefix_count`, populated by `receive`.
@@ -191,6 +195,8 @@ where
     pub(crate) notes: Option<LanguageNotes>,
     /// Manifest text recorded for this file.
     pub(crate) manifest: Option<ManifestText>,
+    /// Most recent `RequestPlace` recorded in `handover.dispatched_requests` for this file.
+    pub(crate) last_dispatched_request: Option<RequestPlace>,
 }
 
 impl<S> fmt::Debug for FileHandover<'_, S>

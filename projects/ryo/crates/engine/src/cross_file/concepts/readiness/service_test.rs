@@ -234,6 +234,7 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
         frontiers: RwLock::new(FxHashMap::default()),
+        dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     }

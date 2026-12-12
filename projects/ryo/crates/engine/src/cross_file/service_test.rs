@@ -410,3 +410,246 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     ));
     assert!(matches!(b_ans.rules[1].answer, RuleAnswer::Empty { .. }));
 }
+
+struct CountingLang {
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    refuse_relation: Option<ryo_relations::Relation>,
+}
+
+impl LanguagePort for CountingLang {
+    fn connections(&self) -> &[LanguageConnection] {
+        &[]
+    }
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(Vec::new())
+    }
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        _: &mut Symbols,
+        _: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        let _prev = self
+            .calls
+            .fetch_add(1_usize, std::sync::atomic::Ordering::AcqRel);
+        let refused = if self
+            .refuse_relation
+            .is_some_and(|rel| project.wanted.contains(&rel))
+        {
+            vec![RefusedManifest {
+                language: LanguageName::from("lang".to_owned()),
+                path: FilePath::from("bad.cfg".to_owned()),
+                reason: ToolMessage::from("manifest failed".to_owned()),
+            }]
+        } else {
+            Vec::new()
+        };
+        Ok(ProjectAnswer {
+            refused,
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: project.observed_entries.as_slice().to_vec(),
+        })
+    }
+    fn project_entries(&self, _: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries(Vec::new())
+    }
+    fn reads_manifest(&self, _: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons(Vec::new())
+    }
+}
+
+struct CountingEnv;
+impl CrossFileEnv for CountingEnv {
+    type Language = CountingLang;
+    type Stores = TestStores;
+    type Host = TestHost;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Run = TestRunService;
+    type Locate = LocateService<Off>;
+    type Spread = SerialSpread<Off>;
+    type Budget = UnboundedBudget<Off>;
+    type Missing = TestMissing;
+    type Instruments = Off;
+}
+
+fn make_programs_with_bases(base_names: &[&str]) -> Programs {
+    let mut planned_rules = Vec::new();
+    let mut indices = HashMap::new();
+    let mut entries = Vec::new();
+    for (idx, &base_name) in base_names.iter().enumerate() {
+        let ord = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let _prev = indices.insert(ord, Count::from(idx));
+        planned_rules.push(PlannedRule {
+            rule: ord,
+            steps: Vec::new(),
+            emit: RuleEmit::Written(PlanEmit {
+                step: StepNumber::from(0_usize),
+                subject: EmitSubject::from("file".to_owned()),
+                key: Vec::new(),
+                subject_column: ColumnNumber::from(0_u32),
+            }),
+            cut: RuleCut::Split(Cut {
+                steps: Vec::new(),
+                crossing: Vec::new(),
+                emit: StepScope::CrossFile,
+            }),
+            slice: RuleSlice::Unsliced,
+            scopes: Vec::new(),
+        });
+        entries.push(LoadEntry {
+            rule: ord,
+            result: Ok(AdmittedRule {
+                plan: PreparedProgram::default(),
+                bases: Box::from([ProgramBase {
+                    name: RelationName::from(base_name.to_owned()),
+                    input: RelationInput::from(0_u32),
+                    node: PlanNodeId::from(0_u32),
+                }]),
+                hosted: Box::new([]),
+                admission: Admission {
+                    file_cells: HostFiles::Unkeyed,
+                    sliced_host: HostSlicing::Unsliced,
+                    file_inventory: InventoryNeed::Unneeded,
+                    layout: LayoutUse::Unproved,
+                },
+                coverage: vec![(
+                    BindingSlice::Ordinary,
+                    RuleCoverage {
+                        emit: StepScope::CrossFile,
+                        frontiers: Box::new([]),
+                        reads: Box::new([]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                )],
+            }),
+        });
+    }
+    let catalog = Plan {
+        relations: Vec::new(),
+        rules: planned_rules,
+        unplanned: Vec::new(),
+        indices,
+    };
+    ryo_programs::programs(
+        FrozenDictionary::default(),
+        TextId::from(0_u32),
+        vec![catalog],
+        entries,
+    )
+}
+
+fn make_counting_service(
+    refuse_relation: Option<ryo_relations::Relation>,
+) -> (
+    CrossFileService<CountingEnv>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
+    let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
+        language: CountingLang {
+            calls: std::sync::Arc::clone(&calls),
+            refuse_relation,
+        },
+        stores: Store::default(),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: RunService::new(
+            KernelsService::new(CompareService::new(Off), Off),
+            StopsService::new(Off),
+            Off,
+        ),
+        locate: LocateService::new(Off),
+        spread: SerialSpread::new(Off),
+        budget: UnboundedBudget::new(Off),
+        missing: TestMissing,
+        instruments: Off,
+    });
+    (svc, calls)
+}
+
+#[test]
+fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
+    let progs = make_programs_with_bases(&["file-package", "package-dependency"]);
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let obs = TestObs(scope.clone());
+    let inv = [FilePath::from("a.txt".to_owned())];
+    let inv_files = [RequestFile::Read {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.txt"),
+        bytes: FileBytes::from(&b"hi"[..]),
+    }];
+    let bindings = [make_binding(0_u32), make_binding(1_u32)];
+    let r0 = [make_rule(0_usize, 0_u32)];
+    let r1 = [make_rule(1_usize, 1_u32)];
+    let mk_req = |place, rules| CrossFileRequest::<TestHost, TestObs> {
+        programs: &progs,
+        request: RequestPlace::from(place),
+        inputs: ProjectInputs {
+            root: &root,
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory: &inv,
+            scope: &scope,
+            given_inventory: &given,
+            observe: &obs,
+        },
+        rules,
+        inventory_files: &inv_files,
+        files: &[],
+        hosted: &[],
+    };
+    let reqs = [mk_req(0_u32, &r0), mk_req(1_u32, &r1)];
+
+    let (svc, calls) = make_counting_service(None);
+    let mut retained = ClosedPopulations::new();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(2_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained,
+        )
+        .expect("coalesced cross_file succeeds");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Acquire), 1_usize);
+    assert_eq!(retained.entries.len(), 1_usize);
+    assert!(ans.unread.is_empty());
+
+    let (svc_ref, calls_ref) =
+        make_counting_service(Some(ryo_relations::Relation::PackageDependency));
+    let mut retained_ref = ClosedPopulations::new();
+    let ans_ref = svc_ref
+        .cross_file(
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(2_usize),
+            },
+            Handovers(Vec::new()),
+            &mut retained_ref,
+        )
+        .expect("fallback cross_file succeeds");
+    assert_eq!(
+        calls_ref.load(std::sync::atomic::Ordering::Acquire),
+        3_usize
+    );
+    assert_eq!(ans_ref.unread.len(), 1_usize);
+    assert_eq!(ans_ref.unread[0].request, RequestPlace::from(1_u32));
+}

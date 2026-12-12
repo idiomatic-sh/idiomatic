@@ -256,3 +256,253 @@ fn bind_passes_kind_words_only_for_claimed_language() {
     );
     assert_eq!(seen[1].as_slice(), &[]);
 }
+
+/// Counting [`Prepare`] wrapper around real `PrepareService` counting prepare invocations.
+#[derive(Clone, Default)]
+struct CountingPrepare(Arc<Mutex<usize>>);
+
+impl Prepare for CountingPrepare {
+    fn prepare(
+        &self,
+        program: &LogicalProgram<'_>,
+        kind_words: &[CellWord],
+        symbols: &mut impl Intern,
+    ) -> Result<PreparedProgram, OperatorFault> {
+        *lock(&self.0) += 1_usize;
+        ryo_operators::PrepareService::new(
+            ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
+            Off,
+        )
+        .prepare(program, kind_words, symbols)
+    }
+}
+
+/// Real load + counting bind environment to verify `SharedSlicePlan` reuse across sibling groups.
+struct CountingBindEnv;
+impl crate::load::service::LoadEnv for CountingBindEnv {
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Lower = ryo_plan::LowerService<TestEnv>;
+    type Prepare = ryo_operators::PrepareService<
+        ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+        Off,
+    >;
+    type Terms = ryo_relations::TermsService;
+    type Instruments = Off;
+}
+impl BindEnv for CountingBindEnv {
+    type Lower = ryo_plan::LowerService<TestEnv>;
+    type Prepare = CountingPrepare;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
+    ryo_plan::LowerService::new(ryo_plan::LowerParts {
+        catalog: CatalogService,
+        operators: ryo_operators::OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            ryo_operators::OperatorCatalogService::new(Off),
+            Off,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            ryo_operators::CompareService::new(Off),
+            Off,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            ryo_relations::DescriptionService,
+            ryo_relations::TermsService,
+            Off,
+        ),
+        passes: ryo_plan::passes::service::PassesService::new(Off),
+        partition: ryo_plan::partition::service::PartitionService::new(Off),
+        instruments: Off,
+    })
+}
+
+fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
+    use crate::load::interface::Load as _;
+    use crate::load::service::LoadService;
+    use crate::load::types::{LoadRequest, PackSource, RuleSource};
+    use ryo_plan::RuleRole;
+    use ryo_relations::TermsService;
+    use ryo_ryoql::{
+        ParseService, QueryText, RuleText, SyntaxService, query_module_catalog_try_new,
+    };
+
+    let load_svc = LoadService::<CountingBindEnv>::new(
+        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        real_lower_for_test(),
+        ryo_operators::PrepareService::new(
+            ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
+            Off,
+        ),
+        TermsService,
+        Off,
+    );
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty module catalog");
+    let id0 = crate::cases::rule_id("r_local");
+    let id1 = crate::cases::rule_id("r_sliced");
+    let text0 = RuleText::Written(QueryText::from(
+        "let f = select file, span from \"function\";\nemit f subject \"file\" key(\"span\");"
+            .to_owned(),
+    ));
+    let text1 = RuleText::Written(QueryText::from(
+        "let p = select file from \"module-identity\";\nlet f = select file, span from \"function\";\nlet j = select fl.file as file, fl.span as span from f as fl join p as pk on fl.file = pk.file;\nemit j subject \"file\" key(\"span\");"
+            .to_owned(),
+    ));
+    let rules = [
+        RuleSource {
+            rule: &id0,
+            role: RuleRole::Emits,
+            text: &text0,
+            parameters: &[],
+            ordinal: RuleOrdinal::from(0_u32),
+            observes: &[],
+            tables: &[],
+        },
+        RuleSource {
+            rule: &id1,
+            role: RuleRole::Emits,
+            text: &text1,
+            parameters: &[],
+            ordinal: RuleOrdinal::from(1_u32),
+            observes: &[],
+            tables: &[],
+        },
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let loaded = load_svc.load(LoadRequest {
+        packs: &packs,
+        languages: &[],
+        hosted: &[],
+    });
+    assert!(
+        loaded.refused.is_empty(),
+        "expected both rules admitted: {:?}",
+        loaded.refused
+    );
+    let planned1 = crate::load::service::planned_rule(&loaded.programs, RuleOrdinal::from(1_u32))
+        .expect("rule 1 planned");
+    assert!(
+        matches!(planned1.rule.slice, ryo_plan::RuleSlice::Sliced(_)),
+        "expected rule 1 to be RuleSlice::Sliced, got slice={:?}, cut={:?}, scopes={:?}",
+        planned1.rule.slice,
+        planned1.rule.cut,
+        planned1.rule.scopes
+    );
+    loaded.programs
+}
+
+#[test]
+fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
+    use ryo_plan::{BindingSlice, WorkerRule};
+
+    let programs = load_programs_with_sliced_rule();
+    let ord0 = RuleOrdinal::from(0_u32);
+    let ord1 = RuleOrdinal::from(1_u32);
+    let b0 = BindingNumber(Count::from(0_usize));
+    let b1 = BindingNumber(Count::from(1_usize));
+    let prepare = CountingPrepare::default();
+    let binder = BindService::<CountingBindEnv>::new(
+        real_lower_for_test(),
+        prepare.clone(),
+        CatalogService,
+        Off,
+    );
+    let lang = sample_language();
+
+    // Group 1 binds both ordinary rule0 and FileSlice rule1.
+    let group1_workers = [
+        ordinary_worker(ord0, b0),
+        WorkerRule {
+            rule: ord1,
+            given: Vec::new(),
+            binding: b1,
+            slice: BindingSlice::FileSlice,
+        },
+    ];
+    // Group 2 (different language / subset) binds ONLY FileSlice rule1 at b0.
+    let group2_workers = [WorkerRule {
+        rule: ord1,
+        given: Vec::new(),
+        binding: b0,
+        slice: BindingSlice::FileSlice,
+    }];
+
+    let mut w1 = ryo_symbols::intern::service::seeded(crate::load::service::symbols(&programs));
+    let mut w2 = ryo_symbols::intern::service::seeded(crate::load::service::symbols(&programs));
+    let mut w3 = ryo_symbols::intern::service::seeded(crate::load::service::symbols(&programs));
+
+    let bound1 = binder.bind(
+        &programs,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &group1_workers,
+            kind_words: &[],
+        },
+        &mut w1,
+    );
+    let bound2 = binder.bind(
+        &programs,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &group2_workers,
+            kind_words: &[],
+        },
+        &mut w2,
+    );
+    let bound3 = binder.bind(
+        &programs,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &group1_workers,
+            kind_words: &[],
+        },
+        &mut w3,
+    );
+
+    let _r1 = reads(&bound1, b1)
+        .unwrap_or_else(|err| panic!("FileSlice rule1 must be accepted in claimed group: {err}"));
+    let _r2 = reads(&bound2, b0)
+        .unwrap_or_else(|err| panic!("FileSlice rule1 must be accepted in unclaimed group: {err}"));
+    assert_eq!(
+        *lock(&prepare.0),
+        1_usize,
+        "FileSlice shared plan must be prepared exactly once across all sibling groups"
+    );
+    assert!(
+        std::ptr::eq(plan(&bound1), plan(&bound2)) && std::ptr::eq(plan(&bound1), plan(&bound3)),
+        "all sibling language groups must Arc-share the exact same FileSlice PreparedProgram"
+    );
+    assert_eq!(
+        ryo_operators::prepare::service::scope(plan(&bound2), emit(&bound2, b0).node),
+        ryo_operators::StepScope::PerFile,
+        "FileSlice binding must preserve PerFile step lifetime on sliced project steps"
+    );
+
+    // Dropping all BoundPrograms releases the weak cache so nothing leaks across queries.
+    drop(bound1);
+    drop(bound2);
+    drop(bound3);
+    let mut w4 = ryo_symbols::intern::service::seeded(crate::load::service::symbols(&programs));
+    let _rebuilt = binder.bind(
+        &programs,
+        BindRequest {
+            language: BindLanguage::Claimed(&lang),
+            bindings: &group2_workers,
+            kind_words: &[],
+        },
+        &mut w4,
+    );
+    assert_eq!(
+        *lock(&prepare.0),
+        2_usize,
+        "dropping all BoundPrograms must release the weak cache entry"
+    );
+}
