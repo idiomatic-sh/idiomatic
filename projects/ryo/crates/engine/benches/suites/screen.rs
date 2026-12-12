@@ -1,7 +1,7 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScreenService`].
 
 use crate::corpus::{
-    FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
+    Branch, FixtureFile, check_all, check_ops, decode_capture, relation_shape, synthetic_file,
     write_file_tree,
 };
 use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
@@ -387,7 +387,8 @@ where
         let exp = fixture.expected;
         let mut decisions = Vec::with_capacity(fixture.files.len());
         for (ordinal, file) in fixture.files.iter().enumerate() {
-            let rows = super::scan::expected_rows(file, ordinal, fixture.present_word.as_bytes())?;
+            let rows =
+                crate::corpus::expected_rows(file, ordinal, fixture.present_word.as_bytes())?;
             decisions.push(if file.events.iter().any(|event| event.0 == 4) {
                 [Verdict::Run; 2]
             } else {
@@ -453,13 +454,13 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
 pub(super) fn branch_case(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
-    branch: super::Branch,
+    branch: Branch,
 ) -> Result<Preparation<ScreenPrepared<ryo_replay::ComponentKit>, ScreenObserved>, ReplayError> {
-    let (word, file) = super::select_file(capture, branch)?;
+    let (word, file) = crate::corpus::select_file(capture, branch)?;
     let (counts, verdicts) = match branch {
-        super::Branch::Match => ([1, 0, 0, 2, 1], [Verdict::ExactCandidate; 2]),
-        super::Branch::Miss => ([1, 0, 1, 1, 1], [Verdict::ExactCandidate, Verdict::Skip]),
-        super::Branch::Recovered => ([1, 2, 0, 0, 1], [Verdict::Run; 2]),
+        Branch::Match => ([1, 0, 0, 2, 1], [Verdict::ExactCandidate; 2]),
+        Branch::Miss => ([1, 0, 1, 1, 1], [Verdict::ExactCandidate, Verdict::Skip]),
+        Branch::Recovered => ([1, 2, 0, 0, 1], [Verdict::Run; 2]),
     };
     Ok(Preparation {
         prepared: build_screen_state(&word, &[file], kit)?,

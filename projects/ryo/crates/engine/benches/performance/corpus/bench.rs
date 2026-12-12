@@ -219,3 +219,77 @@ pub(crate) fn synthetic_file(idx: u32, present_word: &str) -> FixtureFile {
         ],
     }
 }
+
+/// Each file has an all-token projection, a literal filter, and a carried rule.
+pub(crate) type PublishedRows = [Vec<[u64; 3]>; 3];
+
+/// Derive the two local projections directly from the capture, independently of
+/// the language walker, screen proofs, evaluator and table codecs.
+pub(crate) fn expected_rows(
+    file: &FixtureFile,
+    ordinal: usize,
+    literal: &[u8],
+) -> Result<PublishedRows, ReplayError> {
+    let ordinal = u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?;
+    let file_id = u64::from(ordinal);
+    let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+    // Tree positions assign all nodes first, then tokens in capture order.
+    let mut position = u64::try_from(file.events.iter().filter(|event| event.0 == 0).count())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let offset =
+        |value: u32| usize::try_from(value).map_err(|err| ReplayError::new(err.to_string()));
+    for event in &file.events {
+        if matches!(event.0, 1 | 2) {
+            let (start, end) = (event.2, event.3);
+            let text = file
+                .source
+                .get(offset(start)?..offset(end)?)
+                .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let row = [
+                (file_id << u32::BITS) | position,
+                file_id,
+                (u64::from(start) << u32::BITS) | u64::from(end),
+            ];
+            rows[0].push(row);
+            if text == literal {
+                rows[1].push(row);
+            }
+
+            position += 1;
+        }
+    }
+    Ok(rows)
+}
+
+/// Branch selected from the original capture before running the production service.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Branch {
+    /// Whole file with a literal match.
+    Match,
+    /// Whole file with no literal match.
+    Miss,
+    /// Diagnostic forces both direct screen bindings to run.
+    Recovered,
+}
+
+/// Rebase one original file to ordinal zero, preserving its syntax, bytes and links.
+pub(crate) fn select_file(
+    capture: &Capture,
+    branch: Branch,
+) -> Result<(String, FixtureFile), ReplayError> {
+    let fixture = decode_capture(capture)?;
+    for file in fixture.files {
+        let rows = expected_rows(&file, 0, fixture.present_word.as_bytes())?;
+        let actual = if file.events.iter().any(|event| event.0 == 4) {
+            Branch::Recovered
+        } else if rows[1].is_empty() {
+            Branch::Miss
+        } else {
+            Branch::Match
+        };
+        if actual == branch && !rows[0].is_empty() {
+            return Ok((fixture.present_word, file));
+        }
+    }
+    Err(ReplayError::new("capture lacks the selected file branch"))
+}
