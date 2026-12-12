@@ -126,81 +126,6 @@ fn parsed_string<'p>(
     })
 }
 
-/// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
-fn write_segment<'p>(
-    builder: &mut FileTreeWriter<'_>,
-    tree: &mut WalkedTree<'p>,
-    open_ends: &mut Vec<Offset>,
-    texts: &mut Vec<NameText<'p>>,
-    string: &ParsedString<'p>,
-    emit_fields: FieldRequest,
-) {
-    let parsed = &string.parsed;
-    let start_raw = u32::from(string.start);
-    let end_raw = u32::from(string.end);
-    let (from, to) = (
-        usize::try_from(start_raw).unwrap_or(usize::MAX),
-        usize::try_from(end_raw).unwrap_or(usize::MAX),
-    );
-    let written = NameText::from(<&str>::from(string.text).get(from..to).unwrap_or_default());
-    let root = builder.embed(
-        NodeService.table_id(&tree.segments, string.host),
-        EmbeddedText {
-            text: written,
-            mapping: string.mapping,
-        },
-    );
-    let first = Position::from(u32::try_from(tree.parents.len()).unwrap_or(u32::MAX));
-    // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
-    let tokens = parsed.tokens().in_range(TextRange::new(
-        TextSize::new(start_raw),
-        TextSize::new(end_raw),
-    ));
-    open_ends.clear();
-    let mut walker = Walker {
-        builder,
-        tokens,
-        next: TokenIndex(0),
-        written: Offset::from(0),
-        ends: std::mem::take(open_ends),
-        strings: Vec::new(),
-        parsed_tokens: parsed.tokens(),
-        refused: Vec::new(),
-        future_annotations: FutureAnnotations(false),
-        annotations_deferred: Flag::Lowered,
-        declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
-        length: Offset::from(end_raw.saturating_sub(start_raw)),
-        parents: std::mem::take(&mut tree.parents),
-        subtree_ends: std::mem::take(&mut tree.ends),
-        open: Vec::with_capacity(16),
-        fields: Vec::with_capacity(if emit_fields == FieldRequest::Wanted {
-            32_usize
-        } else {
-            0_usize
-        }),
-        origin: string.start,
-        host: Some(string.host),
-        // Every string of a type expression stands where the language writes a type.
-        annotating: Depth(1),
-        literals: std::mem::take(&mut tree.strings),
-        imports: std::mem::take(&mut tree.imports),
-        emit_fields,
-    };
-    walker.visit_expr(parsed.expr());
-    *open_ends = walker.ends;
-    tree.parents = walker.parents;
-    tree.ends = walker.subtree_ends;
-    tree.strings = walker.literals;
-    tree.imports = walker.imports;
-    tree.segments.push(EmbeddedSite {
-        host: string.host,
-        first,
-        root: root.0,
-        mapping: string.mapping,
-    });
-    texts.push(string.text);
-}
-
 /// Finishes multi-round embedding by dropping `tree.nodes` and bounding temporary buffers so the
 /// caller can drop the module's token stream before `FileTree` finalization.
 pub(in super::super) fn finish_embedded(
@@ -246,6 +171,17 @@ pub(in super::super) fn finish_embedded(
 
 /// Writes one batch of selected string annotations before the walk examines nested strings.
 pub(in super::super) trait EmbeddedWriter {
+    /// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
+    fn write_segment<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        texts: &mut Vec<NameText<'p>>,
+        string: &ParsedString<'p>,
+        emit_fields: FieldRequest,
+    );
+
     /// Releases each token stream before parsing the next selected string.
     fn write_round<'p>(
         &self,
@@ -259,6 +195,84 @@ pub(in super::super) trait EmbeddedWriter {
 }
 
 impl<I: ryo_language::Instruments> EmbeddedWriter for super::super::types::RuffPasses<I> {
+    fn write_segment<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        texts: &mut Vec<NameText<'p>>,
+        string: &ParsedString<'p>,
+        emit_fields: FieldRequest,
+    ) {
+        let parsed = &string.parsed;
+        let start_raw = u32::from(string.start);
+        let end_raw = u32::from(string.end);
+        let (from, to) = (
+            usize::try_from(start_raw).unwrap_or(usize::MAX),
+            usize::try_from(end_raw).unwrap_or(usize::MAX),
+        );
+        let written = NameText::from(<&str>::from(string.text).get(from..to).unwrap_or_default());
+        let root = builder.embed(
+            NodeService.table_id(&tree.segments, string.host),
+            EmbeddedText {
+                text: written,
+                mapping: string.mapping,
+            },
+        );
+        let first = Position::from(u32::try_from(tree.parents.len()).unwrap_or(u32::MAX));
+        // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
+        let tokens = parsed.tokens().in_range(TextRange::new(
+            TextSize::new(start_raw),
+            TextSize::new(end_raw),
+        ));
+        open_ends.clear();
+        let mut walker = Walker {
+            node_fields: crate::domain::node_fields::service::NodeFieldsService::new(
+                &self.instruments,
+            ),
+            builder,
+            tokens,
+            next: TokenIndex(0),
+            written: Offset::from(0),
+            ends: std::mem::take(open_ends),
+            strings: Vec::new(),
+            parsed_tokens: parsed.tokens(),
+            refused: Vec::new(),
+            future_annotations: FutureAnnotations(false),
+            annotations_deferred: Flag::Lowered,
+            declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
+            length: Offset::from(end_raw.saturating_sub(start_raw)),
+            parents: std::mem::take(&mut tree.parents),
+            subtree_ends: std::mem::take(&mut tree.ends),
+            open: Vec::with_capacity(16),
+            fields: Vec::with_capacity(if emit_fields == FieldRequest::Wanted {
+                32_usize
+            } else {
+                0_usize
+            }),
+            origin: string.start,
+            host: Some(string.host),
+            // Every string of a type expression stands where the language writes a type.
+            annotating: Depth(1),
+            literals: std::mem::take(&mut tree.strings),
+            imports: std::mem::take(&mut tree.imports),
+            emit_fields,
+        };
+        walker.visit_expr(parsed.expr());
+        *open_ends = walker.ends;
+        tree.parents = walker.parents;
+        tree.ends = walker.subtree_ends;
+        tree.strings = walker.literals;
+        tree.imports = walker.imports;
+        tree.segments.push(EmbeddedSite {
+            host: string.host,
+            first,
+            root: root.0,
+            mapping: string.mapping,
+        });
+        texts.push(string.text);
+    }
+
     fn write_round<'p>(
         &self,
         builder: &mut FileTreeWriter<'_>,
@@ -280,7 +294,7 @@ impl<I: ryo_language::Instruments> EmbeddedWriter for super::super::types::RuffP
             let Some(parsed) = parsed_string(tree, texts, host) else {
                 continue;
             };
-            write_segment(builder, tree, open_ends, texts, &parsed, emit_fields);
+            self.write_segment(builder, tree, open_ends, texts, &parsed, emit_fields);
             round_exprs.push(parsed.parsed.into_syntax());
         }
         self.instruments.leave(mark, &[]);

@@ -17,11 +17,9 @@ fn block<'t>(out: &mut Vec<ChildField<'t>>, field: Field, statements: &'t [Stmt]
     }
 }
 
-/// The fields of a module, a function, a class and their parts.
+/// The fields of a module expression, a function, a class and their parts.
 fn definition_fields<'t>(node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
-    if let AnyNodeRef::ModModule(module) = node {
-        block(out, Field::Body, &module.body);
-    } else if let AnyNodeRef::ModExpression(module) = node {
+    if let AnyNodeRef::ModExpression(module) = node {
         ExpressionFieldsService.put(out, Field::Body, module.body.as_ref());
     } else if let AnyNodeRef::StmtFunctionDef(function) = node {
         for decorator in &function.decorator_list {
@@ -237,11 +235,41 @@ fn clause_fields<'t>(placed: Placed<'t>, out: &mut Vec<ChildField<'t>>) {
 }
 
 /// The `node_fields` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NodeFieldsService;
+#[derive(Debug)]
+pub(crate) struct NodeFieldsService<'i, I> {
+    /// Kit borrowed from the module or embedded walker.
+    instruments: &'i I,
+}
 
-impl NodeFields for NodeFieldsService {
+impl<'i, I: ryo_language::Instruments> NodeFieldsService<'i, I> {
+    /// Bind field placement to the parser worker without cloning its kit.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> NodeFields for NodeFieldsService<'_, I> {
+    fn module_body<'t>(
+        &self,
+        module: &'t ruff_python_ast::ModModule,
+        out: &mut Vec<ChildField<'t>>,
+    ) {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NodeFieldsService.module_body)
+            )
+            .into(),
+            || block(out, Field::Body, &module.body),
+        );
+    }
+
     fn child_fields<'t>(&self, placed: Placed<'t>, out: &mut Vec<ChildField<'t>>) {
+        if let AnyNodeRef::ModModule(module) = placed.node {
+            self.module_body(module, out);
+            return;
+        }
         definition_fields(placed.node, out);
         statement_fields(placed.node, out);
         clause_fields(placed, out);

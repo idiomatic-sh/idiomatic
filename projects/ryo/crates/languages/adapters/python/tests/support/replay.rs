@@ -150,7 +150,22 @@ macro_rules! keyed {
     };
 }
 
-/// Invoke one public fill port with a regular demand or a specific reference occurrence.
+/// Borrow the captured source for a walk with named child fields and token words.
+fn field_request<'a>(shown: &'a str, bytes: &'a [u8], file_id: FileId) -> VisitRequest<'a> {
+    VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from(shown),
+            file: file_id,
+            source: ByteSlice::from(bytes),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Wanted,
+    }
+}
+
+/// Decode native syntax children or invoke one public fill port with the requested demand.
 fn read_fill(
     linked: &LanguageConnection,
     relation: Relation,
@@ -163,23 +178,31 @@ fn read_fill(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let file_id = FileId::from(0_u32);
-    let visit = VisitRequest {
-        request: WalkRequest {
-            path: SourcePath::from(shown),
-            file: file_id,
-            source: ByteSlice::from(bytes),
-            fields: FieldRequest::Wanted,
-        },
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
-        words: WordRequest::Wanted,
-    };
+    let visit = field_request(shown, bytes, file_id);
+    let vocabulary = (relation == Relation::SyntaxChild).then(|| walk.vocabulary());
     let mut output = Err(ReplayError::new(
         "provider did not lend the relation fixture",
     ));
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
             let dfs = dfs_order_map(file.tree);
+            if let Some(vocabulary) = &vocabulary {
+                use super::contract::{TreeRelation, TreeView, project_tree_relation};
+                let view = TreeView {
+                    tree: file.tree,
+                    words: file.words,
+                    symbols: syms,
+                    kinds: &vocabulary.kinds.0,
+                    fields: &file.fields.0,
+                    source: bytes,
+                    shown,
+                    dfs_map: &dfs,
+                };
+                let mut rows = project_tree_relation(TreeRelation::SyntaxChild, &view);
+                super::conformance::normalize_rows(relation, &mut rows);
+                output = Ok(rows);
+                return;
+            }
             let demand = if let Some(key) = key {
                 let value = match &key.value {
                     Cell::Node(node) => {
@@ -436,6 +459,7 @@ fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result
         "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        ModuleFields as SyntaxChild at "ryo_python::domain::node_fields::service::NodeFieldsService.module_body" => ("fields.module_body", "syntax_child", "input.py"),
         EmbeddedExpression at "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round" => ("ruff.write_round", "embedded_expression", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -65,6 +65,22 @@ impl PointLog {
             .iter()
             .filter_map(|&(child, owner)| (child == module_options).then_some(owner))
             .collect();
+        // Python always constructs the body fields, including the recovery walk.
+        let modules: Vec<_> = guard
+            .parents
+            .iter()
+            .filter_map(|&(child, owner)| {
+                (child == "ryo_python::domain::node_fields::service::NodeFieldsService.module_body")
+                    .then_some(owner)
+            })
+            .collect();
+        assert_eq!(
+            modules,
+            [Some(
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module"
+            )],
+            "only the module writer projects the body"
+        );
         assert_eq!(
             configuration,
             [Some(
@@ -203,6 +219,9 @@ impl PointLog {
 
 impl Instruments for PointLog {
     type Start = SpanToken;
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure(point, operation)
+    }
 
     fn enter(&self, point: PointName) -> Self::Start {
         let name = <&str>::from(point);

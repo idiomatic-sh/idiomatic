@@ -139,67 +139,13 @@ fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
 }
 
 /// Walker and carried scratch buffers returned from `module_walker`.
-struct ModuleWalkSetup<'b, 'w, 't> {
+struct ModuleWalkSetup<'b, 'w, 't, I> {
     /// Configured AST walker for the module.
-    walker: Walker<'b, 'w, 't>,
+    walker: Walker<'b, 'w, 't, I>,
     /// Reusable embedded-site scratch buffer.
     segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
     /// Reusable host-position scratch buffer.
     hosts: Vec<Position>,
-}
-
-/// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
-fn module_walker<'b, 'w, 't>(
-    builder: &'b mut FileTreeWriter<'w>,
-    parsed: &'t ruff_python_parser::Parsed<Mod>,
-    input: &WalkInput<'_>,
-    future_annotations: FutureAnnotations,
-    mut buffers: WalkBuffers,
-) -> ModuleWalkSetup<'b, 'w, 't> {
-    buffers.parents.clear();
-    buffers.ends.clear();
-    buffers.strings.clear();
-    buffers.imports.clear();
-    buffers.segments.clear();
-    buffers.open_ends.clear();
-    buffers.hosts.clear();
-    let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
-        64_usize
-    } else {
-        0_usize
-    };
-    let walker = Walker {
-        builder,
-        tokens: parsed.tokens(),
-        next: TokenIndex(0),
-        written: Offset::from(0),
-        ends: buffers.open_ends,
-        strings: Vec::new(),
-        parsed_tokens: parsed.tokens(),
-        refused: Vec::new(),
-        future_annotations,
-        annotations_deferred: super::super::future::service::annotations_deferred(
-            future_annotations,
-            input.source_kind,
-        ),
-        declarations: super::super::future::service::annotated_declarations(input.source_kind),
-        length: offset(ByteIndex(input.text.0.len())),
-        parents: buffers.parents,
-        subtree_ends: buffers.ends,
-        open: Vec::with_capacity(32),
-        fields: Vec::with_capacity(fields_capacity),
-        origin: Offset::from(0),
-        host: None,
-        annotating: Depth(0),
-        literals: buffers.strings,
-        imports: buffers.imports,
-        emit_fields: input.emit_fields,
-    };
-    ModuleWalkSetup {
-        walker,
-        segments: buffers.segments,
-        hosts: buffers.hosts,
-    }
 }
 
 /// Scratch vectors carried from one round of nested string annotations to the next.
@@ -213,6 +159,64 @@ struct StringBuffers<'p> {
 }
 
 impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
+    /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
+    fn module_walker<'b, 'w, 't>(
+        &'b self,
+        builder: &'b mut FileTreeWriter<'w>,
+        parsed: &'t ruff_python_parser::Parsed<Mod>,
+        input: &WalkInput<'_>,
+        future_annotations: FutureAnnotations,
+        mut buffers: WalkBuffers,
+    ) -> ModuleWalkSetup<'b, 'w, 't, I> {
+        buffers.parents.clear();
+        buffers.ends.clear();
+        buffers.strings.clear();
+        buffers.imports.clear();
+        buffers.segments.clear();
+        buffers.open_ends.clear();
+        buffers.hosts.clear();
+        let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
+            64_usize
+        } else {
+            0_usize
+        };
+        let walker = Walker {
+            node_fields: crate::domain::node_fields::service::NodeFieldsService::new(
+                &self.instruments,
+            ),
+            builder,
+            tokens: parsed.tokens(),
+            next: TokenIndex(0),
+            written: Offset::from(0),
+            ends: buffers.open_ends,
+            strings: Vec::new(),
+            parsed_tokens: parsed.tokens(),
+            refused: Vec::new(),
+            future_annotations,
+            annotations_deferred: super::super::future::service::annotations_deferred(
+                future_annotations,
+                input.source_kind,
+            ),
+            declarations: super::super::future::service::annotated_declarations(input.source_kind),
+            length: offset(ByteIndex(input.text.0.len())),
+            parents: buffers.parents,
+            subtree_ends: buffers.ends,
+            open: Vec::with_capacity(32),
+            fields: Vec::with_capacity(fields_capacity),
+            origin: Offset::from(0),
+            host: None,
+            annotating: Depth(0),
+            literals: buffers.strings,
+            imports: buffers.imports,
+            emit_fields: input.emit_fields,
+        };
+        ModuleWalkSetup {
+            walker,
+            segments: buffers.segments,
+            hosts: buffers.hosts,
+        }
+    }
+
     /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
     fn emit_diagnostics(
         &self,
@@ -541,7 +545,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
             mut walker,
             segments,
             hosts,
-        } = module_walker(builder, parsed, input, future_annotations, buffers);
+        } = self.module_walker(builder, parsed, input, future_annotations, buffers);
         self.write_module(&mut walker, parsed.syntax());
         let Walker {
             builder: walked_builder,

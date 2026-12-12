@@ -129,7 +129,9 @@ pub(super) struct OpenWalked<'t> {
 
 /// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
 /// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't> {
+pub(super) struct Walker<'b, 'w, 't, I> {
+    /// The same worker observes field projections in both module and embedded trees.
+    pub node_fields: crate::domain::node_fields::service::NodeFieldsService<'b, I>,
     /// The table's builder.
     pub builder: &'b mut ryo_language::FileTreeWriter<'w>,
     /// The library's tokens, in the order of the file.

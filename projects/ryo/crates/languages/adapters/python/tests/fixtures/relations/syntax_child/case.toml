@@ -1,0 +1,31 @@
+corpus_revision = "dd785c554752904cea6342f042e29accc91e3c35"
+engine_revision = "dd785c554752904cea6342f042e29accc91e3c35"
+producer = "Python syntax-child conformance source and independent typed rows."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a9d1d79491b855d73c629dbf4245e21b21a228dacf0263c9a3ed1e191bc2362d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "889155f3903f758954449da109604b2cfcd86a9181863a84f44e20d460aaebf9"
+
+[components]
+"fields.module_body" = "src/domain/node_fields/service.rs"
+
+[operations]
+"fields.module_body" = 1
+
+[entry_clocks]
+"fields.module_body" = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
+
+[expected_outputs]
+"fields.module_body" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.module_body"
+point = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
+calls = 1
+counts = {}
