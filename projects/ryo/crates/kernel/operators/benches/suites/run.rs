@@ -393,5 +393,18 @@ pub(crate) fn historical_worker_replays(
     worker_case!(ClosureReplay, Closure, "item.closure", "closure");
     worker_case!(CyclesReplay, Cycles, "item.cycles", "cycles");
     worker_case!(FollowReplay, Follow, "item.follow", "follow");
+    worker_case!(
+        OrderedDfsReplay,
+        OrderedDfs,
+        "item.ordered-dfs",
+        "ordered-dfs"
+    );
+    worker_case!(WorklistReplay, Worklist, "item.worklist", "worklist");
+    worker_case!(
+        SubtreeClassReplay,
+        SubtreeClass,
+        "item.subtree-class",
+        "subtree-class"
+    );
     Ok(())
 }

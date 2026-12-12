@@ -4,8 +4,8 @@ use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
+use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
-use crate::kernels::concepts::traversal::service as traversal;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::concepts::columns::service::position;
@@ -632,8 +632,8 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                     return Err(OperatorFault::MissingInput);
                 };
                 match &extras {
-                    [None, None, None] => traversal::subtree_class(run, node, args, input, None),
-                    [Some(edges), Some(nodes), Some(leaves)] => traversal::subtree_class(
+                    [None, None, None] => self.subtree_class(run, node, args, input, None),
+                    [Some(edges), Some(nodes), Some(leaves)] => self.subtree_class(
                         run,
                         node,
                         args,
@@ -651,7 +651,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 let (Some(roots), [Some(edges), None, None]) = (primary, &extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                traversal::ordered_dfs(run, node, args, roots, edges)
+                self.ordered_dfs(run, node, args, roots, edges)
             }
             Call::Worklist(args) => {
                 let roots_pos = position(&args.written_inputs, args.from)?;
@@ -660,7 +660,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 let [Some(edges), Some(lattice), Some(roots)] = &extras else {
                     return Err(OperatorFault::MissingInput);
                 };
-                traversal::worklist(
+                self.worklist(
                     run,
                     node,
                     args,

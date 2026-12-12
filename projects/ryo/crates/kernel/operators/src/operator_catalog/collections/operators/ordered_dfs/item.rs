@@ -1,5 +1,6 @@
 //! Arguments of the ordered-dfs operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `ordered-dfs`: a depth-first walk of an edge relation from each root, in the order column's order.
@@ -308,7 +309,7 @@ use crate::operator_catalog::concepts::columns::service::{
 use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
 
 /// Walk each distinct root and emit every visited edge in deterministic depth-first order.
-pub(crate) fn run(
+pub(super) fn run(
     arguments: &OrderedDfsArguments,
     roots: &impl TableColumns,
     edges: &impl TableColumns,
@@ -412,3 +413,33 @@ pub(crate) fn run(
 }
 
 item!(OrderedDfs, OrderedDfsArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::OrderedDfsKernel for Owner
+{
+    type Arguments = OrderedDfsArguments;
+    type Scratch = Walk;
+    /// Visit roots and edges in the requested depth-first order.
+    fn write_ordered_dfs(
+        &self,
+        arguments: &OrderedDfsArguments,
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl TableWrite,
+        walk: &mut Walk,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                run(
+                    arguments,
+                    roots.rows,
+                    edges.rows,
+                    roots.shape,
+                    edges.shape,
+                    out,
+                    walk,
+                )
+            })
+    }
+}

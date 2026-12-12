@@ -151,9 +151,10 @@ pub(crate) trait AntijoinKernel {
 }
 
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::types::RunPhase;
 /// Expand pattern captures on a materialized source.
 pub(crate) trait CaptureKernel {
+    /// Execution phase supplied by the worker.
+    type Phase<'a>;
     /// Bound arguments supplied for this item.
     type Arguments;
     /// Enumerate capture slots and intern the matching spellings for this file.
@@ -162,7 +163,7 @@ pub(crate) trait CaptureKernel {
         arguments: &Self::Arguments,
         source: &impl TableColumns,
         shape: &Shape,
-        phase: &RunPhase<'_>,
+        phase: &Self::Phase<'_>,
         resources: &mut impl Resources,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
@@ -566,5 +567,57 @@ pub(crate) trait CyclesKernel {
         source: &impl TableColumns,
         shape: &Shape,
         out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Classify the input rows by their ordered subtrees.
+pub(crate) trait SubtreeClassKernel {
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Classify the input rows by their ordered subtrees.
+    fn write_subtree_class<S>(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableRead,
+        related: [&S; 3],
+        shapes: &[Shape],
+        out: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: TableRead;
+}
+
+/// Visit roots and edges in the requested depth-first order.
+pub(crate) trait OrderedDfsKernel {
+    /// Reusable storage owned by this worker.
+    type Scratch;
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Visit roots and edges in the requested depth-first order.
+    fn write_ordered_dfs(
+        &self,
+        arguments: &Self::Arguments,
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl ryo_table::TableWrite,
+        walk: &mut Self::Scratch,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Propagate state transitions from roots over the supplied lattice.
+pub(crate) trait WorklistKernel {
+    /// Reusable storage owned by this worker.
+    type Scratch;
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Propagate state transitions from roots over the supplied lattice.
+    fn write_worklist(
+        &self,
+        arguments: &Self::Arguments,
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
+        lattice: ShapedInput<'_, impl TableColumns>,
+        out: &mut impl ryo_table::TableWrite,
+        scratch: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
