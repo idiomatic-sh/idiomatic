@@ -3,20 +3,39 @@
 use super::interface::ExpressionShapes;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::fields::constants::PARENTHESES;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
+use ryo_language::{
+    Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, ReportText, TreeRead as _,
+    TreeText as _,
+};
 use ryo_language::{KeyWordPush, Keys as _, KeysService, NO_FIELD, NameText, Position, ShapeWord};
 
-/// Stateless service implementing `ExpressionShapes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ExpressionShapesService;
+/// Whole-file expression shape projection bound to the requesting worker.
+#[derive(Debug)]
+pub(crate) struct ExpressionShapesService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> ExpressionShapesService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Appends one shape word into `key`, marking partial completeness if index capacity is reached.
 fn push_word(key: &mut ShapeKeyBuffer<'_>, word: ShapeWord) {
@@ -66,7 +85,93 @@ fn token_word(
     }
 }
 
-impl ExpressionShapes for ExpressionShapesService {
+impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<'_, I> {
+    fn expression_shape_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ExpressionShapesService.expression_shape_rows)
+            )));
+        'projection: {
+            if usize::from(file.table.syntax_error_count()) != 0 {
+                rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
+                break 'projection;
+            }
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let mut shapes = file.model.shapes.borrow_mut();
+            let shapes = &mut *shapes;
+            // `FileTree` lays out all main-segment AST nodes densely in `0..node_count()` followed by
+            // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
+            // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
+            // carries embedded segments (`own_end < element_count`), fall back to `element_count()`.
+            let element_count = usize::from(file.table.element_count());
+            let has_embedded = usize::try_from(u32::from(file.table.own_end()))
+                .unwrap_or(usize::MAX)
+                != element_count;
+            let count = if has_embedded {
+                element_count
+            } else {
+                usize::from(file.table.node_count())
+            };
+            let result = KeyBatchService::new(self.instruments).classify(
+                &mut shapes.index,
+                &mut shapes.classes,
+                Count::from(count),
+                |at, index, classes| {
+                    if SyntaxReadingService.is_token(file, at) == Leaf::Token {
+                        return KeyStep::Skipped;
+                    }
+                    let mut sink = ShapeKeyBuffer {
+                        index,
+                        classes,
+                        completeness: KeyCompleteness::Whole,
+                    };
+                    let found = self.words(file, at, &mut words, &mut sink);
+                    if found.is_none() || sink.completeness != KeyCompleteness::Whole {
+                        KeyStep::Refused
+                    } else {
+                        KeyStep::Built
+                    }
+                },
+            );
+            if result == KeyBatch::Partial {
+                ModelService.release_shapes(shapes);
+                rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
+                break 'projection;
+            }
+            let root = Position::from(0);
+            for raw in 0..count {
+                let expression = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
+                if SyntaxReadingService.is_token(file, expression) == Leaf::Token
+                    || expression == root
+                {
+                    continue;
+                }
+                let Some(ryo_language::StructuralKeySlot::Class(shape)) =
+                    shapes.classes.get(raw).copied()
+                else {
+                    continue;
+                };
+                rows.write(ryo_language::ExpressionShapeRow {
+                    id: FileViewService.node_cell(file, expression),
+                    shape: FileViewService.node_cell(file, shape),
+                    file: file.file,
+                    span: FileViewService.span_at(file, expression),
+                });
+            }
+            ModelService.release_shapes(shapes);
+        }
+        self.instruments.leave(start, &[]);
+    }
+
     fn words(
         &self,
         tree: &TypeScriptFile<'_>,

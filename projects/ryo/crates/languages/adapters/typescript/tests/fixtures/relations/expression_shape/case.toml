@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "caad2556e01173f28a518bb2724c1a43d3b4cba2f5aa05b49b998a35cddf613f"
 
 [components]
+"rows.expression_shape" = "src/domain/expression_shapes/service.rs"
 "fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 
 [operations]
+"rows.expression_shape" = 1
 "fill.expression_shape" = 1
 
 [[points]]
@@ -25,6 +27,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.expression_shape" = ["decoded-rows"]
 "fill.expression_shape" = ["decoded-rows"]
 
 # The twelve expected non-root nodes plus the file root.
@@ -33,3 +36,18 @@ operation = "fill.expression_shape"
 point = "language.keys.classify"
 calls = 1
 counts = { elements = 13 }
+
+[entry_clocks]
+"rows.expression_shape" = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+
+[[points]]
+operation = "rows.expression_shape"
+point = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
+calls = 1
+counts = {}

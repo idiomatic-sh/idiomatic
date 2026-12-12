@@ -62,7 +62,7 @@ fn subject((): ()) -> Option<u32> {
         patterns: None,
         decoded: &decoded,
     };
-    ResolutionsService
+    ResolutionsService::new(&crate::fixtures::contract::QuietKit)
         .plain_type_name(&file, Position::from(1_u32))
         .map(u32::from)
 }

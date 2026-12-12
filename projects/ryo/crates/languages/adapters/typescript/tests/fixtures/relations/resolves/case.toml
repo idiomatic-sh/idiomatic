@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "3371e974d0a04fd0fb3f5d6318cee1287b36e61a580e554e28c3485e2d8194dc"
 
 [components]
+"rows.resolves" = "src/domain/resolutions/service.rs"
 "fill.resolves" = "src/domain/relations/collections/relations/resolves/item.rs"
 
 [operations]
+"rows.resolves" = 1
 "fill.resolves" = 1
 
 [[points]]
@@ -25,10 +27,26 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.resolves" = ["decoded-rows"]
 "fill.resolves" = ["decoded-rows"]
 
 [[points]]
 operation = "fill.resolves"
 point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.resolves" = "ryo_typescript::domain::resolutions::service::ResolutionsService.resolves_rows"
+
+[[points]]
+operation = "rows.resolves"
+point = "ryo_typescript::domain::resolutions::service::ResolutionsService.resolves_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_typescript::domain::resolutions::service::ResolutionsService.resolves_rows"
 calls = 1
 counts = {}

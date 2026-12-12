@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "774dd7abfb4a855b0d71a68822ff09c7c2653af43edb400974ab5e5b2decf495"
 
 [components]
+"rows.directive" = "src/domain/prologues/service.rs"
 "fill.directive" = "src/domain/relations/collections/relations/directive/item.rs"
 
 [operations]
+"rows.directive" = 1
 "fill.directive" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.directive" = ["decoded-rows"]
 "fill.directive" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.directive" = "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows"
+
+[[points]]
+operation = "rows.directive"
+point = "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows"
+calls = 1
+counts = {}

@@ -6,6 +6,14 @@ use ryo_language::{Position, Symbol};
 
 /// Operations identifying prologue directives in a TypeScript syntax tree.
 pub(crate) trait Prologues {
+    /// Stream the requested rows for one complete file.
+    fn directive_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
+    );
+
     /// Interned text of the directive at `at` (between quotes, unescaped), when it sits in a prologue.
     fn directive(
         &self,

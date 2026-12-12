@@ -23,7 +23,7 @@ fn subject((): ()) -> String {
     let mut dict = layer(&FrozenDictionary::default());
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = ProloguesService.argument(&mut sink);
+    let sym = ProloguesService::new(&crate::fixtures::contract::QuietKit).argument(&mut sink);
     SyntaxReadingService
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())

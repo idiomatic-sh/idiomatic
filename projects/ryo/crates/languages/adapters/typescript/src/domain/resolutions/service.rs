@@ -1,6 +1,10 @@
 //! Implementation of `Resolutions`: finds plain type names and enclosing declaration holders.
 
 use super::interface::Resolutions;
+use crate::domain::bindings::interface::Bindings as _;
+use crate::domain::bindings::service::BindingsService;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
@@ -10,11 +14,60 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::{Cells as _, CellsService, NodeId, Position};
 
-/// Stateless service implementing `Resolutions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ResolutionsService;
+/// Whole-file resolves projection bound to the requesting worker.
+#[derive(Debug)]
+pub(crate) struct ResolutionsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl Resolutions for ResolutionsService {
+impl<'i, I> ResolutionsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
+    fn resolves_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ResolutionsService.resolves_rows)
+            )));
+        {
+            let bindings = BindingsService::new(self.instruments);
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeReference)]) {
+                let Some(written) = self.plain_type_name(file, at) else {
+                    continue;
+                };
+                let name = NameFactsService.identifier(file, &mut words, written);
+                let index = bindings.indexed(file, &file.model.bindings);
+                let Some(definition) = bindings.declaration(file, &index, written) else {
+                    continue;
+                };
+                rows.write(ryo_language::ResolvesRow {
+                    occurrence: FileViewService.node_cell(file, at),
+                    owner: self.holder(file, at),
+                    name,
+                    definition: FileViewService.node_cell(file, definition),
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
     fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
         if SyntaxReadingService.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
             return None;

@@ -2,6 +2,8 @@
 
 use super::constants::NO_ARGUMENT;
 use super::interface::Prologues;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
@@ -13,9 +15,19 @@ use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Position, Symbol};
 
-/// Stateless service implementing `Prologues`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProloguesService;
+/// Whole-file directive projection bound to the requesting worker.
+#[derive(Debug)]
+pub(crate) struct ProloguesService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> ProloguesService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// String literal node that forms the entirety of expression statement `at`.
 fn literal_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
@@ -46,7 +58,38 @@ fn written(
     Some(SyntaxReadingService.derived(symbols, NameText::from(inner)))
 }
 
-impl Prologues for ProloguesService {
+impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
+    fn directive_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProloguesService.directive_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::ExpressionStatement)]) {
+                let Some(word) = self.directive(file, &mut words, at) else {
+                    continue;
+                };
+                rows.write(ryo_language::DirectiveRow {
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                    kind: word,
+                    text: self.argument(&mut words),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+
     fn directive(
         &self,
         tree: &TypeScriptFile<'_>,

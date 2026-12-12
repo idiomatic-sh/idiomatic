@@ -341,6 +341,7 @@ fn check_writer_rounds() -> Result<(), String> {
         ("const x = 7;", [0, 0, 0, 0]),
     ];
     check_writer_batches(writers, cases)?;
+    check_syntax_readers()?;
     let declarations = [
         (
             Relation::Scope,
@@ -380,6 +381,41 @@ fn check_writer_rounds() -> Result<(), String> {
             ("", [1, 0, 0, 0, 0]),
         ],
     )
+}
+
+/// Exercise both contributing and empty files for the syntax-based projections.
+fn check_syntax_readers() -> Result<(), String> {
+    let readers = [
+        (
+            Relation::Directive,
+            PointName::from(
+                "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows",
+            ),
+        ),
+        (
+            Relation::Resolves,
+            PointName::from(
+                "ryo_typescript::domain::resolutions::service::ResolutionsService.resolves_rows",
+            ),
+        ),
+    ];
+    check_writer_batches(
+        readers,
+        [
+            (
+                "'use client'; 'use strict'; interface A {} let value: A;",
+                [2, 1],
+            ),
+            ("let value: Missing; 'not a directive';", [0, 0]),
+        ],
+    )?;
+    let shapes = [(
+        Relation::ExpressionShape,
+        PointName::from(
+            "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows",
+        ),
+    )];
+    check_writer_batches(shapes, [("f(a.b); f((a.b));", [12]), ("", [0])])
 }
 
 /// Every read produces the same ordered rows in exactly one service operation.
