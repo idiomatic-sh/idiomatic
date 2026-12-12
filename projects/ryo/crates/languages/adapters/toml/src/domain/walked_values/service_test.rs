@@ -13,22 +13,42 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Flag, Offset, Position, TreeWrite as _};
 
 /// Case input type.
-type Input = &'static str;
+type Input = (Token, &'static str, &'static str);
 /// Case value: `(integer_value, radix_value, boolean_flag)`.
 type Value = (i64, i64, Flag);
 /// Infallible unit test.
 type Failure = ();
 
 /// Table of `walked_values` service cases.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("hex_integer_reports_value_and_base_16"),
-    word: Word::Succeeds,
-    input: || "0xff",
-    expect: Expect::Value((255_i64, 16_i64, Flag::Lowered)),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("hex_integer_reports_value_and_base_16"),
+        word: Word::Succeeds,
+        input: || (Token::Integer, "0xff", "255"),
+        expect: Expect::Value((255_i64, 16_i64, Flag::Lowered)),
+    },
+    Case {
+        name: CaseName("unrepresentable_integer_retains_its_radix_but_has_no_value"),
+        word: Word::Succeeds,
+        input: || (Token::Integer, "9223372036854775808", "9223372036854775808"),
+        expect: Expect::Value((0, 10, Flag::Lowered)),
+    },
+    Case {
+        name: CaseName("only_a_decoded_true_raises_the_boolean"),
+        word: Word::Succeeds,
+        input: || (Token::Boolean, "true", "true"),
+        expect: Expect::Value((0, 0, Flag::Raised)),
+    },
+    Case {
+        name: CaseName("unreadable_boolean_is_not_raised"),
+        word: Word::Succeeds,
+        input: || (Token::Boolean, "unknown", "unknown"),
+        expect: Expect::Value((0, 0, Flag::Lowered)),
+    },
+];
 
-/// Evaluates `integer`, `radix`, and `boolean` on a single integer token.
-fn subject(raw: Input) -> Value {
+/// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
+fn subject((token, raw, decoded): Input) -> Value {
     let mut file_tree = FileTree::default();
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -38,7 +58,7 @@ fn subject(raw: Input) -> Value {
         Offset::from(0_u32),
     );
     writer.token(
-        kind_bits(Kind::Token(Token::Integer)),
+        kind_bits(Kind::Token(token)),
         field_bits(Field::Val),
         Offset::from(0_u32),
         end,
@@ -50,7 +70,7 @@ fn subject(raw: Input) -> Value {
         &mut decodings,
         Offset::from(0_u32),
         end,
-        DecodedSlice("255"),
+        DecodedSlice(decoded),
     );
     let syntax = TomlSyntax {
         table,

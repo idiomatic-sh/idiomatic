@@ -59,20 +59,21 @@ impl WalkedValues for WalkedValuesService {
             })
             .and_then(|each| FileViewService.decoded(syntax, each))
             // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
-            .is_some_and(|slice| slice.0.parse::<bool>().unwrap_or_default());
+            .is_some_and(|slice| slice.0.parse::<bool>() == Ok(true));
         if raised { Flag::Raised } else { Flag::Lowered }
     }
 
     fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
-        Integer::from(
-            at.filter(|each| {
+        let parsed = at
+            .filter(|each| {
                 value_kind(FileViewService.kind(syntax, *each)) == Some(ValueKind::Integer)
             })
             .and_then(|each| FileViewService.decoded(syntax, each))
-            // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
-            .map(|slice| slice.0.parse::<i64>().unwrap_or_default())
-            .unwrap_or_default(),
-        )
+            .map(|slice| slice.0.parse::<i64>());
+        match parsed {
+            Some(Ok(value)) => Integer::from(value),
+            Some(Err(_)) | None => Integer::from(0_i64),
+        }
     }
 
     fn decoded_as(
