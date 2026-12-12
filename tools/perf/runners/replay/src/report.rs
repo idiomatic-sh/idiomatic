@@ -541,8 +541,21 @@ impl BmfCollector {
     }
 }
 
-/// Identify the shared checker and its concrete subject in the Rust test's captured output.
-/// The test runner verifies both module paths against the production placements.
-pub fn contract_subject<T: ?Sized>(checker: &str, _subject: &T) {
-    println!("CONTRACT\t{checker}\t{}", std::any::type_name::<T>());
+/// Report the running test, shared contract and concrete subject to the contract runner.
+///
+/// # Panics
+///
+/// A requested receipt must reach the test runner intact.
+pub fn contract_subject<T>(checker: &str, _subject: &T) {
+    use std::io::Write as _;
+    if std::env::var_os("RYO_CONTRACT_RECEIPTS").is_some() {
+        let thread = std::thread::current();
+        let owner = thread.name().unwrap_or_default();
+        let receipt = writeln!(
+            io::stderr().lock(),
+            "CONTRACT\t{owner}\t{checker}\t{}",
+            std::any::type_name::<T>()
+        );
+        assert!(receipt.is_ok(), "failed to report shared contract subject");
+    }
 }

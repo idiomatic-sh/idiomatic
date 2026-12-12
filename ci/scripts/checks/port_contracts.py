@@ -1,6 +1,7 @@
 """Verify shared port contracts run on each production outbound adapter."""
 
 import json
+import os
 import re
 import subprocess
 from argparse import ArgumentParser
@@ -20,22 +21,21 @@ def placements(directory):
     }
 
 
-def verify(library, expected, stdout):
+def verify(library, expected, stdout, stderr):
     """Only accept evidence from the matching adapter's own passing test."""
     missing = set(expected)
     passed = set(re.findall(r"(?m)^test (\S+) \.\.\. ok$", stdout))
-    owner = None
-    for line in stdout.splitlines():
-        if line.startswith("---- "):
-            owner = re.fullmatch(
-                r"---- (outbound::(\w+)::adapters::(\w+)::adapter_test::\w+) stdout ----",
-                line,
-            )
-        elif line.startswith("CONTRACT\t") and owner:
-            test, port, member = owner.groups()
+    for line in stderr.splitlines():
+        if not line.startswith("CONTRACT\t"):
+            continue
+        _, test, checker, subject = line.split("\t")
+        owner = re.fullmatch(
+            r"outbound::(\w+)::adapters::(\w+)::adapter_test::\w+", test
+        )
+        if owner:
+            port, member = owner.groups()
             if test not in passed:
                 raise ValueError(f"{test} did not report a passing test")
-            _, checker, subject = line.split("\t")
             base = f"{library}::outbound::{port}"
             # The architecture spec requires <Port><Member>Adapter. Ignore only
             # generic parameters (e.g. the concrete kit provided by this test).
@@ -100,16 +100,17 @@ def main():
     for package, directory, expected in selected:
         library, binary = builds[package["id"]]
         completed = subprocess.run(
-            [binary, "outbound::", "--show-output", "--color", "never"],
+            [binary, "outbound::", "--test-threads", "2", "--color", "never"],
             cwd=directory,
-            stdout=subprocess.PIPE,
+            env=dict(os.environ, RYO_CONTRACT_RECEIPTS="1"),
+            capture_output=True,
             text=True,
             check=False,
         )
         if completed.returncode:
-            print(completed.stdout)
+            print(completed.stdout, completed.stderr)
             completed.check_returncode()
-        verify(library, expected, completed.stdout)
+        verify(library, expected, completed.stdout, completed.stderr)
         print(f"{library}: verified {len(expected)} outbound adapter contracts")
 
 
