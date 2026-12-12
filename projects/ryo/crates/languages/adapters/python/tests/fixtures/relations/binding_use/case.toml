@@ -64,6 +64,12 @@ counts = {}
 
 [[points]]
 operation = "fill.binding_use.builtin.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_use.builtin.py"
 point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
 calls = 1
 counts = {}
@@ -95,6 +101,12 @@ counts = {}
 [[points]]
 operation = "fill.binding_use.py"
 point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_use.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
 calls = 1
 counts = {}
 

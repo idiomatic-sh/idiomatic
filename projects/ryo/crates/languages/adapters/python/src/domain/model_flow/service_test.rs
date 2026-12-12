@@ -5,6 +5,7 @@ use super::interface::ModelFlow as _;
 use super::service::ModelFlowService;
 use super::types::FlowModel;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_reaching::interface::ModelReaching as _;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
@@ -38,6 +39,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(&[FlowReadState::Unbound, FlowReadState::Uncertain]),
     },
     Case {
+        name: CaseName("a_first_read_can_see_a_later_binding_on_the_next_iteration"),
+        word: Word::Succeeds,
+        input: || "while True:\n    value\n    value = 1\n",
+        expect: Expect::Value(&[FlowReadState::Uncertain]),
+    },
+    Case {
+        name: CaseName("a_later_binding_of_another_name_does_not_reach_the_read"),
+        word: Word::Succeeds,
+        input: || "while True:\n    value\n    other = 1\n",
+        expect: Expect::Value(&[FlowReadState::Unbound]),
+    },
+    Case {
         name: CaseName("a_deleted_name_is_unbound"),
         word: Word::Succeeds,
         input: || "x = 1\ndel x\nx\n",
@@ -61,7 +74,11 @@ fn subject(source: Input) -> Value {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
             ModelFlowService
-                .builder(crate::fixtures::contract::QuietKit)
+                .builder(
+                    crate::fixtures::contract::QuietKit,
+                    crate::domain::model_reaching::service::ModelReachingService
+                        .builder(crate::fixtures::contract::QuietKit),
+                )
                 .build(
                     &mut flow,
                     FlowSource {

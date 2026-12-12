@@ -92,3 +92,10 @@ pub(crate) struct FlowSource<'m, 't, 'a> {
     /// The file.
     pub tree: TypedTree<'t, 'a>,
 }
+
+/// Builds the mutation index once for a scheduled file.
+#[derive(Clone, Debug)]
+pub(crate) struct MutationBuilder<I> {
+    /// Provider kit shared by all flow passes.
+    pub(crate) instruments: I,
+}

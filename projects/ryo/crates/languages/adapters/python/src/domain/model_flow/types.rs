@@ -222,6 +222,8 @@ pub(crate) struct ScheduleOrder {
 /// The whole-file flow pass selected at link time.
 #[derive(Clone, Debug)]
 pub(crate) struct FlowBuilder<I> {
+    /// Index builder bound alongside the flow interpreter.
+    pub(crate) mutations: crate::domain::model_reaching::types::MutationBuilder<I>,
     /// Kit selected by the provider.
     pub(crate) instruments: I,
 }

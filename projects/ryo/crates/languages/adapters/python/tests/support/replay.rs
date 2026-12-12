@@ -246,6 +246,11 @@ impl RowProvider for Provider {
         ryo_python::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if (selection, file) == (Relation::BindingRead, Some("mutations/input.py")) {
+            let mut rows = super::relations::mutations_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::SyntaxError, Some("semantic_diagnostics/input.py")) {
             let mut rows = super::relations::semantic_diagnostics_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -402,7 +407,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     note_cases(&mut suite, &root)?;
     register_syntax(&mut suite, &root, &fixtures.join("diagnostics"))?;
-    register_semantics(&mut suite, &root)?;
+    register_semantics(&mut suite, &root, &fixtures.join("mutations"))?;
     register_writers(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
@@ -588,8 +593,24 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
     Ok(())
 }
 
+/// Resolve a read whose state depends on a later mutation in a repeating region.
+struct LoopMutation;
+
+impl ryo_replay::rows::RowSelection for LoopMutation {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("model.mutations");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations");
+    const SELECTION: Relation = Relation::BindingRead;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "mutations/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/mutations/expected.rs");
+}
+
 /// Each stage is selected independently through the real fill that consumes it.
-fn register_semantics(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+fn register_semantics(suite: &mut Suite, root: &Path, mutations: &Path) -> Result<(), ReplayError> {
+    suite.run::<ryo_replay::rows::CapturedRows<LoopMutation>>(mutations.join("case.toml"))?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Reference at "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical" => ("model.view", "reference", "input.py"),
         ExpressionShape at "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes" => ("analysis.expression_shape", "expression_shape", "input.py"),

@@ -10,7 +10,11 @@ pub(crate) trait ModelFlow {
     type Builder<I: ryo_language::Instruments>: BuildFlow;
 
     /// Bind the provider's measuring kit at link time.
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    fn builder<I>(
+        &self,
+        instruments: I,
+        mutations: crate::domain::model_reaching::types::MutationBuilder<I>,
+    ) -> Self::Builder<I>
     where
         I: ryo_language::Instruments;
 

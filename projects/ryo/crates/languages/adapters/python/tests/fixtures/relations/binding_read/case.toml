@@ -91,6 +91,12 @@ counts = {}
 
 [[points]]
 operation = "fill.binding_read.aiter.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.aiter.py"
 point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
 calls = 1
 counts = {}
@@ -127,6 +133,12 @@ counts = {}
 
 [[points]]
 operation = "fill.binding_read.py"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.py"
 point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
 calls = 1
 counts = {}
@@ -158,6 +170,12 @@ counts = {}
 [[points]]
 operation = "fill.binding_read.key"
 point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.key"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
 calls = 1
 counts = {}
 

@@ -305,7 +305,27 @@ impl ModelReaching for ModelReachingService {
         }
     }
 
+    type Builder<I: ryo_language::Instruments> = super::types::MutationBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::MutationBuilder { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ListMutations
+    for super::types::MutationBuilder<I>
+{
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(MutationBuilder.list_mutations)
+            )));
         for step in &source.schedule.steps {
             if !matches!(
                 step.action,
@@ -332,5 +352,6 @@ impl ModelReaching for ModelReachingService {
                 found.push(*step);
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

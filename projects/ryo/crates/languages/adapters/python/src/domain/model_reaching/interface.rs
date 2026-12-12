@@ -36,6 +36,17 @@ pub(crate) trait ModelReaching {
         state: FlowReadState,
     ) -> FlowReadState;
 
+    /// The pass over a complete schedule.
+    type Builder<I: ryo_language::Instruments>: ListMutations;
+
+    /// Bind the provider kit before resolving any files.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+}
+
+/// Index mutations for loop and exception-handler refinement.
+pub(crate) trait ListMutations {
     /// Lists, per name of each namespace, the steps that bind or unbind it.
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>);
 }

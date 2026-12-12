@@ -12,6 +12,7 @@ macro_rules! fixture_module {
     };
 }
 
+fixture_module!(mutations, "../fixtures/mutations/expected.rs");
 fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
 fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
 fixture_module!(
@@ -285,4 +286,9 @@ pub(crate) fn indent_region_expected() -> Expected {
 #[must_use = "returns the semantic diagnostic rows"]
 pub(super) fn semantic_diagnostics_expected() -> Expected {
     semantic_diagnostics::expected()
+}
+
+/// A loop-carried mutation changes the read on the next iteration.
+pub(super) fn mutations_expected() -> Expected {
+    mutations::expected()
 }

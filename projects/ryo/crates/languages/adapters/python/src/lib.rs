@@ -280,6 +280,7 @@ where
     use domain::model_definitions::interface::ModelDefinitions as _;
     use domain::model_flow::interface::ModelFlow as _;
     use domain::model_lexical::interface::ModelLexical as _;
+    use domain::model_reaching::interface::ModelReaching as _;
     use domain::model_resolution::interface::ModelResolution as _;
     use domain::model_view::interface::ModelView as _;
 
@@ -291,7 +292,10 @@ where
             .builder(instruments.clone()),
         resolution: domain::model_resolution::service::ModelResolutionService
             .builder(instruments.clone()),
-        flow: domain::model_flow::service::ModelFlowService.builder(instruments.clone()),
+        flow: domain::model_flow::service::ModelFlowService.builder(
+            instruments.clone(),
+            domain::model_reaching::service::ModelReachingService.builder(instruments.clone()),
+        ),
         schedule: domain::model_schedule::service::ModelScheduleService::new(instruments.clone()),
     };
     domain::model_view::service::ModelViewService.builder(instruments, passes)

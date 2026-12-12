@@ -63,6 +63,12 @@ counts = {}
 
 [[points]]
 operation = "fill.binding_event"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
 point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
 calls = 1
 counts = {}

@@ -1,0 +1,31 @@
+corpus_revision = "d86c589ebfe5a6ababbb7c4d6a7b2c04ec96bfe1"
+engine_revision = "d86c589ebfe5a6ababbb7c4d6a7b2c04ec96bfe1"
+producer = "The loop read precedes a later assignment on the same path. Its uncertain state was checked via the linked BindingRead fill before instrumenting mutation discovery."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "a1ff277f10e4261fb695dc8b71aaa84f059be6925e17f1fd8d7529a08672f9d9"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "fd0092bbee14f085d2772b209c26fc41063639b5af4cabbc30a625ff6c673c74"
+
+[components]
+"model.mutations" = "src/domain/model_reaching/service.rs"
+
+[operations]
+"model.mutations" = 1
+
+[entry_clocks]
+"model.mutations" = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+
+[expected_outputs]
+"model.mutations" = ["decoded-rows"]
+
+[[points]]
+operation = "model.mutations"
+point = "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations"
+calls = 1
+counts = {}

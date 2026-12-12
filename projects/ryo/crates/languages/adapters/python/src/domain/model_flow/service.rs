@@ -15,7 +15,7 @@ use crate::domain::model_frames::interface::ModelFrames as _;
 use crate::domain::model_frames::service::ModelFramesService;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_reaching::interface::ModelReaching as _;
+use crate::domain::model_reaching::interface::{ListMutations as _, ModelReaching as _};
 use crate::domain::model_reaching::service::ModelReachingService;
 
 use crate::domain::model_frames::types::{FrameCode, NameAbsence};
@@ -307,11 +307,18 @@ pub(crate) struct ModelFlowService;
 impl ModelFlow for ModelFlowService {
     type Builder<I: ryo_language::Instruments> = super::types::FlowBuilder<I>;
 
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    fn builder<I>(
+        &self,
+        instruments: I,
+        mutations: crate::domain::model_reaching::types::MutationBuilder<I>,
+    ) -> Self::Builder<I>
     where
         I: ryo_language::Instruments,
     {
-        super::types::FlowBuilder { instruments }
+        super::types::FlowBuilder {
+            mutations,
+            instruments,
+        }
     }
 
     fn list_reads(&self, model: &mut FlowModel) {
@@ -366,10 +373,8 @@ impl ModelFlow for ModelFlowService {
     }
 }
 
-/// Interpret one schedule, leaving the model incomplete if its control flow does not pair.
+/// Interpret one schedule after indexing its mutations, leaving the model incomplete if its control flow does not pair.
 fn interpret(model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-    clear(model);
-    ModelReachingService.list_mutations(&mut model.reach, source);
     model.state = FlowState::Incomplete;
     let mut frame: Option<FrameCode> = None;
     let mut later = 0_usize;
@@ -466,6 +471,8 @@ impl<I: ryo_language::Instruments> super::interface::BuildFlow for super::types:
                 stringify!(::),
                 stringify!(FlowBuilder.build)
             )));
+        clear(model);
+        self.mutations.list_mutations(&mut model.reach, source);
         interpret(model, source);
         self.instruments.leave(mark, &[]);
     }
