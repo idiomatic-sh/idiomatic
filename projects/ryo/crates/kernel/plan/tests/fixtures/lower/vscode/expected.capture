@@ -16,3 +16,4 @@ PARTITION	1	eslint.no-debugger	cut=file-local	slice=unsliced	scopes=49:0
 EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=210
 KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=0	empty_unknown_kind=2
 TYPING	accepted=2	refused=1
+UNKNOWN_KIND	0	word=identifier-token	languages=0

@@ -12,6 +12,9 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+# The first kind predicate in primary rule expansion order is in rule.ryoql line 4.
+"plan.unknown-kind" = "src/kind_check/service.rs"
+"plan.check-kinds" = "src/kind_check/service.rs"
 "plan.partition-rule" = "src/partition/service.rs"
 "plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
@@ -22,6 +25,8 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.unknown-kind" = 1
+"plan.check-kinds" = 1
 "plan.partition-rule" = 1
 "plan.expand-pack" = 1
 "plan.query-pack" = 1
@@ -50,7 +55,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "3aaf7bafb640520d6020753fa13cf310d50f855e4c3e8c3a37040494d8279a70"
+sha256 = "09bd616d5ea661b8d16be07e2d5131489360a159f661dcae353b8d82bf84b433"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -457,7 +462,21 @@ point = "plan.partition"
 calls = 1
 counts = { rows_in = 161, rows_out = 0 }
 
+[[points]]
+operation = "plan.check-kinds"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.unknown-kind"
+point = "plan.kind_check"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.unknown-kind" = ["first-unrecognized-kind"]
+"plan.check-kinds" = ["primary-rule", "primary-partition"]
 "plan.partition-rule" = ["primary-rule", "primary-partition"]
 "plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]

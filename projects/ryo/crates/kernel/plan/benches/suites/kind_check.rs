@@ -389,3 +389,57 @@ where
         matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
     }
 }
+
+/// Identify the first unsatisfied word of the primary rule with no linked vocabulary.
+pub(crate) struct UnknownKindReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for UnknownKindReplay {
+    const OPERATION: OperationId = OperationId::new("plan.unknown-kind");
+    type Prepared = (
+        LowerService<Environment<ryo_replay::ComponentKit>>,
+        CorpusInputs,
+    );
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let mut inputs = load_inputs(capture)?;
+        inputs.pack.rules.truncate(1);
+        inputs.kinds.0.clear();
+        Ok(Preparation {
+            expected: expected_lines(capture, "UNKNOWN_KIND\t")?,
+            prepared: (service(kit.at_point("plan.kind_check")), inputs),
+        })
+    }
+
+    fn run((planner, inputs): &mut Self::Prepared) -> Self::Output<'_> {
+        planner.lower(LowerRequest {
+            packs: std::slice::from_ref(&inputs.pack),
+            declared: &inputs.declared,
+            hosted: &[],
+            kinds: &inputs.kinds,
+        })
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if actual.rules.is_empty()
+            && let [refused] = actual.unplanned.as_slice()
+            && let PlanError::UnknownKind(fault) = &refused.reason
+        {
+            found.push(format!(
+                "UNKNOWN_KIND\t{}\tword={}\tlanguages={}",
+                u32::from(refused.rule),
+                fault.word.as_ref(),
+                fault.languages.len()
+            ));
+        }
+        matches_rows(checks, "first-unrecognized-kind", expected, &found);
+    }
+}

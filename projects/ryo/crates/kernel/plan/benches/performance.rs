@@ -70,6 +70,10 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::PartitionRule>>(
         &subject_dir,
     )?;
+    suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::CheckKinds>>(
+        &subject_dir,
+    )?;
+    suite.run_corpus_matrix::<suites::kind_check::UnknownKindReplay>(&subject_dir)?;
     suite.finish()
 }
 
