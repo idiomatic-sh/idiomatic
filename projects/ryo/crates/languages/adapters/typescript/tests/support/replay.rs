@@ -241,6 +241,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         PatternChild at "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows" => ("rows.pattern_child", "pattern_child", "input.ts"),
         PatternSyntax at "ryo_typescript::domain::patterns::service::PatternsService.pattern_syntax_rows" => ("rows.pattern_syntax", "pattern_syntax", "input.ts"),
         PatternParse at "ryo_typescript::domain::patterns::service::PatternsService.pattern_parse_rows" => ("rows.pattern_parse", "pattern_parse", "input.ts"),
+        SyntaxError at "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows" => ("rows.syntax_error", "syntax_error", "input.ts"),
         NumericLiteral at "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows" => ("rows.numeric_literal", "numeric_literal", "input.ts"),
         Scope at "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.ts"),
         Function at "ryo_typescript::domain::scopes::service::ScopeWriter.function_rows" => ("rows.function", "function", "input.tsx"),

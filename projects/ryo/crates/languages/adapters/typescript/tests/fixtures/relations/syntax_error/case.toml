@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "0d4b3a77e09e830ba4bab8481ebf23897c2fab0849e763c61957f6df04d28778"
 
 [components]
+"rows.syntax_error" = "src/domain/file_view/service.rs"
 "fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
 
 [operations]
+"rows.syntax_error" = 1
 "fill.syntax_error" = 1
 
 [[points]]
@@ -31,4 +33,20 @@ calls = 1
 counts = { rows = 1 }
 
 [expected_outputs]
+"rows.syntax_error" = ["decoded-rows"]
 "fill.syntax_error" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.syntax_error" = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+
+[[points]]
+operation = "rows.syntax_error"
+point = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
+calls = 1
+counts = {}

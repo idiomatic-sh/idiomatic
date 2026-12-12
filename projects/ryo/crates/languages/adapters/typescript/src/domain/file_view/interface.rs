@@ -6,6 +6,13 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileView {
+    /// Diagnostics from the file's parser and semantic pass.
+    type Diagnostics<'i, I: ryo_language::Instruments + 'i>: WriteDiagnostics;
+    /// Borrow the worker's kit to project diagnostics.
+    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// File completion bound to the provider's measuring kit.
     type Opener<I: ryo_language::Instruments>: OpenFile;
 
@@ -38,4 +45,15 @@ pub(crate) trait FileView {
 pub(crate) trait OpenFile {
     /// Commit the writer and report the final size of the view.
     fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_>) -> OpenedTree<'f>;
+}
+
+/// Whole-file syntax error projection.
+pub(crate) trait WriteDiagnostics {
+    /// Emit the file's syntax error rows in their original order.
+    fn syntax_error_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
+    );
 }

@@ -451,6 +451,13 @@ fn check_syntax_readers() -> Result<(), String> {
         literals,
         [("const a = [123,1.5,2n];", [3]), ("const a = '123';", [0])],
     )?;
+    let errors = [(
+        Relation::SyntaxError,
+        PointName::from(
+            "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows",
+        ),
+    )];
+    check_writer_batches(errors, [("const = ;", [1]), ("const a = 1;", [0])])?;
     let shapes = [(
         Relation::ExpressionShape,
         PointName::from(

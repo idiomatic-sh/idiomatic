@@ -276,3 +276,10 @@ pub(crate) struct OpenedTree<'f> {
     /// Count recorded for the enclosing syntax operation.
     pub elements: ryo_language::Count,
 }
+
+/// Whole-file syntax error projection.
+#[derive(Debug)]
+pub(crate) struct DiagnosticWriter<'i, I> {
+    /// Worker kit chosen by the provider's caller.
+    pub(crate) instruments: &'i I,
+}
