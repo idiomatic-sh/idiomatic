@@ -2,14 +2,19 @@
 //! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
 //! element position once the projection has written every element.
 
-use super::super::arena::service::{next_sibling, node_at, piece_ref, semantic_id_of, span_of};
+use super::super::arena::service::{
+    clear_and_shrink_arena_scratch, clear_and_shrink_lazy_scratch, next_sibling, node_at,
+    node_handle, piece_ref, return_allocator, semantic_id_of, span_of, take_allocator,
+};
 use super::super::constants::NO_INDEX;
+use super::super::semantics::service::collect_semantics;
 use super::super::types::{
-    DraftStep, FlatArena, FlowDraft, PieceHandle, PieceRef, WrittenNodePosition,
+    DraftStep, FlatArena, FlowDraft, NodeIndex, OxcWalkScratch, PieceHandle, PieceRef,
+    WrittenNodePosition,
 };
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::SiblingHandle;
+use crate::outbound::syntax::types::{FlowInput, SiblingHandle};
 use oxc_ast::AstKind;
 use oxc_cfg::graph::Direction;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
@@ -19,40 +24,78 @@ use oxc_cfg::{
 };
 use oxc_semantic::{AstNodes, Semantic};
 use ryo_language::{
-    BlockNumber, EdgeOrdinal, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
-    FlowStepFact, FlowStepKind, Position, StepOrdinal,
+    BlockNumber, Count, EdgeOrdinal, FileTree, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind,
+    FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal, TreeRead as _,
 };
 
-/// Drafts the graphs of the file the semantic pass read: every block with its marks, every edge, every step with a node, and every
-/// node's block, by the parser's ids. `live` is the reach of control once a loop whose test is the literal `true` exits only through
-/// a break, as oxlint's walk finds it with oxc's `is_infinite_loop_start`.
-pub(in super::super) fn drafted_flow(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
+/// Populates CFG blocks and edges directly onto `out` without node-position remapping or
+/// intermediate draft buffering. `live` is the reach of control once a loop whose test is the
+/// literal `true` exits only through a break, as oxlint's walk finds it with oxc's
+/// `is_infinite_loop_start`.
+pub(in super::super) fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
+    out.blocks.clear();
+    out.edges.clear();
     let Some(cfg) = semantic.cfg() else {
         return;
     };
     let graph = cfg.graph();
-    // oxc's own mark, once: the block's `reachable`, and where the walk that finds `live` starts from.
-    let reachable: Vec<Flag> = graph
-        .node_indices()
-        .map(|block| {
-            if cfg.basic_block(block).is_unreachable() {
-                Flag::Lowered
-            } else {
-                Flag::Raised
-            }
-        })
-        .collect();
-    let live = live_blocks(semantic.nodes(), cfg, reachable.clone());
-    for ((block, block_reachable), block_live) in graph.node_indices().zip(reachable).zip(live) {
-        let instructions = cfg.basic_block(block).instructions();
-        let ends = instructions
+    let block_count = graph.node_count();
+    out.blocks.reserve(block_count);
+    let mut reachable = Vec::with_capacity(block_count);
+    for block in graph.node_indices() {
+        let block_reachable = if cfg.basic_block(block).is_unreachable() {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        };
+        reachable.push(block_reachable);
+        let ends = cfg
+            .basic_block(block)
+            .instructions()
             .iter()
             .any(|instruction| matches!(instruction.kind, InstructionKind::ImplicitReturn));
-        draft.cfg_blocks.push(FlowBlockFact {
+        out.blocks.push(FlowBlockFact {
             reachable: block_reachable,
-            live: block_live,
+            live: Flag::Lowered,
             implicit_return: if ends { Flag::Raised } else { Flag::Lowered },
         });
+    }
+    let live = live_blocks(semantic.nodes(), cfg, reachable);
+    for (block, block_live) in out.blocks.iter_mut().zip(live) {
+        block.live = block_live;
+    }
+    // oxc's walks follow a block's edges in the order `edges_directed` lists them: each edge's ordinal is its place there.
+    let mut ordinals = vec![EdgeOrdinal::from(0_u32); graph.edge_count()];
+    for block in graph.node_indices() {
+        for (edge, place) in graph.edges_directed(block, Direction::Outgoing).zip(0..) {
+            if let Some(ordinal) = ordinals.get_mut(edge.id().index()) {
+                *ordinal = EdgeOrdinal::from(place);
+            }
+        }
+    }
+    out.edges.reserve(graph.edge_count());
+    out.edges.extend(graph.edge_references().map(|edge| {
+        FlowEdgeFact {
+            source: number(edge.source()),
+            target: number(edge.target()),
+            kind: edge_kind(edge.weight()),
+            ordinal: ordinals
+                .get(edge.id().index())
+                .copied()
+                .unwrap_or(EdgeOrdinal::from(0_u32)),
+        }
+    }));
+}
+
+/// Drafts node-keyed CFG steps and per-node block memberships by parser `NodeId` prior to
+/// `FileTree` position translation.
+pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
+    let Some(cfg) = semantic.cfg() else {
+        return;
+    };
+    let graph = cfg.graph();
+    for block in graph.node_indices() {
+        let instructions = cfg.basic_block(block).instructions();
         for (ordinal, instruction) in instructions.iter().enumerate() {
             if let (Some(kind), Some(node)) = (step_kind(instruction.kind), instruction.node_id) {
                 draft.cfg_steps.push(DraftStep {
@@ -67,27 +110,8 @@ pub(in super::super) fn drafted_flow(semantic: &Semantic<'_>, draft: &mut FlowDr
             }
         }
     }
-    // oxc's walks follow a block's edges in the order `edges_directed` lists them: each edge's ordinal is its place there.
-    let mut ordinals = vec![EdgeOrdinal::from(0_u32); graph.edge_count()];
-    for block in graph.node_indices() {
-        for (edge, place) in graph.edges_directed(block, Direction::Outgoing).zip(0..) {
-            if let Some(ordinal) = ordinals.get_mut(edge.id().index()) {
-                *ordinal = EdgeOrdinal::from(place);
-            }
-        }
-    }
-    draft.cfg_edges.extend(graph.edge_references().map(|edge| {
-        FlowEdgeFact {
-            source: number(edge.source()),
-            target: number(edge.target()),
-            kind: edge_kind(edge.weight()),
-            ordinal: ordinals
-                .get(edge.id().index())
-                .copied()
-                .unwrap_or(EdgeOrdinal::from(0_u32)),
-        }
-    }));
     let nodes = semantic.nodes();
+    draft.node_blocks.reserve(nodes.len());
     draft
         .node_blocks
         .extend(nodes.iter().map(|node| number(nodes.cfg_id(node.id()))));
@@ -227,9 +251,70 @@ fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
 }
 
+/// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
+/// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
+pub(in super::super) fn finalize_flow_positions(
+    input: FlowInput<'_>,
+    tree: &FileTree,
+    root: NodeIndex,
+    node_count: Count,
+    scratch: &mut OxcWalkScratch,
+    out: &mut FlowFacts,
+    semantics_target: Option<&mut SemanticFacts>,
+) {
+    scratch.flow_positions.0.clear();
+    scratch
+        .flow_positions
+        .0
+        .resize(usize::from(node_count), WrittenNodePosition(NO_INDEX));
+    scratch.flow_sibling.clear();
+    let mut next_node = Position::from(0_u32);
+    assign_flow_positions(
+        &scratch.arena,
+        node_handle(root),
+        &mut scratch.flow_sibling,
+        &mut next_node,
+        &mut scratch.flow_positions.0,
+    );
+    clear_and_shrink_arena_scratch(scratch);
+    let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
+    let expected_nodes = usize::from(tree.node_count());
+    debug_assert_eq!(
+        walked_nodes, expected_nodes,
+        "lazy CFG projection node count diverged from FileTree node_count"
+    );
+    if walked_nodes != expected_nodes {
+        if input.scope == crate::outbound::syntax::types::FlowScope::Full {
+            out.blocks.clear();
+            out.edges.clear();
+        }
+        if let Some(sem_out) = semantics_target {
+            let fallback_alloc = take_allocator(scratch);
+            collect_semantics(
+                input.text,
+                input.dialect,
+                tree,
+                &fallback_alloc,
+                &mut scratch.sorted_idents,
+                sem_out,
+            );
+            return_allocator(scratch, fallback_alloc);
+        }
+        clear_and_shrink_lazy_scratch(scratch);
+        return;
+    }
+    remap_flow_and_semantics(
+        &scratch.flow_positions.0,
+        &scratch.flow_draft,
+        out,
+        semantics_target,
+    );
+    clear_and_shrink_lazy_scratch(scratch);
+}
+
 /// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
 /// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
-pub(in super::super) fn assign_flow_positions(
+fn assign_flow_positions(
     arena: &FlatArena,
     handle: PieceHandle,
     sibling_buf: &mut Vec<SiblingHandle>,
@@ -273,15 +358,15 @@ pub(in super::super) fn assign_flow_positions(
     sibling_buf.truncate(base);
 }
 
-/// Remaps drafted CFG and semantic facts from parser `NodeId`s onto finalized `FileTree` positions.
-pub(in super::super) fn remap_flow_and_semantics(
+/// Remaps drafted node-keyed CFG steps, memberships, and semantic facts onto finalized `FileTree`
+/// positions (`out.blocks` and `out.edges` are written directly during graph collection).
+fn remap_flow_and_semantics(
     positions: &[WrittenNodePosition],
     draft: &FlowDraft,
     out: &mut FlowFacts,
     semantics_target: Option<&mut SemanticFacts>,
 ) {
-    out.blocks.extend_from_slice(&draft.cfg_blocks);
-    out.edges.extend_from_slice(&draft.cfg_edges);
+    out.steps.reserve(draft.cfg_steps.len());
     for drafted in &draft.cfg_steps {
         if let Some(&pos) = positions.get(drafted.node.index())
             && pos.0 != NO_INDEX
@@ -292,6 +377,7 @@ pub(in super::super) fn remap_flow_and_semantics(
             });
         }
     }
+    out.members.reserve(draft.node_blocks.len());
     for (&pos, block) in positions.iter().zip(&draft.node_blocks) {
         if pos.0 != NO_INDEX {
             out.members.push(FlowMemberFact {

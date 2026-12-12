@@ -364,20 +364,22 @@ pub(in super::super) fn clear_and_shrink_arena_scratch(scratch: &mut OxcWalkScra
     shrink_vec(&mut scratch.arena.node_ids, items_cap);
 }
 
-/// Clears and shrinks lazy-pass scratch buffers after the file's visit callback finishes.
+/// Clears and shrinks `sorted_idents` after lazy semantic identifier lookup finishes.
+pub(in super::super) fn clear_and_shrink_sorted_idents(scratch: &mut OxcWalkScratch) {
+    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
+    scratch.sorted_idents.clear();
+    shrink_vec(&mut scratch.sorted_idents, items_cap);
+}
+
+/// Clears and shrinks lazy-pass scratch buffers after a lazy pass or file visit finishes.
 pub(in super::super) fn clear_and_shrink_lazy_scratch(scratch: &mut OxcWalkScratch) {
     let items_cap = Count::from(ARENA_RETAIN_ITEMS);
     clear_and_shrink_arena_scratch(scratch);
-    scratch.sorted_idents.clear();
-    shrink_vec(&mut scratch.sorted_idents, items_cap);
+    clear_and_shrink_sorted_idents(scratch);
     scratch.flow_open.clear();
     shrink_vec(&mut scratch.flow_open, items_cap);
     scratch.flow_sibling.clear();
     shrink_vec(&mut scratch.flow_sibling, items_cap);
-    scratch.flow_draft.cfg_blocks.clear();
-    shrink_vec(&mut scratch.flow_draft.cfg_blocks, items_cap);
-    scratch.flow_draft.cfg_edges.clear();
-    shrink_vec(&mut scratch.flow_draft.cfg_edges, items_cap);
     scratch.flow_draft.cfg_steps.clear();
     shrink_vec(&mut scratch.flow_draft.cfg_steps, items_cap);
     scratch.flow_draft.node_blocks.clear();

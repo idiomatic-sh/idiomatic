@@ -7,6 +7,8 @@ use crate::domain::expression_shapes::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::types::Leaf;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -33,7 +35,18 @@ ryo_language::fills! {
         let mut shapes = file.model.shapes.borrow_mut();
         KeysService.clear_keys(&mut shapes.index);
         shapes.classes.clear();
-        let count = usize::from(file.table.element_count());
+        // `FileTree` lays out all main-segment AST nodes densely in `0..node_count()` followed by
+        // tokens in `node_count()..own_end()`. When no embedded segments exist (all TypeScript
+        // files), sizing to `node_count()` avoids allocating or scanning token slots; if a tree
+        // carries embedded segments (`own_end < element_count`), fall back to `element_count()`.
+        let element_count = usize::from(file.table.element_count());
+        let has_embedded = usize::try_from(u32::from(file.table.own_end())).unwrap_or(usize::MAX)
+            != element_count;
+        let count = if has_embedded {
+            element_count
+        } else {
+            usize::from(file.table.node_count())
+        };
         shapes.classes.resize(count, None);
         let mut whole = true;
         for raw in (0..count).rev() {
@@ -56,6 +69,7 @@ ryo_language::fills! {
             }
         }
         if !whole {
+            ModelService.release_shapes(&mut shapes);
             rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
             return;
         }
@@ -75,5 +89,6 @@ ryo_language::fills! {
                 span: FileViewService.span_at(file, expression),
             });
         }
+        ModelService.release_shapes(&mut shapes);
     }
 }

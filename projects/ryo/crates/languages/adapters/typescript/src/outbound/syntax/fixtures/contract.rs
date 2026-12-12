@@ -1,7 +1,7 @@
 //! Shared contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{SyntaxSource, WalkBuffers};
+use super::super::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -117,8 +117,22 @@ where
         &mut buffers.semantics,
     );
     adapter.read_flow(
-        SyntaxSource(sample.as_bytes()),
-        Dialect::TypeScript,
+        FlowInput {
+            text: SyntaxSource(sample.as_bytes()),
+            dialect: Dialect::TypeScript,
+            scope: FlowScope::GraphOnly,
+        },
+        finalized,
+        &mut scratch,
+        &mut buffers.flow,
+        None,
+    );
+    adapter.read_flow(
+        FlowInput {
+            text: SyntaxSource(sample.as_bytes()),
+            dialect: Dialect::TypeScript,
+            scope: FlowScope::NodesOnly,
+        },
         finalized,
         &mut scratch,
         &mut buffers.flow,

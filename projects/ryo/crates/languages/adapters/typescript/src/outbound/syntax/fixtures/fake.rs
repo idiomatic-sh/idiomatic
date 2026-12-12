@@ -1,7 +1,7 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{SyntaxSource, WalkBuffers};
+use super::super::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
@@ -89,17 +89,28 @@ impl SyntaxPort for SyntaxFake {
 
     fn read_flow(
         &self,
-        _text: SyntaxSource<'_>,
-        _dialect: Dialect,
+        input: FlowInput<'_>,
         _tree: &FileTree,
         _scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        out.blocks.clear();
-        out.edges.clear();
-        out.steps.clear();
-        out.members.clear();
+        match input.scope {
+            FlowScope::GraphOnly => {
+                out.blocks.clear();
+                out.edges.clear();
+            }
+            FlowScope::NodesOnly => {
+                out.steps.clear();
+                out.members.clear();
+            }
+            FlowScope::Full => {
+                out.blocks.clear();
+                out.edges.clear();
+                out.steps.clear();
+                out.members.clear();
+            }
+        }
         if let Some(sem) = semantics_out {
             sem.references.clear();
             sem.redeclarations.clear();

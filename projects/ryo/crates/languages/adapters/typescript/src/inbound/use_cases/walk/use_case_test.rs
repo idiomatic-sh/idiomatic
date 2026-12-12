@@ -11,7 +11,7 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
+use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
@@ -42,14 +42,16 @@ enum Given {
 enum Outcome {
     /// Recognition verdict returned by `recognizes` / `uses_project`.
     Recognized(Recognition),
-    /// Invocation counts `(reads, semantics, flows, patterns)` and whether all filled relations were non-empty.
+    /// Invocation counts `(reads, semantics, flow_graphs, flow_nodes, patterns)` and whether all filled relations were non-empty.
     LazyCounts {
         /// Count of syntax-only `read()` calls.
         reads: usize,
-        /// Count of lazy `read_semantics()` calls.
+        /// Count of lazy `read_semantics()` calls (`with_cfg(false)`).
         semantics: usize,
-        /// Count of lazy `read_flow()` calls.
-        flows: usize,
+        /// Count of lazy `FlowScope::GraphOnly` `read_flow()` calls.
+        flow_graphs: usize,
+        /// Count of lazy `FlowScope::NodesOnly` or `FlowScope::Full` `read_flow()` calls.
+        flow_nodes: usize,
         /// Count of lazy `read_patterns()` calls.
         patterns: usize,
         /// Whether every requested relation returned at least one row.
@@ -113,13 +115,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
             semantics: 0,
-            flows: 0,
+            flow_graphs: 0,
+            flow_nodes: 0,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("binding_fills_run_unified_semantics_and_cfg_once"),
+        name: CaseName("binding_fills_run_lightweight_semantics_without_cfg"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
@@ -133,30 +136,45 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flows: 1,
+            semantics: 1,
+            flow_graphs: 0,
+            flow_nodes: 0,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_fills_run_cfg_once_without_semantics_or_patterns"),
+        name: CaseName("flow_graph_fills_skip_second_arena_and_node_mapping"),
+        word: Word::Succeeds,
+        input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::FlowEdge]),
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            semantics: 0,
+            flow_graphs: 1,
+            flow_nodes: 0,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("flow_member_first_fills_all_flow_relations_in_one_pass"),
         word: Word::Succeeds,
         input: || {
             Given::LazyProbe(
                 LAZY_SAMPLE,
                 &[
-                    Relation::FlowBlock,
-                    Relation::FlowEdge,
                     Relation::FlowMember,
                     Relation::FlowStep,
+                    Relation::FlowBlock,
+                    Relation::FlowEdge,
                 ],
             )
         },
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
             semantics: 0,
-            flows: 1,
+            flow_graphs: 0,
+            flow_nodes: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -177,43 +195,120 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
             semantics: 0,
-            flows: 0,
+            flow_graphs: 0,
+            flow_nodes: 0,
             patterns: 1,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("regexp_constructor_triggers_unified_pass_once"),
+        name: CaseName("regexp_constructor_triggers_semantics_only_without_cfg"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(REGEXP_CALL_SAMPLE, &[Relation::PatternParse]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
-            semantics: 0,
-            flows: 1,
+            semantics: 1,
+            flow_graphs: 0,
+            flow_nodes: 0,
             patterns: 1,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("flow_then_resolves_piggybacks_semantics_in_one_pass"),
+        name: CaseName("flow_graph_then_resolves_piggybacks_semantics_without_second_arena"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::FlowBlock, Relation::Resolves]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
             semantics: 0,
-            flows: 1,
+            flow_graphs: 1,
+            flow_nodes: 0,
             patterns: 0,
             all_non_empty: true,
         }),
     },
     Case {
-        name: CaseName("resolves_then_flow_piggybacks_cfg_in_one_pass"),
+        name: CaseName("resolves_then_flow_block_keeps_semantics_and_flow_graph_decoupled"),
         word: Word::Succeeds,
         input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::Resolves, Relation::FlowBlock]),
         expect: Expect::Value(Outcome::LazyCounts {
             reads: 1,
+            semantics: 1,
+            flow_graphs: 1,
+            flow_nodes: 0,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName(
+            "semantics_then_flow_graph_then_flow_nodes_and_repeat_fills_stay_idempotent",
+        ),
+        word: Word::Succeeds,
+        input: || {
+            Given::LazyProbe(
+                LAZY_SAMPLE,
+                &[
+                    Relation::BindingUse,
+                    Relation::FlowBlock,
+                    Relation::FlowStep,
+                    Relation::FlowMember,
+                    Relation::FlowEdge,
+                    Relation::BindingUse,
+                    Relation::FlowBlock,
+                    Relation::FlowMember,
+                ],
+            )
+        },
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            semantics: 1,
+            flow_graphs: 1,
+            flow_nodes: 1,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("flow_nodes_first_piggybacks_graph_and_semantics_in_one_pass"),
+        word: Word::Succeeds,
+        input: || {
+            Given::LazyProbe(
+                LAZY_SAMPLE,
+                &[
+                    Relation::FlowMember,
+                    Relation::FlowBlock,
+                    Relation::Resolves,
+                ],
+            )
+        },
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
             semantics: 0,
-            flows: 1,
+            flow_graphs: 0,
+            flow_nodes: 1,
+            patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("flow_graph_then_flow_nodes_then_semantics_uses_piggybacked_semantics"),
+        word: Word::Succeeds,
+        input: || {
+            Given::LazyProbe(
+                LAZY_SAMPLE,
+                &[
+                    Relation::FlowBlock,
+                    Relation::FlowStep,
+                    Relation::BindingUse,
+                ],
+            )
+        },
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            semantics: 0,
+            flow_graphs: 1,
+            flow_nodes: 1,
             patterns: 0,
             all_non_empty: true,
         }),
@@ -297,8 +392,10 @@ struct CountingSyntax<S> {
     reads: AtomicUsize,
     /// Count of lazy `read_semantics()` calls.
     semantics: AtomicUsize,
-    /// Count of lazy `read_flow()` calls.
-    flows: AtomicUsize,
+    /// Count of lazy `FlowScope::GraphOnly` `read_flow()` calls.
+    flow_graphs: AtomicUsize,
+    /// Count of lazy `FlowScope::NodesOnly` or `FlowScope::Full` `read_flow()` calls.
+    flow_nodes: AtomicUsize,
     /// Count of lazy `read_patterns()` calls.
     patterns: AtomicUsize,
 }
@@ -335,16 +432,22 @@ where
 
     fn read_flow(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        input: FlowInput<'_>,
         tree: &FileTree,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        let _prev = self.flows.fetch_add(1_usize, Ordering::Relaxed);
+        match input.scope {
+            FlowScope::GraphOnly => {
+                let _prev = self.flow_graphs.fetch_add(1_usize, Ordering::Relaxed);
+            }
+            FlowScope::NodesOnly | FlowScope::Full => {
+                let _prev = self.flow_nodes.fetch_add(1_usize, Ordering::Relaxed);
+            }
+        }
         self.inner
-            .read_flow(text, dialect, tree, scratch, out, semantics_out);
+            .read_flow(input, tree, scratch, out, semantics_out);
     }
 
     fn read_patterns(
@@ -409,7 +512,8 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         inner: oxc_parser(),
         reads: AtomicUsize::new(0_usize),
         semantics: AtomicUsize::new(0_usize),
-        flows: AtomicUsize::new(0_usize),
+        flow_graphs: AtomicUsize::new(0_usize),
+        flow_nodes: AtomicUsize::new(0_usize),
         patterns: AtomicUsize::new(0_usize),
     };
     let walk = TypeScriptWalk {
@@ -447,7 +551,8 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     Ok(Outcome::LazyCounts {
         reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
         semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),
-        flows: walk.ports.syntax.flows.load(Ordering::Relaxed),
+        flow_graphs: walk.ports.syntax.flow_graphs.load(Ordering::Relaxed),
+        flow_nodes: walk.ports.syntax.flow_nodes.load(Ordering::Relaxed),
         patterns: walk.ports.syntax.patterns.load(Ordering::Relaxed),
         all_non_empty: visit.counts.iter().all(|&rows| rows > 0_usize),
     })

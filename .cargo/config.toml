@@ -41,9 +41,11 @@ coverage-all = ["coverage", "--workspace", "--all-features"]
 performance = ["bench", "--benches", "--all-features"]
 performance-all = ["performance", "--workspace"]
 
-# Spike (ryo-8y7q) & Wave C2b-3b(a): jemalloc's options built in for every binary (`_RJEM_MALLOC_CONF` still overrides
-# each): four arenas, freed dirty pages purged asynchronously by jemalloc's background thread after 250 ms (not 10 s),
-# and muzzy decay disabled so pages freed by finished files leave Peak RSS promptly without synchronous madvise stalls.
+# Spike (ryo-8y7q), Wave C2b-3b(a), & Wave E3a: jemalloc's options built in for every binary
+# (`_RJEM_MALLOC_CONF` still overrides each): four arenas, 50 ms asynchronous dirty-page decay,
+# muzzy decay disabled, 128 KiB oversize-arena threshold so medium-to-large per-file buffers
+# (`FileTree`, AST arenas, table columns) bypass normal arenas without slab fragmentation, and
+# 4 KiB per-thread tcache ceiling (`lg_tcache_max:12`) to cap idle multi-worker RSS.
 # Django: see /workspaces/ryo-poc-evidence/next/mem3/result.json.
 [env]
-JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:250,muzzy_decay_ms:0,background_thread:true"
+JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:50,muzzy_decay_ms:0,background_thread:true,oversize_threshold:131072,lg_tcache_max:12"

@@ -11,11 +11,11 @@ pub(crate) const DISK_OBSERVATION_LOG: usize = 65_536_usize;
 /// Target upper bound on parallel scan shards submitted to `SchedulerPort::spread`.
 pub(super) const MAX_SCAN_SHARDS: usize = 64_usize;
 
-/// Minimum source byte length classifying a file as giant for concurrent admission bounding (`256 KiB`).
-pub(super) const GIANT_FILE_BYTES: u64 = 256 * 1024;
+/// Minimum source byte length classifying a file as giant for concurrent admission bounding (`512 KiB`).
+pub(super) const GIANT_FILE_BYTES: u64 = 512 * 1024;
 
 /// Maximum number of workers permitted to expand giant files simultaneously.
-pub(super) const MAX_CONCURRENT_GIANT_FILES: usize = 2_usize;
+pub(super) const MAX_CONCURRENT_GIANT_FILES: usize = 1_usize;
 
 /// Display name for [`super::types::Port::Corpus`].
 pub(super) const PORT_CORPUS: &str = "corpus";

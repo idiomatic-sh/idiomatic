@@ -18,7 +18,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
     Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
@@ -130,56 +130,78 @@ fn has_pattern_carriers(
     has_regexp_constructor(tree, script, decoded)
 }
 
-/// Lazily populates `file.semantics_buf` at most once per visited file, piggybacking `flow_buf`
-/// from the same `oxc_semantic` pass whenever flow has not been computed yet so files never
-/// re-parse or run `SemanticBuilder` twice.
+/// Lazily populates `file.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
 fn ensure_semantics<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
 where
     S: SyntaxPort,
 {
     if file.semantics_ready == PassState::Unloaded {
-        if file.flow_ready == PassState::Unloaded {
-            file.syntax.read_flow(
-                SyntaxSource(<&[u8]>::from(file.script)),
-                file.dialect,
-                file.table,
-                file.syntax_scratch,
-                file.flow_buf,
-                Some(&mut *file.semantics_buf),
-            );
-            file.flow_ready = PassState::Loaded;
-            file.semantics_ready = PassState::Loaded;
-        } else {
-            file.syntax.read_semantics(
-                SyntaxSource(<&[u8]>::from(file.script)),
-                file.dialect,
-                file.table,
-                file.syntax_scratch,
-                file.semantics_buf,
-            );
-            file.semantics_ready = PassState::Loaded;
-        }
+        file.syntax.read_semantics(
+            SyntaxSource(<&[u8]>::from(file.script)),
+            file.dialect,
+            file.table,
+            file.syntax_scratch,
+            file.semantics_buf,
+        );
+        file.semantics_ready = PassState::Loaded;
     }
 }
 
-/// Lazily populates `file.flow_buf` at most once per visited file, piggybacking `semantics_buf`
-/// from the same `oxc_semantic` pass whenever semantics has not been computed yet.
-fn ensure_flow<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
+/// Lazily populates `file.flow_buf.blocks` and `edges` without a second arena, piggybacking semantics.
+fn ensure_flow_graph<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
 where
     S: SyntaxPort,
 {
-    if file.flow_ready == PassState::Unloaded {
+    if file.flow_graph_ready == PassState::Unloaded {
         let piggyback = file.semantics_ready == PassState::Unloaded;
         let semantics_out = piggyback.then_some(&mut *file.semantics_buf);
         file.syntax.read_flow(
-            SyntaxSource(<&[u8]>::from(file.script)),
-            file.dialect,
+            FlowInput {
+                text: SyntaxSource(<&[u8]>::from(file.script)),
+                dialect: file.dialect,
+                scope: FlowScope::GraphOnly,
+            },
             file.table,
             file.syntax_scratch,
             file.flow_buf,
             semantics_out,
         );
-        file.flow_ready = PassState::Loaded;
+        file.flow_graph_ready = PassState::Loaded;
+        if piggyback {
+            file.semantics_ready = PassState::Loaded;
+        }
+    }
+}
+
+/// Lazily populates `file.flow_buf.steps` and `members`, piggybacking graph and semantics if unloaded.
+fn ensure_flow_nodes<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
+where
+    S: SyntaxPort,
+{
+    if file.flow_nodes_ready == PassState::Unloaded {
+        let include_graph = file.flow_graph_ready == PassState::Unloaded;
+        let scope = if include_graph {
+            FlowScope::Full
+        } else {
+            FlowScope::NodesOnly
+        };
+        let piggyback = file.semantics_ready == PassState::Unloaded;
+        let semantics_out = piggyback.then_some(&mut *file.semantics_buf);
+        file.syntax.read_flow(
+            FlowInput {
+                text: SyntaxSource(<&[u8]>::from(file.script)),
+                dialect: file.dialect,
+                scope,
+            },
+            file.table,
+            file.syntax_scratch,
+            file.flow_buf,
+            semantics_out,
+        );
+        file.flow_nodes_ready = PassState::Loaded;
+        if include_graph {
+            file.flow_graph_ready = PassState::Loaded;
+        }
         if piggyback {
             file.semantics_ready = PassState::Loaded;
         }
@@ -252,15 +274,35 @@ where
     run(&mut view)
 }
 
-/// Ensures `flow_buf` is populated and borrows a `TypeScriptFile` exposing `flow`.
-fn with_flow<S, N, R>(
+/// Ensures CFG blocks and edges are populated and borrows a `TypeScriptFile` exposing `flow`.
+fn with_flow_graph<S, N, R>(
     file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
     run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
 ) -> R
 where
     S: SyntaxPort,
 {
-    ensure_flow(file);
+    ensure_flow_graph(file);
+    with_flow_view(file, run)
+}
+
+/// Ensures node-positioned CFG steps and memberships are populated and borrows a `TypeScriptFile`.
+fn with_flow_nodes<S, N, R>(
+    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
+    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
+) -> R
+where
+    S: SyntaxPort,
+{
+    ensure_flow_nodes(file);
+    with_flow_view(file, run)
+}
+
+/// Borrows a `TypeScriptFile` exposing `file.flow_buf`.
+fn with_flow_view<S, P, N, R>(
+    file: &mut TypeScriptWalkFile<'_, S, P, N>,
+    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
+) -> R {
     let mut view = TypeScriptFile {
         table: file.table,
         source: file.source,
@@ -426,7 +468,8 @@ macro_rules! typescript_fillers_body {
     (
         syntax: $syntax_with:path,
         semantics: $sem_with:path,
-        flow: $flow_with:path,
+        flow_graph: $flow_graph_with:path,
+        flow_nodes: $flow_nodes_with:path,
         patterns: $pat_with:path,
         source_location: $loc_with:path,
     ) => {
@@ -462,9 +505,13 @@ macro_rules! typescript_fillers_body {
         }
 
         written! {
-            $flow_with;
+            $flow_graph_with;
             flow_block: FlowBlock => crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem;
             flow_edge: FlowEdge => crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem;
+        }
+
+        written! {
+            $flow_nodes_with;
             flow_member: FlowMember => crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem;
             flow_step: FlowStep => crate::domain::relations::collections::relations::flow_step::item::FlowStepItem;
         }
@@ -634,7 +681,8 @@ impl Fillers for TypeScriptWalk<()> {
     typescript_fillers_body! {
         syntax: with_direct,
         semantics: with_direct,
-        flow: with_direct,
+        flow_graph: with_direct,
+        flow_nodes: with_direct,
         patterns: with_direct,
         source_location: with_direct,
     }
@@ -698,7 +746,8 @@ where
     typescript_fillers_body! {
         syntax: with_syntax_only,
         semantics: with_semantics,
-        flow: with_flow,
+        flow_graph: with_flow_graph,
+        flow_nodes: with_flow_nodes,
         patterns: with_patterns,
         source_location: with_source_location,
     }

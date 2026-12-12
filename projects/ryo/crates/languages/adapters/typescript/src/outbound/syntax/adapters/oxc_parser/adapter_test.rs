@@ -10,7 +10,7 @@ use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
-use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
+use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::{Count, FileTree, TreeText as _, finished, writer};
 use std::path::Path;
 use strum::EnumCount as _;
@@ -177,49 +177,102 @@ fn subject(ask: Input) -> Value {
     }
 }
 
-/// Verifies standalone `read_semantics` and piggybacked `read_flow(..., Some)` produce equal facts.
+/// Verifies standalone `read_semantics`, `GraphOnly` + `NodesOnly`, and `Full` produce identical
+/// semantics and control-flow facts across TypeScript, TSX, and JavaScript samples (including
+/// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
 fn check_piggybacked_semantics(adapter: &SyntaxOxcParserAdapter) -> String {
-    let mut tree = FileTree::default();
+    let samples = [
+        (
+            Dialect::TypeScript,
+            "let dup = 1;\nlet dup = 2;\nexport function f(x: number) { const y = { x }; return y.x; }\nexport { dup };\n",
+        ),
+        (
+            Dialect::Tsx,
+            "class C { constructor(public readonly id: number = 1) {} }\nconst Comp = ({ label }: { label: string }) => { const label2 = label; return <div title={label2}>{label}</div>; };\n",
+        ),
+        (
+            Dialect::JavaScript,
+            "function g(flag) { let v = 1; { let v = 2; if (flag) return v; } while (true) { break; } return v; }\n",
+        ),
+    ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut file_writer = writer(&mut tree, kind_count);
-    let mut buffers = WalkBuffers::default();
-    let mut scratch =
-        <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
-    let source =
-        "let dup = 1;\nlet dup = 2;\nfunction f(x: number) { const y = { x }; return y.x; }\n";
-    if let Err(err) = adapter.read(
-        SyntaxSource(source.as_bytes()),
-        Dialect::TypeScript,
-        &mut file_writer,
-        &mut buffers,
-        &mut scratch,
-    ) {
-        return format!("walk failed unexpectedly: {err:?}");
+    for (dialect, source) in samples {
+        let mut tree = FileTree::default();
+        let mut file_writer = writer(&mut tree, kind_count);
+        let mut buffers = WalkBuffers::default();
+        let mut scratch =
+            <SyntaxOxcParserAdapter as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+        if let Err(err) = adapter.read(
+            SyntaxSource(source.as_bytes()),
+            dialect,
+            &mut file_writer,
+            &mut buffers,
+            &mut scratch,
+        ) {
+            return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
+        }
+        let finalized = finished(&mut file_writer);
+        let mut standalone = SemanticFacts::default();
+        adapter.read_semantics(
+            SyntaxSource(source.as_bytes()),
+            dialect,
+            finalized,
+            &mut scratch,
+            &mut standalone,
+        );
+        let mut graph_flow = FlowFacts::default();
+        let mut graph_piggybacked = SemanticFacts::default();
+        adapter.read_flow(
+            FlowInput {
+                text: SyntaxSource(source.as_bytes()),
+                dialect,
+                scope: FlowScope::GraphOnly,
+            },
+            finalized,
+            &mut scratch,
+            &mut graph_flow,
+            Some(&mut graph_piggybacked),
+        );
+        if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
+            return format!("GraphOnly unexpectedly populated steps or members for {dialect:?}");
+        }
+        let mut full_flow = FlowFacts::default();
+        let mut piggybacked = SemanticFacts::default();
+        adapter.read_flow(
+            FlowInput {
+                text: SyntaxSource(source.as_bytes()),
+                dialect,
+                scope: FlowScope::Full,
+            },
+            finalized,
+            &mut scratch,
+            &mut full_flow,
+            Some(&mut piggybacked),
+        );
+        adapter.read_flow(
+            FlowInput {
+                text: SyntaxSource(source.as_bytes()),
+                dialect,
+                scope: FlowScope::NodesOnly,
+            },
+            finalized,
+            &mut scratch,
+            &mut graph_flow,
+            None,
+        );
+        if standalone != piggybacked
+            || standalone != graph_piggybacked
+            || graph_flow != full_flow
+            || full_flow.blocks.is_empty()
+            || full_flow.steps.is_empty()
+            || full_flow.members.is_empty()
+        {
+            return format!(
+                "semantics or split flow diverged for {dialect:?}: standalone={standalone:?} graph={graph_piggybacked:?} full={piggybacked:?}"
+            );
+        }
     }
-    let finalized = finished(&mut file_writer);
-    let mut standalone = SemanticFacts::default();
-    adapter.read_semantics(
-        SyntaxSource(source.as_bytes()),
-        Dialect::TypeScript,
-        finalized,
-        &mut scratch,
-        &mut standalone,
-    );
-    let mut flow = FlowFacts::default();
-    let mut piggybacked = SemanticFacts::default();
-    adapter.read_flow(
-        SyntaxSource(source.as_bytes()),
-        Dialect::TypeScript,
-        finalized,
-        &mut scratch,
-        &mut flow,
-        Some(&mut piggybacked),
-    );
-    if standalone == piggybacked && !flow.blocks.is_empty() {
-        String::new()
-    } else {
-        format!("standalone semantics ({standalone:?}) diverged from piggybacked ({piggybacked:?})")
-    }
+    String::new()
 }
 
 #[test]
