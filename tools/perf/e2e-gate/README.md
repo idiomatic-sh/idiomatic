@@ -53,6 +53,13 @@ The JSON array contains one object per query request, including both requests
 in mixed-batch mode. Use this inventory to check the selected file and rule
 identities when comparing with a native linter.
 
+The TypeScript and VS Code targets also run the oxlint executable pinned by the
+pack after timing. The gate verifies the enabled rule IDs and selected file
+paths, then compares every diagnostic by rule, file and byte range. The VS Code
+corpus contains intentionally malformed JavaScript fixtures. The gate checks
+oxlint's 16 input errors separately against their recorded files, messages and
+source ranges. Every file stays in both workloads.
+
 ## Timing boundaries
 
 The table and BMF report both the lint call and the whole runner process.

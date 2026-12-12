@@ -752,6 +752,27 @@ def evaluate_target(
             )
         # Oracle parity check.
         before_parity = len(failures)
+        if cfg.get("native_oxlint_oracle"):
+            oracle_path = work_dir / f"{name}-oxlint-oracle.jsonl"
+            inventory = subprocess.run([*base_args, "--print-workload"], capture_output=True)
+            if inventory.returncode:
+                failures.append(f"{name}: workload inventory failed: {inventory.stderr.decode().strip()}")
+                rows[0].update(parity="no oracle", ok=False)
+                return rows, failures
+            oracle_args = [
+                sys.executable, str(GATE_DIR / "oxlint_oracle.py"),
+                str(ts_pack), str(repo_path), str(oracle_path),
+            ]
+            if "oxlint_input_errors" in cfg:
+                oracle_args.append(str(GATE_DIR / cfg["oxlint_input_errors"]))
+            reference = subprocess.run(
+                oracle_args,
+                input=inventory.stdout, capture_output=True,
+            )
+            if reference.returncode:
+                failures.append(f"{name}: oxlint oracle failed: {reference.stderr.decode().strip()}")
+                rows[0].update(parity="no oracle", ok=False)
+                return rows, failures
         if oracle_path is not None:
             if cfg["mode"] == "python":
                 expanded = work_dir / f"{name}-full-oracle.jsonl"
