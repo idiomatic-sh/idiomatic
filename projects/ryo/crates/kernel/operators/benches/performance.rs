@@ -34,8 +34,10 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let aliases = ryo_replay::Capture::manifest(&kernels_dir.join("prefix-aliases"));
     suite.run::<prepare::PrefixReplay<false>>(&aliases)?;
     suite.run::<prepare::PrefixReplay<true>>(&aliases)?;
-    suite.run::<prepare::HitReplay<false>>(&aliases)?;
-    suite.run::<prepare::HitReplay<true>>(&aliases)?;
+    suite.run::<prepare::HitReplay<prepare::WriteHits>>(&aliases)?;
+    suite.run::<prepare::HitReplay<prepare::DispatchHits>>(&aliases)?;
+    let union = ryo_replay::Capture::manifest(&kernels_dir.join("prefix-union"));
+    suite.run::<prepare::HitReplay<prepare::UnionHits>>(&union)?;
     let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
     suite.run::<run::KindReplay<false>>(&native_kind)?;
     suite.run::<run::KindReplay<true>>(&native_kind)?;

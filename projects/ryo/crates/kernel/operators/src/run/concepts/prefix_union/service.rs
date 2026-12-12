@@ -435,6 +435,15 @@ where
     }
 }
 
+/// A sole source with distinct hits can bypass the intermediate deduplication table.
+fn unique_branch(resolved: &ResolvedUnion) -> Presence {
+    if usize::from(resolved.non_empty_count) == 1 && resolved.single_dedup == PrefixDedup::None {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
 impl<Owner: OperationInstruments> PrefixUnion for Owner {
     /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
     fn finish_union_table<S>(
@@ -485,101 +494,105 @@ impl<Owner: OperationInstruments> PrefixUnion for Owner {
     where
         S: Tables,
     {
+        use instrumentation::Instruments as _;
         let Some(resolved) = resolve_union_branches(ctx, buffers, inputs, resources) else {
             return Ok(None);
         };
         if usize::from(resolved.non_empty_count) == 0 {
             return Ok(Some(NodeTable::Empty));
         }
-        let skip_dedup = if usize::from(resolved.non_empty_count) == 1
-            && resolved.single_dedup == PrefixDedup::None
-        {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let bound = crate::prepare::service::bound_node(ctx.program, ctx.node);
-        let prefix = &ctx.program.as_ref().prefix;
-        let width = ryo_table::table::service::columns(&bound.shape).len();
-        let slot = if skip_dedup == Presence::Present {
-            WriterSlot::Output(ctx.node)
-        } else {
-            WriterSlot::Source
-        };
-        let mut out = crate::run::concepts::writers::service::temporary_writer(
-            buffers,
-            slot,
-            &bound.shape,
-            0_usize.into(),
-        )?;
-        let mut fields: Vec<_> = std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
-            .take(width)
-            .collect();
-        let mut rows_emitted = 0_usize;
-        let mut kind_scratch: Vec<Position> = Vec::new();
-        let hit_positions = std::mem::take(&mut buffers.as_mut().prefix_mut().hit_positions);
-        let written = (|| -> Result<(), OperatorFault> {
-            for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
-                let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-                let Some(sub_matcher) = prefix.matchers.get(b_mid) else {
-                    continue;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::materialize_union)).into(),
+            || {
+                let skip_dedup = unique_branch(&resolved);
+                let bound = crate::prepare::service::bound_node(ctx.program, ctx.node);
+                let prefix = &ctx.program.as_ref().prefix;
+                let width = ryo_table::table::service::columns(&bound.shape).len();
+                let slot = if skip_dedup == Presence::Present {
+                    WriterSlot::Output(ctx.node)
+                } else {
+                    WriterSlot::Source
                 };
-                let spec = branch_write_spec(ctx, &bound.shape, branch, sub_matcher);
-                let stride = usize::from(spec.stride);
-                if stride == 0 {
-                    continue;
-                }
-                let tuples = branch_positions(
-                    sub_matcher,
-                    state,
-                    ctx.extent,
-                    &hit_positions,
-                    inputs,
-                    &mut kind_scratch,
-                );
-                for tuple in tuples.chunks_exact(stride) {
-                    if spec.validate_base_text == Presence::Present
-                        && let Some(&first) = tuple.first()
-                    {
-                        validate_text_span(
-                            inputs.tree(),
-                            resources.source(),
-                            inputs.text_kinds(),
-                            first,
-                        )?;
-                    }
-                    if fields.is_empty() {
-                        out.row(&[]);
-                    } else {
-                        for (field, &col) in fields.iter_mut().zip(spec.output) {
-                            field.push(out_word(&spec, col, tuple, buffers, inputs, resources)?);
+                let mut out = crate::run::concepts::writers::service::temporary_writer(
+                    buffers,
+                    slot,
+                    &bound.shape,
+                    0_usize.into(),
+                )?;
+                let mut fields: Vec<_> =
+                    std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
+                        .take(width)
+                        .collect();
+                let mut rows_emitted = 0_usize;
+                let mut kind_scratch: Vec<Position> = Vec::new();
+                let hit_positions =
+                    std::mem::take(&mut buffers.as_mut().prefix_mut().hit_positions);
+                let written = (|| -> Result<(), OperatorFault> {
+                    for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
+                        let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
+                        let Some(sub_matcher) = prefix.matchers.get(b_mid) else {
+                            continue;
+                        };
+                        let spec = branch_write_spec(ctx, &bound.shape, branch, sub_matcher);
+                        let stride = usize::from(spec.stride);
+                        if stride == 0 {
+                            continue;
+                        }
+                        let tuples = branch_positions(
+                            sub_matcher,
+                            state,
+                            ctx.extent,
+                            &hit_positions,
+                            inputs,
+                            &mut kind_scratch,
+                        );
+                        for tuple in tuples.chunks_exact(stride) {
+                            if spec.validate_base_text == Presence::Present
+                                && let Some(&first) = tuple.first()
+                            {
+                                validate_text_span(
+                                    inputs.tree(),
+                                    resources.source(),
+                                    inputs.text_kinds(),
+                                    first,
+                                )?;
+                            }
+                            if fields.is_empty() {
+                                out.row(&[]);
+                            } else {
+                                for (field, &col) in fields.iter_mut().zip(spec.output) {
+                                    field.push(out_word(
+                                        &spec, col, tuple, buffers, inputs, resources,
+                                    )?);
+                                }
+                            }
+                            rows_emitted += 1;
                         }
                     }
-                    rows_emitted += 1;
+                    Ok(())
+                })();
+                buffers.as_mut().prefix_mut().hit_positions = hit_positions;
+                for mut field in fields {
+                    if written.is_err() {
+                        field.clear();
+                    }
+                    ryo_table::TableFill::column(&mut out, field);
                 }
-            }
-            Ok(())
-        })();
-        buffers.as_mut().prefix_mut().hit_positions = hit_positions;
-        for mut field in fields {
-            if written.is_err() {
-                field.clear();
-            }
-            ryo_table::TableFill::column(&mut out, field);
-        }
-        let raw_table = out.finish();
-        if let Err(fault) = written {
-            buffers.as_mut().store.release(raw_table);
-            return Err(fault);
-        }
-        self.finish_union_table(
-            ctx,
-            &bound.shape,
-            buffers,
-            raw_table,
-            Count::from(rows_emitted),
-            skip_dedup,
+                let raw_table = out.finish();
+                if let Err(fault) = written {
+                    buffers.as_mut().store.release(raw_table);
+                    return Err(fault);
+                }
+                self.finish_union_table(
+                    ctx,
+                    &bound.shape,
+                    buffers,
+                    raw_table,
+                    Count::from(rows_emitted),
+                    skip_dedup,
+                )
+                .map(Some)
+            },
         )
-        .map(Some)
     }
 }
