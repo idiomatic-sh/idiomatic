@@ -1,6 +1,9 @@
 //! Existential witness probes, `Antijoin`, and `Axis` lowering onto multi-hop [`ChainState`]s.
 
-use crate::compare::types::{Comparator, LiteralWord, Scalar};
+use super::schema::{
+    LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,
+};
+use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
@@ -11,12 +14,10 @@ use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
-use crate::prepare::concepts::prefix::schema::{
-    ChainLink, ChainState, CompiledExpr, PrefixColMap, RegState,
-};
+use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternGuard, PrefixCondition,
-    PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, PatternGuard, PrefixCondition, PrefixDedup,
+    PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service::{
     TextBucketSink, always_node_check, build_node_check, collect_chain_text_buckets, field_always,
@@ -30,40 +31,6 @@ use crate::prepare::types::{
 };
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
-
-/// Universal axis domain resolution pairing optional merged `Elements` relation with its check.
-struct UniversalAxisDomain {
-    /// Merged `Elements` relation input, if the domain came from `Elements`.
-    elements_rel: Option<RelationInput>,
-    /// Always-true [`NodeCheck`] for the universal domain.
-    check: NodeCheck,
-}
-
-/// Resolved axis domain check alongside any RHS text buckets requiring span validation.
-struct ResolvedAxisDomain {
-    /// Domain admission check.
-    check: NodeCheck,
-    /// Kind words from RHS text-reading domain nodes.
-    text_kinds: Vec<LiteralWord>,
-    /// Field words from RHS field-bucketed text-reading domain nodes.
-    text_fields: Vec<LiteralWord>,
-    /// Whether the RHS domain read unfiltered base text.
-    all_spans: Presence,
-}
-
-/// Index into `rhs.links` consumed by a linear probe step.
-#[derive(Clone, Copy)]
-struct ProbeLinkIdx(usize);
-
-/// One linear probe step selected from `cur` inside [`chain_to_existential_check`].
-struct LinearProbeStep {
-    /// Link index consumed.
-    link_idx: ProbeLinkIdx,
-    /// Next register reached.
-    next_reg: PrefixReg,
-    /// Runtime probe step.
-    step: ProbeStep,
-}
 
 /// Find the next unused outgoing link from `cur` to an unvisited register inside `rhs`.
 fn next_linear_probe_step(
@@ -692,36 +659,57 @@ pub(crate) fn compile_axis(
     Some(from)
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::SiblingBinding for Owner
+{
+    fn bind_sibling(
+        &self,
+        kept: SiblingSide<'_>,
+        probed: SiblingSide<'_>,
+        cross: &[&Scalar],
+    ) -> Option<ExistentialCheck> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::bind_sibling)).into();
+        let start = kit.enter(point);
+        let result = try_probed_sibling_check(kept, probed, cross);
+        let outcome = if result.is_some() {
+            stringify!(Bound)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
+    }
+}
+
 /// Try to lower a cross-source sibling semijoin (`kept.parent == probed.parent` with an ordinal
 /// or distinctness comparison between `kept.child` and `probed.child`) into a `ToSibling` check.
-pub(crate) fn try_probed_sibling_check(
-    kept: &ChainState,
-    probed: &ChainState,
-    host_parent: PrefixReg,
-    probed_parent: PrefixReg,
+fn try_probed_sibling_check(
+    kept: SiblingSide<'_>,
+    probed: SiblingSide<'_>,
     cross_conjuncts: &[&Scalar],
-    kept_map: PrefixColMap<'_>,
-    probed_map: PrefixColMap<'_>,
 ) -> Option<ExistentialCheck> {
-    if probed.regs.len() != 2
-        || probed.links.len() != 1
-        || !probed.guards.is_empty()
-        || !probed.checks.is_empty()
-        || !probed.child_counts.is_empty()
+    if probed.chain.regs.len() != 2
+        || probed.chain.links.len() != 1
+        || !probed.chain.guards.is_empty()
+        || !probed.chain.checks.is_empty()
+        || !probed.chain.child_counts.is_empty()
     {
         return None;
     }
     let Some(&ChainLink::ParentChild {
         parent: pp,
         child: pc,
-    }) = probed.links.first()
+    }) = probed.chain.links.first()
     else {
         return None;
     };
-    if pp != probed_parent {
+    if pp != probed.parent {
         return None;
     }
-    let parent_check = build_node_check(probed.regs.get(usize::from(pp.0))?)?;
+    let parent_check = build_node_check(probed.chain.regs.get(usize::from(pp.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
         || field_is_always(&parent_check.field) == Presence::Absent
@@ -738,13 +726,13 @@ pub(crate) fn try_probed_sibling_check(
             return None;
         };
         let (k_col, p_col, norm_op) = if let (Some(kc), Some(pr)) = (
-            resolve_out_col(l_expr, kept_map),
-            resolve_out_col(r_expr, probed_map),
+            resolve_out_col(l_expr, kept.columns),
+            resolve_out_col(r_expr, probed.columns),
         ) {
             (kc, pr, flip_cmp(*op))
         } else if let (Some(pr), Some(kc)) = (
-            resolve_out_col(l_expr, probed_map),
-            resolve_out_col(r_expr, kept_map),
+            resolve_out_col(l_expr, probed.columns),
+            resolve_out_col(r_expr, kept.columns),
         ) {
             (kc, pr, *op)
         } else {
@@ -783,10 +771,10 @@ pub(crate) fn try_probed_sibling_check(
         }
     }
     let kc = kept_child?;
-    if !excludes_self || has_parent_child(kept, host_parent, kc) == Presence::Absent {
+    if !excludes_self || has_parent_child(kept.chain, kept.parent, kc) == Presence::Absent {
         return None;
     }
-    let target = build_node_check(probed.regs.get(usize::from(pc.0))?)?;
+    let target = build_node_check(probed.chain.regs.get(usize::from(pc.0))?)?;
     Some(ExistentialCheck {
         host: kc,
         polarity: CheckPolarity::Exists,

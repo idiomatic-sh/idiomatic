@@ -1,0 +1,51 @@
+//! Inputs to sibling checks and axis domain resolution.
+use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix::schema::{ChainState, PrefixColMap};
+use crate::prepare::concepts::prefix::types::{NodeCheck, PrefixReg, ProbeStep};
+use crate::prepare::types::RelationInput;
+use ryo_tree::Presence;
+
+/// One side of a comparison between children with the same parent.
+#[derive(Clone, Copy)]
+pub(crate) struct SiblingSide<'a> {
+    /// Register graph for this side.
+    pub chain: &'a ChainState,
+    /// Register of the shared parent.
+    pub parent: PrefixReg,
+    /// Projection mapping for this source.
+    pub columns: PrefixColMap<'a>,
+}
+
+/// Universal axis domain resolution pairing optional merged `Elements` relation with its check.
+pub(super) struct UniversalAxisDomain {
+    /// Merged `Elements` relation input, if the domain came from `Elements`.
+    pub(super) elements_rel: Option<RelationInput>,
+    /// Always-true [`NodeCheck`] for the universal domain.
+    pub(super) check: NodeCheck,
+}
+
+/// Resolved axis domain check alongside any RHS text buckets requiring span validation.
+pub(super) struct ResolvedAxisDomain {
+    /// Domain admission check.
+    pub(super) check: NodeCheck,
+    /// Kind words from RHS text-reading domain nodes.
+    pub(super) text_kinds: Vec<LiteralWord>,
+    /// Field words from RHS field-bucketed text-reading domain nodes.
+    pub(super) text_fields: Vec<LiteralWord>,
+    /// Whether the RHS domain read unfiltered base text.
+    pub(super) all_spans: Presence,
+}
+
+/// Index into `rhs.links` consumed by a linear probe step.
+#[derive(Clone, Copy)]
+pub(super) struct ProbeLinkIdx(pub(super) usize);
+
+/// One linear probe step selected from `cur` during existential lowering.
+pub(super) struct LinearProbeStep {
+    /// Link index consumed.
+    pub(super) link_idx: ProbeLinkIdx,
+    /// Next register reached.
+    pub(super) next_reg: PrefixReg,
+    /// Runtime probe step.
+    pub(super) step: ProbeStep,
+}

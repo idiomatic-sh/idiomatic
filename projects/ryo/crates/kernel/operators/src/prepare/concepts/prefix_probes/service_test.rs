@@ -78,3 +78,66 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
         }
     ));
 }
+
+#[test]
+fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
+    use super::{interface::SiblingBinding as _, schema::SiblingSide};
+    use crate::compare::types::Scalar;
+    use crate::prepare::concepts::prefix::schema::PrefixColMap;
+    use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "ordinal".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let chain = edges_source_chain(0.into(), &[2.into()], &shape).unwrap();
+    let side = |slot: usize| SiblingSide {
+        chain: &chain,
+        parent: PrefixReg(0),
+        columns: PrefixColMap::Side {
+            source: slot.into(),
+            cols: &chain.output_cols,
+        },
+    };
+    let ordinal = |slot: usize| Box::new(Scalar::Column(slot.into(), 0.into(), CellKind::Number));
+    let strict = Scalar::Compare(Comparator::Greater, ordinal(1), ordinal(0));
+    let inclusive = Scalar::Compare(Comparator::GreaterOrEqual, ordinal(1), ordinal(0));
+    assert!(
+        owner
+            .bind_sibling(side(0), side(1), &[&inclusive])
+            .is_none()
+    );
+    assert!(
+        owner
+            .bind_sibling(side(0), side(1), &[&strict, &strict])
+            .is_none()
+    );
+    assert!(
+        owner
+            .bind_sibling(
+                side(0),
+                SiblingSide {
+                    parent: PrefixReg(1),
+                    ..side(1)
+                },
+                &[&strict]
+            )
+            .is_none()
+    );
+    let check = owner.bind_sibling(side(0), side(1), &[&strict]).unwrap();
+    assert_eq!(check.host, PrefixReg(1));
+    assert!(matches!(
+        check.steps.as_ref(),
+        [ProbeStep::ToSibling {
+            ordinal_cmp: Some(Comparator::Greater),
+            ..
+        }]
+    ));
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_probes::service::bind_sibling"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Declined"], 3);
+    assert_eq!(point.outcomes["Bound"], 1);
+}
