@@ -65,7 +65,12 @@ const COUNTED_PROBE: Probe<Counted> = Probe::new(Counted);
 
 #[inline(never)]
 fn off_step(value: u64) -> u64 {
-    OFF_PROBE.step(value)
+    OFF_PROBE
+        .instruments
+        .measure_result(POINT, || {
+            Ok::<_, std::convert::Infallible>(OFF_PROBE.step(value))
+        })
+        .unwrap_or_else(|never| match never {})
 }
 
 #[inline(never)]
