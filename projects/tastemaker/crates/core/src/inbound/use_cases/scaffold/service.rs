@@ -35,11 +35,12 @@ pub(super) fn instance_at(
             path: request.at.0.to_string(),
         });
     }
-    join(workspace.found.start(), PathText(&request.at.0)).ok_or_else(|| {
-        ScaffoldError::InvalidPath {
+    let Ok(at) = join(workspace.found.start(), PathText(&request.at.0)) else {
+        return Err(ScaffoldError::InvalidPath {
             path: request.at.0.to_string(),
-        }
-    })
+        });
+    };
+    Ok(at)
 }
 
 /// Checks that every condition needed by a draft has all of its rule parameters.
@@ -134,4 +135,30 @@ pub(super) fn capture_left(at: Template<'_>) -> Option<CaptureName> {
             | tastemaker_values::domain::captures::types::PatternPiece::Star
             | tastemaker_values::domain::captures::types::PatternPiece::Question => None,
         })
+}
+
+/// Compact fixed-size digest of staged file contents for cycle detection without cloning file text per iteration.
+pub(super) fn staged_state_digest(
+    texts: &std::collections::BTreeMap<RepoPath, tastemaker_values::domain::files::types::FileText>,
+) -> super::types::StagedDigest {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut forward = std::collections::hash_map::DefaultHasher::new();
+    let mut reverse = std::collections::hash_map::DefaultHasher::new();
+    let mut total_bytes = 0_usize;
+    for (path, text) in texts {
+        path.0.hash(&mut forward);
+        text.0.hash(&mut forward);
+        total_bytes = total_bytes.saturating_add(text.0.len());
+    }
+    for (path, text) in texts.iter().rev() {
+        text.0.len().hash(&mut reverse);
+        path.0.hash(&mut reverse);
+        text.0.hash(&mut reverse);
+    }
+    super::types::StagedDigest {
+        files: super::types::StagedFileCount(texts.len()),
+        bytes: super::types::StagedByteCount(total_bytes),
+        forward: super::types::StagedHash(forward.finish()),
+        reverse: super::types::StagedHash(reverse.finish()),
+    }
 }

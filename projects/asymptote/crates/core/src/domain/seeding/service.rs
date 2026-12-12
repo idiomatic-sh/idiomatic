@@ -2,22 +2,24 @@
 
 use std::collections::BTreeMap;
 
-use asymptote_values::domain::manifest::types::Percent;
+use asymptote_values::domain::manifest::types::{Direction, Percent};
 use asymptote_values::domain::operations::types::Reason;
 use asymptote_values::domain::operations::types::{PerfKey, PerfRecord};
 use asymptote_values::domain::perf::service::standing_of;
 use asymptote_values::domain::perf::types::{Measured, ToleranceKey};
 use asymptote_values::domain::violations::types::ToolId;
 
-/// The records `up` writes for a run of `measured`: a median with no record seeds one, and a run over its record's best
-/// raised by its tolerance in `allowed` (the one `check` judges by) raises the best to its median and appends the reason, each of
-/// a tool in `tools` (any, when none is named): a run `check` holds is never raised.
+/// The records `up` writes for a run of `measured`: a median with no record seeds one, and a run that regressed beyond
+/// its record's tolerance in `allowed` under its direction in `oriented` (the same rule `check` judges by) accepts the
+/// new median and appends the reason, each of a tool in `tools` (any, when none is named): a run `check` holds is never
+/// rewritten.
 #[must_use]
 pub fn seeding(
     measured: &[Measured],
     records: &[PerfRecord],
     tools: &[ToolId],
     allowed: &BTreeMap<ToleranceKey, Percent>,
+    oriented: &BTreeMap<ToleranceKey, Direction>,
     reason: &Reason,
 ) -> Vec<PerfRecord> {
     let recorded: BTreeMap<&PerfKey, &PerfRecord> =
@@ -28,22 +30,15 @@ pub fn seeding(
         .filter(|each| tools.is_empty() || tools.contains(&each.key.tool))
     {
         let key = each.key.clone();
+        let policy_key = ToleranceKey {
+            tool: each.key.tool.clone(),
+            measure: each.key.measure.clone(),
+        };
+        let tolerance = allowed.get(&policy_key).copied().unwrap_or_default();
+        let direction = oriented.get(&policy_key).copied().unwrap_or_default();
         let mut reasons = match recorded.get(&key).copied() {
             None => Vec::new(),
-            Some(record)
-                if standing_of(
-                    each,
-                    record.best,
-                    allowed
-                        .get(&ToleranceKey {
-                            tool: each.key.tool.clone(),
-                            measure: each.key.measure.clone(),
-                        })
-                        .copied()
-                        .unwrap_or_default(),
-                )
-                .is_gt() =>
-            {
+            Some(record) if standing_of(each, record.best, tolerance, direction).is_gt() => {
                 record.reasons.clone()
             }
             Some(_) => continue,

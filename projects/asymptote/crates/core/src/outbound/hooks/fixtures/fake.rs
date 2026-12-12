@@ -7,7 +7,8 @@ use crate::outbound::hooks::errors::HooksError;
 use crate::outbound::hooks::interface::HooksPort;
 use crate::outbound::hooks::types::{HookFile, Installed};
 use asymptote_values::domain::hooks::types::ScriptText;
-use asymptote_values::domain::manifest::types::{HookName, ProductRoot};
+use asymptote_values::domain::manifest::service::hook_validity;
+use asymptote_values::domain::manifest::types::{HookName, HookValidity, ProductRoot};
 
 /// Where the fake pretends the hooks are kept.
 const FAKE_DIRECTORY: &str = "/fake/.git/hooks/";
@@ -80,6 +81,12 @@ impl HooksPort for HooksFake {
         if let Reliability::Fails(failure) = &self.reliability {
             return Err(failure.clone());
         }
+        if hook_validity(name) == HookValidity::Invalid {
+            return Err(HooksError::Unwritable {
+                path: name.0.to_string(),
+                reason: "it is not a valid single-segment git hook name".to_owned(),
+            });
+        }
         Ok(self
             .held()
             .get(name)
@@ -98,6 +105,12 @@ impl HooksPort for HooksFake {
         if let Reliability::Fails(failure) = &self.reliability {
             return Err(failure.clone());
         }
+        if hook_validity(name) == HookValidity::Invalid {
+            return Err(HooksError::Unwritable {
+                path: name.0.to_string(),
+                reason: "it is not a valid single-segment git hook name".to_owned(),
+            });
+        }
         // The script installed before is replaced, as the adapter writes over the file.
         self.scripts
             .lock()
@@ -109,6 +122,12 @@ impl HooksPort for HooksFake {
     fn remove(&self, _root: &ProductRoot, name: &HookName) -> Result<(), HooksError> {
         if let Reliability::Fails(failure) = &self.reliability {
             return Err(failure.clone());
+        }
+        if hook_validity(name) == HookValidity::Invalid {
+            return Err(HooksError::Unwritable {
+                path: name.0.to_string(),
+                reason: "it is not a valid single-segment git hook name".to_owned(),
+            });
         }
         // Removing a hook that was never there is no failure, as on disk.
         drop(

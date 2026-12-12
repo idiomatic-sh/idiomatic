@@ -33,6 +33,12 @@ pub enum AddError {
         /// The unresolved input.
         message: String,
     },
+    /// The requested target path is rooted or escapes the repository.
+    #[error("target `{path}` escapes the repository root")]
+    InvalidPath {
+        /// The requested path.
+        path: String,
+    },
     /// The manifest is updated but writing its lock failed.
     #[error(
         "workspace manifest is updated, but its lock could not be written: {source}; run `tm check --fix` to recover"

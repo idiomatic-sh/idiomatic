@@ -1,3 +1,7 @@
+# idiomatic-rust 0.1.18
+
+Places three interface-guardrail rules across production Rust code and contract fixtures: `no-unwrap-or-default@0.1.0` (no silent error/escape swallowing via `.unwrap_or_default()` or `Result::unwrap_or_default`), `no-ignored-port-params@0.1.0` (no `_`/`_name` ignored parameters in implementations of `interface.rs` traits), and `no-conditional-contract-test@0.1.0` (no one-armed `if` guarding assertions or fallible calls in `**/fixtures/contract.rs` or `**/fixtures/contract/**/*.rs`). Everything else is as in 0.1.17.
+
 # idiomatic-rust 0.1.17
 
 Places two rules on every Rust file but parser fixtures: `no-path-attribute` (no `#[path]` but the template conventions) and `executable-written-in-process` (an executable mode is set by an `executable.rs` child writer alone, so no launch fails with ETXTBSY). Everything else is as in 0.1.16.

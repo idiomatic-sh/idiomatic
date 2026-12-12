@@ -66,11 +66,73 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         crate::resources::workspace::check::fixtures::edge(&directory).store,
     )
     .open(&root)
-    .list(&RepoPath::default())
-    .expect("a listing")
-    .0
+    .walk(&RepoPath::default())
+    .expect("a walk")
+    .files
     .into_iter()
     .map(|path| path.0.to_string())
     .collect::<Vec<_>>();
     assert_eq!(found, ["src/a.ts", "src/lib.py"]);
+}
+
+/// The ryo analysis adapter executes real language queries over the linked languages, not only `Languages::default()`.
+#[test]
+fn the_analysis_adapter_runs_queries_over_real_linked_languages() {
+    use tastemaker_core::outbound::analysis::factory;
+    use tastemaker_core::outbound::analysis::interface::AnalysisPort as _;
+    use tastemaker_core::outbound::analysis::types::{
+        AnalysisRequest, AnalysisSettings, Corpus, GivenFile, Hosted, Memory,
+    };
+    use tastemaker_core::outbound::scheduler::factory::pool;
+    use tastemaker_core::outbound::scheduler::types::WorkerCount;
+    use tastemaker_values::domain::applications::types::{
+        CellValue, GlobText, LintRuleId, PlannedRule,
+    };
+    use tastemaker_values::domain::contracts::types::RenderedContent;
+    use tastemaker_values::domain::definitions::types::QueryText;
+
+    let adapter = factory::ryo(
+        crate::languages::linked(),
+        AnalysisSettings {
+            pool: pool(WorkerCount(1)),
+            memory: Memory::Machine,
+        },
+    );
+    let report = adapter
+        .lint(AnalysisRequest {
+            root: MachinePath(".".into()),
+            rules: vec![PlannedRule {
+                id: LintRuleId("rust-defines".into()),
+                query: QueryText(
+                    "let d = select * from \"defines\" where name = \"greet\"; emit d subject \"file\" key(\"name\");"
+                        .into(),
+                ),
+                parameters: std::collections::BTreeMap::new(),
+                include: vec![GlobText("**/*.rs".into())],
+                exclude: Vec::new(),
+            }],
+            placed: Vec::new(),
+            corpus: Corpus::Given(vec![GivenFile {
+                path: RepoPath("src/lib.rs".into()),
+                text: RenderedContent("pub fn greet() {}\n".into()),
+            }]),
+            beside: Vec::new(),
+            hosted: Hosted::Nothing,
+        })
+        .expect("lint over linked languages succeeds");
+    assert_eq!(
+        report.findings.len(),
+        1,
+        "finds the Rust function definition"
+    );
+    assert_eq!(&*report.findings[0].path.0, "src/lib.rs");
+    assert!(
+        report.findings[0]
+            .cells
+            .iter()
+            .any(|cell| &*cell.name.0 == "name"
+                && matches!(&cell.value, CellValue::Text(text) if &*text.0 == "greet")),
+        "captures the real symbol name: {:?}",
+        report.findings[0].cells
+    );
 }

@@ -15,9 +15,6 @@ pub(super) const PLACED_COLUMNS: [&str; 6] = [
 pub(super) const PLACED_SUMMARY: &str =
     "A file a template entry placed, and the entry; Tastemaker's own relation";
 
-/// Why a blank query is not one ryo runs.
-pub(super) const BLANK_QUERY: &str = "the query is blank";
-
 /// How ryo begins the refusal of an operation a query calls that it has none of.
 pub(super) const UNKNOWN_OPERATION: &str = "no operation named";
 /// Where a query's author finds the relations there are.
@@ -36,3 +33,7 @@ pub(super) const SPAN_TEXT: &str =
 
 /// Ryo's own directory within the store.
 pub(super) const RYO_STORE: &str = "ryo";
+/// Why report conversion fails when the SDK returns an unrecognized `Cell` variant.
+pub(super) const UNSUPPORTED_CELL: &str = "analysis engine returned an unsupported cell variant";
+/// Why report conversion fails when the SDK returns an unrecognized `Slot` variant.
+pub(super) const UNSUPPORTED_SLOT: &str = "analysis engine returned an unsupported slot variant";

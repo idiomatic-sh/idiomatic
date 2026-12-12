@@ -73,7 +73,7 @@ fn build_product(
     use asymptote_core::inbound::use_cases::check::types::CheckPorts;
     use asymptote_core::inbound::use_cases::check::use_case::CheckUseCaseImpl;
     use asymptote_core::outbound::{
-        bmf, check_store, digest, lock, manifest, repository, sarif, sources, tools,
+        bmf, check_store, digest, junit, lock, manifest, repository, sarif, sources, tools,
     };
 
     let running = tools::factory::ToolsConnection::new()
@@ -89,6 +89,7 @@ fn build_product(
         tools: Arc::new(tools::factory::subprocess(running)),
         sarif: Arc::new(sarif::factory::serde_sarif()),
         bmf: Arc::new(bmf::factory::json()),
+        junit: Arc::new(junit::factory::xml()),
         lock: Arc::new(lock::factory::toml(root.clone())),
         sources: Arc::new(sources::factory::disk(root.clone())),
         digest: Arc::new(digest::factory::blake3()),
@@ -105,28 +106,43 @@ pub(crate) fn build_sarif() -> impl asymptote_core::outbound::sarif::interface::
     asymptote_core::outbound::sarif::factory::serde_sarif()
 }
 
-/// The groups the tools of `workspace`'s products declare.
+/// The groups, tool ids, and per-product BMF tool id sets the tools of `workspace`'s products declare.
 ///
 /// # Errors
 ///
 /// The manifest's, when a product's cannot be read.
 pub(crate) fn build_declared(
     workspace: &Reach<Box<dyn CheckUseCase>>,
-) -> Result<Vec<asymptote_values::domain::manifest::types::Group>, ManifestError> {
+) -> Result<
+    (
+        Vec<asymptote_values::domain::manifest::types::Group>,
+        Vec<asymptote_values::domain::violations::types::ToolId>,
+        std::collections::BTreeMap<
+            String,
+            std::collections::BTreeSet<asymptote_values::domain::violations::types::ToolId>,
+        >,
+    ),
+    ManifestError,
+> {
     use asymptote_core::outbound::manifest::interface::ManifestPort as _;
+    use asymptote_values::domain::manifest::types::Output;
 
     let manifest = asymptote_core::outbound::manifest::factory::toml();
     let mut groups = Vec::new();
+    let mut tools = Vec::new();
+    let mut bmf_tools = std::collections::BTreeMap::new();
     for product in &workspace.products {
-        groups.extend(
-            manifest
-                .read(&product.root)?
-                .tools
-                .into_iter()
-                .flat_map(|tool| tool.groups),
-        );
+        let mut product_bmf = std::collections::BTreeSet::new();
+        for tool in manifest.read(&product.root)?.tools {
+            if tool.output == Output::Bmf {
+                let _: bool = product_bmf.insert(tool.id.clone());
+            }
+            tools.push(tool.id);
+            groups.extend(tool.groups);
+        }
+        drop(bmf_tools.insert(product.path.0.to_string(), product_bmf));
     }
-    Ok(groups)
+    Ok((groups, tools, bmf_tools))
 }
 
 /// The hooks the workspace root of `start` maps to groups.

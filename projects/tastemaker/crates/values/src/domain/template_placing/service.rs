@@ -284,7 +284,10 @@ fn beside(
             .0
             .get(name)
             .or_else(|| matcher.values.0.get(name))
-            .and_then(|value| join(&holding, PathText(&value.0)))
+            .and_then(|value| match join(&holding, PathText(&value.0)) {
+                Ok(directory) => Some(directory),
+                Err(_) => None,
+            })
             // `.` and `..` name no directory beside the file.
             .filter(|directory| parent(directory).as_ref() == Some(&holding))
             .is_some_and(|directory| !beneath(files, &directory).is_empty())

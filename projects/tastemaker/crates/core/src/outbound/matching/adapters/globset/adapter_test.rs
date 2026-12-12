@@ -348,9 +348,34 @@ fn subject(row: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&MatchingGlobsetAdapter::default());
+    use super::constants::COMPILED_PATTERNS;
+    use super::types::CompiledPatterns;
+    let adapter = MatchingGlobsetAdapter::default();
+    check(&adapter);
     run(CASES, Word::Succeeds, subject);
     assert_eq!(Coverage::from(true), Coverage::Covered);
+    for index in 0..=COMPILED_PATTERNS + 16 {
+        let pattern = format!("dir-{index}/file.txt");
+        let spelling = Spelling {
+            glob: pattern.as_str().into(),
+            binder: Binding::GlobOnly,
+            groups: Vec::new(),
+        };
+        let test = adapter
+            .compile(&spelling)
+            .unwrap_or_else(|error| panic!("compile failed: {error:?}"));
+        assert_eq!(
+            test.passes(PathRest(&pattern)),
+            Coverage::Covered,
+            "compiled pattern matches its path"
+        );
+    }
+    let CompiledPatterns(cache) = &adapter.compiled;
+    assert_eq!(
+        cache.lock().map_or(0, |cache| cache.entries.len()),
+        COMPILED_PATTERNS,
+        "pattern cache stays bounded at COMPILED_PATTERNS"
+    );
 }
 
 #[test]

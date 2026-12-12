@@ -215,3 +215,24 @@ pub(super) fn include_restored(at: &ProductRoot, index: &Path) -> Result<(), Rep
     }
     Ok(())
 }
+
+/// A one-use index contains exactly the paths the caller supplied, even for a deleted or ignored file.
+/// It stores names only; no file contents or objects are written to the repository.
+pub(super) fn explicit_index(
+    top: &Path,
+    files: &[PathBuf],
+    index: &Path,
+    head: &Head,
+) -> Result<(), RepositoryError> {
+    let at = ProductRoot(top.to_string_lossy().into_owned().into());
+    let object = super::connection::git(&at, &GitArguments(super::constants::EMPTY_BLOB.to_vec()))?;
+    let records = filenames(&at, files, &object, head)?;
+    drop(super::connection::completed_with_input(
+        &at,
+        &GitArguments(super::constants::LOAD_FILENAMES.to_vec()),
+        Some(index),
+        GitQuery::Command,
+        records.into(),
+    )?);
+    Ok(())
+}

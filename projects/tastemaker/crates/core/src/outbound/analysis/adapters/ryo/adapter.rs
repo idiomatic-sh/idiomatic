@@ -6,7 +6,7 @@ use ryo::linter::{HostDeclaration, Languages};
 use ryo::query::{RyoQlQuery, ValidateRequest};
 
 use super::constants::{
-    BLANK_QUERY, FILE_KIND, OPERATORS_LISTED, PLACED, PLACED_SUMMARY, RELATIONS_LISTED, TEXT_KIND,
+    FILE_KIND, OPERATORS_LISTED, PLACED, PLACED_SUMMARY, RELATIONS_LISTED, TEXT_KIND,
     UNKNOWN_OPERATION,
 };
 use super::schemas::{self, error, operator_page, placed_columns, relation_page, report};
@@ -26,14 +26,8 @@ use tastemaker_values::domain::definitions::types::QueryText;
 pub(crate) struct AnalysisRyoAdapter {
     /// The languages the edge linked, which every call runs over.
     languages: Languages,
-    /// The pool ryo reads with and its memory.
-    settings: AnalysisSettings,
-    /// Where ryo keeps what a lint call leaves for the next, or nowhere.
-    cache: ryo::linter::Cache,
-    /// ryo's engine over the languages, built by the first lint call and shared by every other: the plans it compiled
-    /// and the globs it made serve every project linted after; or why it could not be built.
-    // ignore: idiomatic.arch/idiomatic-rust/bounded-engine-state - the one engine, built once: its plan cache is bounded in ryo (`CompiledPlans`), and this holds no state of a call
-    linter: std::sync::OnceLock<Result<ryo::linter::Linter, AnalysisError>>,
+    /// ryo's engine over the languages, built once when the worker pool succeeded, or why the pool was unavailable.
+    engine: Result<ryo::linter::Linter, AnalysisError>,
 }
 
 impl AnalysisRyoAdapter {
@@ -44,12 +38,21 @@ impl AnalysisRyoAdapter {
         settings: AnalysisSettings,
         cache: ryo::linter::Cache,
     ) -> Self {
-        Self {
-            languages,
-            settings,
-            cache,
-            linter: std::sync::OnceLock::new(),
-        }
+        let engine = settings.pool.0.map_err(engine).map(|pool| {
+            ryo::linter::Linter::new(
+                languages.clone(),
+                ryo::linter::WorkerPool::from(pool),
+                match settings.memory {
+                    Memory::Machine => ryo::linter::MemoryBudget::Machine,
+                    Memory::Bytes(bytes) => std::num::NonZero::new(bytes.0).map_or(
+                        ryo::linter::MemoryBudget::Machine,
+                        ryo::linter::MemoryBudget::Bytes,
+                    ),
+                },
+                cache,
+            )
+        });
+        Self { languages, engine }
     }
 
     /// The adapter over `languages` and `settings`, keeping its work where `store` says.
@@ -65,8 +68,13 @@ impl AnalysisRyoAdapter {
 
 impl AnalysisPort for AnalysisRyoAdapter {
     fn validate(&self, query: &QueryText) -> Result<QueryVerdict, AnalysisError> {
-        let Ok(text) = RyoQlQuery::try_from(&*query.0) else {
-            return Ok(QueryVerdict::Invalid(InvalidReason(BLANK_QUERY.into())));
+        let text = match RyoQlQuery::try_from(&*query.0) {
+            Ok(text) => text,
+            Err(error) => {
+                return Ok(QueryVerdict::Invalid(InvalidReason(
+                    error.to_string().into(),
+                )));
+            }
         };
         let (name, columns) = placed_columns();
         match ryo::query::validate(
@@ -103,29 +111,10 @@ impl AnalysisPort for AnalysisRyoAdapter {
 
     fn lint(&self, request: AnalysisRequest) -> Result<AnalysisReport, AnalysisError> {
         let sdk = schemas::request(request)?;
-        let linter = self
-            .linter
-            .get_or_init(|| {
-                // ryo's engine reads files on the invocation's one pool, the scheduler's own.
-                let pool = self.settings.pool.0.as_ref().map_err(engine)?;
-                Ok(ryo::linter::Linter::new(
-                    self.languages.clone(),
-                    ryo::linter::WorkerPool::from(std::sync::Arc::clone(pool)),
-                    match self.settings.memory {
-                        Memory::Machine => ryo::linter::MemoryBudget::Machine,
-                        Memory::Bytes(bytes) => std::num::NonZero::new(bytes.0).map_or(
-                            ryo::linter::MemoryBudget::Machine,
-                            ryo::linter::MemoryBudget::Bytes,
-                        ),
-                    },
-                    self.cache.clone(),
-                ))
-            })
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let linter = self.engine.as_ref().map_err(Clone::clone)?;
         ryo::linter::lint_with(linter, sdk)
-            .map(report)
             .map_err(error)
+            .and_then(report)
     }
 
     fn relations(&self) -> Result<CatalogEntries, AnalysisError> {

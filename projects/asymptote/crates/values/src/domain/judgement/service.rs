@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::types::{
     Content, Evidence, Inventory, Judgement, Position, Relocated, Resolution, Resolved, Run, Short,
-    Sightings, Slot, Stale, StaleReason, Status, Verdict,
+    Sightings, Slot, Stale, StaleReason, Status, TailLimit, Verdict,
 };
 use crate::domain::operations::types::{Count, Record};
 use crate::domain::perf::service::holding;
@@ -236,13 +236,58 @@ pub fn verdict(runs: &[Run], outcome: &Judgement) -> Verdict {
     }
 }
 
-/// The last lines of what a tool wrote to stderr: enough to say why it failed, never the whole of a long log.
+/// The last lines of `output`, bounded by the line and byte limits of `limit`.
+fn bounded_tail(output: &super::types::Tail, limit: TailLimit) -> super::types::Tail {
+    let (max_lines, max_bytes) = match limit {
+        TailLimit::Tool => (super::constants::TAIL_LINES, super::constants::TAIL_BYTES),
+        TailLimit::TestDetail => (
+            super::constants::TEST_DETAIL_LINES,
+            super::constants::TEST_DETAIL_BYTES,
+        ),
+    };
+    let trimmed = output.0.trim_end();
+    let window_start = trimmed.ceil_char_boundary(
+        trimmed
+            .len()
+            .saturating_sub(max_bytes + max_lines + 4_usize),
+    );
+    let window = trimmed.get(window_start..).unwrap_or_default();
+    let mut last: Vec<&str> = window.lines().rev().take(max_lines).collect();
+    last.reverse();
+    let joined = last.join(super::constants::NEWLINE);
+    let start = joined.ceil_char_boundary(joined.len().saturating_sub(max_bytes));
+    let bounded = joined.get(start..).unwrap_or_default();
+    super::types::Tail(bounded.into())
+}
+
+/// The last lines of what a tool wrote: enough to say why it failed, never the whole of a long log.
 #[must_use]
-pub fn tail(stderr: &super::types::Tail) -> super::types::Tail {
-    let lines: Vec<&str> = stderr.0.trim_end().lines().collect();
-    let start = lines.len().saturating_sub(super::constants::TAIL_LINES);
-    let last = lines.get(start..).unwrap_or_default();
-    super::types::Tail(last.join(super::constants::NEWLINE).into())
+pub fn tail(output: &super::types::Tail) -> super::types::Tail {
+    bounded_tail(output, TailLimit::Tool)
+}
+
+/// A compact bounded tail of one failing test case's failure body.
+#[must_use]
+pub fn test_detail(output: &super::types::Tail) -> super::types::Tail {
+    let trimmed = output.0.trim();
+    if trimmed.is_empty() {
+        return super::types::Tail::default();
+    }
+    bounded_tail(&super::types::Tail(trimmed.into()), TailLimit::TestDetail)
+}
+
+/// The last lines of `stderr`, or of `stdout` when `stderr` is empty or whitespace-only.
+#[must_use]
+pub fn tail_or_stdout(
+    stderr: &super::types::Tail,
+    stdout: &super::types::Tail,
+) -> super::types::Tail {
+    let primary = tail(stderr);
+    if primary.0.is_empty() {
+        tail(stdout)
+    } else {
+        primary
+    }
 }
 
 /// The verdict of a check once its perf outcome is counted: a pass is changed by a perf outcome that breaks it, and

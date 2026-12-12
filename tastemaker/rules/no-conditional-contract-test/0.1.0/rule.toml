@@ -1,0 +1,146 @@
+description = "No one-armed `if` in a contract fixture guards an assertion or fallible operation to mask adapter divergence."
+why = "A shared contract suite (`**/fixtures/contract.rs` or `**/fixtures/contract/**/*.rs`) exists to prove that every adapter for a port honors the exact same behavior. Wrapping an assertion (`assert!`, `assert_eq!`, `assert_ne!`, `assert_matches!`, `debug_assert*`) or fallible adapter call (`?`, `.expect()`, `.unwrap()`, `.unwrap_err()`, `.expect_err()`) inside a one-armed `if` (an `if` without a non-empty `else`, and without a direct `return`/`continue`/`break` statement) silently skips checks or repairs state when one adapter diverges from another (such as masking whether removing a file also removed its parent directory, or skipping retention assertions when a store returned empty). Pure value-returning `if ... { ... } else { ... }` predicates, hand-written failure panics (`if actual != expected { panic!(...) }`), early-return helper guards, formatting helpers, and compile-time `#[cfg(...)]` attributes remain allowed."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let if-exprs = select * from tree-nodes where kind = "if-expr";
+let else-kws = select * from tree-tokens where kind = "else-kw";
+let if-else-kw = select l."parent" as "if_id", l."ordinal" as "else_ord" from "syntax-child" as l join else-kws as r on l."child" = r."id";
+let if-with-else-children = select l."if_id" as "if_id", l."else_ord" as "else_ord", r."child" as "child", r."ordinal" as "ord" from if-else-kw as l join "syntax-child" as r on l."if_id" = r."parent";
+let else-branches = select l."if_id" as "if_id", l."child" as "branch" from if-with-else-children as l where l."ord" > l."else_ord";
+let else-is-if = select l."if_id" as "if_id" from else-branches as l join if-exprs as r on l."branch" = r."id";
+let block-exprs = select * from tree-nodes where kind = "block-expr";
+let stmt-lists = select * from tree-nodes where kind = "stmt-list";
+let else-blocks = select l."if_id" as "if_id", r."id" as "block" from else-branches as l join block-exprs as r on l."branch" = r."id";
+let else-slist-edges = select l."if_id" as "if_id", r."child" as "child" from else-blocks as l join "syntax-child" as r on l."block" = r."parent";
+let else-slists = select l."if_id" as "if_id", r."id" as "slist" from else-slist-edges as l join stmt-lists as r on l."child" = r."id";
+let else-slist-children = select l."if_id" as "if_id", r."child" as "child" from else-slists as l join "syntax-child" as r on l."slist" = r."parent";
+let else-nonempty-blocks = select l."if_id" as "if_id" from else-slist-children as l join tree-nodes as r on l."child" = r."id";
+let real-else = union(left=else-is-if, right=else-nonempty-blocks);
+let one-armed = antijoin(left=if-exprs, right=real-else, left-on=["id"], right-on=["if_id"]);
+let one-armed-children = select l."id" as "if_id", l."file" as "file", l."span" as "span", r."child" as "child", r."ordinal" as "ord" from one-armed as l join "syntax-child" as r on l."id" = r."parent";
+let one-armed-with-else-ord = select l."if_id" as "if_id", l."file" as "file", l."span" as "span", l."child" as "child", l."ord" as "ord", r."else_ord" as "else_ord" from one-armed-children as l join if-else-kw as r on l."if_id" = r."if_id";
+let then-before-else = select l."if_id" as "if_id", l."file" as "file", l."span" as "span", r."id" as "body" from one-armed-with-else-ord as l join block-exprs as r on l."child" = r."id" where l."ord" < l."else_ord";
+let pure-one-armed = antijoin(left=one-armed-children, right=if-else-kw, left-on=["if_id"], right-on=["if_id"]);
+let then-no-else = select l."if_id" as "if_id", l."file" as "file", l."span" as "span", r."id" as "body" from pure-one-armed as l join block-exprs as r on l."child" = r."id";
+let then-bodies = union(left=then-before-else, right=then-no-else);
+let body-nodes = select l."body" as "id", l."if_id" as "if_id", l."file" as "file", l."span" as "span" from then-bodies as l;
+let body-desc-nodes = axis(from=body-nodes, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let then-slist-edges = select l."if_id" as "if_id", r."child" as "child" from then-bodies as l join "syntax-child" as r on l."body" = r."parent";
+let then-slists = select l."if_id" as "if_id", r."id" as "slist" from then-slist-edges as l join stmt-lists as r on l."child" = r."id";
+let then-stmts = select l."if_id" as "if_id", r."child" as "stmt" from then-slists as l join "syntax-child" as r on l."slist" = r."parent";
+let then-stmt-inner = select l."if_id" as "if_id", r."child" as "stmt" from then-stmts as l join "syntax-child" as r on l."stmt" = r."parent";
+let then-direct-exprs = union(left=then-stmts, right=then-stmt-inner);
+let early-exit-kinds = select l."id" as "id" from tree-nodes as l where glob_any(l."kind", "{return-expr,continue-expr,break-expr}");
+let early-exiting = select l."if_id" as "if_id" from then-direct-exprs as l join early-exit-kinds as r on l."stmt" = r."id";
+let try-exprs = select l."id" as "id" from tree-nodes as l where l."kind" = "try-expr";
+let has-try = select l."if_id" as "if_id", l."file" as "file", l."span" as "span" from body-desc-nodes as l join try-exprs as r on l."related" = r."id";
+let macro-calls = select l."id" as "id" from tree-nodes as l where l."kind" = "macro-call";
+let assert-idents = select l."id" as "id" from tree-tokens as l where l."kind" = "ident" and glob_any(l."text", "{assert,assert_eq,assert_ne,assert_matches,debug_assert,debug_assert_eq,debug_assert_ne}");
+let name-ref-edges = select l."parent" as "owner", r."child" as "tok" from "syntax-child" as l join "syntax-child" as r on l."child" = r."parent" where l."field" = "name-ref";
+let assert-segs = select l."owner" as "seg" from name-ref-edges as l join assert-idents as r on l."tok" = r."id";
+let seg-paths = select r."parent" as "path" from assert-segs as l join "syntax-child" as r on l."seg" = r."child" where r."field" = "segment";
+let path-parents = select r."parent" as "owner" from seg-paths as l join "syntax-child" as r on l."path" = r."child";
+let assert-mcalls = select l."owner" as "id" from path-parents as l join macro-calls as r on l."owner" = r."id";
+let has-assert = select l."if_id" as "if_id", l."file" as "file", l."span" as "span" from body-desc-nodes as l join assert-mcalls as r on l."related" = r."id";
+let unwrap-names = select l."id" as "id" from tree-tokens as l where l."kind" = "ident" and glob_any(l."text", "{expect,unwrap,unwrap_err,expect_err}");
+let method-calls = select * from tree-nodes where kind = "method-call-expr";
+let unwrap-calls = select l."owner" as "id" from name-ref-edges as l join unwrap-names as r on l."tok" = r."id";
+let unwrap-mcalls = select l."id" as "id" from unwrap-calls as l join method-calls as r on l."id" = r."id";
+let has-unwrap = select l."if_id" as "if_id", l."file" as "file", l."span" as "span" from body-desc-nodes as l join unwrap-mcalls as r on l."related" = r."id";
+let guarded-1 = union(left=has-try, right=has-assert);
+let guarded = union(left=guarded-1, right=has-unwrap);
+let masking = antijoin(left=guarded, right=early-exiting, left-on=["if_id"], right-on=["if_id"]);
+let found = project(from=masking, columns=["file", "span"]);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "one-armed `if` in a contract fixture conditionally guards an assertion or fallible call"
+help = "Assert and execute the contract unconditionally so every adapter must satisfy the same behavior. If different adapters genuinely satisfy distinct capabilities, split the contract into separate entry points (e.g. `check` vs `check_retaining`) or model the requirement explicitly without masking divergence."
+
+[given]
+include = ['**/fixtures/contract.rs', '**/fixtures/contract/**/*.rs']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'adapter-masking-branches-flagged'
+scenario = 'One-armed `if` guarding a fallible adapter call, a conditional assertion, an `.expect()` with empty `else {}`, a trailing one-armed `else if`, or a nested loop break does not bypass the check.'
+given.files.'src/outbound/repo/fixtures/contract.rs' = '''
+pub fn check(present: bool, other: bool, items: &[u8]) -> Result<(), ()> {
+    if present {
+        remove_dir()?;
+    }
+    if !items.is_empty() {
+        assert_eq!(items, &[1]);
+    }
+    if present {
+        remove_dir().expect("removed");
+    } else {
+    }
+    if present {
+        let _ = 1;
+    } else if other {
+        assert_eq!(items.len(), 1);
+    }
+    if present {
+        for _ in items {
+            break;
+        }
+        remove_dir()?;
+        assert_eq!(items.len(), 1);
+    }
+    Ok(())
+}
+fn remove_dir() -> Result<(), ()> { Ok(()) }
+'''
+given.files.'src/outbound/repo/fixtures/contract/sub.rs' = '''
+pub fn check_sub(present: bool) -> Result<(), ()> {
+    if present {
+        assert_eq!(1, 1);
+    }
+    Ok(())
+}
+'''
+then.findings = [
+  { path = 'src/outbound/repo/fixtures/contract.rs', line = 2 },
+  { path = 'src/outbound/repo/fixtures/contract.rs', line = 5 },
+  { path = 'src/outbound/repo/fixtures/contract.rs', line = 8 },
+  { path = 'src/outbound/repo/fixtures/contract.rs', line = 14 },
+  { path = 'src/outbound/repo/fixtures/contract.rs', line = 17 },
+  { path = 'src/outbound/repo/fixtures/contract/sub.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'predicates-early-returns-panics-helpers-and-cfg-pass'
+scenario = 'Two-armed `if/else` predicates, early-return dispatch guards, hand-written failure panics, formatting helpers, and `#[cfg(unix)]` attributes pass.'
+given.files.'src/outbound/repo/fixtures/contract.rs' = '''
+pub fn check(question: u8, count: usize, actual: Result<u8, ()>) -> Result<bool, ()> {
+    if count == 0 {
+        return Ok(false);
+    }
+    if question == 1 {
+        let value = run()?;
+        return Ok(value == 1);
+    }
+    if actual.is_err() {
+        panic!("expected Ok");
+    }
+    let mut words = Vec::new();
+    if count > 1 {
+        words.push("many");
+    }
+    #[cfg(unix)]
+    assert_eq!(count, 1);
+    let ok = if actual.is_ok() { true } else { false };
+    Ok(ok && !words.is_empty())
+}
+fn run() -> Result<u8, ()> { Ok(1) }
+'''

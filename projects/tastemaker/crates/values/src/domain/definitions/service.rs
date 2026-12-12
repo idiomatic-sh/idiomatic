@@ -201,13 +201,53 @@ pub fn package_paths(
                 .0
                 .strip_prefix(repository.0)?
                 .trim_start_matches('/');
-            crate::domain::paths::service::normalize(crate::domain::paths::types::PathText(rest))
-                .map(|path| PackagePath {
+            match crate::domain::paths::service::normalize(crate::domain::paths::types::PathText(
+                rest,
+            )) {
+                Ok(path) => Some(PackagePath {
                     name: name.clone(),
                     path,
-                })
+                }),
+                Err(_) => None,
+            }
         })
         .collect()
+}
+
+/// The `tastemaker.toml` directly inside `directory`.
+#[must_use]
+pub fn workspace_file(directory: &RepoPath) -> RepoPath {
+    if directory.0.is_empty() {
+        RepoPath(WORKSPACE_FILE.into())
+    } else {
+        RepoPath(
+            format!(
+                "{}{}{}",
+                directory.0,
+                crate::domain::paths::constants::SEPARATOR,
+                WORKSPACE_FILE
+            )
+            .into(),
+        )
+    }
+}
+
+/// The `tastemaker.lock` directly inside `directory`.
+#[must_use]
+pub fn lock_file(directory: &RepoPath) -> RepoPath {
+    if directory.0.is_empty() {
+        RepoPath(super::constants::LOCK_FILE.into())
+    } else {
+        RepoPath(
+            format!(
+                "{}{}{}",
+                directory.0,
+                crate::domain::paths::constants::SEPARATOR,
+                super::constants::LOCK_FILE
+            )
+            .into(),
+        )
+    }
 }
 
 /// Starts a root workspace before its selected locals, packages and definitions are loaded.

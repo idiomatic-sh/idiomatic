@@ -1,20 +1,20 @@
 //! The repository port, implemented with the git command line: one engine for every question, so the renames it
 //! carries records through are the ones git itself reports, and nothing else of git is linked.
 
-use super::connection::{completed, completed_with_input, git, git_over, previous_prefix, tree};
+use super::connection::{completed, git, git_over, previous_prefix, selected_target_paths, tree};
 use std::path::Path;
 
 use super::constants::{
-    AT_PATH, CACHED, DIFF, DIFF_TARGET, END, HEAD, INDEX, INTENT_TO_ADD, LOG_ADDED, LOG_RENAMES,
-    LS_FILES, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
+    AT_PATH, CACHED, DIFF, DIFF_TARGET_NAMES, END, HEAD, INDEX, INTENT_TO_ADD, LOG_ADDED,
+    LOG_RENAMES, LS_FILES, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
 };
 use super::schemas::{history, introductions, is_object_id, paths, renames};
 use super::settings::RepositoryGitSettings;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Files, GitArguments, GitQuery, Introductions, RenameHistory, Renames, Targets, TrackedFile,
-    TrackedFiles, Worktree,
+    Files, GitArguments, GitQuery, Introductions, MatchedTargets, RenameHistory, Renames, Targets,
+    TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::git::constants::TOP_LEVEL;
 use asymptote_values::domain::inputs::service::beneath;
@@ -115,50 +115,70 @@ fn known(root: &ProductRoot, revision: &Revision) -> Result<Revision, Repository
     })
 }
 
-/// Ask Git's pathspec engine about each distinct manifest glob.
-fn selected_targets(
-    root: &ProductRoot,
+/// Prepares a temporary index or diff argument list for `changes`, then resolves matching target paths.
+fn query_target_paths(
+    adapter: &RepositoryGitAdapter,
+    changes: &crate::outbound::repository::types::ChangedPaths,
     targets: &Targets,
-    prefix: &GitArguments<'_>,
-    index: Option<&Path>,
-    query: GitQuery,
-) -> Result<Targets, RepositoryError> {
-    let mut matched = Targets::default();
-    for target in &targets.0 {
-        let glob = format!(":(glob){}", target.0);
-        let args = prefix
-            .0
-            .iter()
-            .copied()
-            .chain([PATHS, glob.as_str()])
-            .collect();
-        let output = completed(root, &GitArguments(args), index, query)?;
-        if !output.stdout.is_empty() || !output.status.success() {
-            let _inserted = matched.0.insert(target.clone());
+) -> Result<MatchedTargets, RepositoryError> {
+    use crate::outbound::repository::types::ChangedPaths;
+    let root = &adapter.settings.root;
+    let scratch;
+    let mut arguments = DIFF_TARGET_NAMES.to_vec();
+    let empty;
+    let index = match changes {
+        ChangedPaths::Files(files) => {
+            scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
+            let index = scratch.path().join(super::constants::SCRATCH_INDEX);
+            let top = &adapter
+                .settings
+                .worktree
+                .as_ref()
+                .map_err(Clone::clone)?
+                .top;
+            super::writer::explicit_index(top, files, &index, &adapter.head()?)?;
+            return selected_target_paths(
+                root,
+                targets,
+                &GitArguments(super::constants::SELECT_FILES.to_vec()),
+                Some(&index),
+            );
         }
-    }
-    Ok(matched)
-}
-
-/// A one-use index contains exactly the paths the caller supplied, even for a deleted or ignored file.
-/// It stores names only; no file contents or objects are written to the repository.
-fn explicit_index(
-    top: &Path,
-    files: &[std::path::PathBuf],
-    index: &Path,
-    head: &Head,
-) -> Result<(), RepositoryError> {
-    let at = ProductRoot(top.to_string_lossy().into_owned().into());
-    let object = git(&at, &GitArguments(super::constants::EMPTY_BLOB.to_vec()))?;
-    let records = super::writer::filenames(&at, files, &object, head)?;
-    drop(completed_with_input(
-        &at,
-        &GitArguments(super::constants::LOAD_FILENAMES.to_vec()),
-        Some(index),
-        GitQuery::Command,
-        records.into(),
-    )?);
-    Ok(())
+        ChangedPaths::WorkingTree => {
+            scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
+            let index = scratch.path().join(super::constants::SCRATCH_INDEX);
+            let current = git(root, &GitArguments(INDEX.to_vec()))?;
+            let current = Path::new(current.0.trim_end());
+            if current.is_file() {
+                let _copied = std::fs::copy(current, &index).map_err(|error| io_failure(&error))?;
+            }
+            let top = &adapter
+                .settings
+                .worktree
+                .as_ref()
+                .map_err(Clone::clone)?
+                .top;
+            let at = ProductRoot(top.to_string_lossy().into_owned().into());
+            super::writer::include_restored(&at, &index)?;
+            applied(&at, &GitArguments(INTENT_TO_ADD.to_vec()), &index)?;
+            if let Some(revision) = commit(root, &Revision(HEAD.into()))? {
+                empty = revision.0;
+            } else {
+                empty = git(root, &GitArguments(super::constants::EMPTY_TREE.to_vec()))?.0;
+            }
+            arguments.push(empty.trim());
+            Some(index)
+        }
+        ChangedPaths::Staged => {
+            arguments.push(CACHED);
+            None
+        }
+        ChangedPaths::Commits { merge_base, head } => {
+            arguments.extend([&*merge_base.0, &*head.0]);
+            None
+        }
+    };
+    selected_target_paths(root, targets, &GitArguments(arguments), index.as_deref())
 }
 
 /// Wrap an I/O error from building the temporary selection index.
@@ -200,68 +220,12 @@ impl RepositoryPort for RepositoryGitAdapter {
         }
     }
 
-    fn matching_targets(
+    fn matching_target_paths(
         &self,
         changes: &crate::outbound::repository::types::ChangedPaths,
         targets: &Targets,
-    ) -> Result<Targets, RepositoryError> {
-        use crate::outbound::repository::types::ChangedPaths;
-        let root = &self.settings.root;
-        // Local preparations are scoped to this request; each manifest glob is asked once.
-        let scratch;
-        let mut arguments = DIFF_TARGET.to_vec();
-        let empty;
-        let index = match changes {
-            ChangedPaths::Files(files) => {
-                scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
-                let index = scratch.path().join(super::constants::SCRATCH_INDEX);
-                let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
-                explicit_index(top, files, &index, &self.head()?)?;
-                return selected_targets(
-                    root,
-                    targets,
-                    &GitArguments(super::constants::SELECT_FILES.to_vec()),
-                    Some(&index),
-                    GitQuery::TargetPaths,
-                );
-            }
-            ChangedPaths::WorkingTree => {
-                scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
-                let index = scratch.path().join(super::constants::SCRATCH_INDEX);
-                let current = git(root, &GitArguments(INDEX.to_vec()))?;
-                let current = Path::new(current.0.trim_end());
-                if current.is_file() {
-                    let _copied =
-                        std::fs::copy(current, &index).map_err(|error| io_failure(&error))?;
-                }
-                let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
-                let at = ProductRoot(top.to_string_lossy().into_owned().into());
-                super::writer::include_restored(&at, &index)?;
-                applied(&at, &GitArguments(INTENT_TO_ADD.to_vec()), &index)?;
-                if let Some(revision) = commit(root, &Revision(HEAD.into()))? {
-                    empty = revision.0;
-                } else {
-                    empty = git(root, &GitArguments(super::constants::EMPTY_TREE.to_vec()))?.0;
-                }
-                arguments.push(empty.trim());
-                Some(index)
-            }
-            ChangedPaths::Staged => {
-                arguments.push(CACHED);
-                None
-            }
-            ChangedPaths::Commits { merge_base, head } => {
-                arguments.extend([&*merge_base.0, &*head.0]);
-                None
-            }
-        };
-        selected_targets(
-            root,
-            targets,
-            &GitArguments(arguments),
-            index.as_deref(),
-            GitQuery::TargetDiff,
-        )
+    ) -> Result<MatchedTargets, RepositoryError> {
+        query_target_paths(self, changes, targets)
     }
 
     fn renames_to_worktree(&self, from: &Revision) -> Result<Renames, RepositoryError> {

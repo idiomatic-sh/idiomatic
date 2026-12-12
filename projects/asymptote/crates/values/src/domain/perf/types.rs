@@ -1,5 +1,6 @@
 //! The types of the `perf` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use crate::domain::manifest::types::{Direction, Percent};
 use crate::domain::operations::types::{
     BenchmarkName, Count, MeasureName, Number, PerfKey, PerfRecord,
 };
@@ -14,7 +15,7 @@ pub enum Holding {
     Breaks,
 }
 
-/// A measure of a tool, whichever benchmark reports it: what a tolerance is stated for.
+/// A measure of a tool, whichever benchmark reports it: what a tolerance or direction is stated for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ToleranceKey {
     /// The tool.
@@ -60,13 +61,17 @@ pub struct Measured {
     pub upper: Spread,
 }
 
-/// A run whose low end is above the best.
+/// A run outside its record's best (beyond tolerance).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Regression {
     /// The record it breaks.
     pub record: PerfRecord,
     /// The median.
     pub value: Number,
+    /// The tolerance allowed for this measure.
+    pub tolerance: Percent,
+    /// Whether lower or higher values are better for this measure.
+    pub direction: Direction,
 }
 
 /// A median with no record to judge it by.
@@ -88,23 +93,25 @@ pub enum Rewriting {
     Withheld,
 }
 
-/// A run whose high end is below the best: the best is rewritten to its median.
+/// A run strictly better than the best: the best is rewritten to its median.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Improvement {
     /// The record as it stood.
     pub record: PerfRecord,
     /// The median, the new best.
     pub value: Number,
+    /// Whether lower or higher values are better for this measure.
+    pub direction: Direction,
 }
 
 /// What a run's measurements mean against the lock's perf records.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PerfOutcome {
-    /// Runs whose low end is above their best.
+    /// Runs outside their best (beyond tolerance).
     pub regressed: Vec<Regression>,
     /// Medians with no record.
     pub unseeded: Vec<Unseeded>,
-    /// Runs whose high end is below their best.
+    /// Runs strictly better than their best.
     pub improved: Vec<Improvement>,
     /// Records whose tool ran and no longer reports them.
     pub resolved: Vec<PerfRecord>,

@@ -5,10 +5,13 @@ use super::{KeptSchema, StoreSchema};
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::outbound::check_store::fixtures::fake::checked;
 use crate::outbound::check_store::types::{Build, KeptReport, Stored};
-use asymptote_values::domain::judgement::types::{Code, Failure as RunFailure, Problem, Tail};
+use asymptote_values::domain::judgement::types::{
+    Code, Failure as RunFailure, Problem, Tail, TestClass, TestFailure, TestLocation, TestName,
+    TestOutcome,
+};
 use asymptote_values::domain::reports::service::failed;
 use asymptote_values::domain::reports::types::{FailureOutput, Keeping, Stamped};
-use asymptote_values::domain::violations::types::ToolId;
+use asymptote_values::domain::violations::types::{LineNumber, MessageText, RepoPath, ToolId};
 
 #[derive(Clone, Copy, Debug)]
 enum Question {
@@ -20,6 +23,8 @@ enum Question {
     LegacyDiagnostics,
     /// Empty observed streams remain captured empty.
     EmptyDiagnostics,
+    /// Structured `JUnit` test failures survive diagnostic extension round-trip.
+    JunitDiagnostics,
     /// Whether every text of the store is held once.
     Once,
     /// Whether a store whose texts were dropped is refused.
@@ -58,6 +63,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("observed_empty_streams_are_not_unavailable"),
         word: Word::Succeeds,
         input: || Question::EmptyDiagnostics,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("junit_test_failures_round_trip_through_diagnostics"),
+        word: Word::Succeeds,
+        input: || Question::JunitDiagnostics,
         expect: Expect::Value(true),
     },
     Case {
@@ -189,9 +200,10 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let same = matches!(question, Question::AfterFailure) || again == stored;
             Ok(same && rewritten == bytes)
         }
-        Question::Diagnostics | Question::LegacyDiagnostics | Question::EmptyDiagnostics => {
-            diagnostics(question)
-        }
+        Question::Diagnostics
+        | Question::LegacyDiagnostics
+        | Question::EmptyDiagnostics
+        | Question::JunitDiagnostics => diagnostics(question),
         Question::NoStore
         | Question::OtherBuild
         | Question::Dropped
@@ -213,13 +225,24 @@ fn subject(question: Input) -> Result<Value, Failure> {
 fn diagnostics(question: Question) -> Result<Value, Failure> {
     use asymptote_values::domain::renames::types::Head;
     use asymptote_values::domain::reports::types::{DiagnosticText, Digest, Report};
-    let mut scan = failed(
-        &ToolId("stdout-only".into()),
+    let failure = if matches!(question, Question::JunitDiagnostics) {
+        RunFailure::TestsFailed {
+            failures: vec![TestFailure {
+                classname: TestClass("pkg.auth".into()),
+                name: TestName("test_login".into()),
+                location: TestLocation::Line(RepoPath("tests/auth.py".into()), LineNumber(42)),
+                outcome: TestOutcome::Failure,
+                message: MessageText("expected 200".into()),
+                detail: Tail("assert 401 == 200".into()),
+            }],
+        }
+    } else {
         RunFailure::Unreadable {
             problem: Problem("exact decoder refusal".into()),
             stderr: Tail("last line".into()),
-        },
-    );
+        }
+    };
+    let mut scan = failed(&ToolId("stdout-only".into()), failure);
     let empty = matches!(question, Question::EmptyDiagnostics);
     scan.failure_output = FailureOutput::Captured {
         stdout: DiagnosticText(
@@ -250,7 +273,7 @@ fn diagnostics(question: Question) -> Result<Value, Failure> {
     let build = Build("capture-build".into());
     let bytes = super::write(&stored, &build).expect("the fixture is written and read back");
     match question {
-        Question::Diagnostics | Question::EmptyDiagnostics => {
+        Question::Diagnostics | Question::EmptyDiagnostics | Question::JunitDiagnostics => {
             Ok(super::read(&bytes, &build).is_ok_and(|read| read == stored))
         }
         Question::LegacyDiagnostics => {
@@ -317,6 +340,7 @@ fn damaged(question: Question) -> Result<Stored, Failure> {
         | Question::Diagnostics
         | Question::LegacyDiagnostics
         | Question::EmptyDiagnostics
+        | Question::JunitDiagnostics
         | Question::Once
         | Question::Unnamed
         | Question::AfterFailure => panic!("a damaged store is required"),

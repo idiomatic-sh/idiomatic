@@ -21,6 +21,21 @@ use asymptote_values::domain::operations::types::{Day, Operation, Provenance, Re
 use asymptote_values::domain::reports::service::failures;
 use asymptote_values::domain::selection::types::Selectors;
 
+/// Which `JUnit` test-output scenario runs.
+#[derive(Clone, Copy, Debug)]
+enum JunitScene {
+    /// Exits 0 with zero failures: passes and records no lock entries.
+    Pass,
+    /// Exits 1 with failing test cases: reports normalized structured failures and blocks `up`.
+    Fail,
+    /// Exits 0 with a `<failure>` in its XML: fails closed.
+    ZeroExitWithFailure,
+    /// Exits non-zero with corrupt XML and empty stderr: falls back to stdout tail.
+    NonZeroCorruptFallbackStdout,
+    /// Exits 0 with corrupt XML: fails closed as unreadable.
+    ZeroExitCorruptUnreadable,
+}
+
 /// What happens before the check that is judged.
 #[derive(Clone, Copy, Debug)]
 enum Scene {
@@ -30,6 +45,20 @@ enum Scene {
     StdoutFailure,
     /// Long stderr must retain early diagnostics as well as the display tail.
     LongStderrFailure,
+    /// An exit-status tool with non-empty stderr keeps stderr over stdout.
+    ExitStatusKeepsStderr,
+    /// An exit-status tool with empty stderr falls back to the tail of stdout.
+    ExitStatusEmptyStderrUsesStdoutTail,
+    /// An exit-status tool with whitespace-only stderr falls back to stdout.
+    ExitStatusWhitespaceStderrUsesStdout,
+    /// An exit-status tool with both stderr and stdout empty leaves the tail empty.
+    ExitStatusBothEmpty,
+    /// A BMF tool exiting non-zero with empty stderr does not dump stdout into the tail.
+    BmfExitDoesNotDumpStdout,
+    /// A failing fix command with empty stderr falls back to stdout.
+    FixEmptyStderrUsesStdout,
+    /// A `JUnit` tool scenario.
+    Junit(JunitScene),
     /// A check, then nothing moves.
     Warm,
     /// A check, then the file the tool reads is edited.
@@ -77,6 +106,16 @@ enum Scene {
     /// Two tools checked, then a file only `docs` reads is edited and `docs` prints no SARIF log: a check, `up`, and
     /// a second check.
     FailureBesideSuccess,
+    /// A `higher-is-better` measure regresses below its floor, `up --tool` accepts the new lower median, and the next check passes.
+    HigherIsBetterRegressedUp,
+    /// A `higher-is-better` measure improves above its best and rewrites the lock upward.
+    HigherIsBetterImproved,
+    /// `--tool` selects only named tools (combinable with `--groups`), never running or judging unselected tools.
+    ToolScoped,
+    /// `CheckMode::Plan` resolves every tool's `RUN`/`SKIP` decision with zero tool executions and zero lock writes.
+    PlanSelection,
+    /// An improved perf measure under `Writing::DryRun` withholds lock rewrites.
+    ImprovedDryRun,
 }
 
 /// `new/accepted/resolved verdict runs`, the tools' runs counted.
@@ -85,6 +124,46 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = CheckError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("higher_is_better_regression_is_accepted_by_up_and_then_passes"),
+        word: Word::Succeeds,
+        input: || Scene::HigherIsBetterRegressedUp,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Changed regressed 1 HigherIsBetter; up 1 best 72; then Pass",
+        )),
+    },
+    Case {
+        name: CaseName("higher_is_better_improvement_rewrites_best_upward"),
+        word: Word::Succeeds,
+        input: || Scene::HigherIsBetterImproved,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Pass improved 1 HigherIsBetter; best 85; operations 2",
+        )),
+    },
+    Case {
+        name: CaseName("tool_filter_runs_and_judges_only_named_tools"),
+        word: Word::Succeeds,
+        input: || Scene::ToolScoped,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "single: lint (1 resolved, 0 stale); pair: lint+style (2 resolved); empty-intersection: 0 runs",
+        )),
+    },
+    Case {
+        name: CaseName("check_plan_resolves_selection_without_running_tools_or_writing_locks"),
+        word: Word::Succeeds,
+        input: || Scene::PlanSelection,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "diff: clippy=untargeted, affected=matched:crates/a/src/lib.rs, e2e=no-match, memory=out-groups; intersected: clippy=out-tools, affected=matched:crates/a/src/lib.rs, e2e=out-tools, memory=out-both; ran 0; locks 0; saves 0",
+        )),
+    },
+    Case {
+        name: CaseName("check_dry_run_withholds_perf_lock_rewrite"),
+        word: Word::Succeeds,
+        input: || Scene::ImprovedDryRun,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Pass improved 1 Withheld; operations 1",
+        )),
+    },
     Case {
         name: CaseName("stdout_only_failure_is_retained_and_never_reused"),
         word: Word::Succeeds,
@@ -100,6 +179,78 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "retained full streams; failed twice",
         )),
+    },
+    Case {
+        name: CaseName("exit_status_tool_keeps_non_empty_stderr_over_stdout"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusKeepsStderr,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("stderr error")),
+    },
+    Case {
+        name: CaseName("exit_status_tool_falls_back_to_stdout_tail_when_stderr_is_empty"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusEmptyStderrUsesStdoutTail,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "tail 20 lines; starts line 11; ends FAILED ci/foo_test.py:42",
+        )),
+    },
+    Case {
+        name: CaseName("exit_status_tool_falls_back_to_stdout_when_stderr_is_whitespace_only"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusWhitespaceStderrUsesStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("FAILED ci/ws_test.py:9")),
+    },
+    Case {
+        name: CaseName("exit_status_tool_leaves_tail_empty_when_both_streams_are_empty"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusBothEmpty,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("empty")),
+    },
+    Case {
+        name: CaseName("bmf_exit_failure_does_not_dump_stdout_into_tail"),
+        word: Word::Succeeds,
+        input: || Scene::BmfExitDoesNotDumpStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("empty")),
+    },
+    Case {
+        name: CaseName("failing_fix_command_falls_back_to_stdout_when_stderr_is_empty"),
+        word: Word::Succeeds,
+        input: || Scene::FixEmptyStderrUsesStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("cannot fix on stdout")),
+    },
+    Case {
+        name: CaseName("junit_passing_report_passes_without_lockfile_records"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::Pass),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Pass; lock 0")),
+    },
+    Case {
+        name: CaseName("junit_failing_report_normalizes_paths_and_refuses_lockfiling"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::Fail),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Undetermined; tests/a.py:12; up refused; lock 0",
+        )),
+    },
+    Case {
+        name: CaseName("junit_zero_exit_with_xml_failure_fails_closed"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::ZeroExitWithFailure),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Undetermined; 1 failure")),
+    },
+    Case {
+        name: CaseName("junit_nonzero_exit_with_corrupt_xml_falls_back_to_stdout"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::NonZeroCorruptFallbackStdout),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Exited 2: syntax error on stdout",
+        )),
+    },
+    Case {
+        name: CaseName("junit_zero_exit_with_corrupt_xml_fails_closed_as_unreadable"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::ZeroExitCorruptUnreadable),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Unreadable")),
     },
     Case {
         name: CaseName("worktree_failure_precedes_a_simultaneously_invalid_lock"),
@@ -344,6 +495,51 @@ fn initial(scene: Input) -> Scenario {
                 ..scenario()
             }
         }
+        Scene::ExitStatusKeepsStderr => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "stdout detail\n",
+            "stderr error\n",
+        ),
+        Scene::ExitStatusEmptyStderrUsesStdoutTail => {
+            let mut lines: Vec<String> = (1_usize..=29_usize)
+                .map(|index| format!("line {index}"))
+                .collect();
+            lines.push("FAILED ci/foo_test.py:42".to_owned());
+            exit_tail_scenario(
+                asymptote_values::domain::manifest::types::Output::ExitStatus,
+                &lines.join("\n"),
+                "",
+            )
+        }
+        Scene::ExitStatusWhitespaceStderrUsesStdout => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "FAILED ci/ws_test.py:9\n",
+            "  \n\t \r\n ",
+        ),
+        Scene::ExitStatusBothEmpty => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "",
+            "",
+        ),
+        Scene::BmfExitDoesNotDumpStdout => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::Bmf,
+            r#"{"bench":{"measure":{"value":1.0}}}"#,
+            "",
+        ),
+        Scene::FixEmptyStderrUsesStdout => {
+            let mut built = super::fixtures::fixing(
+                crate::outbound::tools::types::Ending::Exited(
+                    crate::outbound::tools::types::ExitCode(2),
+                ),
+                "",
+            );
+            let tools = crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 1, LOG)
+                .answering("lint-fix", 2, "cannot fix on stdout\n");
+            built.tools = std::sync::Arc::new(tools);
+            built
+        }
+        Scene::Junit(kind) => junit_initial(kind),
         Scene::Unreadable => with_sarif(scenario(), SarifFake::default()),
         Scene::Detached => {
             let detached = scenario();
@@ -360,6 +556,8 @@ fn initial(scene: Input) -> Scenario {
         Scene::RangeKept | Scene::RangeMoved => reading_a_range(),
         Scene::OneInputEdited | Scene::FailureBesideSuccess | Scene::SinceLockOnly => two_tools(),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
+        Scene::HigherIsBetterRegressedUp => higher_is_better_scenario(72.0),
+        Scene::HigherIsBetterImproved | Scene::ImprovedDryRun => higher_is_better_scenario(85.0),
         Scene::First
         | Scene::Warm
         | Scene::Edited
@@ -372,7 +570,9 @@ fn initial(scene: Input) -> Scenario {
         | Scene::SaveRefused
         | Scene::FailedAfterWarm
         | Scene::ManyRuns
-        | Scene::Nowhere => scenario(),
+        | Scene::Nowhere
+        | Scene::ToolScoped
+        | Scene::PlanSelection => scenario(),
     }
 }
 
@@ -607,17 +807,22 @@ fn captured_failure(scenario: &Scenario, scene: Scene) -> Result<String, Failure
         expected_stderr,
         "stderr is not truncated"
     );
+    let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
+        stderr: displayed,
+        ..
+    }) = &run.run.status
+    else {
+        panic!("exit failure");
+    };
     if matches!(scene, Scene::LongStderrFailure) {
-        let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
-            stderr: displayed,
-            ..
-        }) = &run.run.status
-        else {
-            panic!("exit failure");
-        };
         assert!(
             displayed.0.len() < stderr.0.len(),
             "the terminal tail stays bounded independently of the full capture"
+        );
+    } else {
+        assert!(
+            displayed.0.is_empty(),
+            "a SARIF tool exiting non-zero with empty stderr does not dump stdout into the tail"
         );
     }
     assert!(
@@ -673,7 +878,13 @@ fn since_lock_only(scenario: Scenario) -> Result<String, Failure> {
         sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
         repository: std::sync::Arc::new(
             crate::outbound::repository::fixtures::fake::RepositoryFake {
-                changed_targets: vec![Pathspec(".asymptote/operations/**".into())],
+                changed_target_paths: [(
+                    Pathspec(".asymptote/operations/**".into()),
+                    asymptote_values::domain::violations::types::RepoPath(
+                        ".asymptote/operations/op.lock".into(),
+                    ),
+                )]
+                .into(),
                 files: vec![
                     asymptote_values::domain::violations::types::RepoPath("docs/guide.md".into()),
                     asymptote_values::domain::violations::types::RepoPath("src/a.rs".into()),
@@ -695,6 +906,211 @@ fn since_lock_only(scenario: Scenario) -> Result<String, Failure> {
     ))
 }
 
+/// Builds a scenario for testing failure tail selection across exit-status and BMF tools.
+fn exit_tail_scenario(
+    output: asymptote_values::domain::manifest::types::Output,
+    stdout: &str,
+    stderr: &str,
+) -> Scenario {
+    let mut manifest =
+        crate::outbound::manifest::fixtures::fake::ManifestFake::of(super::fixtures::ROOT, &["ci"]);
+    for tool in &mut manifest.manifest.tools {
+        tool.output = output;
+    }
+    let mut tools =
+        crate::outbound::tools::fixtures::fake::ToolsFake::default().answering("ci", 1, stdout);
+    for answer in tools.answers.values_mut() {
+        answer.stderr = crate::outbound::tools::types::Captured(stderr.into());
+    }
+    Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        tools: std::sync::Arc::new(tools),
+        ..scenario()
+    }
+}
+
+/// Builds the fixture for a [`JunitScene`].
+fn junit_initial(kind: JunitScene) -> Scenario {
+    match kind {
+        JunitScene::Pass => junit_scenario(0, "ok-xml", "", Some(Vec::new())),
+        JunitScene::Fail => junit_scenario(
+            1,
+            "fail-xml",
+            "",
+            Some(vec![
+                crate::outbound::junit::fixtures::fake::failure(
+                    "pkg.auth",
+                    "test_login",
+                    "/repo/p/./tests\\a.py",
+                    12,
+                    "expected 200",
+                ),
+                crate::outbound::junit::fixtures::fake::failure(
+                    "pkg.auth",
+                    "test_dot",
+                    ".",
+                    5,
+                    "dot path degrades to unknown",
+                ),
+            ]),
+        ),
+        JunitScene::ZeroExitWithFailure => junit_scenario(
+            0,
+            "fail-xml",
+            "",
+            Some(vec![crate::outbound::junit::fixtures::fake::failure(
+                "pkg.auth",
+                "test_login",
+                "tests/a.py",
+                12,
+                "expected 200",
+            )]),
+        ),
+        JunitScene::NonZeroCorruptFallbackStdout => {
+            junit_scenario(2, "syntax error on stdout\n", "", None)
+        }
+        JunitScene::ZeroExitCorruptUnreadable => junit_scenario(0, "not xml", "", None),
+    }
+}
+
+/// Builds a scenario with one `JUnit` tool returning `code`, `stdout`, `stderr`, and optional parsed failures.
+fn junit_scenario(
+    code: i32,
+    stdout: &str,
+    stderr: &str,
+    parsed: Option<Vec<asymptote_values::domain::judgement::types::TestFailure>>,
+) -> Scenario {
+    let mut manifest = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["unit"],
+    );
+    for tool in &mut manifest.manifest.tools {
+        tool.output = asymptote_values::domain::manifest::types::Output::Junit;
+    }
+    let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default()
+        .answering("unit", code, stdout);
+    for answer in tools.answers.values_mut() {
+        answer.stderr = crate::outbound::tools::types::Captured(stderr.into());
+    }
+    let junit = parsed.map_or_else(
+        crate::outbound::junit::fixtures::fake::JunitFake::default,
+        |failures| crate::outbound::junit::fixtures::fake::reading(stdout, failures),
+    );
+    Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        tools: std::sync::Arc::new(tools),
+        junit: std::sync::Arc::new(junit),
+        ..scenario()
+    }
+}
+
+/// Verifies `Output::Junit` semantics across pass, fail, fail-closed zero exit, and corrupt fallback cases.
+fn junit_check(scenario: &Scenario, scene: JunitScene) -> Result<String, Failure> {
+    use asymptote_values::domain::judgement::types::{Failure as RunFailure, TestLocation};
+    let report = use_case(scenario).check(request())?;
+    let Some(run) = report.runs.first() else {
+        panic!("one junit tool run");
+    };
+    let operations = || scenario.lock.read().map_or(usize::MAX, |ops| ops.0.len());
+    match scene {
+        JunitScene::Pass => {
+            let up_report = up(scenario)
+                .up(up_request(Selectors::default()))
+                .expect("up succeeds cleanly with nothing to write");
+            assert!(
+                up_report.recorded.is_empty() && up_report.perf.is_empty(),
+                "passing junit tool writes zero lock records"
+            );
+            Ok(format!("{:?}; lock {}", report.verdict, operations()))
+        }
+        JunitScene::Fail => {
+            let Status::Failed(RunFailure::TestsFailed { failures }) = &run.run.status else {
+                panic!("expected TestsFailed");
+            };
+            let place = match failures.first().map(|item| &item.location) {
+                Some(TestLocation::Line(path, line)) => format!("{}:{}", path.0, line.0),
+                other => format!("{other:?}"),
+            };
+            assert!(
+                matches!(
+                    failures.get(1).map(|item| &item.location),
+                    Some(TestLocation::Unknown)
+                ),
+                "empty normalized path degrades to TestLocation::Unknown"
+            );
+            let up_word = match up(scenario).up(up_request(Selectors::default())) {
+                Err(crate::inbound::use_cases::up::errors::UpError::ToolsFailed { .. }) => {
+                    "up refused"
+                }
+                other => panic!("expected ToolsFailed from up, got {other:?}"),
+            };
+            Ok(format!(
+                "{:?}; {place}; {up_word}; lock {}",
+                report.verdict,
+                operations()
+            ))
+        }
+        JunitScene::ZeroExitWithFailure => {
+            let Status::Failed(RunFailure::TestsFailed { failures }) = &run.run.status else {
+                panic!("expected fail-closed TestsFailed");
+            };
+            Ok(format!("{:?}; {} failure", report.verdict, failures.len()))
+        }
+        JunitScene::NonZeroCorruptFallbackStdout => {
+            let Status::Failed(RunFailure::Exited { code, stderr }) = &run.run.status else {
+                panic!("expected Exited fallback");
+            };
+            Ok(format!("Exited {}: {}", code.0, stderr.0))
+        }
+        JunitScene::ZeroExitCorruptUnreadable => {
+            let Status::Failed(RunFailure::Unreadable { .. }) = &run.run.status else {
+                panic!("expected Unreadable on zero exit with corrupt XML");
+            };
+            Ok("Unreadable".to_owned())
+        }
+    }
+}
+
+/// Checks the failure tail surfaced for exit-status and BMF non-zero exits, while verifying full streams stay intact.
+fn exit_tail_check(scenario: &Scenario, scene: Scene) -> Result<String, Failure> {
+    let report = use_case(scenario).check(request())?;
+    let Some(run) = report.runs.first() else {
+        panic!("one failed tool");
+    };
+    let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
+        stderr: displayed,
+        ..
+    }) = &run.run.status
+    else {
+        panic!("exit failure");
+    };
+    let asymptote_values::domain::reports::types::FailureOutput::Captured {
+        stdout, stderr, ..
+    } = &run.failure_output
+    else {
+        panic!("captured failure output");
+    };
+    let summary = if matches!(scene, Scene::ExitStatusEmptyStderrUsesStdoutTail) {
+        assert!(
+            stderr.0.is_empty(),
+            "captured stderr remains empty even when display tail falls back to stdout"
+        );
+        assert!(
+            stdout.0.contains("line 1\n"),
+            "captured stdout retains the complete untruncated stream"
+        );
+        let count = displayed.0.lines().count();
+        let first = displayed.0.lines().next().unwrap_or_default();
+        let last = displayed.0.lines().last().unwrap_or_default();
+        format!("tail {count} lines; starts {first}; ends {last}")
+    } else if displayed.0.is_empty() {
+        "empty".to_owned()
+    } else {
+        displayed.0.to_string()
+    };
+    Ok(summary)
+}
+
 fn told(scene: Input) -> Result<String, Failure> {
     let scenario = initial(scene);
     match scene {
@@ -712,6 +1128,27 @@ fn told(scene: Input) -> Result<String, Failure> {
             said(&scenario, request())
         }
         Scene::StdoutFailure | Scene::LongStderrFailure => captured_failure(&scenario, scene),
+        Scene::ExitStatusKeepsStderr
+        | Scene::ExitStatusEmptyStderrUsesStdoutTail
+        | Scene::ExitStatusWhitespaceStderrUsesStdout
+        | Scene::ExitStatusBothEmpty
+        | Scene::BmfExitDoesNotDumpStdout => exit_tail_check(&scenario, scene),
+        Scene::FixEmptyStderrUsesStdout => {
+            let report = use_case(&scenario).check(CheckRequest {
+                fixing: Fixing::Fix,
+                ..request()
+            })?;
+            let Some(failed) = report.failed_fixes.first() else {
+                panic!("one failed fix");
+            };
+            let asymptote_values::domain::judgement::types::Failure::Exited { stderr, .. } =
+                &failed.failure
+            else {
+                panic!("fix exited failure");
+            };
+            Ok(stderr.0.to_string())
+        }
+        Scene::Junit(kind) => junit_check(&scenario, kind),
         Scene::First | Scene::Unreadable => said(&scenario, request()),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improved(
             if matches!(scene, Scene::ImprovedFixing) {
@@ -726,6 +1163,11 @@ fn told(scene: Input) -> Result<String, Failure> {
             },
             &scenario,
         ),
+        Scene::HigherIsBetterRegressedUp => higher_is_better_regressed_up(&scenario),
+        Scene::HigherIsBetterImproved => higher_is_better_improved(&scenario),
+        Scene::ToolScoped => tool_scoped_check(),
+        Scene::PlanSelection => plan_selection_check(),
+        Scene::ImprovedDryRun => improved_dry_run(&scenario),
         Scene::Warm => warm_as_cold(&scenario),
         Scene::RangeKept => {
             warm(&scenario)?;
@@ -819,6 +1261,277 @@ fn told(scene: Input) -> Result<String, Failure> {
             },
         ),
     }
+}
+
+/// A product with a `higher-is-better` BMF tool `bench` (`tolerance-percent = { line-percent = 5 }`), seeded at 80.0.
+fn higher_is_better_scenario(measured_value: f64) -> Scenario {
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Direction, Fix, Group, Output, Percent, Seconds, Tool,
+    };
+    use asymptote_values::domain::operations::types::MeasureName;
+    use asymptote_values::domain::violations::types::ToolId;
+    use std::collections::BTreeMap;
+    let mut fake = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["lint"],
+    );
+    fake.manifest.tools.push(Tool {
+        target: Target::Always,
+        id: ToolId("bench".into()),
+        run: Argv(vec![Argument("bench".into())]),
+        fix: Fix::Absent,
+        output: Output::Bmf,
+        groups: vec![Group("perf".into())],
+        timeout: Seconds(60),
+        tolerance: BTreeMap::from([(MeasureName("line-percent".into()), Percent(5))]),
+        direction: BTreeMap::from([(
+            MeasureName("line-percent".into()),
+            Direction::HigherIsBetter,
+        )]),
+    });
+    let base = Scenario {
+        manifest: std::sync::Arc::new(fake),
+        tools: std::sync::Arc::new(
+            crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 0, LOG)
+                .answering("bench", 0, "bench-log"),
+        ),
+        sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+        bmf: std::sync::Arc::new(crate::outbound::bmf::fixtures::fake::reading(
+            "bench-log",
+            vec![crate::outbound::bmf::fixtures::fake::measurement(
+                "c",
+                "line-percent",
+                measured_value,
+            )],
+        )),
+        ..scenario()
+    };
+    base.lock
+        .append(&Operation {
+            parents: Vec::new(),
+            covers: Vec::new(),
+            accepted: Vec::new(),
+            removed: Vec::new(),
+            perf: vec![super::fixtures::perf_record("line-percent", 80.0)],
+            perf_removed: Vec::new(),
+        })
+        .expect("seed lock");
+    base
+}
+
+/// Verifies `check` fails on a `higher-is-better` regression, `up --tool bench` accepts the lower median, and the next `check` passes.
+fn higher_is_better_regressed_up(scenario: &Scenario) -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::ToolId;
+    let first = use_case(scenario).check(request())?;
+    let direction = first.perf.regressed[0].direction;
+    let accepted = up(scenario)
+        .up(up_request(Selectors {
+            tools: vec![ToolId("bench".into())],
+            ..Selectors::default()
+        }))
+        .expect("up accepts the regressed higher-is-better median");
+    let after = use_case(scenario).check(request())?;
+    Ok(format!(
+        "{:?} regressed {} {:?}; up {} best {}; then {:?}",
+        first.verdict,
+        first.perf.regressed.len(),
+        direction,
+        accepted.perf.len(),
+        accepted.perf[0].best.0,
+        after.verdict
+    ))
+}
+
+/// Verifies `check` passes on a `higher-is-better` improvement and rewrites the lock upward.
+fn higher_is_better_improved(scenario: &Scenario) -> Result<String, Failure> {
+    let report = use_case(scenario).check(request())?;
+    let direction = report.perf.improved[0].direction;
+    let folded = asymptote_values::domain::operations::service::fold(&scenario.lock.held())?;
+    Ok(format!(
+        "{:?} improved {} {:?}; best {}; operations {}",
+        report.verdict,
+        report.perf.improved.len(),
+        direction,
+        folded.perf[0].best.0,
+        scenario.lock.held().len()
+    ))
+}
+
+/// Verifies `Writing::DryRun` withholds perf lock rewrites on improvement.
+fn improved_dry_run(scenario: &Scenario) -> Result<String, Failure> {
+    let report = use_case(scenario).check(CheckRequest {
+        writing: crate::domain::ratchet::types::Writing::DryRun,
+        ..request()
+    })?;
+    Ok(format!(
+        "{:?} improved {} {:?}; operations {}",
+        report.verdict,
+        report.perf.improved.len(),
+        report.perf.rewriting,
+        scenario.lock.held().len()
+    ))
+}
+
+/// Verifies `--tool` runs and judges only named tools (single, multiple, and combined with `--groups`).
+fn tool_scoped_check() -> Result<String, Failure> {
+    use asymptote_values::domain::manifest::types::{Group, Groups};
+    use asymptote_values::domain::violations::types::ToolId;
+    let mut fake = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["lint", "style", "bench"],
+    );
+    if let Some(bench) = fake.manifest.tools.get_mut(2) {
+        bench.groups = vec![Group("perf".into())];
+    }
+    let base = Scenario {
+        manifest: std::sync::Arc::new(fake),
+        tools: std::sync::Arc::new(
+            crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 0, LOG)
+                .answering("style", 0, LOG)
+                .answering("bench", 0, LOG),
+        ),
+        sarif: std::sync::Arc::new(reading(
+            LOG,
+            vec![crate::outbound::sarif::fixtures::fake::result(
+                "src/a.rs", 1,
+            )],
+        )),
+        ..scenario()
+    };
+    let _first = use_case(&base).check(request())?;
+    let _accepted = up(&base)
+        .up(up_request(Selectors::default()))
+        .expect("accept all findings");
+    // Now all three tools report clean (resolved); judging unselected tools would report extra resolved records.
+    let clean = Scenario {
+        sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+        ..base
+    };
+    let single = use_case(&clean).check(CheckRequest {
+        tools: vec![ToolId("lint".into())],
+        ..request()
+    })?;
+    let single_ran: Vec<&str> = single.runs.iter().map(|run| &*run.run.tool.0).collect();
+    let pair = use_case(&clean).check(CheckRequest {
+        tools: vec![ToolId("lint".into()), ToolId("style".into())],
+        ..request()
+    })?;
+    let pair_ran: Vec<&str> = pair.runs.iter().map(|run| &*run.run.tool.0).collect();
+    let empty = use_case(&clean).check(CheckRequest {
+        groups: Groups::Only(vec![Group("lint".into())]),
+        tools: vec![ToolId("bench".into())],
+        ..request()
+    })?;
+    Ok(format!(
+        "single: {} ({} resolved, {} stale); pair: {} ({} resolved); empty-intersection: {} runs",
+        single_ran.join("+"),
+        single.outcome.resolved.len(),
+        single.outcome.stale.len(),
+        pair_ran.join("+"),
+        pair.outcome.resolved.len(),
+        empty.runs.len()
+    ))
+}
+
+/// Verifies `CheckMode::Plan` resolves `RUN`/`SKIP` reasons without executing any tools or writing any locks.
+fn plan_selection_check() -> Result<String, Failure> {
+    use super::types::{CheckMode, PlanDecision, RunReason, SkipReason};
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Fix, Group, Groups, Manifest, Output, Pin, Seconds, Tool,
+    };
+    use asymptote_values::domain::violations::types::{RepoPath, ToolId};
+    let make = |id: &str, group: &str, target: Target| Tool {
+        id: ToolId(id.into()),
+        run: Argv(vec![Argument(id.into())]),
+        fix: Fix::Absent,
+        groups: vec![Group(group.into())],
+        output: Output::Sarif,
+        timeout: Seconds(60),
+        target,
+        tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
+    };
+    let manifest = crate::outbound::manifest::fixtures::fake::ManifestFake {
+        root: ProductRoot(super::fixtures::ROOT.into()),
+        manifest: Manifest {
+            asymptote: Pin::Unpinned,
+            tools: vec![
+                make("clippy", "lint", Target::Always),
+                make(
+                    "affected",
+                    "lint",
+                    Target::Glob(Pathspec("crates/a/**".into())),
+                ),
+                make("e2e", "lint", Target::Glob(Pathspec("e2e/**".into()))),
+                make("memory", "perf", Target::Glob(Pathspec("mem/**".into()))),
+            ],
+            members: Vec::new(),
+            hooks: Vec::new(),
+        },
+        written: std::sync::Mutex::default(),
+    };
+    let mut changed_target_paths = std::collections::BTreeMap::new();
+    let _inserted = changed_target_paths.insert(
+        Pathspec("crates/a/**".into()),
+        RepoPath("crates/a/src/lib.rs".into()),
+    );
+    let repository = crate::outbound::repository::fixtures::fake::RepositoryFake {
+        changed_target_paths,
+        ..crate::outbound::repository::fixtures::fake::RepositoryFake::default()
+    };
+    let product = Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        repository: std::sync::Arc::new(repository),
+        ..scenario()
+    };
+    let format_entries = |entries: &[super::types::PlannedTool]| {
+        entries
+            .iter()
+            .map(|entry| {
+                let tag = match &entry.decision {
+                    PlanDecision::Run(RunReason::Untargeted) => "untargeted".to_owned(),
+                    PlanDecision::Run(RunReason::FullCheck) => "full".to_owned(),
+                    PlanDecision::Run(RunReason::MatchedPath(path)) => {
+                        format!("matched:{}", path.0)
+                    }
+                    PlanDecision::Run(RunReason::LockChanged) => "lock".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideGroups) => "out-groups".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideTools) => "out-tools".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideGroupsAndTools) => "out-both".to_owned(),
+                    PlanDecision::Skip(SkipReason::NoMatchedFiles) => "no-match".to_owned(),
+                    PlanDecision::Skip(SkipReason::Untargeted) => "skip-untargeted".to_owned(),
+                };
+                format!("{}={tag}", entry.tool.0)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let diff_plan = use_case(&product).check(CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        groups: Groups::Only(vec![Group("lint".into())]),
+        mode: CheckMode::Plan,
+        ..request()
+    })?;
+    let intersected = use_case(&product).check(CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        groups: Groups::Only(vec![Group("lint".into())]),
+        tools: vec![ToolId("affected".into())],
+        mode: CheckMode::Plan,
+        ..request()
+    })?;
+    Ok(format!(
+        "diff: {}; intersected: {}; ran {}; locks {}; saves {}",
+        format_entries(&diff_plan.planned),
+        format_entries(&intersected.planned),
+        product.tools.ran().len(),
+        product.lock.held().len(),
+        product
+            .store
+            .saves
+            .load(std::sync::atomic::Ordering::Relaxed)
+    ))
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {

@@ -12,6 +12,7 @@ use crate::outbound::bmf::fixtures::fake::BmfFake;
 use crate::outbound::check_store::fixtures::fake::CheckStoreFake;
 use crate::outbound::clock::fixtures::fake::ClockFake;
 use crate::outbound::digest::fixtures::fake::DigestFake;
+use crate::outbound::junit::fixtures::fake::JunitFake;
 use crate::outbound::lock::fixtures::fake::LockFake;
 use crate::outbound::manifest::fixtures::fake::ManifestFake;
 use crate::outbound::matching::fixtures::fake::MatchingFake;
@@ -42,6 +43,8 @@ pub struct Scenario {
     pub sarif: Arc<SarifFake>,
     /// Their Bencher Metric Format.
     pub bmf: Arc<BmfFake>,
+    /// Their `JUnit` reports.
+    pub junit: Arc<JunitFake>,
     /// Its files.
     pub sources: Arc<SourcesFake>,
     /// Fingerprints and digests.
@@ -68,6 +71,7 @@ pub fn scenario() -> Scenario {
             vec![result("src/a.rs", 1), result("src/a.rs", 2)],
         )),
         bmf: Arc::new(BmfFake::default()),
+        junit: Arc::new(JunitFake::default()),
         sources: Arc::new(SourcesFake::holding(&[(
             "src/a.rs",
             "fn a() {}\nfn b() {}\n",
@@ -128,6 +132,7 @@ pub fn use_case(scenario: &Scenario) -> CheckUseCaseImpl {
         tools: Arc::<ToolsFake>::clone(&scenario.tools),
         sarif: Arc::<SarifFake>::clone(&scenario.sarif),
         bmf: Arc::<BmfFake>::clone(&scenario.bmf),
+        junit: Arc::<JunitFake>::clone(&scenario.junit),
         lock: Arc::<LockFake>::clone(&scenario.lock),
         sources: Arc::<SourcesFake>::clone(&scenario.sources),
         digest: Arc::<DigestFake>::clone(&scenario.digest),
@@ -144,6 +149,9 @@ pub fn request() -> CheckRequest {
         against: Against::Lock,
         fixing: Fixing::Report,
         groups: Groups::All,
+        tools: Vec::new(),
+        writing: crate::domain::ratchet::types::Writing::Write,
+        mode: super::types::CheckMode::Run,
     }
 }
 
@@ -213,6 +221,7 @@ pub fn up_request(
 pub fn down_request() -> crate::inbound::use_cases::down::types::DownRequest {
     crate::inbound::use_cases::down::types::DownRequest {
         start: ProductRoot(ROOT.into()),
+        tools: Vec::new(),
         writing: crate::domain::ratchet::types::Writing::Write,
     }
 }
@@ -500,6 +509,7 @@ pub fn improving() -> Scenario {
         groups: vec![Group("perf".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
     });
     Scenario {
         manifest: Arc::new(fake),
@@ -638,6 +648,7 @@ pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
         against: Against::Lock,
         perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
         failed_fixes: Vec::new(),
+        planned: Vec::new(),
     }
 }
 
@@ -673,7 +684,7 @@ fn disk_repo(
 
 /// Builds a real-adapter `check` use case bound to `root`.
 fn disk_check(root: &std::path::Path) -> CheckUseCaseImpl {
-    use crate::outbound::{bmf, check_store, digest, lock, manifest, sarif, sources, tools};
+    use crate::outbound::{bmf, check_store, digest, junit, lock, manifest, sarif, sources, tools};
     let product = ProductRoot(root.display().to_string().into());
     let repo = disk_repo(&product);
     CheckUseCaseImpl::new(CheckPorts {
@@ -687,6 +698,7 @@ fn disk_check(root: &std::path::Path) -> CheckUseCaseImpl {
         )),
         sarif: Arc::new(sarif::factory::serde_sarif()),
         bmf: Arc::new(bmf::factory::json()),
+        junit: Arc::new(junit::factory::xml()),
         lock: Arc::new(lock::factory::toml(product.clone())),
         sources: Arc::new(sources::factory::disk(product)),
         digest: Arc::new(digest::factory::blake3()),
@@ -753,6 +765,7 @@ fn disk_down(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     });
     let _report = service.down(DownRequest {
         start: ProductRoot(root.display().to_string().into()),
+        tools: Vec::new(),
         writing: crate::domain::ratchet::types::Writing::Write,
     })?;
     Ok(())

@@ -76,7 +76,7 @@ output = "bmf"
 tolerance-percent = { peak-megabytes = 5 }
 ```
 
-The tool prints plain values and the tolerance is the tool's definition, written once. A run fails when even the low end of its range is above `best × (1 + percent / 100)`; a run within it passes and leaves the best as it is, and a run whose high end is below the best still lowers it. A measure the table does not name is held to its best exactly.
+The tool prints plain values and the tolerance is the tool's definition, written once. By default measures are lower-is-better: a run fails when even the low end of its range is above `best × (1 + percent / 100)`; a run within it passes and leaves the best as it is, and a run whose high end is below the best still lowers it. For measures where higher is better (such as coverage or throughput), list them in `higher-is-better = ["line-percent"]`: a run fails when even the high end of its range is below `max(0, best × (1 - percent / 100))` and rewrites the best upward when even the low end is above `best`. A measure `tolerance-percent` does not name is held to its best exactly.
 
 ### Groups
 
@@ -127,6 +127,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
 | `timeout-seconds` | How long the tool may run. Default 600. |
-| `tolerance-percent` | For a `bmf` tool: a table of measure name to how many whole percent over its best that measure may be before the run fails. Default 0 for every measure. |
+| `tolerance-percent` | For a `bmf` tool: a table of measure name to how many whole percent from its best that measure may move before the run fails. Default 0 for every measure. |
+| `higher-is-better` | For a `bmf` tool: a list of measure names whose higher values are better (floor ratchet). Unlisted measures default to lower-is-better. |
 
 Each selected tool executes its literal argument vector on every check. Braces in an argument reach the command unchanged.

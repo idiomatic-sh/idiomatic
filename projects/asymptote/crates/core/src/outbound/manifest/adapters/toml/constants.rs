@@ -10,10 +10,16 @@ pub(super) const HEADER: &str = "# The tools asymptote runs, each in one or more
 pub(super) const SARIF: &str = "sarif";
 /// The `output` a Bencher Metric Format tool names.
 pub(super) const BMF: &str = "bmf";
+/// The `output` a `JUnit` tool names.
+pub(super) const JUNIT: &str = "junit";
 /// How long a tool that names no timeout may run.
 pub(super) const TIMEOUT: u64 = 600;
 /// The segment of a path that names the directory it is in.
 pub(super) const CURRENT: &str = ".";
+/// Why a member pattern that is not relative to the workspace root is refused.
+pub(super) const OUTSIDE_ROOT: &str = "it is not a relative glob inside the workspace root";
+/// Why a member directory whose canonical path leaves the workspace root is refused.
+pub(super) const ESCAPES_ROOT: &str = "it escapes the workspace root";
 /// Why a member that matches no directory is refused.
 pub(super) const NO_DIRECTORY: &str = "it is no directory, or its glob matches none";
 /// Why a member with no manifest is refused.

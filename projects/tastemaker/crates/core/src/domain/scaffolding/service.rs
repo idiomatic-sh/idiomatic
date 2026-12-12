@@ -339,8 +339,8 @@ pub fn declaring(
 ) -> Declaring {
     let placed = placed_name(&entry.file, captures);
     if optionality(&entry.count) == Optionality::Required
-        && join(base, PathText(&unescaped(Template(&placed.0)).0))
-            .is_some_and(|path| declares(&path, at) == Declaring::Declares)
+        && let Ok(path) = join(base, PathText(&unescaped(Template(&placed.0)).0))
+        && declares(&path, at) == Declaring::Declares
     {
         Declaring::Declares
     } else {

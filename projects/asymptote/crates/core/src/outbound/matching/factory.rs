@@ -4,5 +4,5 @@
 /// The globset adapter.
 #[must_use]
 pub fn globset() -> impl crate::outbound::matching::interface::MatchingPort {
-    super::adapters::globset::adapter::MatchingGlobsetAdapter
+    super::adapters::globset::adapter::MatchingGlobsetAdapter::default()
 }

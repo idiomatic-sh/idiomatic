@@ -39,6 +39,9 @@ pub enum Format {
     /// A SARIF 2.1.0 log: `check` prints its findings as one, the text its answer holds; any other command prints
     /// its text.
     Sarif,
+    /// GitHub Actions workflow commands (`::error ...`): `check` prints inline PR annotations; any other command prints
+    /// its text.
+    Github,
     /// Nothing: `--quiet`, where the exit code is the answer.
     #[value(skip)]
     Quiet,
@@ -120,7 +123,7 @@ pub fn stream(
             Ok(())
         }
         Format::Terminal => pager::page_with(body),
-        Format::Json | Format::Markdown | Format::Sarif => {
+        Format::Json | Format::Markdown | Format::Sarif | Format::Github => {
             body(Box::new(std::io::BufWriter::new(anstream::stdout())));
             Ok(())
         }
@@ -230,7 +233,7 @@ fn print(format: Format, answer: &impl Encoded) -> std::io::Result<()> {
             .json(&mut stdout, Spacing::Compact)
             .and_then(|()| writeln!(stdout)),
         Format::Sarif => writeln!(stdout, "{answer}"),
-        Format::Markdown => stdout.write_all(markdown(answer).as_bytes()),
+        Format::Markdown | Format::Github => stdout.write_all(markdown(answer).as_bytes()),
     }?;
     stdout.flush()
 }

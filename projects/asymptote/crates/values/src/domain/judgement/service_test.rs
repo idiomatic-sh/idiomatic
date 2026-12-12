@@ -3,8 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use super::service::{compare, lowered, verdict};
-use super::types::{Failure as Ended, Inventory, Problem, Run, Status};
+use super::constants::{TAIL_BYTES, TAIL_LINES, TEST_DETAIL_BYTES, TEST_DETAIL_LINES};
+use super::service::{compare, lowered, tail, tail_or_stdout, test_detail, verdict};
+use super::types::{Failure as Ended, Inventory, Problem, Run, Status, Tail};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::operations::types::{Count, Day, Provenance, Reason, Record};
 use crate::domain::violations::types::{
@@ -29,6 +30,18 @@ enum Scene {
     Unkeyed,
     /// Both of the record's violations, moved to another file.
     Moved,
+    /// Non-empty stderr is kept even when stdout also has text.
+    TailKeepsStderr,
+    /// Empty stderr falls back to the last lines of stdout.
+    TailEmptyStderrUsesStdout,
+    /// Whitespace-only stderr falls back to stdout.
+    TailWhitespaceStderrUsesStdout,
+    /// Both stderr and stdout empty or whitespace-only produce an empty tail.
+    TailBothEmpty,
+    /// Huge single-line output is bounded from the end on a UTF-8 boundary.
+    TailBoundsHugeLine,
+    /// Per-test failure body is trimmed and bounded to compact line and byte limits.
+    TestDetailBounds,
 }
 
 /// `new/accepted/resolved/stale verdict`.
@@ -79,6 +92,42 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scene::Moved,
         expect: Expect::Value(String::new()),
     },
+    Case {
+        name: CaseName("tail_or_stdout_keeps_non_empty_stderr"),
+        word: Word::Succeeds,
+        input: || Scene::TailKeepsStderr,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("tail_or_stdout_falls_back_to_stdout_tail_when_stderr_is_empty"),
+        word: Word::Succeeds,
+        input: || Scene::TailEmptyStderrUsesStdout,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("tail_or_stdout_falls_back_to_stdout_when_stderr_is_whitespace_only"),
+        word: Word::Succeeds,
+        input: || Scene::TailWhitespaceStderrUsesStdout,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("tail_or_stdout_is_empty_when_both_streams_are_empty_or_whitespace"),
+        word: Word::Succeeds,
+        input: || Scene::TailBothEmpty,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("tail_bounds_a_huge_single_line_from_its_end_on_a_utf8_boundary"),
+        word: Word::Succeeds,
+        input: || Scene::TailBoundsHugeLine,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("test_detail_trims_and_bounds_body_to_compact_tail"),
+        word: Word::Succeeds,
+        input: || Scene::TestDetailBounds,
+        expect: Expect::Value(String::new()),
+    },
 ];
 
 fn key() -> Key {
@@ -126,7 +175,101 @@ fn tool(status: Status, inventory: Inventory, reported: &[&str]) -> Run {
     }
 }
 
+fn tail_scene(scene: Scene) -> Option<Value> {
+    match scene {
+        Scene::TailKeepsStderr => {
+            let kept = tail_or_stdout(
+                &Tail("stderr detail\n".into()),
+                &Tail("stdout detail\n".into()),
+            );
+            Some(if &*kept.0 == "stderr detail" {
+                String::new()
+            } else {
+                kept.0.to_string()
+            })
+        }
+        Scene::TailEmptyStderrUsesStdout => {
+            let lines = (1_usize..=30_usize)
+                .map(|index| format!("line {index}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let kept = tail_or_stdout(&Tail(Box::default()), &Tail(lines.into()));
+            let count = kept.0.lines().count();
+            let starts = kept.0.lines().next() == Some("line 11");
+            let ends = kept.0.lines().last() == Some("line 30");
+            Some(if count == TAIL_LINES && starts && ends {
+                String::new()
+            } else {
+                kept.0.to_string()
+            })
+        }
+        Scene::TailWhitespaceStderrUsesStdout => {
+            let kept = tail_or_stdout(
+                &Tail("  \n\t \r\n ".into()),
+                &Tail("FAILED test_case - AssertionError\n".into()),
+            );
+            Some(if &*kept.0 == "FAILED test_case - AssertionError" {
+                String::new()
+            } else {
+                kept.0.to_string()
+            })
+        }
+        Scene::TailBothEmpty => {
+            let kept = tail_or_stdout(&Tail(" \n\t ".into()), &Tail("   \r\n".into()));
+            Some(kept.0.to_string())
+        }
+        Scene::TailBoundsHugeLine => {
+            let mut huge = "x".repeat(20_000_usize);
+            huge.push_str(&"é".repeat(5_000_usize));
+            huge.push_str("END_MARKER!");
+            let kept = tail(&Tail(huge.into()));
+            Some(
+                if kept.0.len() <= TAIL_BYTES
+                    && kept.0.starts_with('é')
+                    && kept.0.ends_with("END_MARKER!")
+                {
+                    String::new()
+                } else {
+                    format!(
+                        "len={} starts={} ends={}",
+                        kept.0.len(),
+                        kept.0.starts_with('é'),
+                        kept.0.ends_with("END_MARKER!")
+                    )
+                },
+            )
+        }
+        Scene::TestDetailBounds => {
+            let empty = test_detail(&Tail("  \n\t ".into()));
+            let lines = (1_usize..=20_usize)
+                .map(|index| format!("trace {index}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let kept = test_detail(&Tail(format!("\n{lines}\n  ").into()));
+            let ok = empty.0.is_empty()
+                && kept.0.lines().count() == TEST_DETAIL_LINES
+                && kept.0.len() <= TEST_DETAIL_BYTES
+                && kept.0.lines().last() == Some("trace 20");
+            Some(if ok {
+                String::new()
+            } else {
+                format!("empty={:?} kept={:?}", empty.0, kept.0)
+            })
+        }
+        Scene::Surplus
+        | Scene::Partly
+        | Scene::Retired
+        | Scene::Unlisted
+        | Scene::Failed
+        | Scene::Unkeyed
+        | Scene::Moved => None,
+    }
+}
+
 fn subject(scene: Input) -> Value {
+    if let Some(checked) = tail_scene(scene) {
+        return checked;
+    }
     let known = Fingerprinted::Known(Fingerprint(9));
     let (seen, runs, expected) = match scene {
         Scene::Surplus => (
@@ -172,6 +315,12 @@ fn subject(scene: Input) -> Value {
             tool(Status::Completed, Inventory::Undeclared, &["r"]),
             "0/2/0/0 Pass",
         ),
+        Scene::TailKeepsStderr
+        | Scene::TailEmptyStderrUsesStdout
+        | Scene::TailWhitespaceStderrUsesStdout
+        | Scene::TailBothEmpty
+        | Scene::TailBoundsHugeLine
+        | Scene::TestDetailBounds => return String::new(),
     };
     let mut violations = vec![violation(known); seen];
     if let Scene::Moved = scene {

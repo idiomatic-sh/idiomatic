@@ -3,7 +3,7 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::matching::interface::MatchingPort;
 use tastemaker_values::domain::selectors::types::{
-    Binding, Coverage, GlobIndex, PathRest, Spelling,
+    Binding, Coverage, GlobMatches, PathRest, Spelling,
 };
 
 /// A glob, with no expression, and a path it is asked about.
@@ -53,14 +53,15 @@ fn answer(adapter: &impl MatchingPort, (glob, path): Input) -> Result<Value, Fai
             tastemaker_values::domain::selectors::types::SetGlob(glob.into()),
         ])
         .map_err(|_refused| ())?;
-    let mut passing = Vec::new();
+    let mut passing = GlobMatches::default();
     set.passing(PathRest(path), &mut passing);
-    let together = if passing == [GlobIndex(1)] {
+    let together = if passing.0 == [1] {
         Coverage::Covered
     } else {
         Coverage::Uncovered
     };
-    if together == alone {
+    let fast = set.passes(PathRest(path));
+    if together == alone && fast == alone {
         Ok(alone)
     } else {
         Err(())

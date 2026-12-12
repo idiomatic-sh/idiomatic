@@ -3,9 +3,7 @@
 
 use super::errors::ManifestError;
 use super::types::{DefinitionText, EntryDraft};
-use tastemaker_values::domain::definitions::types::{
-    Definition, RuleFile, SpecFile, TemplateFile, WorkspaceFile,
-};
+use tastemaker_values::domain::definitions::types::{Definition, WorkspaceFile};
 use tastemaker_values::domain::files::types::FileText;
 use tastemaker_values::domain::packages::types::{DefinitionKind, Lock, PackageManifest};
 
@@ -21,29 +19,7 @@ pub trait ManifestPort:
     /// `Shape` when the text is not one.
     fn workspace_file(&self, text: &DefinitionText) -> Result<WorkspaceFile, ManifestError>;
 
-    /// A `spec.toml`; its owned entries name no package until the spec's release adopts them.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn spec(&self, text: &DefinitionText) -> Result<SpecFile, ManifestError>;
-
-    /// A `rule.toml`.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn rule(&self, text: &DefinitionText) -> Result<RuleFile, ManifestError>;
-
-    /// A `template.toml`, its content inline.
-    ///
-    /// # Errors
-    ///
-    /// `Shape` when the text is not one.
-    fn template(&self, text: &DefinitionText) -> Result<TemplateFile, ManifestError>;
-
-    /// The definition file of `kind`: a `rule.toml`, a `spec.toml` or a `template.toml`, read as `rule`, `spec` and
-    /// `template` read it.
+    /// The definition file of `kind`: a `rule.toml`, a `spec.toml` or a `template.toml`.
     ///
     /// # Errors
     ///
@@ -69,7 +45,11 @@ pub trait ManifestPort:
     fn lock(&self, text: &DefinitionText) -> Result<Lock, ManifestError>;
 
     /// The text of a `tastemaker.lock`.
-    fn lock_text(&self, lock: &Lock) -> DefinitionText;
+    ///
+    /// # Errors
+    ///
+    /// `Serialize` when the lock cannot be serialized.
+    fn lock_text(&self, lock: &Lock) -> Result<DefinitionText, ManifestError>;
 
     /// A `tastemaker.toml` as the repository holds it with one entry added, its layout kept.
     ///

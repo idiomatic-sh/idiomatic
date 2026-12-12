@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.3](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.2...idiomatic-sh-asymptote-v0.2.3) - 2026-12-12
+
+### Features
+
+- *(asymptote)* add deterministic dhat BMF memory-allocation gate ([#164](https://github.com/idiomatic-sh/idiomatic/pull/164))
+
+### Bug fixes
+
+- *(asymptote)* polish --root hints, --plan summary footer, and perf-only output ([#166](https://github.com/idiomatic-sh/idiomatic/pull/166))
+- *(asymptote)* harden matching cache, manifest members containment, and git hooks (M8) ([#172](https://github.com/idiomatic-sh/idiomatic/pull/172))
+- *(asymptote)* unify sources root containment, single target query, tools contract, and capped pipe drain ([#171](https://github.com/idiomatic-sh/idiomatic/pull/171))
+
+## [0.2.2](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.1...idiomatic-sh-asymptote-v0.2.2) - 2026-12-11
+
+### Features
+
+- *(asymptote)* add uniform --tool and --plan flags across check, up, and down ([#158](https://github.com/idiomatic-sh/idiomatic/pull/158))
+- *(asymptote)* add higher-is-better BMF measure direction ([#155](https://github.com/idiomatic-sh/idiomatic/pull/155))
+- *(asymptote)* add BMF delta/tolerance display and --format github annotations ([#153](https://github.com/idiomatic-sh/idiomatic/pull/153))
+- *(asymptote)* add fail-on-any junit structured test output format ([#148](https://github.com/idiomatic-sh/idiomatic/pull/148))
+
+### Bug fixes
+
+- *(asymptote)* fall back to stdout when failing exit-code tool has empty stderr ([#147](https://github.com/idiomatic-sh/idiomatic/pull/147))
+
 ## [0.2.1](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.0...idiomatic-sh-asymptote-v0.2.1) - 2026-12-11
 
 ### Bug fixes

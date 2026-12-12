@@ -5,27 +5,84 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::types::{
     Holding, Improvement, Measured, PerfOutcome, Regression, Spread, ToleranceKey, Unseeded,
 };
-use crate::domain::manifest::types::{Percent, Tool};
-use crate::domain::operations::types::{Count, Number, PerfKey, PerfRecord};
+use crate::domain::manifest::types::{Direction, Percent, Tool};
+use crate::domain::operations::types::{Count, MeasureKey, Number, PerfKey, PerfRecord};
 use crate::domain::violations::types::ToolId;
 
-/// How the run stands against `best`: `Greater` when even the low end of its spread is above the best raised by the
-/// `tolerance` (the best itself when it is none), `Less` when even the high end is below the best, `Equal` otherwise; a bound
-/// the tool did not report is the median.
+/// The failure threshold for `best` under `tolerance` and `direction`:
+/// for [`Direction::LowerIsBetter`], the ceiling `best * (1 + tolerance / 100)`;
+/// for [`Direction::HigherIsBetter`], the floor `max(0, best * (1 - tolerance / 100))`.
 #[must_use]
-pub fn standing_of(measurement: &Measured, best: Number, tolerance: Percent) -> std::cmp::Ordering {
-    let ceiling = best.0 * (1.0_f64 + f64::from(tolerance.0) / 100.0_f64);
+pub fn threshold(best: Number, tolerance: Percent, direction: Direction) -> Number {
+    let value = match direction {
+        Direction::LowerIsBetter => {
+            if tolerance.0 == 0_u32 {
+                best.0
+            } else {
+                let scaled = (best.0 * (100.0_f64 + f64::from(tolerance.0))) / 100.0_f64;
+                if scaled.is_finite() {
+                    scaled
+                } else {
+                    best.0 * (1.0_f64 + f64::from(tolerance.0) / 100.0_f64)
+                }
+            }
+        }
+        Direction::HigherIsBetter => {
+            if tolerance.0 >= 100_u32 {
+                0.0_f64
+            } else {
+                let raw = if tolerance.0 == 0_u32 {
+                    best.0
+                } else {
+                    let remaining = 100_u32 - tolerance.0;
+                    let scaled = (best.0 * f64::from(remaining)) / 100.0_f64;
+                    if scaled.is_finite() {
+                        scaled
+                    } else {
+                        best.0 * (f64::from(remaining) / 100.0_f64)
+                    }
+                };
+                if raw <= 0.0_f64 { 0.0_f64 } else { raw }
+            }
+        }
+    };
+    Number(value)
+}
+
+/// How the run stands against `best`: `Greater` when it regressed beyond `tolerance`, `Less` when even the conservative
+/// end of its spread improved past `best`, `Equal` otherwise; a bound the tool did not report is the median.
+#[must_use]
+pub fn standing_of(
+    measurement: &Measured,
+    best: Number,
+    tolerance: Percent,
+    direction: Direction,
+) -> std::cmp::Ordering {
+    let limit = threshold(best, tolerance, direction).0;
     let bound = |spread: Spread| match spread {
         Spread::Given(number) => number.0,
         Spread::Absent => measurement.value.0,
     };
     let (low, high) = (bound(measurement.lower), bound(measurement.upper));
-    if low > ceiling {
-        std::cmp::Ordering::Greater
-    } else if high < best.0 {
-        std::cmp::Ordering::Less
-    } else {
-        std::cmp::Ordering::Equal
+    match direction {
+        Direction::LowerIsBetter => {
+            if low > limit {
+                std::cmp::Ordering::Greater
+            } else if high < best.0 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        }
+        Direction::HigherIsBetter => {
+            if high < limit {
+                std::cmp::Ordering::Greater
+            } else if low > best.0 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        }
     }
 }
 
@@ -48,6 +105,44 @@ pub fn allowances(tools: &[Tool]) -> BTreeMap<ToleranceKey, Percent> {
         .collect()
 }
 
+/// The direction each tool's manifest states for each of its measures: unlisted measures default to
+/// [`Direction::LowerIsBetter`].
+#[must_use]
+pub fn directions(tools: &[Tool]) -> BTreeMap<ToleranceKey, Direction> {
+    tools
+        .iter()
+        .flat_map(|tool| {
+            tool.direction.iter().map(|(measure, direction)| {
+                (
+                    ToleranceKey {
+                        tool: tool.id.clone(),
+                        measure: measure.clone(),
+                    },
+                    *direction,
+                )
+            })
+        })
+        .collect()
+}
+
+/// The measures whose higher values are better: what the lock fold keeps the highest `best` for on
+/// concurrent settings so uncertainty fails closed.
+#[must_use]
+pub fn higher_is_better(tools: &[Tool]) -> BTreeSet<MeasureKey> {
+    tools
+        .iter()
+        .flat_map(|tool| {
+            tool.direction
+                .iter()
+                .filter(|&(_, dir)| *dir == Direction::HigherIsBetter)
+                .map(|(measure, _)| MeasureKey {
+                    tool: tool.id.clone(),
+                    measure: measure.clone(),
+                })
+        })
+        .collect()
+}
+
 /// The records whose tool completed (`ran`) and no longer reports them.
 #[must_use]
 pub fn resolved(measured: &[Measured], records: &[PerfRecord], ran: &[ToolId]) -> Vec<PerfRecord> {
@@ -59,15 +154,16 @@ pub fn resolved(measured: &[Measured], records: &[PerfRecord], ran: &[ToolId]) -
         .collect()
 }
 
-/// Judges `measured` against `records`: a run whose low end is above the best raised by its measure's tolerance in `allowed`
-/// (none, for a measure it does not name) is regressed, one whose high end is below the best improved, one with no record
-/// unseeded; a record of a tool in `ran` that reports it no longer is resolved.
+/// Judges `measured` against `records`, applying per-measure tolerances in `allowed` and directions in `oriented`
+/// (defaulting to 0% tolerance and [`Direction::LowerIsBetter`]); a record of a tool in `ran` that reports it no longer
+/// is resolved.
 #[must_use]
 pub fn judge(
     measured: &[Measured],
     records: &[PerfRecord],
     ran: &[ToolId],
     allowed: &BTreeMap<ToleranceKey, Percent>,
+    oriented: &BTreeMap<ToleranceKey, Direction>,
 ) -> PerfOutcome {
     let recorded: BTreeMap<&PerfKey, &PerfRecord> =
         records.iter().map(|record| (&record.key, record)).collect();
@@ -81,16 +177,19 @@ pub fn judge(
             });
             continue;
         };
-        // Only `up` raises a best: whatever its spread says, a check rewrites a best only to a lower value.
-        let tolerance = allowed
-            .get(&ToleranceKey {
-                tool: each.key.tool.clone(),
-                measure: each.key.measure.clone(),
-            })
-            .copied()
-            .unwrap_or_default();
-        let spread = standing_of(each, record.best, tolerance);
-        let standing = if value.0 < record.best.0 {
+        let policy_key = ToleranceKey {
+            tool: each.key.tool.clone(),
+            measure: each.key.measure.clone(),
+        };
+        let tolerance = allowed.get(&policy_key).copied().unwrap_or_default();
+        let direction = oriented.get(&policy_key).copied().unwrap_or_default();
+        // Only `up` accepts a regression: whatever its spread says, a check rewrites a best only to a strictly better median.
+        let spread = standing_of(each, record.best, tolerance, direction);
+        let strictly_better = match direction {
+            Direction::LowerIsBetter => value.0 < record.best.0,
+            Direction::HigherIsBetter => value.0 > record.best.0,
+        };
+        let standing = if strictly_better {
             spread
         } else {
             spread.max(std::cmp::Ordering::Equal)
@@ -99,10 +198,13 @@ pub fn judge(
             std::cmp::Ordering::Greater => outcome.regressed.push(Regression {
                 record: record.clone(),
                 value,
+                tolerance,
+                direction,
             }),
             std::cmp::Ordering::Less => outcome.improved.push(Improvement {
                 record: record.clone(),
                 value,
+                direction,
             }),
             std::cmp::Ordering::Equal => outcome.held = Count(outcome.held.0 + 1),
         }

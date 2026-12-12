@@ -15,9 +15,11 @@ asymptote check
   --hook <HOOK>
   --json
   --no-color
+  --plan
   --quiet -q
   --root <ROOT>
   --timings <TIMINGS>
+  --tool <TOOL>
   <PATH_OR_GLOB>
 asymptote up
   --at <PATH:LINE>
@@ -26,6 +28,7 @@ asymptote up
   --json
   --no-color
   --path <GLOB>
+  --plan
   --quiet -q
   --reason <REASON>
   --root <ROOT>
@@ -37,9 +40,11 @@ asymptote down
   --format <FORMAT>
   --json
   --no-color
+  --plan
   --quiet -q
   --root <ROOT>
   --timings <TIMINGS>
+  --tool <TOOL>
 asymptote init
   --dry-run -n
   --format <FORMAT>

@@ -97,4 +97,6 @@ pub enum Blindness {
     Dropped,
     /// Its rendered content answered none of the relations the comparison reads.
     Unanswered,
+    /// The target file could not be read from the repository.
+    Unreadable,
 }

@@ -25,16 +25,16 @@ ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with optional root, groups, and --diff <rev>.
+# The one command a job's checks are, with optional format, root, groups, and --diff <rev>.
 CHECK = re.compile(
-    r"asymptote check( --root [\w./-]+)?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?"
+    r'asymptote check( --format github)?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?'
 )
 # A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
 SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "GH_TOKEN", "INPUT_PRODUCT"}
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -138,16 +138,7 @@ def problems(workflow: dict) -> list[str]:
     found = []
     for name, job in jobs.items():
         positions = checks(job)
-        # Both checks use working-tree locks. Only the PR tests use --diff to select changed targets.
-        is_ratchet_plus_diff_tests = (
-            len(positions) == 2
-            and positions[1] == positions[0] + 1
-            and "lint,pr-clippy" in job["steps"][positions[0]]["run"]
-            and "lint,clippy" in job["steps"][positions[0]]["run"]
-            and 'pr-test --diff "origin/${BASE_REF:-main}"' in job["steps"][positions[1]]["run"]
-            and job["steps"][positions[1]].get("env", {}).get("BASE_REF") == "${{ github.base_ref }}"
-        )
-        if len(positions) > 1 and not is_ratchet_plus_diff_tests:
+        if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
             for pos in positions:
@@ -422,15 +413,17 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     for diffing in ("changes", "pull-request", "check-linux"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
-    # No raw `${{ github.base_ref }}` or `${{ inputs.product }}` interpolation inside any `run:` step of check.yml.
+    # No raw `${{ github.base_ref }}`, `${{ inputs.product }}`, or `${{ matrix.product }}` interpolation inside any `run:` step of check.yml.
     for job_name, defined in jobs.items():
         for step in defined.get("steps", []):
             cmd = str(step.get("run", ""))
             for expr in re.findall(r"\$\{\{.*?\}\}", cmd):
                 assert "github.base_ref" not in expr, f"check.yml:{job_name} interpolates github.base_ref directly in run:"
                 assert "inputs.product" not in expr, f"check.yml:{job_name} interpolates inputs.product directly in run:"
+                assert "matrix.product" not in expr, f"check.yml:{job_name} interpolates matrix.product directly in run:"
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # runs --profile pr-rust --no-build, judges lint,pr-clippy (or lint,clippy on main) against the working-tree lock, and runs pr-test with quoted BASE_REF on PRs.
+    # runs --profile pr-rust --no-build, and ends in one `asymptote check` call (PR `pr --diff "origin/${BASE_REF:-main}"` with
+    # quoted BASE_REF and PRODUCT via env, or `lint,clippy,pr-main` on main/dispatch).
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -438,21 +431,17 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
-    assert (
-        "asymptote check --root projects/${{ matrix.product }} --groups "
-        "${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}"
-    ) in linux_runs
-    expected_test_run = (
-        "asymptote check --root projects/${{ matrix.product }} --groups "
-        "${{ github.event_name == 'pull_request' && 'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main' }}"
+    expected_check_run = (
+        'asymptote check --format github --root "projects/$PRODUCT" --groups '
+        "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
     )
-    test_step = next(step for step in linux_steps if step.get("run") == expected_test_run)
-    lint_step = linux_steps[linux_steps.index(test_step) - 1]
-    assert lint_step.get("id") == "product_lint"
-    assert test_step.get("if") == "${{ !cancelled() && (steps.product_lint.outcome == 'success' || steps.product_lint.outcome == 'failure') }}"
-    assert not lint_step.get("continue-on-error")
-    assert not test_step.get("continue-on-error")
-    assert test_step.get("env") == {"BASE_REF": "${{ github.base_ref }}"}
+    check_steps = [step for step in linux_steps if "asymptote check" in step.get("run", "")]
+    assert len(check_steps) == 1
+    assert check_steps[0].get("run") == expected_check_run
+    assert check_steps[0].get("env") == {"BASE_REF": "${{ github.base_ref }}", "PRODUCT": "${{ matrix.product }}"}
+    assert [step["run"] for step in jobs["pull-request"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root . --groups pull-request"
+    ]
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -481,7 +470,13 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         "release-dylint",
         "release-hack",
         "release-resolution",
+        "nightly-32bit",
     } <= groups
+    ryo_linux = next(row for row in rows if row["label"] == "ryo-linux")
+    assert "nightly-32bit" in ryo_linux["group"].split(",")
+    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root ${{ matrix.root }} --groups ${{ matrix.group }}"
+    ]
     # No product currently declares [workspace.metadata.api] package, so no wasted macOS api row is scheduled.
     assert not any(row["group"] == "api" for row in rows)
 
@@ -537,7 +532,7 @@ def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
     root = jobs["root"]
     assert root.get("if") == READY and "needs" not in root
     assert [step["run"] for step in root["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --root . --groups repository,repository-check"
+        "asymptote check --format github --root . --groups repository,repository-check"
     ]
     root_groups = {g for tool in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"] for g in tool["groups"]}
     assert {"repository", "repository-check", "repository-nightly", "pull-request"} <= root_groups
@@ -550,18 +545,23 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     jobs = workflow["jobs"]
     dispatch_runs = [step["run"] for step in jobs["dispatch"]["steps"] if "run" in step]
-    assert dispatch_runs == [
-        "uv run ci/dispatch/command.py --commit ${{ github.event.workflow_run.head_sha }} --products '${{ needs.tag.outputs.products }}'"
-    ]
+    assert dispatch_runs == ['uv run ci/dispatch/command.py --commit="$COMMIT" --products="$PRODUCTS"']
+    (dispatching,) = [step for step in jobs["dispatch"]["steps"] if "ci/dispatch/command.py" in step.get("run", "")]
+    assert dispatching["env"] == {
+        "COMMIT": "${{ github.event.workflow_run.head_sha }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "PRODUCTS": "${{ needs.tag.outputs.products }}",
+    }
     publish = jobs["publish"]
     publish_runs = [step["run"] for step in publish["steps"] if "run" in step and not SETUP.fullmatch(step["run"].strip())]
     assert publish_runs == [
-        "uv run ci/release/command.py --dist dist --product ${{ matrix.product }} ${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" ${{ env.PUBLISH == \'true\' && \'--publish\' || \'--dry-run\' }}'
     ]
     (uploading,) = [step for step in publish["steps"] if "ci/release/command.py" in step.get("run", "")]
     assert uploading["env"] == {
         "CARGO_REGISTRY_TOKEN": "${{ env.PUBLISH == 'true' && steps.crates-io.outputs.token || '' }}",
         "GH_TOKEN": "${{ github.token }}",
+        "PRODUCT": "${{ matrix.product }}",
     }
     assert "secrets." not in read(DIRECTORY / "release.yml")
     assert publish["environment"] == "release" and "RELEASE_MAINTAINER" in publish["env"]["PUBLISH"]
@@ -572,6 +572,9 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
 def test_a_hand_release_asks_each_product_only_the_groups_it_declares() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     assert workflow["jobs"]["check"]["strategy"]["matrix"]["include"] == HAND_ROWS
+    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root ${{ matrix.root || format('projects/{0}', inputs.product) }} --groups ${{ matrix.group }}"
+    ]
     assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
         "uv run ci/groups/command.py --product ${{ inputs.product }} --rows"
     ]
@@ -613,7 +616,7 @@ def test_a_hand_run_opens_one_product_s_release_pull_request_after_its_lint_and_
     jobs = workflow["jobs"]
     assert set(jobs) == {"check", "release_pr"}
     assert [step["run"] for step in jobs["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --root projects/${{ inputs.product }} --groups lint"
+        "asymptote check --format github --root projects/${{ inputs.product }} --groups lint"
     ]
     assert "secrets." not in read(DIRECTORY / "release-pr.yml")
     for name in PRODUCTS:
@@ -668,6 +671,17 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         if "languages/adapters/" not in manifest.as_posix() and not manifest.as_posix().endswith("edges/cli/Cargo.toml")
     }
     assert sorted(packages - filtered) == []
+    check_32bit = by_id["check-32bit"]
+    assert check_32bit["groups"] == ["nightly-32bit"]
+    check_32bit_cmd = " ".join(check_32bit["run"])
+    for flag in ("set -euo pipefail", "--target wasm32-unknown-unknown", "--locked", "--all-features", "--lib"):
+        assert flag in check_32bit_cmd
+    checked_32bit_packages = set(re.findall(r"(?:^|\s)-p\s+([\w-]+)", check_32bit_cmd))
+    kernel_packages = {
+        tomllib.loads(read(manifest))["package"]["name"]
+        for manifest in sorted((ROOT / "projects/ryo/crates/kernel").glob("**/Cargo.toml"))
+    }
+    assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
     assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
@@ -684,32 +698,57 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert retired not in by_id, retired
     # Every product wires `test-affected` as its single nextest runner in `pr-test`, a uniform full-workspace
     # `test-main` in `pr-main`, and `pr-clippy` for PR clippy (skipping heavy benches on products that have them).
-    expected_main_run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+    expected_main_run = [
+        "python3",
+        "../../ci/scripts/checks/junit_run.py",
+        "nextest",
+        "--workspace",
+        "--locked",
+        "--all-features",
+        "--no-tests=fail",
+    ]
+    expected_default_run = [
+        "cargo",
+        "nextest",
+        "run",
+        "--workspace",
+        "--locked",
+    ]
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
+        assert {"lint", "pr"} <= set(product_tools["cargo-machete"]["groups"]), product
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         expected_main_tools = ["test-main"]
         if product == "ryo":
             for tool_id in ("port-contracts", "component-replays", "component-timings"):
                 tool = product_tools[tool_id]
-                assert {"pr-main", "pr-test"} <= set(tool["groups"])
+                assert {"pr", "pr-main", "pr-test"} <= set(tool["groups"])
                 assert "target" not in tool
                 script = tool_id.replace("-", "_")
                 assert tool["run"] == ["python3", f"../../ci/scripts/checks/{script}.py"]
                 expected_main_tools.append(tool_id)
         assert pr_main_tools == expected_main_tools, (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
+        assert product_tools["test-main"]["output"] == "junit", product
         assert "target" not in product_tools["test-main"], product
         affected_tool = product_tools["test-affected"]
-        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py"], product
+        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"], product
+        assert affected_tool["output"] == "junit", product
         assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
         assert "target" not in affected_tool, product
+        assert product_tools["test-default"]["run"] == expected_default_run, product
         pr_test_nextest = [
             tid for tid, t in product_tools.items() if "pr-test" in t["groups"] and ("nextest" in " ".join(t["run"]) or tid == "test-affected")
         ]
         assert pr_test_nextest == ["test-affected"], (product, pr_test_nextest)
         pr_clippy_tools = [t for t in product_tools.values() if "pr-clippy" in t["groups"]]
         assert len(pr_clippy_tools) == 1, product
+        assert [tid for tid, t in product_tools.items() if "clippy" in t["groups"]] == ["cargo-clippy"], product
+        for tid, tool in product_tools.items():
+            in_pr_subgroups = bool(set(tool["groups"]) & {"lint", "pr-clippy", "pr-test"})
+            assert ("pr" in tool["groups"]) == in_pr_subgroups, (product, tid)
+            if "lint" in tool["groups"] or "pr-clippy" in tool["groups"]:
+                assert "target" not in tool, (product, tid)
         if product in ("ryo", "tastemaker"):
             assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
             assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product
@@ -721,6 +760,9 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
         assert small_tools["test-core"]["groups"] == ["check"], small
         assert small_tools["test-cli"]["groups"] == ["check"], small
+    asymptote_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}["cargo-machete"]
+    tastemaker_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}["cargo-machete"]
+    assert tastemaker_machete["run"] == asymptote_machete["run"]
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:

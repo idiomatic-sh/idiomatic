@@ -162,6 +162,15 @@ pub struct BenchmarkName(pub Box<str>);
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MeasureName(pub Box<str>);
 
+/// A tool and measure name, across all benchmarks: keys per-measure fold policies such as `higher-is-better`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MeasureKey {
+    /// The tool.
+    pub tool: ToolId,
+    /// The measure.
+    pub measure: MeasureName,
+}
+
 /// What a perf record is for: one measure of one benchmark of one tool.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PerfKey {

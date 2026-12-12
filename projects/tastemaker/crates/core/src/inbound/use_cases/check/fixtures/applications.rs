@@ -81,34 +81,35 @@ pub fn workspace_of(root: &str, spec: &str, files: &[&str]) -> LoadedWorkspace {
         local_packages: Vec::new(),
     });
     while let Some(wanted) = next(&mut loading) {
-        match &*wanted.file.0 {
-            file if file.ends_with("rule.toml") => rule_read(
-                &mut loading,
-                &wanted,
-                manifest
-                    .rule(&DefinitionText(RULE.into()))
-                    .expect("the rule reads"),
-            ),
-            file if file.ends_with("spec.toml") => {
-                let problems = spec_read(
-                    &mut loading,
-                    &wanted,
-                    manifest
-                        .spec(&DefinitionText(spec.into()))
-                        .expect("the spec reads"),
-                );
+        let definition = manifest
+            .definition(
+                wanted.release.kind,
+                &DefinitionText(
+                    match wanted.release.kind {
+                        tastemaker_values::domain::packages::types::DefinitionKind::Rule => RULE,
+                        tastemaker_values::domain::packages::types::DefinitionKind::Spec => spec,
+                        tastemaker_values::domain::packages::types::DefinitionKind::Template => {
+                            TEMPLATE
+                        }
+                    }
+                    .into(),
+                ),
+            )
+            .expect("the definition reads");
+        match definition {
+            tastemaker_values::domain::definitions::types::Definition::Rule(rule) => {
+                rule_read(&mut loading, &wanted, rule);
+            }
+            tastemaker_values::domain::definitions::types::Definition::Spec(spec_file) => {
+                let problems = spec_read(&mut loading, &wanted, spec_file);
                 assert!(
                     problems.is_empty(),
                     "the fixture spec has no variable problems"
                 );
             }
-            _ => template_read(
-                &mut loading,
-                &wanted,
-                manifest
-                    .template(&DefinitionText(TEMPLATE.into()))
-                    .expect("the template reads"),
-            ),
+            tastemaker_values::domain::definitions::types::Definition::Template(template) => {
+                template_read(&mut loading, &wanted, template);
+            }
         }
     }
     finish(loading).workspace
