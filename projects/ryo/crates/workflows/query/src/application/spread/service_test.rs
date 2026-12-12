@@ -209,13 +209,22 @@ where
     build_service_with_budget(scheduler, UnboundedBudget::new(Off), recorder)
 }
 
+/// Resolve the relation through the same catalog used to shape the prepared base.
+fn file_package_name() -> RelationName {
+    RelationName::from(<&str>::from(CatalogService.name(Relation::FilePackage)).to_owned())
+}
+
 /// Builds one admitted cross-file [`LoadEntry`] for `rule` from `prepared`.
 fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedProgram) -> LoadEntry {
     LoadEntry {
         rule,
         result: Ok(AdmittedRule {
             plan: prepared,
-            bases: Box::new([]),
+            bases: Box::from([ryo_programs::ProgramBase {
+                name: file_package_name(),
+                input: RelationInput::from(0_u32),
+                node: ryo_operators::PlanNodeId::from(0_u32),
+            }]),
             hosted: Box::new([]),
             admission: Admission {
                 file_cells: HostFiles::Unkeyed,
@@ -228,7 +237,7 @@ fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedPro
                 RuleCoverage {
                     emit: StepScope::CrossFile,
                     frontiers: Box::new([]),
-                    reads: Box::new([]),
+                    reads: Box::from([file_package_name()]),
                     negative_file: Box::new([]),
                     negative_project: Box::new([]),
                 },
@@ -298,7 +307,7 @@ fn build_two_group_programs() -> Programs {
         })
         .collect();
     let relations = vec![PlanRelation {
-        name: RelationName::from("project.file-package".to_owned()),
+        name: file_package_name(),
         source: RelationSource::Catalog(Relation::FilePackage),
         shape: Shape::from(cols),
     }];
@@ -352,6 +361,24 @@ fn build_two_group_programs() -> Programs {
     programs(frozen, absent, vec![plan], entries)
 }
 
+/// A completed scheduler invocation can still contain per-rule refusals.
+fn assert_complete_spread(answers: &ryo_engine::CrossFileAnswers<MinimalStore>) {
+    assert!(answers.unread.is_empty());
+    assert_eq!(answers.dependencies.len(), answers.rules.len());
+    for (dep, rule) in answers.dependencies.iter().zip(&answers.rules) {
+        assert_eq!(dep.request, rule.request);
+        assert!(dep.consulted.is_empty() && dep.observed.is_empty());
+    }
+    for result in &answers.rules {
+        assert!(
+            matches!(&result.answer, ryo_engine::RuleAnswer::Empty { partial } if partial.is_empty())
+                && result.skipped.is_empty()
+                && result.partial.is_empty(),
+            "a completed shard must deliver the expected complete answer, got {result:?}",
+        );
+    }
+}
+
 /// Runs a non-empty two-group cross-file batch through `service`.
 fn run_two_groups<S, B>(
     service: &CrossFileService<SpreadTestEnv<S, B>>,
@@ -365,10 +392,11 @@ where
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let observe = EmptyProject::default();
-    let inv = vec![
-        FilePath::from("src/alpha.txt".to_owned()),
+    let paths = crate::SortedPaths::from(vec![
         FilePath::from("src/beta.txt".to_owned()),
-    ];
+        FilePath::from("src/alpha.txt".to_owned()),
+    ]);
+    let inv = paths.as_ref();
     let inv_files: Vec<RequestFile<'_>> = inv
         .iter()
         .enumerate()
@@ -414,7 +442,7 @@ where
                 root: &root,
                 authority: ProjectAuthority::Given,
                 root_check: ProjectRoot::Usable,
-                inventory: &inv,
+                inventory: inv,
                 scope: &scope,
                 given_inventory: &given,
                 observe: &observe,
@@ -431,7 +459,7 @@ where
                 root: &root,
                 authority: ProjectAuthority::Given,
                 root_check: ProjectRoot::Usable,
-                inventory: &inv,
+                inventory: inv,
                 scope: &scope,
                 given_inventory: &given,
                 observe: &observe,
@@ -528,6 +556,10 @@ fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_schedule
     );
     let serial_ans =
         run_two_groups(&serial_svc, &loaded).expect("serial two-group spread succeeds");
+    for answers in [&rayon_ans, &serial_ans] {
+        assert_eq!(answers.rules.len(), 2_usize);
+        assert_complete_spread(answers);
+    }
     let serial_order: Vec<(u32, u32)> = serial_ans
         .rules
         .iter()
@@ -606,10 +638,11 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
     let observe = EmptyProject::default();
-    let inv = vec![
-        FilePath::from("src/alpha.txt".to_owned()),
+    let paths = crate::SortedPaths::from(vec![
         FilePath::from("src/beta.txt".to_owned()),
-    ];
+        FilePath::from("src/alpha.txt".to_owned()),
+    ]);
+    let inv = paths.as_ref();
     let inv_files: Vec<RequestFile<'_>> = inv
         .iter()
         .enumerate()
@@ -648,7 +681,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
                 root: &root,
                 authority: ProjectAuthority::Given,
                 root_check: ProjectRoot::Usable,
-                inventory: &inv,
+                inventory: inv,
                 scope: &scope,
                 given_inventory: &given,
                 observe: &observe,
@@ -681,6 +714,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
             &mut retained,
         )
         .expect("cross-file spread succeeds");
+    assert_complete_spread(&ans);
     let order = ans
         .rules
         .iter()
