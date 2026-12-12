@@ -1,3 +1,7 @@
+# 0.2.4
+
+Require every outbound adapter to run its own port contract directly from an active test.
+
 # 0.2.3
 
 Apply language 0.5.9 to every provider. Each executable vocabulary service still needs independent replay coverage.

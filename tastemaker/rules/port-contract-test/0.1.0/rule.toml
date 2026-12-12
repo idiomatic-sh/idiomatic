@@ -1,0 +1,106 @@
+description = "Every outbound adapter has its own active test calling its port's shared behavior checker."
+why = "Starting from the adapter catches a deleted test. A sibling adapter, a different port, an ignored test or an unused helper cannot cover this implementation."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let adapters = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter.rs", captures=["base","port","member"]);
+let tests = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter_test.rs", captures=["base","port","member"]);
+let pairs = select a.path as path, t.path as file, a.port as port from adapters as a join tests as t on a.base = t.base and a.port = t.port and a.member = t.member;
+let imports = select file, target, binding from "static-import";
+let calls = select file, target, owner, occurrence from "static-call";
+let imported = select c.file as file, c.owner as owner, c.occurrence as occurrence, i.target as target from calls as c join imports as i on c.file = i.file and c.target = i.binding;
+let candidates = union(left=calls, right=imported);
+let checks = capture(from=candidates, path="target", pattern="crate::outbound::{port}::fixtures::contract::check", captures=["port"]);
+let marked = select declaration from "decorates" where target = "test";
+let ignored = select declaration from "decorates" where target = "ignore";
+let active = antijoin(left=marked, right=ignored, left-on=["declaration"], right-on=["declaration"]);
+let invoked = select c.file as file, c.port as port, c.occurrence as occurrence from checks as c join active as a on c.owner = a.declaration;
+let subjects = select call from "call-argument" where position = 0;
+let exercising = select i.file as file, i.port as port from invoked as i join subjects as s on i.occurrence = s.call;
+let covered = select p.path as path from pairs as p join exercising as e on p.file = e.file and p.port = e.port;
+let missing = antijoin(left=adapters, right=covered, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "adapter {path} has no active test calling the shared {port} contract"
+help = "In this adapter's adapter_test.rs, call crate::outbound::{port}::fixtures::contract::check on the adapter or its constructor from a #[test]."
+
+[given]
+include = ["**/*.rs"]
+files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = "pub struct Memory;"
+
+[[scenarios]]
+id = "direct"
+scenario = "An active test calls the matching shared checker."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+
+[[scenarios]]
+id = "qualified"
+scenario = "A fully qualified call identifies the port without a use declaration."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+
+[[scenarios]]
+id = "alias"
+scenario = "A test imports the checker under a local alias."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check as verify;\n#[test] fn shared() { verify(&Memory); }"
+
+[[scenarios]]
+id = "group"
+scenario = "A grouped import can supply a constructor and sample."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::{check, Sample};\n#[test] fn shared() { check(|kit| Memory::new(kit), Sample); }"
+
+[[scenarios]]
+id = "absent"
+scenario = "Removing the entire test file does not remove the obligation."
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "wrong-port"
+scenario = "A different port has a checker with the same name."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::disk::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "sibling"
+scenario = "The test must belong to the selected adapter."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "other-crate"
+scenario = "An identical port in another crate cannot supply the test."
+given.files.'other/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "dead-helper"
+scenario = "A disconnected helper and another active test do not combine."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\nfn helper() { check(&Memory); } #[test] fn unrelated() { assert!(true); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "ignore"
+scenario = "An ignored test never runs in the ordinary suite."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[ignore]\n#[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "A checker needs an implementation argument."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A local checker with the same name is insufficient."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "fn check(_: &Memory) {} #[test] fn shared() { check(&Memory); }"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "brand-new"
+scenario = "Adding a new adapter discovers it without a spec edit."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
+given.files.'demo/src/outbound/cache/adapters/new/adapter.rs' = "struct New;"
+then.findings = [{ path = "demo/src/outbound/cache/adapters/new/adapter.rs" }]
