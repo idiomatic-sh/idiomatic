@@ -111,3 +111,51 @@ name = "nonword-mapping-key"
 comparison = "full"
 files = { "case.py" = "# \"app.setting\": 1,\n" }
 expected = []
+
+[[cases]]
+name = "closed-script-block"
+comparison = "full"
+files = { "case.py" = "# /// script\n# dependencies = [\n# ]\n# ///\n# x = 1\n" }
+expected = [{ "file" = "case.py", "start" = 42, "end" = 49, "rule" = "ERA001" }]
+
+[[cases]]
+name = "open-script-block"
+comparison = "full"
+files = { "case.py" = "# /// script\n# x = 1\n" }
+expected = [{ "file" = "case.py", "start" = 13, "end" = 20, "rule" = "ERA001" }]
+
+[[cases]]
+name = "interrupted-script-block"
+comparison = "full"
+files = { "case.py" = "# /// script\n# x = 1\n#bad\n# ///\n" }
+expected = [{ "file" = "case.py", "start" = 13, "end" = 20, "rule" = "ERA001" }]
+
+[[cases]]
+name = "script-block-blank-comment"
+comparison = "full"
+files = { "case.py" = "# /// script\n#\n# x = 1\n# ///\n" }
+expected = []
+
+[[cases]]
+name = "script-block-last-close"
+comparison = "full"
+files = { "case.py" = "# /// script\n# ///\n# x = 1\n# ///\n" }
+expected = []
+
+[[cases]]
+name = "script-block-windows-lines"
+comparison = "full"
+files = { "case.py" = "# /// script\r\n# x = 1\r\n# ///\r\n" }
+expected = []
+
+[[cases]]
+name = "script-block-indented"
+comparison = "full"
+files = { "case.py" = "if True:\n    # /// script\n    # x = 1\n    # ///\n    pass\n" }
+expected = [{ "file" = "case.py", "start" = 30, "end" = 37, "rule" = "ERA001" }]
+
+[[cases]]
+name = "script-tag-inside-a-string"
+comparison = "full"
+files = { "case.py" = "s = \"\"\"\n# /// script\n\"\"\"\n# x = 1\n# ///\n" }
+expected = [{ "file" = "case.py", "start" = 25, "end" = 32, "rule" = "ERA001" }]
