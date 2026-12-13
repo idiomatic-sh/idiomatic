@@ -16,6 +16,8 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 
 **Keep designs canonical and closed.** Only domain needs determine which features exist. A crate may have no collections. Once a collection exists its contract, items and proofs follow the spec. Never offer a choice of architecture, wiring path or test obligation.
 
+**Let related implementations evolve independently.** Use TM to repeat the required structure. Similar factories can stay local. Share Rust code only when it represents one concept with a common owner and a reason to change together. Before extracting it, name the invariant every consumer must preserve.
+
 **The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). Every crate exports one `pub mod factory;`. Each injectable component has a crate-private factory and a private implementation. A factory binds its direct inputs. Only the composition root chooses which implementations, settings and instruments to inject.
 
 **Check who can swap it.** If the external caller must choose an implementation, expose the required contract and typed inputs at the public boundary. Keep the implementation private. A private constructor alone supports only an internal swap. [Prove the swap](../interface-ownership/SKILL.md#prove-a-swap) from the intended caller.
