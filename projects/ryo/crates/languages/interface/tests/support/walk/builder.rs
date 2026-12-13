@@ -4,7 +4,7 @@ use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
 use crate::numbered_fake::BatchWalk;
 use ryo_language::walk::service::FillKeyService;
 use ryo_language::{
-    ByteSlice, Column, Count, HeapBytes, LanguageConnection, ParseMemoryError,
+    ByteSlice, Column, Count, HeapBytes, LanguageConnection, ParseMemory as _, ParseMemoryError,
     ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample, ParseMemoryService, SourcePath,
     TokenLinkColumn,
 };
