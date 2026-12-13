@@ -69,7 +69,7 @@ sha256 = "1b66af681ecbe0c77bd5a7ec35487a2330f598da95820514ae691e621c812327"
 "language.shapes.index" = "src/author/concepts/shapes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
-"language.project.candidates" = "src/author/concepts/project_context/service.rs"
+"language.project.candidates" = "src/author/concepts/candidate_inventory/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
 "language.token_words" = "src/author/concepts/symbol_table/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
@@ -393,9 +393,21 @@ counts = { entries = 5 }
 
 [[points]]
 operation = "language.project.resolve_manifests"
+point = "language.project.manifest_demand"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "language.project.resolve_manifests"
 point = "language.project.append"
 calls = 1
 counts = { entries = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.manifest_demand"
+calls = 2
+counts = {}
 
 [[points]]
 operation = "language.connection.fill_and_read"
