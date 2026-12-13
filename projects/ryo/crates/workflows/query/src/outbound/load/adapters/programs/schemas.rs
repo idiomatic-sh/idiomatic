@@ -5,9 +5,12 @@
 
 use super::concepts::frame_codec::service::FrameEnvelope;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
+use super::concepts::program_codec::types::AdmissionTags;
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
 use super::types::{EncodedPack, PackFrameFault, PackGroupKey};
+use super::types::{PackDecodeFault, PostcardEnvelope, VersionLabel};
 use crate::outbound::load::types::PackBuildIdentity;
+use ryo_programs::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
 
 use serde::{Deserialize, Serialize};
 
@@ -53,11 +56,41 @@ fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, PackFrameFaul
     Ok(LengthSchema(len))
 }
 
-/// Checksummed v1 postcard envelope.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::outbound::load) struct FrameSchema;
-impl FrameEnvelope for FrameSchema {
-    const HEADER: [u8; super::constants::VERSION_BYTES] = PACK_FILE_HEADER;
+impl TryFrom<AdmissionTags> for Admission {
+    type Error = PackDecodeFault;
+    fn try_from(tags: AdmissionTags) -> Result<Self, Self::Error> {
+        let [files_tag, slice_tag, inv_tag, layout_tag] = tags.0;
+        let file_cells = match files_tag.0 {
+            0_u8 => HostFiles::Keyed,
+            1_u8 => HostFiles::Unkeyed,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let sliced_host = match slice_tag.0 {
+            0_u8 => HostSlicing::Sliced,
+            1_u8 => HostSlicing::Unsliced,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let file_inventory = match inv_tag.0 {
+            0_u8 => InventoryNeed::Needed,
+            1_u8 => InventoryNeed::Unneeded,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let layout = match layout_tag.0 {
+            0_u8 => LayoutUse::Proved,
+            1_u8 => LayoutUse::Unproved,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        Ok(Admission {
+            file_cells,
+            sliced_host,
+            file_inventory,
+            layout,
+        })
+    }
+}
+
+impl FrameEnvelope for PostcardEnvelope {
+    const HEADER: VersionLabel = VersionLabel(PACK_FILE_HEADER);
     /// Serialize the postcard envelope and cover the complete header and payload with its checksum.
     fn frame_payload(
         &self,
@@ -68,7 +101,7 @@ impl FrameEnvelope for FrameSchema {
         let build_bytes = build.as_ref().as_bytes();
         let build_len = u64::try_from(build_bytes.len()).unwrap_or(u64::MAX);
         let estimated_len = PACK_CHECKSUM_BYTES
-            + Self::HEADER.len()
+            + Self::HEADER.0.len()
             + PACK_U64_BYTES
             + build_bytes.len()
             + GROUP_KEY_BYTES
@@ -77,7 +110,7 @@ impl FrameEnvelope for FrameSchema {
 
         let mut framed = Vec::with_capacity(estimated_len);
         framed.extend_from_slice(&[0_u8; PACK_CHECKSUM_BYTES]);
-        framed.extend_from_slice(&Self::HEADER);
+        framed.extend_from_slice(&Self::HEADER.0);
         framed.extend_from_slice(&build_len.to_le_bytes());
         framed.extend_from_slice(build_bytes);
         framed.extend_from_slice(&group_key.0);
@@ -110,10 +143,10 @@ impl FrameEnvelope for FrameSchema {
         if blake3::hash(body).as_bytes().as_slice() != checksum {
             return Err(PackFrameFault::ChecksumMismatch);
         }
-        let Some((magic, rest)) = body.split_at_checked(Self::HEADER.len()) else {
+        let Some((magic, rest)) = body.split_at_checked(Self::HEADER.0.len()) else {
             return Err(PackFrameFault::InvalidHeader);
         };
-        if magic != Self::HEADER.as_slice() {
+        if magic != Self::HEADER.0.as_slice() {
             return Err(PackFrameFault::InvalidHeader);
         }
 

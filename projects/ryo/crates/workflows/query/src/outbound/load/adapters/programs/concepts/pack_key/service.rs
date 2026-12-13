@@ -273,6 +273,16 @@ impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
             let rel_num = u64::try_from(usize::from(self.catalog.ordinal(supply.relation)))
                 .unwrap_or(u64::MAX);
             let _hasher = hasher.update(&rel_num.to_le_bytes());
+            // Custom catalogs can alias ordinals even when a plan never serializes
+            // the affected relation. Keep the declared identity in the address too.
+            // Canonical numbering is injective and retains the original v1 bytes.
+            if self.numbering.is_some() {
+                let identity = ryo_relations::catalog::service::ALL_RELATIONS
+                    .iter()
+                    .position(|relation| *relation == supply.relation)
+                    .unwrap_or(usize::MAX);
+                hash_len(hasher, Count::from(identity));
+            }
             let supply_tag = match supply.supply {
                 Supply::Embedded => 0_u8,
                 Supply::Filled => 1_u8,

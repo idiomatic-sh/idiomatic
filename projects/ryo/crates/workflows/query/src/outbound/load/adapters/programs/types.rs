@@ -105,3 +105,7 @@ pub(in crate::outbound::load) struct PackVersion {
     /// Encoded snapshot layout.
     pub payload: VersionLabel,
 }
+
+/// Checksummed postcard frame selected for v1 cache entries.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::outbound::load) struct PostcardEnvelope;

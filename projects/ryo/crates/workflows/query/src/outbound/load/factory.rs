@@ -87,7 +87,7 @@ where
             cache,
             PackKeyService::new(self.catalog.clone(), kit.clone()),
             FrameCodecService::new(
-                super::adapters::programs::schemas::FrameSchema,
+                super::adapters::programs::types::PostcardEnvelope,
                 self.codec_with(snapshots.clone()),
                 move |snapshot| snapshots.restore_programs(snapshot),
                 kit.clone(),

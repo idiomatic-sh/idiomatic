@@ -572,7 +572,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         }),
         AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
         MarkedFrame(FrameCodecService::new(
-            crate::outbound::load::adapters::programs::schemas::FrameSchema,
+            crate::outbound::load::adapters::programs::types::PostcardEnvelope,
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
             |snapshot| {
                 let _previous = restores.fetch_add(1, Ordering::SeqCst);
@@ -699,6 +699,26 @@ impl PackRelations for CollidingRelations {
     }
 }
 
+#[test]
+fn colliding_ordinals_cannot_alias_distinct_language_supplies() {
+    let keys = PackKeyService::new(CollidingRelations, Off);
+    let build = PackBuildIdentity::from(String::from("build-v1"));
+    let key = |relation| {
+        let mut language = sample_language();
+        language.supplies[0].relation = relation;
+        keys.compute_group_key(
+            V1,
+            &build,
+            &LoadGroup {
+                packs: &[],
+                hosted: &[],
+                languages: &[language],
+            },
+        )
+    };
+    assert_ne!(key(Relation::SyntaxTree), key(Relation::SyntaxChild));
+}
+
 /// An invalid ordinal must fail every active encoder without discarding the compilation.
 fn check_ordinal_failure<C>(catalog: C, group: LoadGroup<'_>, build: &PackBuildIdentity)
 where
@@ -757,7 +777,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
     assert!(!pack_file_path(&directory, canonical).exists());
     let ordinary = FrameCodecService::new(
-        crate::outbound::load::adapters::programs::schemas::FrameSchema,
+        crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
         |snapshot| {
             ryo_programs::ProgramSnapshotService::new(
