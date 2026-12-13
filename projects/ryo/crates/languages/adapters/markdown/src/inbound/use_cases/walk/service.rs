@@ -167,7 +167,7 @@ where
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::AnalyzedSource
             | Relation::FilePackage
@@ -276,7 +276,7 @@ where
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if matches!(
             kind_of(kind),
             Kind::Token(_)
@@ -303,9 +303,9 @@ where
         }
     }
 
-    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(instruments),
+            kinds: kind_names(&self.views.instruments),
             fields: FieldNames(fields().map(field_name).collect()),
             fixed: FixedNames(Vec::new()),
         }

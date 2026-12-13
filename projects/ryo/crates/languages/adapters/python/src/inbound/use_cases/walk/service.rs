@@ -494,7 +494,7 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         completeness_of(file.syntax.completeness)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         coverage_without_ports(relation)
     }
 
@@ -533,14 +533,14 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
 
-    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
-            kind_names(instruments),
-            LabelsService.vocabulary(instruments).names(),
+            kind_names(&self.ports),
+            LabelsService.vocabulary(&self.ports).names(),
         )
     }
 }
@@ -706,7 +706,7 @@ where
         completeness_of(file.ast.completeness)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         coverage_of(relation)
     }
 
@@ -761,14 +761,14 @@ where
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
 
-    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
-            kind_names(instruments),
-            LabelsService.vocabulary(instruments).names(),
+            kind_names(&self.ports.instruments),
+            LabelsService.vocabulary(&self.ports.instruments).names(),
         )
     }
 }

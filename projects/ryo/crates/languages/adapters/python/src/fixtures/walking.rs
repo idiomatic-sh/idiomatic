@@ -82,12 +82,12 @@ pub(crate) fn whole_demand(relation: Relation) -> Demand {
 ///
 /// Returns `FixedNamesError` if the language's fixed names are duplicated or empty.
 pub(crate) fn walk_words<W>(
-    _walk: &W,
+    walk: &W,
 ) -> Result<Dictionary<crate::fixtures::contract::QuietKit>, ryo_language::FixedNamesError>
 where
     W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
-    let names = W::vocabulary(&crate::fixtures::contract::QuietKit).fixed;
+    let names = walk.vocabulary().fixed;
     let _checked = CheckedNames::try_from(names.0.as_slice())?;
     let mut base_words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),

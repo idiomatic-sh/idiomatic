@@ -396,11 +396,11 @@ where
 }
 
 /// Vocabulary consistency between the walk and the linked language.
-fn name_differences<W>(_walk: &W) -> String
+fn name_differences<W>(walk: &W) -> String
 where
     W: WalkUseCase<Instruments = QuietKit>,
 {
-    let names = W::vocabulary(&QuietKit);
+    let names = walk.vocabulary();
     let mut found = String::new();
     if names.kinds.0.len() != usize::from(W::KIND_COUNT) || names.kinds.0.is_empty() {
         let _written: std::fmt::Result = writeln!(

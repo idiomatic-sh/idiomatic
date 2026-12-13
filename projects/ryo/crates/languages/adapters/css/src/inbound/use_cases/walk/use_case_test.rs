@@ -85,9 +85,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             Ok(count == kinds().count())
         }
         Given::Vocabulary => {
-            let names = <CssWalk<WalkPorts<SyntaxFake, QuietKit>, QuietKit> as Fillers>::vocabulary(
-                &QuietKit,
-            );
+            let names = walk().vocabulary();
             let kinds_ok = kinds().all(|kind| {
                 kind_of(kind_bits(kind)) == kind
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))

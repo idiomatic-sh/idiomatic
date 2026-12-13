@@ -665,7 +665,7 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
         completeness_of(file.table)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         coverage_of(relation)
     }
 
@@ -684,14 +684,14 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
 
-    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
-            kind_names(instruments),
-            FieldsService.vocabulary(instruments).names(),
+            kind_names(&self.ports),
+            FieldsService.vocabulary(&self.ports).names(),
         )
     }
 }
@@ -729,7 +729,7 @@ where
         completeness_of(file.table)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         coverage_of(relation)
     }
 
@@ -754,14 +754,14 @@ where
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
 
-    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
-            kind_names(instruments),
-            FieldsService.vocabulary(instruments).names(),
+            kind_names(&self.ports.instruments),
+            FieldsService.vocabulary(&self.ports.instruments).names(),
         )
     }
 }

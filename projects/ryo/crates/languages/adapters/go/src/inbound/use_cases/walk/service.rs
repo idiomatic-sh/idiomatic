@@ -325,7 +325,7 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
         file_completeness(file)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         go_coverage(relation)
     }
 
@@ -344,12 +344,12 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         go_spells(kind)
     }
 
-    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
-        go_vocabulary(kind_names(instruments))
+    fn vocabulary(&self) -> WalkVocabulary {
+        go_vocabulary(kind_names(&self.ports))
     }
 }
 
@@ -402,7 +402,7 @@ where
         file_completeness(&file.file)
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         go_coverage(relation)
     }
 
@@ -429,12 +429,12 @@ where
 
     /// Go renders no expression: it has none.
     /// An element that is a leaf holds its text as its word.
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         go_spells(kind)
     }
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
-    fn vocabulary(instruments: &impl ryo_language::Instruments) -> WalkVocabulary {
-        go_vocabulary(kind_names(instruments))
+    fn vocabulary(&self) -> WalkVocabulary {
+        go_vocabulary(kind_names(&self.ports.instruments))
     }
 }
