@@ -100,24 +100,26 @@ where
 /// Declares how a language reads a manifest relation from its derived project model.
 /// An optional third binding in `|input, symbols, worker|` borrows the instruments
 /// supplied by the linked project, including while evaluating the model expression.
+/// A declaration such as `Members<R: MemberReaders>` can refer to `R` in the
+/// derived type to borrow readers bound by the owning project.
 #[macro_export]
 macro_rules! reads {
     (
-        $item:ident => $relation:ty, manifests ($derived:ty)
+        $item:ident $(<$reader:ident: $contract:path>)? => $relation:ty, manifests ($derived:ty)
         |$input:ident, $symbols:ident| $($tail:tt)*
     ) => {
         $crate::reads! {
-            $item => $relation, manifests ($derived)
+            $item $(<$reader: $contract>)? => $relation, manifests ($derived)
             |$input, $symbols, _| $($tail)*
         }
     };
     (
-        $item:ident => $relation:ty, manifests ($derived:ty)
+        $item:ident $(<$reader:ident: $contract:path>)? => $relation:ty, manifests ($derived:ty)
         |$input:ident, $symbols:ident, $worker:tt|
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
-        impl $item {
+        impl $(<$reader: $contract>)? $item $(<$reader>)? {
             /// Invokes the declared manifest reader body when `$source` yields a derived model.
             fn __read<Worker>(
                 $worker: &Worker,
@@ -136,7 +138,7 @@ macro_rules! reads {
             }
         }
 
-        impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived, Kit>
+        impl<Kit: $crate::Instruments $(, $reader: $contract)?> $crate::ManifestRoute<$item $(<$reader>)?, $relation, $derived, Kit>
             for $crate::ManifestDispatcher<Kit>
         {
             #[inline]
@@ -148,13 +150,13 @@ macro_rules! reads {
             {
                 self.measure($crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )), || emit(&<$item as $crate::ManifestItem<Kit>>::READER));
+                )), || emit(&<$item $(<$reader>)? as $crate::ManifestItem<Kit>>::READER));
             }
         }
 
-        impl $crate::declared::Manifest for $item {}
+        impl $(<$reader: $contract>)? $crate::declared::Manifest for $item $(<$reader>)? {}
 
-        impl<Kit> $crate::ManifestItem<Kit> for $item where Kit: $crate::Instruments {
+        impl<Kit: $crate::Instruments $(, $reader: $contract)?> $crate::ManifestItem<Kit> for $item $(<$reader>)? {
             type Relation = $relation;
             type Derived = $derived;
 

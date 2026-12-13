@@ -243,3 +243,74 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
     assert_eq!(point.calls, 1);
     assert_eq!(point.counts["entries"], 2);
 }
+
+trait Members: Send + Sync + 'static {
+    fn target(&self, workspace: FileId) -> FileId;
+}
+
+struct RelativeMembers(u32);
+
+impl Members for RelativeMembers {
+    fn target(&self, workspace: FileId) -> FileId {
+        FileId::from(u32::from(workspace) + self.0)
+    }
+}
+
+struct ProjectMembers<R> {
+    workspace: FileId,
+    readers: R,
+}
+
+struct BoundMembers<R>(core::marker::PhantomData<fn() -> R>);
+
+crate::reads! {
+    BoundMembers<R: Members> => WorkspaceMember, manifests(ProjectMembers<R>) |input, _symbols|
+    model workspace: FileId = (Some(input.derived.workspace)) {
+        row {
+            workspace: value(*workspace),
+            package: value(input.derived.readers.target(*workspace)),
+        }
+    }
+}
+
+#[test]
+fn generic_manifest_item_borrows_the_readers_bound_for_this_project() {
+    let support = reads_manifests::<BoundMembers<RelativeMembers>, _>();
+    let SupportAnswer::Reads(reader) = support.as_answer() else {
+        panic!("bound item must be registered");
+    };
+    let request = ProjectRequest {
+        root: &RootPath::from("/repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: &ProjectSearchScope::Undeclared,
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[ryo_relations::Relation::WorkspaceMember],
+    };
+    let mut kept = KeptMembers::default();
+    for offset in [3, 7] {
+        let input = ManifestInput {
+            request: &request,
+            derived: &ProjectMembers {
+                workspace: FileId::from(2_u32),
+                readers: RelativeMembers(offset),
+            },
+        };
+        (reader.read)(
+            &instrumentation::Off,
+            &input,
+            &mut Symbols::default(),
+            &mut kept,
+        );
+    }
+    assert_eq!(
+        kept.rows,
+        [5, 9].map(|package: u32| WorkspaceMemberRow {
+            workspace: FileId::from(2_u32),
+            package: FileId::from(package)
+        })
+    );
+}
