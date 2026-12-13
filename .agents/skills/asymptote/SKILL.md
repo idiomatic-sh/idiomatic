@@ -7,7 +7,9 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 
 ## Run the same checks locally and in CI
 
-Use the pinned CLI and the tool IDs in the project manifest. Repeat `--tool` to focus on several checks during development. For a stacked PR, check the committed diff against its actual parent.
+Install the pinned CLI with `uv run --script tools/install.py --profile pull-request`. Use the tool IDs and groups in the project manifest. Repeat `--tool` to focus on several checks during development.
+
+For a stacked PR, set `PR_BASE` to the PR's base branch. Start with a clean working tree to reproduce CI.
 
 ```sh
 asymptote check --root projects/ryo --tool cargo-fmt --tool cargo-clippy
@@ -16,7 +18,7 @@ git fetch origin "$PR_BASE"
 asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
 ```
 
-Set `PR_BASE` to the PR's base branch before running these commands. Add `--plan` to inspect selection. A focused pass only covers the selected tools.
+Within the selected groups, `--diff "origin/$PR_BASE"` includes tools whose targets changed from the merge base to `HEAD`, tools whose lock records changed from the merge base to the working tree, and tools without targets. It judges results against the working-tree lock. Add `--plan` to inspect selection.
 
 ## How checks pass or fail
 
@@ -63,8 +65,8 @@ run = ["cargo", "test", "--locked"]
 
 ### Optional tool keys
 
-- `target` is one Git `:(glob)` relative to the manifest (Git pathspecs do **not** support `{a,b}` brace alternation — use separate patterns or a broader prefix instead). An untargeted check participates in full and revision checks. Explicit paths, `--diff working-tree`, and `--diff staged` select only checks with a matching target.
-- `output` accepts `"sarif"` for findings or `"bmf"` for measurements. Omit it for pass/fail commands.
+- `target` is one Git `:(glob)` relative to the manifest (Git pathspecs do **not** support `{a,b}` brace alternation — use separate patterns or a broader prefix instead). An untargeted check participates in full and revision checks. Explicit paths, `--diff working-tree`, and `--diff staged` select checks with matching targets or changed lock records.
+- `output` accepts `"sarif"` for findings, `"bmf"` for measurements or `"junit"` for test reports. Omit it for pass/fail commands.
 - `fix` is a literal command that `check --fix` runs before `run`.
 - `timeout-seconds` limits execution time and defaults to 600 seconds.
 - `tolerance-percent` maps each BMF measure name to a whole percentage over its recorded best. An unspecified measure has zero tolerance.
