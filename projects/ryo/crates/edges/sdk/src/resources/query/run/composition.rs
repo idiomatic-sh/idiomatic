@@ -39,6 +39,7 @@ use ryo_language::{
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
     ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, UnknownReasons,
 };
+use ryo_operators::run::service::WorkerStores;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
@@ -293,7 +294,7 @@ impl<U: QueryUseCase, K: Instruments> QueryUseCase for Measured<U, K> {
 }
 
 /// Concrete SDK store factory backed by `ryo_store`.
-type SdkStores<K> = Stores<ColumnPoolService<K>, K>;
+type SdkStores<K> = WorkerStores<Stores<ColumnPoolService<K>, K>>;
 
 /// Project rows and report partials through the same worker kit.
 type SdkProjector<I> = ryo_relations::form::service::FormService<
@@ -1235,7 +1236,7 @@ impl<K: Instruments> RunComposer<K> {
         let missing = SdkMissingContribution::new(disk_factory.clone());
         let closed_workers = shared_cache.closed_workers(pool.workers());
         let scheduler = pool.bind(self.kit.clone());
-        let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
+        let stores = worker_stores(self.kit.clone());
         let kernels = self.build_kernel_services();
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
         let SharedRunPorts {
@@ -1330,7 +1331,7 @@ impl<K: Instruments> RunComposer<K> {
         let closed_workers = pool.workers();
         let scheduler = pool.bind(self.kit.clone());
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
-        let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
+        let stores = worker_stores(self.kit.clone());
 
         let bind = BindService::<SdkBindEnv<K>>::new(
             kernels.lower,
@@ -1647,4 +1648,9 @@ impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
         Self::Instruments,
     >;
     type Instruments = K;
+}
+
+/// Bind the worker lifecycle and table pool to the same run.
+fn worker_stores<I: Instruments>(kit: I) -> SdkStores<I> {
+    WorkerStores::new(Stores::new(ColumnPoolService::new(kit.clone()), kit))
 }

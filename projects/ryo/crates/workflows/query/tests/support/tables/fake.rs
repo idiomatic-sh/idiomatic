@@ -338,3 +338,9 @@ impl StoreFactory for Store {
         Self
     }
 }
+
+impl ryo_operators::run::interface::WorkerFactory for Store {
+    fn open(&self, share: WorkerShare) -> ryo_operators::FileBuffers<Self::Store> {
+        self.worker(share).into()
+    }
+}

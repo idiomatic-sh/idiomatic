@@ -1,7 +1,7 @@
 //! Control the lifetime of file slots and request-wide memoized values.
 
 use crate::prepare::types::PlanNodeId;
-use crate::run::types::{FileBuffers, FrameColoring};
+use crate::run::types::FrameColoring;
 use ryo_table::Tables;
 
 /// Control the lifetime of file slots and request-wide memoized values.
@@ -24,5 +24,5 @@ pub trait WorkerFrame<S: Tables> {
     /// Protected nodes and request-wide constants are preserved.
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]);
     /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
-    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut FileBuffers<S>) -> R) -> R;
+    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
 }

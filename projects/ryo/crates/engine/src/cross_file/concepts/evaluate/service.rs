@@ -47,7 +47,7 @@ use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResul
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::RuleCut;
 use ryo_relations::Catalog;
-use ryo_table::{CellWord, Count, PackTables, StoreFactory, StoredRead as _, Tables, WorkerShare};
+use ryo_table::{CellWord, Count, PackTables, StoredRead as _, Tables, WorkerShare};
 use ryo_tree::{Line, LineColumn, Locate};
 use std::sync::Arc;
 
@@ -154,7 +154,7 @@ impl<F, Cat, Op, R, L, B, I, T, D> fmt::Debug for EvaluateService<F, Cat, Op, R,
 
 impl<F, Cat, Op, R, L, B, I, T, D> EvaluateService<F, Cat, Op, R, L, B, I, T, D>
 where
-    F: StoreFactory,
+    F: WorkerFactory,
     Cat: Catalog,
     Op: OperatorCatalog,
     R: Run<F::Store>,

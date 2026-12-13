@@ -16,6 +16,7 @@ use ryo_engine::{
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
 use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
+use ryo_operators::run::service::WorkerStores;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -50,7 +51,7 @@ use super::connections::{
 };
 
 /// Concrete store factory backed by `ryo_store`.
-type CliStores<I> = Stores<ColumnPoolService<I>, I>;
+type CliStores<I> = WorkerStores<Stores<ColumnPoolService<I>, I>>;
 /// Project rows and report partials through the same worker kit.
 type CliProjector<I> = ryo_relations::form::service::FormService<
     ryo_relations::cells::service::RowEncoder<I>,
@@ -658,7 +659,7 @@ where
         named,
     };
 
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = worker_stores(kit.clone());
     let locate = LocateService::new(kit.clone());
     let scan = build_scan(
         ScanBuildInputs {
@@ -775,4 +776,9 @@ where
     I: Instruments,
 {
     crate::output::RowWriter::new(ryo_relations::CellsService, document, kit)
+}
+
+/// Bind the worker lifecycle and table pool to the same run.
+fn worker_stores<I: Instruments>(kit: I) -> CliStores<I> {
+    WorkerStores::new(Stores::new(ColumnPoolService::new(kit.clone()), kit))
 }

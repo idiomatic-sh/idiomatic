@@ -61,7 +61,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// Creates the empty semantic tree required by cross-file evaluation.
     type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
     /// Table store factory creating one worker store per shard.
-    type Stores: StoreFactory + Send + Sync;
+    type Stores: ryo_operators::run::interface::WorkerFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.
     type Host: HostTables;
     /// Static catalog metadata.

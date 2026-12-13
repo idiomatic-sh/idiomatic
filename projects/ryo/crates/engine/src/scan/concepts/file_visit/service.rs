@@ -30,15 +30,13 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Coverage;
-use ryo_operators::run::interface::{WorkerFactory as _, WorkerFrame as _, WorkerTables as _};
+use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
 use ryo_relations::{Catalog, Expansions, NameRef, RelationLookup, Terms};
 use ryo_symbols::{Intern as _, TextBytes};
-use ryo_table::{
-    ByteSpan, CellWord, Count, PackTables, ReservedWords, StoreFactory, Tables, WorkerShare,
-};
+use ryo_table::{ByteSpan, CellWord, Count, PackTables, ReservedWords, Tables, WorkerShare};
 use ryo_tree::{KindBits, Line, LineColumn, Locate, Place, PlaceBytes, Presence};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -370,7 +368,7 @@ pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I> {
 
 impl<St, B, Sc, L, Cat, T, D, Tr, I> FileVisitService<St, B, Sc, L, Cat, T, D, Tr, I>
 where
-    St: StoreFactory,
+    St: WorkerFactory,
     B: Bind,
     Sc: Screen,
     L: Locate + Clone,

@@ -775,3 +775,9 @@ pub(crate) fn build_use_case(
         loads,
     }
 }
+
+impl ryo_operators::run::interface::WorkerFactory for FakeStoreFactory {
+    fn open(&self, share: WorkerShare) -> ryo_operators::FileBuffers<Self::Store> {
+        self.worker(share).into()
+    }
+}

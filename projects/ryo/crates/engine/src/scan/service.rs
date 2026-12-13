@@ -34,7 +34,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Project table provider fixed by the composing edge.
     type Project: ProjectTables<Self::Instruments>;
     /// Table store factory creating one worker store per thread.
-    type Stores: StoreFactory + Send + Sync;
+    type Stores: ryo_operators::run::interface::WorkerFactory + Send + Sync;
     /// Line/column locator cloned once per worker during `open`.
     type Locate: Locate + Clone + Send + Sync;
     /// Static per-language reader opener.

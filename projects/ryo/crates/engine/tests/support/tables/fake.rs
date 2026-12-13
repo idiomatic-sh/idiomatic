@@ -1291,3 +1291,9 @@ where
         }
     }
 }
+
+impl<C: CrossingCounter> ryo_operators::run::interface::WorkerFactory for Store<C> {
+    fn open(&self, share: WorkerShare) -> ryo_operators::FileBuffers<Self::Store> {
+        self.worker(share).into()
+    }
+}

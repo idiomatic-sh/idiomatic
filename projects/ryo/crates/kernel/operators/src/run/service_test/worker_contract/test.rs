@@ -100,7 +100,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
 #[test]
 fn file_buffers_keep_their_tables_on_the_worker() {
     #[derive(Default)]
-    struct Factory(std::sync::Mutex<Vec<std::thread::ThreadId>>);
+    struct Factory(std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>);
     impl ryo_table::StoreFactory for Factory {
         type Store = Store;
         fn worker(&self, share: WorkerShare) -> Store {
@@ -109,7 +109,8 @@ fn file_buffers_keep_their_tables_on_the_worker() {
             Store::<false>::default()
         }
     }
-    let factory = Factory::default();
+    let threads = std::sync::Arc::default();
+    let factory = crate::run::service::WorkerStores::new(Factory(std::sync::Arc::clone(&threads)));
     let caller = std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -130,7 +131,7 @@ fn file_buffers_keep_their_tables_on_the_worker() {
             .join()
             .unwrap()
     });
-    assert_eq!(*factory.0.lock().unwrap(), [caller]);
+    assert_eq!(*threads.lock().unwrap(), [caller]);
 }
 
 /// Run the three historical switchable operations in fresh processes against the same row oracles.

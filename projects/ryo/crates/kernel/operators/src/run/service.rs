@@ -17,10 +17,35 @@ use ryo_table::{
     CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
     StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
 };
-impl<F: StoreFactory + ?Sized> WorkerFactory for F {
+/// Compose the worker buffer lifecycle with a particular table factory at the edge.
+#[derive(Clone, Debug)]
+pub struct WorkerStores<F>(F);
+
+impl<F: StoreFactory> WorkerStores<F> {
+    /// Retain the factory chosen for worker and coordinator stores.
+    #[must_use]
+    pub const fn new(stores: F) -> Self {
+        Self(stores)
+    }
+}
+
+impl<F: StoreFactory> StoreFactory for WorkerStores<F> {
+    type Store = F::Store;
+
+    fn worker(&self, share: WorkerShare) -> Self::Store {
+        self.0.worker(share)
+    }
+}
+
+impl<F: StoreFactory> WorkerFactory for WorkerStores<F> {
     fn open(&self, share: WorkerShare) -> FileBuffers<Self::Store> {
-        let store = self.worker(share);
-        FileBuffers::from(super::types::WorkerStorage {
+        self.worker(share).into()
+    }
+}
+
+impl<S: Tables> From<S> for FileBuffers<S> {
+    fn from(store: S) -> Self {
+        Self::from(super::types::WorkerStorage {
             store,
             frame: Vec::new(),
             frame_dirty: Vec::new(),
@@ -252,7 +277,7 @@ impl<S: Tables> WorkerFrame<S> for FileBuffers<S> {
             }
         }
     }
-    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut FileBuffers<S>) -> R) -> R {
+    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
         let state = self.as_mut();
         let original = std::mem::take(&mut state.frame);
         let original_dirty = std::mem::take(&mut state.frame_dirty);
