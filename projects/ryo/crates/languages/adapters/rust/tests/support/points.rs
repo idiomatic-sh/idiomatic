@@ -677,13 +677,13 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         (
             request.manifests,
             &[Relation::FilePackage][..],
-            &[SUPPLY, CANDIDATES, LINKING, INDEX][..],
+            &[SUPPLY, CANDIDATES, LINKING, INDEX, LOCATED][..],
             Some(Relation::FilePackage),
         ),
         (
             request.manifests,
             request.wanted,
-            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS, INDEX][..],
+            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS, LOCATED][..],
             Some(Relation::SourceDependency),
         ),
     ] {
