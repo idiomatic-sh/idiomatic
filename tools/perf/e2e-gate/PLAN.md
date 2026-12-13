@@ -14,21 +14,45 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`5319b9842`](https://github.com/idiomatic-sh/idiomatic/commit/5319b9842) has **1,940 findings across 21 crates**. Compared with `977a7891e`, 413 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`65f51e531`](https://github.com/idiomatic-sh/idiomatic/commit/65f51e531) has **1,796 findings across 16 crates**. Compared with `5319b9842`, 144 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red. A concurrent scan returned an older result that still reported removed code. The recorded counts come from a new checkout of the integrated commit without the local Tastemaker cache.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 71 | 554 | 1,419 |
-| component-construction-at-root | 226 | 1,702 | 133 |
-| concrete-service-implementation | 7 | 49 | 205 |
-| no-collaborator-params | 36 | 221 | 4 |
-| service-constructor-kit | 34 | 129 | 45 |
-| no-operation-dependency-params | 36 | 186 | 5 |
-| role-construction-at-root | 3 | 125 | 61 |
+| service-operations-on-traits | 116 | 670 | 1,303 |
+| component-construction-at-root | 0 | 1,702 | 133 |
+| concrete-service-implementation | 22 | 71 | 183 |
+| no-collaborator-params | 0 | 221 | 4 |
+| service-constructor-kit | 6 | 135 | 39 |
+| no-operation-dependency-params | 0 | 186 | 5 |
+| role-construction-at-root | 0 | 125 | 61 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
+
+### Language grammar selection and checker replay at `65f51e531`
+
+| Changed crate | Before | After | Removed |
+|---|---:|---:|---:|
+| languages/adapters/css | 23 | 0 | 23 |
+| languages/adapters/html | 11 | 0 | 11 |
+| languages/adapters/json | 6 | 0 | 6 |
+| languages/adapters/markdown | 6 | 0 | 6 |
+| languages/adapters/toml | 31 | 0 | 31 |
+| languages/adapters/typescript | 75 | 8 | 67 |
+
+- Each language has one file walk and one project implementation. The two public entry paths for Python pass the selected instruments to both builders. Each path runs separately. File grammar policies belong to the walk.
+- The CSS, HTML, JSON, Markdown and TOML walks use the selected grammar to publish field names and write tree codes. The provider roots choose source readers. The syntax composition modules build parser-specific passes. The new vocabulary measurements include the inner kind read. Shared field tables retain the selected code order. Missing, repeated and out-of-range codes fail an internal grammar invariant after measurement closes. Independent cases pin spelling and order. Substitution tests inspect the actual tree. A provisional HTML `Output` trait made unrelated Go and Rust arguments look like injected services. Keeping the mutable tree sink local to the parse removed that ambiguity.
+- A TOML substitution test caught a disagreement between the tree writer and the relation readers. The writer assigned the value role to an integer excluded by the selected classifier. Both now use the same classifier. The regression checks the role, sequence rows and key-value integer and radix defaults.
+- The TypeScript parser uses the selected projection, flow and writer passes. Tree and flow positions follow the same sibling order. The arena measurement ends before root properties are published.
+- [Checker DI and replay PR #804](https://github.com/idiomatic-sh/idiomatic/pull/804) is based on #803. Its separate branch moved from 4,602 to 4,583 findings against #803, with 19 removed and none added.
+- Claude Opus passed the checker review and the six provider reviews. The remaining recommendations include checking HTML property IDs for collisions with the reserved URL target and probing kind-name delegation separately from field codes.
+- The published checker branch passed 1,791 replay captures, 2,491 library tests and strict Clippy. A concurrent 400-rule planning growth check failed and then passed in isolation and the final workspace run with unchanged thresholds.
+- The integration branch also retains the published module column and keyword assertions. The four primary queries selected for linked validation have empty parameter lists. The linked validation replay refuses nonempty counts until fixtures archive the names and types. These saved inputs do not prove current 418-rule parity.
+- Integrated checks passed formatting, strict workspace Clippy, 2,533 library tests, 30 compile cases, 17 language contracts and 1,799 replay captures with wrong-answer controls. The RyoQL package also passed BDD and contract checks, 161 captures, 19 workflow and 22 component selections. No expected output was removed relative to the published checker branch.
+- Remote checks at 2026-12-13 11:26 UTC across 70 linked heads show 33 successful, 35 failed and two running (#803 and #804). These results apply to the published heads. The [#800 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095381202) failed the Ryo architecture check.
+- The [#802 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49098075738) also failed architecture checks and flagged ten component timing comparisons. Thread CPU and wall time regressed on the three Django query decode and glob points and the Rust static import note write operation and writer point. Reproduce on quiet workers after the architecture gate clears. Keep the current thresholds. The [#804 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49102428990) is tracked separately from this integration checkpoint. No PR was merged.
+- Next address the eight pre-existing TypeScript findings in model, package, catalog, link and syntax readers. The largest remaining groups are kernel operators, engine, plan and the language interface. Continue the architecture cleanup before profiling.
 
 ### Go syntax and walk ownership at `5319b9842`
 
