@@ -6,11 +6,11 @@ use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::file_view::types::TypeScriptWalk;
 
 /// Reads the `expression-shape` rows of one TypeScript file; a tree the parser could not read completely gives none.
-pub(crate) struct ExpressionShapeItem;
+pub(crate) struct ExpressionShapeItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `expression-shape` from the walked file: every row of the file, or none and the part it could not read.
 ryo_language::fills! {
-    ExpressionShapeItem => ryo_language::ExpressionShape, walk(TypeScriptWalk) |file, words, rows, kit| {
+    ExpressionShapeItem<I> => ryo_language::ExpressionShape, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         ExpressionShapesService::new(kit).expression_shape_rows(file, words, rows);
     }
 }

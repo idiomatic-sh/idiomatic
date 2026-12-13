@@ -10,7 +10,7 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    let linked = ryo_python::linked(support::QuietKit);
+    let linked = support::FixtureLanguage::linked(support::QuietKit);
     assert!(
         linked.is_ok(),
         "python language should link cleanly: {:?}",

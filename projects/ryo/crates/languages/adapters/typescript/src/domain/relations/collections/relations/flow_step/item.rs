@@ -9,11 +9,11 @@ use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-step` rows of one TypeScript file from the graphs its read kept.
-pub(crate) struct FlowStepItem;
+pub(crate) struct FlowStepItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-step` from the walked file: every step that is a node, once.
 ryo_language::fills! {
-    FlowStepItem => ryo_language::FlowStep, walk(TypeScriptWalk) |file, words, rows, worker| {
+    FlowStepItem<I> => ryo_language::FlowStep, walk(TypeScriptWalk<I>) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowStep as ryo_language::RelationsItem>::Row;
         let file = &*file;

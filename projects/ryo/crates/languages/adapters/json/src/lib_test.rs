@@ -22,19 +22,19 @@ use ryo_language::{
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
 struct CaptureRegistrar;
 
-impl LanguageRegistration for CaptureRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
     type Registered = LanguageName;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        _walk: NumberedWalk<W, I>,
+        _walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         name

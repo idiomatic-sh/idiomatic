@@ -4,10 +4,13 @@
 
 /// The `ruff_python_parser` syntax adapter: the parser ruff and ty run, reading under the settings the edge injects.
 #[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn ruff_python_parser(
+pub(crate) fn ruff_python_parser<I>(
     settings: crate::settings::parser_settings::value::PythonParserSettings,
-    instruments: impl ryo_language::Instruments,
-) -> impl crate::outbound::syntax::interface::SyntaxPort {
+    instruments: I,
+) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+where
+    I: ryo_language::Instruments,
+{
     super::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter::new(
         settings,
         instruments,

@@ -163,7 +163,11 @@ impl Constraints for ConstraintsService {
         })
     }
 
-    fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
+    fn constraint_at(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Constraint {
         let (start, end) = (
             usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX),
             usize::try_from(u32::from(end_at(tree, at))).unwrap_or(usize::MAX),
@@ -182,8 +186,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteDirectives
 {
     fn directive_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &crate::domain::file_view::types::WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &crate::domain::file_view::types::WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     ) {
         use crate::domain::syntax::service::{kind_bits, span_of, word, written};

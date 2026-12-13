@@ -8,10 +8,10 @@ use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::StaticImport;
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct StaticImportItem;
+pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticImportItem => StaticImport, walk(CssWalk) |file, words, rows, kit| {
+    StaticImportItem<I> => StaticImport, walk(CssWalk<(), I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).static_import_rows(file.syntax, words, rows);
     }
 }

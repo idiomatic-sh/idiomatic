@@ -443,8 +443,8 @@ pub(crate) fn load_unreachable_kinds(fixtures_root: &Path) -> Result<BTreeSet<St
 
 /// Records every spelled kind present in `tree` into `seen`.
 pub(crate) fn record_spelled_kinds(
-    linked: &LanguageConnection,
-    tree: &FileTree,
+    linked: &LanguageConnection<impl Instruments>,
+    tree: &FileTree<impl Instruments>,
     seen: &mut BTreeSet<u16>,
 ) {
     let walk = linked.walk();
@@ -460,7 +460,7 @@ pub(crate) fn record_spelled_kinds(
 
 /// Verifies every spelled grammar kind was observed or listed in `unreachable_kinds.tsv`.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl Instruments>,
     seen: &BTreeSet<u16>,
     exempt: &BTreeSet<String>,
 ) {

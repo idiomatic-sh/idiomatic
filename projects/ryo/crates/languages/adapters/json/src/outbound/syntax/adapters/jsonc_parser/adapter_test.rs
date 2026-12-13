@@ -16,7 +16,7 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
     Missing, Position, ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _,
-    TreeText as _, finished, layer, share, writer,
+    TreeText as _, finished, share, writer,
 };
 use std::path::{Path, PathBuf};
 
@@ -143,8 +143,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The file tree the adapter walks `bytes` into, as a file read in `dialect`.
-fn read(bytes: &[u8], dialect: Dialect) -> FileTree {
-    let mut table = FileTree::default();
+fn read(bytes: &[u8], dialect: Dialect) -> FileTree<crate::fixtures::contract::QuietKit> {
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut table, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
@@ -163,7 +165,7 @@ fn read(bytes: &[u8], dialect: Dialect) -> FileTree {
 }
 
 /// Whether the table says something is wrong with the file: a diagnostic, or an `error` token.
-fn says_wrong(table: &FileTree) -> bool {
+fn says_wrong(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     usize::from(table.syntax_error_count()) > 0
         || (0..usize::from(table.element_count())).any(|at| {
             let pos = Position::from(u32::try_from(at).unwrap_or(u32::MAX));
@@ -237,7 +239,10 @@ impl Rows<SyntaxErrorRow> for Kept {
 /// What the adapter reports of `text` read in `dialect`: each message and byte span, one per line.
 fn reports(text: &str, dialect: Dialect) -> String {
     let table = read(text.as_bytes(), dialect);
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let mut kept = Kept(Vec::new());
     ConnectionService.syntax_error_rows(&table, FileId::from(0_u32), &mut words, &mut kept);
     let lookup = share(&words);

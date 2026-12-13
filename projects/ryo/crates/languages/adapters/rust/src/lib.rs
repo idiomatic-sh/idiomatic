@@ -184,7 +184,7 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -207,7 +207,7 @@ where
 pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone());
     let project = build_project(instruments.clone());

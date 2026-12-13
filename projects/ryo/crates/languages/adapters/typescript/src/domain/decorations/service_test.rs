@@ -13,8 +13,8 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, FrozenDictionary, Offset, Position,
-    TreeWrite as _, finished, layer, writer,
+    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
+    finished, writer,
 };
 use strum::EnumCount as _;
 
@@ -30,7 +30,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): ()) -> String {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut builder = writer(&mut tree, kind_count);
     builder.enter_node(
@@ -52,7 +54,10 @@ fn subject((): ()) -> String {
         patterns: None,
         decoded: &decoded,
     };
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     let sym = DecorationsService::new(&crate::fixtures::contract::QuietKit).arguments(

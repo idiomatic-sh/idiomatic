@@ -31,8 +31,8 @@ impl<'i, I> ResolutionsService<'i, I> {
 impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
     fn resolves_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
     ) {
         let start = self
@@ -68,7 +68,11 @@ impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
         self.instruments.leave(start, &[]);
     }
 
-    fn plain_type_name(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
+    fn plain_type_name(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
         if SyntaxReadingService.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
             return None;
         }
@@ -78,7 +82,11 @@ impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
             .filter(|name| SyntaxReadingService.kind(tree, *name) == Kind::Node(Node::Identifier))
     }
 
-    fn holder(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
+    fn holder(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         let mut above = at;
         while SyntaxReadingService.parent(tree, above) != above {
             above = SyntaxReadingService.parent(tree, above);

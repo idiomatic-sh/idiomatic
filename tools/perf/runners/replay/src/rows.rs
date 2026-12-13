@@ -357,6 +357,52 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
     }
 }
 
+/// Bind a provider fixture and its worker trees to the same selected instruments.
+/// Shared by conformance and independently timed row replays.
+#[macro_export]
+macro_rules! provider_fixture {
+    ($link:path) => {
+        /// One provider and the factory for trees used by its readers.
+        pub(crate) struct FixtureLanguage<I> {
+            /// Production language connection.
+            language: ryo_language::LanguageConnection<I>,
+            /// Worker tree factory selected when the fixture is linked.
+            trees: ryo_language::FileTreeFactory<I>,
+        }
+
+        impl<I: ryo_language::Instruments> FixtureLanguage<I> {
+            /// Link the ordinary production configuration.
+            pub(crate) fn linked(kit: I) -> Result<Self, ryo_language::FixedNamesError> {
+                Self::with(kit, $link)
+            }
+
+            /// Bind an explicitly configured language to the same kit as its trees.
+            pub(crate) fn with<E>(
+                kit: I,
+                link: impl FnOnce(I) -> Result<ryo_language::LanguageConnection<I>, E>,
+            ) -> Result<Self, E> {
+                Ok(Self {
+                    language: link(kit.clone())?,
+                    trees: ryo_language::FileTreeFactory::new(kit),
+                })
+            }
+
+            /// Create a fresh tree for this fixture's worker.
+            pub(crate) fn tree(&self) -> ryo_language::FileTree<I> {
+                ryo_language::FileTrees::empty(&self.trees)
+            }
+        }
+
+        impl<I> ::std::ops::Deref for FixtureLanguage<I> {
+            type Target = ryo_language::LanguageConnection<I>;
+
+            fn deref(&self) -> &Self::Target {
+                &self.language
+            }
+        }
+    };
+}
+
 /// Exercise both recognition outcomes through the provider's public walk. Each has a
 /// separate dispatch and an independently verified path and answer.
 #[macro_export]
@@ -373,7 +419,7 @@ macro_rules! recognition_cases {
             const POINT: &'static str = $point;
             const INPUT: &'static str = $input;
             const REFERENCE: &'static str = $expected;
-            fn classify(port: &ryo_language::LanguageConnection, path: &str) -> &'static str {
+            fn classify(port: &<$provider as $crate::rows::RowProvider>::Port, path: &str) -> &'static str {
                 match port.walk().recognizes(ryo_language::SourcePath::from(path)) {
                     ryo_language::Recognition::Reads => "reads",
                     ryo_language::Recognition::Declines => "declines",
@@ -398,7 +444,7 @@ macro_rules! note_case {
         struct NoteWrite;
         impl $crate::ReplayCase<$crate::RecordingKit> for NoteWrite {
             const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
-            type Prepared = (language::LanguageConnection, Vec<u8>);
+            type Prepared = (<$provider as $crate::rows::RowProvider>::Port, Vec<u8>);
             type Expected = Vec<u8>;
             type Output<'a> = Result<Vec<u8>, $crate::ReplayError>;
 
@@ -455,7 +501,7 @@ macro_rules! note_case {
                     .open()
                     .visit(
                         request,
-                        &mut language::FileTree::default(),
+                        &mut state.0.tree(),
                         &mut language::Symbols::default(),
                         &mut |file, _| note.extend_from_slice(file.notes.as_slice().into()),
                     )
@@ -501,7 +547,7 @@ macro_rules! note_read_case {
         struct NoteRead;
         impl $crate::ReplayCase<$crate::RecordingKit> for NoteRead {
             const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
-            type Prepared = (language::LanguageConnection, Vec<u8>, Vec<language::ManifestFile>);
+            type Prepared = (<$provider as $crate::rows::RowProvider>::Port, Vec<u8>, Vec<language::ManifestFile>);
             type Expected = String;
             type Output<'a> = Result<String, $crate::ReplayError>;
 
@@ -599,7 +645,7 @@ macro_rules! manifest_cases {
             struct ManifestCase;
             impl $crate::ReplayCase<$crate::RecordingKit> for ManifestCase {
                 const OPERATION: $crate::OperationId = $crate::OperationId::new($crate::manifest_cases!(@id $name $(, $operation)?));
-                type Prepared = (language::LanguageConnection, $fixture);
+                type Prepared = (<$provider as $crate::rows::RowProvider>::Port, $fixture);
                 type Expected = String;
                 type Output<'a> = Result<String, $crate::ReplayError>;
 
@@ -641,7 +687,7 @@ macro_rules! decoded_manifest_rows {
     ($loaded:ty) => {
         /// Read just the selected relation, retaining all decoded columns and partial reports.
         pub(super) fn replay_manifest(
-            linked: &LanguageConnection,
+            linked: &ryo_language::LanguageConnection<$crate::ComponentKit>,
             loaded: &$loaded,
             folder: &str,
             relation: Relation,
@@ -713,7 +759,7 @@ macro_rules! vocabulary_case {
         struct Vocabulary;
         impl $crate::ReplayCase<$crate::RecordingKit> for Vocabulary {
             const OPERATION: $crate::OperationId = $crate::OperationId::new($operation);
-            type Prepared = ryo_language::LanguageConnection;
+            type Prepared = <$provider as $crate::rows::RowProvider>::Port;
             type Expected = String;
             type Output<'a> = ryo_language::$output;
 

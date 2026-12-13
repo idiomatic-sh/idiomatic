@@ -5,8 +5,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
-    FileFacts, FileId, FileTree, FileVisit, FrozenDictionary, Relation, SourcePath, WalkError,
-    WalkRequest, layer, writer,
+    FileFacts, FileId, FileVisit, FrozenDictionary, Relation, SourcePath, WalkError, WalkRequest,
+    writer,
 };
 
 /// Result of running one walk and filling one relation.
@@ -38,11 +38,15 @@ struct CaptureFill {
 }
 
 impl FileVisit for CaptureFill {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &FrozenDictionary::default(),
+        );
         let mut sink = ColumnSink::default();
         let answer = file
             .facts
@@ -65,9 +69,11 @@ pub(crate) fn fill_with<W>(
     demand: Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = W::Scratch::default();
     let mut capture = CaptureFill {

@@ -57,8 +57,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Walks `source` into a `FileTree` and `Decodings` pair.
-fn parse(source: &[u8]) -> (FileTree, Decodings) {
-    let mut tree = FileTree::default();
+fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decodings) {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut decodings = Decodings::default();
     let mut walk = WalkBuffers::default();
     {
@@ -69,7 +71,7 @@ fn parse(source: &[u8]) -> (FileTree, Decodings) {
             &mut walk,
             &mut builder,
         );
-        let _: &FileTree = finished(&mut builder);
+        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }
     (tree, decodings)
 }

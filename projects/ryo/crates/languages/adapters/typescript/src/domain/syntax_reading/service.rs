@@ -30,20 +30,39 @@ impl SyntaxReading for SyntaxReadingService {
         NumericWriter { instruments }
     }
 
-    fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w> {
+    fn word_sink<'w, K>(
+        &self,
+        words: &'w mut Dictionary<K>,
+        built: &'w mut WordBuffer,
+    ) -> WordSink<'w, K>
+    where
+        K: ryo_language::Instruments,
+    {
         built.0.clear();
         WordSink { words, built }
     }
 
-    fn kind_bits(&self, file: &TypeScriptFile<'_>, at: Position) -> KindBits {
+    fn kind_bits(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> KindBits {
         file.table.kind_of(at)
     }
 
-    fn kind(&self, file: &TypeScriptFile<'_>, at: Position) -> Kind {
+    fn kind(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Kind {
         kind_of(file.table.kind_of(at))
     }
 
-    fn is_token(&self, file: &TypeScriptFile<'_>, at: Position) -> Leaf {
+    fn is_token(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Leaf {
         if usize::try_from(u32::from(at))
             .is_ok_and(|index| index >= usize::from(file.table.node_count()))
         {
@@ -53,27 +72,43 @@ impl SyntaxReading for SyntaxReadingService {
         }
     }
 
-    fn parent(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
+    fn parent(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         file.table.parent_of(at)
     }
 
     fn children<'a>(
         &self,
-        file: &'a TypeScriptFile<'_>,
+        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         file.table.children_of(at).iter().copied()
     }
 
-    fn start_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
+    fn start_of(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Offset {
         file.table.span_of(at).start
     }
 
-    fn end_of(&self, file: &TypeScriptFile<'_>, at: Position) -> Offset {
+    fn end_of(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Offset {
         file.table.span_of(at).end
     }
 
-    fn decoded_of<'a>(&self, file: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
+    fn decoded_of<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<NameText<'a>> {
         let Ok(index) = usize::try_from(u32::from(at)) else {
             return None;
         };
@@ -100,7 +135,7 @@ impl SyntaxReading for SyntaxReadingService {
 
     fn property_of<'a>(
         &self,
-        file: &'a TypeScriptFile<'_>,
+        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
         property: PropertyId,
     ) -> Option<NameText<'a>> {
@@ -110,7 +145,11 @@ impl SyntaxReading for SyntaxReadingService {
         }
     }
 
-    fn last(&self, file: &TypeScriptFile<'_>, at: Position) -> Position {
+    fn last(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         Position::from(
             u32::from(file.table.subtree_end_of(at))
                 .saturating_sub(1)
@@ -118,20 +157,27 @@ impl SyntaxReading for SyntaxReadingService {
         )
     }
 
-    fn positions<'a>(&self, file: &'a TypeScriptFile<'_>) -> impl Iterator<Item = Position> + 'a {
+    fn positions<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(file.table.element_count()))
             .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
     }
 
-    fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {
+    fn written<'a>(
+        &self,
+        file: &TypeScriptFile<'a, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NameText<'a> {
         file.source
             .row_text(self.start_of(file, at), self.end_of(file, at))
     }
 
     fn spelling(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut WordSink<'_>,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         let text = self.written(file, at);
@@ -140,15 +186,19 @@ impl SyntaxReading for SyntaxReadingService {
 
     fn kind_symbol(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut WordSink<'_>,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         let element = self.kind(file, at);
         self.derived(words, kind_name(element))
     }
 
-    fn parameter_kind(&self, file: &TypeScriptFile<'_>, at: Position) -> ParameterKind {
+    fn parameter_kind(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ParameterKind {
         match self.kind(file, at) {
             Kind::Node(Node::RestElement) => ParameterKind::VariadicPositional,
             Kind::Node(Node::Identifier)
@@ -168,14 +218,22 @@ impl SyntaxReading for SyntaxReadingService {
         }
     }
 
-    fn derived(&self, words: &mut WordSink<'_>, text: NameText<'_>) -> Symbol {
+    fn derived(
+        &self,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words
             .words
             .intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 
-    fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>> {
+    fn text_of<'a>(
+        &self,
+        words: &'a WordSink<'_, impl ryo_language::Instruments>,
+        symbol: Symbol,
+    ) -> Option<NameText<'a>> {
         let bytes = words.words.text(TextId::from(u32::from(symbol)));
         match std::str::from_utf8(<&[u8]>::from(bytes)) {
             Ok(spelling) => Some(NameText::from(spelling)),
@@ -183,17 +241,21 @@ impl SyntaxReading for SyntaxReadingService {
         }
     }
 
-    fn begin_name(&self, words: &mut WordSink<'_>) -> NameMark {
+    fn begin_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>) -> NameMark {
         NameMark(words.built.0.len())
     }
 
-    fn push_text(&self, words: &mut WordSink<'_>, text: NameText<'_>) {
+    fn push_text(
+        &self,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) {
         words.built.0.push_str(<&str>::from(text));
     }
 
     fn push_span(
         &self,
-        words: &mut WordSink<'_>,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
         source: ByteSlice<'_>,
         start: Offset,
         end: Offset,
@@ -201,14 +263,18 @@ impl SyntaxReading for SyntaxReadingService {
         self.push_text(words, source.row_text(start, end));
     }
 
-    fn push_name(&self, words: &mut WordSink<'_>, symbol: Symbol) {
+    fn push_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>, symbol: Symbol) {
         let bytes = words.words.text(TextId::from(u32::from(symbol)));
         if let Ok(spelling) = std::str::from_utf8(<&[u8]>::from(bytes)) {
             words.built.0.push_str(spelling);
         }
     }
 
-    fn end_name(&self, words: &mut WordSink<'_>, from: NameMark) -> Symbol {
+    fn end_name(
+        &self,
+        words: &mut WordSink<'_, impl ryo_language::Instruments>,
+        from: NameMark,
+    ) -> Symbol {
         let text = words.built.0.get(from.0..).unwrap_or_default();
         let id = words.words.intern(TextBytes::from(text.as_bytes()));
         words.built.0.truncate(from.0);
@@ -219,8 +285,8 @@ impl SyntaxReading for SyntaxReadingService {
 impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWriter<'_, I> {
     fn numeric_literal_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
     ) {
         let start = self

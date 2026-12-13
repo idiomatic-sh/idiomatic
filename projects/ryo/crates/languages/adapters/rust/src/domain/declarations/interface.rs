@@ -76,14 +76,14 @@ pub(crate) trait WriteDeclarations {
     fn defines_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     );
     /// Supertrait and implementation targets in syntax order.
     fn inherits_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<InheritsRow>,
     );
 }

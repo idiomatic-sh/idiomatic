@@ -19,7 +19,7 @@ impl RustFill for StringLiteralItem {
         method StringLiteralItem, kit;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-            words: &mut Dictionary,
+            words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<StringLiteralRow>,
         ) {
             StringLiteralsService::new(kit).string_literal_rows(FileViewService.split(file), words, rows);

@@ -22,8 +22,8 @@ pub(crate) struct TokenLinkItem<I>(core::marker::PhantomData<I>);
 
 /// One row of the relation: a link between two tokens, its kind written by its handle.
 fn link_row(
-    syntax: &SyntaxFile<'_>,
-    words: &mut ryo_language::Dictionary,
+    syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
     memo: &mut FixedWords,
     link: TokenLink,
 ) -> ryo_language::TokenLinkRow {

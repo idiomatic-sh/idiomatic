@@ -9,9 +9,9 @@ pub(crate) struct NameMark(pub usize);
 
 /// The words of a file the fillers write cells into, and the reusable buffer for names built from parts.
 #[derive(Debug)]
-pub(crate) struct WordSink<'w> {
+pub(crate) struct WordSink<'w, I> {
     /// The file's dictionary layer.
-    pub words: &'w mut Dictionary,
+    pub words: &'w mut Dictionary<I>,
     /// Scratch buffer for assembling composite names without reallocating.
     pub built: &'w mut WordBuffer,
 }

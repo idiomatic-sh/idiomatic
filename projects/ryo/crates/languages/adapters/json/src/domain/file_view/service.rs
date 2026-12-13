@@ -26,28 +26,49 @@ impl FileView for FileViewService {
         FileViews { instruments }
     }
 
-    fn kind(&self, syntax: &JsonSyntax<'_>, at: Position) -> Kind {
+    fn kind(&self, syntax: &JsonSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
 
-    fn children<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> &'f [Position] {
+    fn children<'f>(
+        &self,
+        syntax: &JsonSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> &'f [Position] {
         syntax.table.children_of(at)
     }
 
-    fn parent(&self, syntax: &JsonSyntax<'_>, at: Position) -> Position {
+    fn parent(
+        &self,
+        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         syntax.table.parent_of(at)
     }
 
-    fn between<'f>(&self, syntax: &JsonSyntax<'f>, start: Offset, end: Offset) -> ElementText<'f> {
+    fn between<'f>(
+        &self,
+        syntax: &JsonSyntax<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> ElementText<'f> {
         ElementText(<&str>::from(syntax.text.row_text(start, end)))
     }
 
-    fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f> {
+    fn written<'f>(
+        &self,
+        syntax: &JsonSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ElementText<'f> {
         let span = syntax.table.span_of(at);
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> Option<DecodedString<'f>> {
+    fn decoded<'f>(
+        &self,
+        syntax: &JsonSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<DecodedString<'f>> {
         let span = syntax.table.span_of(at);
         let bounds = *syntax.decodings.places.get(&ByteBounds {
             start: span.start,
@@ -61,15 +82,27 @@ impl FileView for FileViewService {
             .map(DecodedString)
     }
 
-    fn span_at(&self, syntax: &JsonSyntax<'_>, at: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan {
         syntax.table.span_of(at)
     }
 
-    fn node_cell(&self, syntax: &JsonSyntax<'_>, at: Position) -> NodeId {
+    fn node_cell(
+        &self,
+        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         CellsService.node_id(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary, text: ElementText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: ElementText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(text.0.as_bytes()));
         Symbol::from(u32::from(id))
     }
@@ -90,13 +123,13 @@ impl FileView for FileViewService {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &'f self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
-    ) -> JsonFile<'f, Self> {
+    ) -> JsonFile<'f, Self, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::JsonPoint::WalkFinished,
         ));

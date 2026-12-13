@@ -37,7 +37,7 @@ impl FileView for FileViewService {
 
     fn of_kinds<'f>(
         &self,
-        file: &'f TypeScriptFile<'_>,
+        file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
         kinds: &'f [Kind],
     ) -> impl Iterator<Item = Position> + 'f {
         kinds
@@ -45,27 +45,43 @@ impl FileView for FileViewService {
             .flat_map(move |kind| file.table.ids_of_kind(kind_bits(*kind)).iter().copied())
     }
 
-    fn written<'f>(&self, file: &TypeScriptFile<'f>, at: Position) -> NameText<'f> {
+    fn written<'f>(
+        &self,
+        file: &TypeScriptFile<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NameText<'f> {
         let span = file.table.span_of(at);
         file.source.row_text(span.start, span.end)
     }
 
-    fn node_cell(&self, file: &TypeScriptFile<'_>, at: Position) -> NodeId {
+    fn node_cell(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         CellsService.node_id(file.file, at)
     }
 
-    fn span_at(&self, file: &TypeScriptFile<'_>, at: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan {
         file.table.span_of(at)
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
-    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_>) -> OpenedTree<'f> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
+    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TypescriptPoint::WalkFinished,
         ));
@@ -82,8 +98,8 @@ impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
 impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for DiagnosticWriter<'_, I> {
     fn syntax_error_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     ) {
         let start = self

@@ -50,7 +50,12 @@ impl<I> FactNotesService<I> {
 }
 
 impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
-    fn noted_walk(&self, syntax: &SyntaxFile<'_>, table: &FileTree, source: ByteSlice<'_>) -> Note {
+    fn noted_walk(
+        &self,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        table: &FileTree<impl ryo_language::Instruments>,
+        source: ByteSlice<'_>,
+    ) -> Note {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

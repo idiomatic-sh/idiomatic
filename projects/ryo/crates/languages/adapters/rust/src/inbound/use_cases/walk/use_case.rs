@@ -119,7 +119,7 @@ pub(crate) struct WalkFile<'f, N, I> {
     /// The worker's kit follows the file into deferred expansion hydration.
     pub(crate) instruments: &'f I,
     /// Finished syntax tree written during the walk.
-    pub(crate) tree: &'f FileTree,
+    pub(crate) tree: &'f FileTree<I>,
     /// Bitset marking which positions in `tree` were emitted as tokens.
     pub(crate) token_bits: &'f [TokenBitWord],
     /// Reusable open-node stack for lazy `Elements` hydration.
@@ -136,9 +136,9 @@ pub(crate) struct WalkFile<'f, N, I> {
 
 /// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
 /// without building an intermediate syntax tape or eager `Elements` table.
-struct DirectSink<'a, 'b> {
+struct DirectSink<'a, 'b, I> {
     /// Target file tree writer.
-    writer: &'a mut FileTreeWriter<'b>,
+    writer: &'a mut FileTreeWriter<'b, I>,
     /// Reusable scratch buffer for decoded strings and formatted numeric values.
     scratch_text: &'a mut TapeTexts,
     /// Bitset marking token elements by preorder index.
@@ -151,7 +151,7 @@ struct DirectSink<'a, 'b> {
     place: Position,
 }
 
-impl DirectSink<'_, '_> {
+impl<I: Instruments> DirectSink<'_, '_, I> {
     /// Opens an element in `FileTreeWriter`, embedding under `self.host` when at top level of an
     /// expansion, and records its token/node bit.
     fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
@@ -182,7 +182,7 @@ impl DirectSink<'_, '_> {
     }
 }
 
-impl Output for DirectSink<'_, '_> {
+impl<I: Instruments> Output for DirectSink<'_, '_, I> {
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
@@ -248,7 +248,7 @@ impl Output for DirectSink<'_, '_> {
 
 /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
 fn hydrate_segment(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     token_bits: &[TokenBitWord],
     open: &mut Vec<OpenHydrateFrame>,
     table_builder: &mut TableBuilder<'_>,
@@ -547,9 +547,9 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut RustScratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         scratch.token_bits.clear();

@@ -70,9 +70,11 @@ fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::Re
         (PythonTargetVersion::Py37, expected),
         (PythonTargetVersion::Py313, Vec::new()),
     ] {
-        let linked =
-            ryo_python::linked_with_settings(PythonParserSettings::new(target), support::QuietKit)
-                .map_err(|error| ryo_replay::ReplayError::new(error.to_string()))?;
+        let linked = support::FixtureLanguage::with(
+            ryo_replay::RecordingKit::default().component(),
+            |kit| ryo_python::linked_with_settings(PythonParserSettings::new(target), kit),
+        )
+        .map_err(|error| ryo_replay::ReplayError::new(error.to_string()))?;
         assert_eq!(
             Python37::read(&linked, Relation::SyntaxError, shown, input)?,
             rows,

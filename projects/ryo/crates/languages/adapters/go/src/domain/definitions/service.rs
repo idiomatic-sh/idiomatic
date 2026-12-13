@@ -55,14 +55,17 @@ const fn defined(kind: DeclarationKind, word: SignatureRefinement) -> Defined {
 }
 
 /// The type declaration, or the file, that holds the element at `at`.
-fn holder(tree: &WalkedTree<'_>, at: Position) -> Position {
+fn holder(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Position {
     ancestors(tree, at)
         .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
         .unwrap_or_else(|| ScopesService.enclosing(tree, at))
 }
 
 /// What the fields of the list that holds the field at `field` declare.
-fn meaning(tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
+fn meaning(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    field: Position,
+) -> Option<Meaning> {
     let list = parent(tree, field);
     let listed = SignaturesService.listing(tree, list)?;
     let function = || {
@@ -105,8 +108,8 @@ fn meaning(tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
 impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
     fn defines_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl Rows<ryo_language::DefinesRow>,
     ) {
         let mark = self
@@ -146,7 +149,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         self.instruments.leave(mark, &[]);
     }
 
-    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<ryo_language::AssignsRow>) {
+    fn assigns_rows(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        rows: &mut impl Rows<ryo_language::AssignsRow>,
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -177,8 +184,8 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn annotates_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl Rows<ryo_language::AnnotatesRow>,
     ) {
         let mark = self
@@ -204,11 +211,19 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         self.instruments.leave(mark, &[]);
     }
 
-    fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol {
+    fn word(
+        &self,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        text: SignatureRefinement,
+    ) -> Symbol {
         word(symbols, NameText::from(text.0))
     }
 
-    fn shape(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationShape {
+    fn shape(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> DeclarationShape {
         match kind(tree, at) {
             Kind::Node(Node::FuncDecl) => DeclarationShape::Function,
             Kind::Node(Node::TypeSpec) => DeclarationShape::Type,
@@ -221,7 +236,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         }
     }
 
-    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+    fn function_declaration(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Declaration> {
         let parts = SignaturesService.signature(tree, at);
         let name = parts
             .name
@@ -239,7 +258,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         })
     }
 
-    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+    fn label_declaration(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Declaration> {
         let name = nodes(tree, at)
             .next()
             .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
@@ -252,7 +275,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         })
     }
 
-    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+    fn type_declaration(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Declaration> {
         let name = SpecsService
             .name(tree, at)
             .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
@@ -272,7 +299,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn value_declarations<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
         let (kind, word) = match SpecsService.declares(tree, at) {
@@ -293,7 +320,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
             })
     }
 
-    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+    fn import_declaration(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Declaration> {
         if SpecsService
             .import_name(tree, at)
             .is_some_and(|each| GoNamesService.blankness(tree, each) == Blankness::Blank)
@@ -313,7 +344,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn field_declarations<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
         let meant = meaning(tree, at);
@@ -344,7 +375,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn variable_declarations<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
         let declares = AssignmentsService
@@ -375,8 +406,8 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn declared_name(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         declaration: &Declaration,
     ) -> Option<Symbol> {
         match declaration.written {
@@ -392,7 +423,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn annotations<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a {
         let listed = (kind(tree, at) == Kind::Node(Node::Field))
@@ -427,7 +458,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn initializers<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a {
         let assign = token(tree, at, Token::Assign);
@@ -445,7 +476,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
 
     fn declarations<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
         let shaped = self.shape(tree, at);

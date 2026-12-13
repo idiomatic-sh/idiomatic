@@ -17,11 +17,11 @@ pub(crate) enum KeyOutcome {
 
 /// The keys of a file being built: the classes found so far, the file's words and a text buffer.
 #[derive(Debug)]
-pub(crate) struct KeyBuild<'b> {
+pub(crate) struct KeyBuild<'b, I> {
     /// The classes by node id, and the key in hand.
     pub index: &'b mut KeyTable<KeyClass, KeyWord>,
     /// The words of the file: a literal's value is one.
-    pub words: &'b mut Dictionary,
+    pub words: &'b mut Dictionary<I>,
     /// A text built for one literal.
     pub text: &'b mut TextBuffer,
 }

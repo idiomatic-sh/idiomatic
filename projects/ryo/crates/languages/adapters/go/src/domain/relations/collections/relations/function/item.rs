@@ -8,10 +8,10 @@ use crate::domain::signatures::service::SignaturesService;
 use ryo_language::Function;
 
 /// The reader the `parse` contract hands the `function` relation to, which reads its rows from a file's tree.
-pub(crate) struct FunctionItem;
+pub(crate) struct FunctionItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    FunctionItem => Function, walk(GoWalk) |file, words, rows, kit| {
+    FunctionItem<I> => Function, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         SignaturesService.writer(kit).function_rows(&file.tree, &words, rows);
     }

@@ -23,7 +23,7 @@ pub(crate) trait VisitDocument {
     /// A header establishes the owner of subsequent entries, or refuses the block.
     fn visit_document<D>(
         &self,
-        tree: &TomlSyntax<'_>,
+        tree: &TomlSyntax<'_, impl ryo_language::Instruments>,
         root: Position,
         document: &mut D,
         open: impl FnMut(&mut D, Header) -> Option<Position>,

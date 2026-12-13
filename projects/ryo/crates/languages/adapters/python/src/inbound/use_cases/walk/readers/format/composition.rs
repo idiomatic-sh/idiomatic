@@ -51,7 +51,7 @@ where
     /// Preserve the ordinary-then-interpolated traversal, releasing each parse before reading another.
     fn parsed_strings(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         joined: &mut TextBuffer,
     ) -> impl Iterator<Item = PercentOutcome> {
         [Node::Constant, Node::JoinedStr]
@@ -67,7 +67,7 @@ where
     pub(crate) fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
@@ -80,7 +80,7 @@ where
     pub(crate) fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;

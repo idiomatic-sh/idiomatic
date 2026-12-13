@@ -8,10 +8,10 @@ use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::StringLiteral;
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem => StringLiteral, walk(CssWalk) |file, words, rows, kit| {
+    StringLiteralItem<I> => StringLiteral, walk(CssWalk<(), I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).string_literal_rows(file.syntax, words, rows);
     }
 }

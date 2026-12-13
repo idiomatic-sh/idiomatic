@@ -18,7 +18,7 @@ impl RustFill for CallArgumentItem {
         method CallArgumentItem, kit;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-            words: &mut Dictionary,
+            words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<CallArgumentRow>,
         ) {
             ReferencesService.writer(kit).call_argument_rows(FileViewService.split(file), words, rows);

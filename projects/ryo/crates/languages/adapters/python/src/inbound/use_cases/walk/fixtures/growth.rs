@@ -6,8 +6,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::grown::{GrownShape, SHAPES, grown_source};
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
-    Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource, FileFacts, FileTree,
-    FileVisit, Relation, TreeRead as _, WalkError, clear,
+    Catalog as _, CatalogService, Count, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit,
+    Relation, TreeRead as _, WalkError, clear,
 };
 use std::collections::BTreeMap;
 
@@ -20,7 +20,7 @@ const SCALE: usize = 4_usize;
 /// Visitor recording element count and row counts for every answered catalog relation.
 struct CountVisitor<'a> {
     /// Shared words layer.
-    words: &'a mut Dictionary,
+    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
     /// Total elements written to the tree.
     elements: usize,
     /// Row counts per answered catalog relation.
@@ -28,9 +28,10 @@ struct CountVisitor<'a> {
 }
 
 impl FileVisit for CountVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         self.elements = usize::from(file.tree.element_count());
         for &relation in CatalogService.all() {
@@ -51,7 +52,9 @@ fn measure(
     asked: Count,
 ) -> Result<(usize, BTreeMap<Relation, usize>), WalkError> {
     let walk = python_walk();
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = PythonWalkScratch::default();
     let mut words = match walk_words(&walk) {
         Ok(words) => words,

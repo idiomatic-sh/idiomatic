@@ -15,7 +15,7 @@ impl RustFill for InheritsItem {
 
     ryo_language::fills! {
         method InheritsItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<InheritsRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<InheritsRow>) {
             DeclarationsService.writer(kit).inherits_rows(FileViewService.split(file), words, rows);
         }
     }

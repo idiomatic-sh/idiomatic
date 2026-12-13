@@ -188,19 +188,19 @@ struct CapturingRegistrar {
     names: Vec<String>,
 }
 
-impl LanguageRegistration for CapturingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
     type Registered = String;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: ryo_language::LanguageName,
         _build: ryo_language::LanguageBuild,
-        _walk: NumberedWalk<W, I>,
+        _walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: ryo_language::walk::interface::WalkUseCase,
-        I: Instruments,
+        W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
     {
         let label = format!("{name:?}");
@@ -357,10 +357,10 @@ pub(super) fn all_columns_demand(relation: Relation) -> Demand {
 }
 
 /// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
-fn check_one_catalog_relation(
-    language: &ryo_language::LanguageConnection,
-    reader: &mut dyn ryo_language::NumberedReader,
-    tree: &mut FileTree,
+fn check_one_catalog_relation<I: Instruments>(
+    language: &crate::support::FixtureLanguage<impl Instruments>,
+    reader: &mut dyn ryo_language::NumberedReader<Instruments = I>,
+    tree: &mut FileTree<I>,
     symbols: &mut Symbols,
     relations_dir: &Path,
     item: super::relations::RelationFixture,
@@ -463,13 +463,13 @@ pub(crate) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     relations_dir: &Path,
 ) {
     let walk = language.walk();
     let all = CatalogService.all();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     let fixtures = catalog_fixtures();
@@ -503,7 +503,10 @@ fn check_catalog_relation_fixtures(
 }
 
 /// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
-fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, relations_dir: &Path) {
+fn check_indent_region_fixture(
+    language: &crate::support::FixtureLanguage<impl Instruments>,
+    relations_dir: &Path,
+) {
     let shown = "indent_region/input.py";
     let actual_rows = std::fs::read(relations_dir.join(shown))
         .map_err(|error| error.to_string())
@@ -518,14 +521,14 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
 
 /// Decodes the production named relation with the same column and DFS mapping as conformance.
 pub(super) fn read_indent_region_fixture(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     shown: &str,
     indent_bytes: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
     let walk = language.walk();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     let named_decls: &[FileRelation] = walk.named_declarations();
@@ -813,7 +816,7 @@ pub(super) struct LoadedManifestCase {
 
 /// Prepare project inputs and notes in the same order as the fixture files.
 fn load_manifest_case(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     raw_files: &[(String, Vec<u8>)],
 ) -> LoadedManifestCase {
     let project_engine = language.project();
@@ -828,7 +831,7 @@ fn load_manifest_case(
     let mut manifests = Vec::new();
     let mut notes = Vec::new();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = language.tree();
     let mut symbols = Symbols::default();
 
     for (idx, (rel_path, bytes)) in raw_files.iter().enumerate() {
@@ -872,7 +875,7 @@ fn load_manifest_case(
 
 /// Load and check every project input before the selected operation.
 pub(super) fn load_replay_manifest(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -899,7 +902,7 @@ fn workspace_scope() -> ProjectSearchScope {
 /// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
 /// project relations.
 fn check_workspace_manifest_fixture(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     fixtures: &Path,
     manifest_relations: &[Relation],
 ) {
@@ -943,7 +946,10 @@ fn check_workspace_manifest_fixture(
 }
 
 /// Verifies `tests/fixtures/manifests/invalid-project` emits exact decoded `ManifestDiagnostic` rows.
-fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, fixtures: &Path) {
+fn check_invalid_manifest_fixture(
+    language: &crate::support::FixtureLanguage<impl Instruments>,
+    fixtures: &Path,
+) {
     let project_engine = language.project();
     let invalid_dir = fixtures.join("manifests/invalid-project");
     let invalid_text = std::fs::read_to_string(invalid_dir.join("pyproject.toml"));
@@ -1010,7 +1016,10 @@ fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, f
 }
 
 /// Verifies all 8 project/manifest relations against `tests/fixtures/manifests/{workspace,invalid-project}`.
-fn check_manifest_fixtures(language: &ryo_language::LanguageConnection, fixtures: &Path) {
+fn check_manifest_fixtures(
+    language: &crate::support::FixtureLanguage<impl Instruments>,
+    fixtures: &Path,
+) {
     let project_engine = language.project();
     let manifest_relations = [
         Relation::AnalyzedSource,
@@ -1036,7 +1045,7 @@ fn check_manifest_fixtures(language: &ryo_language::LanguageConnection, fixtures
 /// Verifies public entrypoints (`linked`, `linked_with_settings`, `register`, `register_with_settings`)
 /// and target version configuration identity.
 fn check_public_api_and_settings() {
-    let default_lang = ryo_python::linked(QuietKit);
+    let default_lang = crate::support::FixtureLanguage::linked(QuietKit);
     assert!(
         default_lang.is_ok(),
         "linked failed: {:?}",
@@ -1116,7 +1125,10 @@ fn check_public_api_and_settings() {
 }
 
 /// Runs the conformance suite against `language` and `manifest_dir`.
-pub(crate) fn conformance(language: &ryo_language::LanguageConnection, manifest_dir: &str) {
+pub(crate) fn conformance(
+    language: &crate::support::FixtureLanguage<impl Instruments>,
+    manifest_dir: &str,
+) {
     let fixtures = Path::new(manifest_dir).join("tests/fixtures");
     let relations_dir = fixtures.join("relations");
     check_public_api_and_settings();
@@ -1137,6 +1149,7 @@ pub(crate) fn conformance(language: &ryo_language::LanguageConnection, manifest_
     );
     let render_cap = ryo_language::check_render_capability(
         language,
+        language.tree(),
         SourcePath::from("probe.py"),
         ByteSlice::from(b"x = 1\n".as_slice()),
         ryo_language::RenderSupport::Supported,
@@ -1210,7 +1223,7 @@ fn manifest_row(
 
 /// Run one requested relation through the public project port and decode every emitted cell.
 pub(super) fn replay_manifest(
-    language: &ryo_language::LanguageConnection,
+    language: &crate::support::FixtureLanguage<impl Instruments>,
     loaded: &LoadedManifestCase,
     folder: &str,
     relation: Relation,

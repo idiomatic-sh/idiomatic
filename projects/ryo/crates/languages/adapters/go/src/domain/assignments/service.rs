@@ -43,14 +43,18 @@ impl Assignments for AssignmentsService {
         super::types::StatementWriter { instruments }
     }
 
-    fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
+    fn operator(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Operator> {
         tokens(tree, at)
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
     }
 
     fn left<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let keyword = (kind(tree, at) == Kind::Node(Node::RangeStmt))
@@ -67,7 +71,7 @@ impl Assignments for AssignmentsService {
 
     fn right<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let stop = self.operator(tree, at).map(|each| each.at);
@@ -82,7 +86,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteStatements
 {
     fn statement_rows(
         &self,
-        tree: &WalkedTree<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     ) {
         use crate::domain::go_names::interface::GoNames as _;

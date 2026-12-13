@@ -38,7 +38,7 @@ pub(crate) struct PythonFile<'f, I> {
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The file tree, the typed node of each syntax node and the text.
-    pub(crate) syntax: SyntaxFile<'f>,
+    pub(crate) syntax: SyntaxFile<'f, I>,
     /// The language version the file is read under.
     pub(crate) target: TargetVersion,
     /// The semantic model, lent from the worker's buffers.
@@ -81,7 +81,7 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// Finalized engine node table.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// Stripped syntax AST lent for the duration of the visit.
     pub(crate) ast: &'f WalkedAst<'f>,
     /// File identifier for the run.

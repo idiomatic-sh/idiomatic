@@ -13,11 +13,11 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `static-call` rows of one TypeScript file from its syntax tree.
-pub(crate) struct StaticCallItem;
+pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticCallItem => ryo_language::StaticCall, walk(TypeScriptWalk) |file, words, rows| {
+    StaticCallItem<I> => ryo_language::StaticCall, walk(TypeScriptWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
         let file = &*file;

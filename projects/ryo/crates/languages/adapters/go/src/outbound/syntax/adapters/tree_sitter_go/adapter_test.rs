@@ -72,8 +72,10 @@ enum Seen {
 }
 
 /// The file tree the adapter reads `bytes` into.
-fn tree_of(bytes: &[u8]) -> FileTree {
-    let mut tree = FileTree::default();
+fn tree_of(bytes: &[u8]) -> FileTree<crate::fixtures::contract::QuietKit> {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = TreeSitterScratch::default();
     let mut writer = ryo_language::writer(
         &mut tree,
@@ -94,7 +96,7 @@ fn tree_of(bytes: &[u8]) -> FileTree {
 
 /// Visits `tree` in pre-order (root, then children in source order), passing `(position, depth)` to `visit`.
 fn preorder(
-    tree: &FileTree,
+    tree: &FileTree<crate::fixtures::contract::QuietKit>,
     at: Position,
     depth_val: usize,
     visit: &mut impl FnMut(Position, usize),

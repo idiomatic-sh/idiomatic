@@ -10,8 +10,8 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, FrozenDictionary, Lookup as _, Offset, Position,
-    TextId, TreeWrite as _, finished, layer, share, writer,
+    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
+    TreeWrite as _, finished, share, writer,
 };
 use std::borrow::Cow;
 
@@ -70,7 +70,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a single-token tree, extracts its float or comment text, and compares it against expected text.
 fn subject((token_kind, raw): Input) -> Value {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
@@ -94,7 +96,10 @@ fn subject((token_kind, raw): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let pos = Position::from(1_u32);
     if WalkedValuesService.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
         return Cow::Owned(i64::from(WalkedValuesService.integer(&syntax, pos)).to_string());

@@ -15,9 +15,9 @@ use ryo_language::{Count, NameText, SyntaxAcceptance};
 use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
 
 /// The tree written into the writer of a file's tree, and where its last token ends.
-pub(in super::super) struct Numbered<'b, 'w, 'd, 'o> {
+pub(in super::super) struct Numbered<'b, 'w, 'd, 'o, I> {
     /// What the tree is written through.
-    pub builder: &'b mut FileTreeWriter<'w>,
+    pub builder: &'b mut FileTreeWriter<'w, I>,
     /// Where the last token written ends.
     pub end: Offset,
     /// The constructs open, the document first.
@@ -26,10 +26,10 @@ pub(in super::super) struct Numbered<'b, 'w, 'd, 'o> {
     pub decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 'd, 'o> Numbered<'b, 'w, 'd, 'o> {
+impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments> Numbered<'b, 'w, 'd, 'o, I> {
     /// A tree written through `builder`, whose document node is open.
     pub(in super::super) fn new(
-        builder: &'b mut FileTreeWriter<'w>,
+        builder: &'b mut FileTreeWriter<'w, I>,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<Kind>,
     ) -> Self {
@@ -60,7 +60,7 @@ impl<'b, 'w, 'd, 'o> Numbered<'b, 'w, 'd, 'o> {
     }
 }
 
-impl TreeSink for Numbered<'_, '_, '_, '_> {
+impl<I: ryo_language::Instruments> TreeSink for Numbered<'_, '_, '_, '_, I> {
     fn end(&self) -> Offset {
         self.end
     }
@@ -107,11 +107,19 @@ impl TreeSink for Numbered<'_, '_, '_, '_> {
 /// Finalize the numbered tree with file diagnostics.
 pub(in super::super) trait PublishDiagnostics {
     /// Publish the parser's diagnostics and acceptance on the completed numbered tree.
-    fn publish(&self, parsed: ParsedEvents<Numbered<'_, '_, '_, '_>>, bytes: Count);
+    fn publish(
+        &self,
+        parsed: ParsedEvents<Numbered<'_, '_, '_, '_, impl ryo_language::Instruments>>,
+        bytes: Count,
+    );
 }
 
 impl<I: ryo_language::Instruments> PublishDiagnostics for TomlPasses<I> {
-    fn publish(&self, parsed: ParsedEvents<Numbered<'_, '_, '_, '_>>, bytes: Count) {
+    fn publish(
+        &self,
+        parsed: ParsedEvents<Numbered<'_, '_, '_, '_, impl ryo_language::Instruments>>,
+        bytes: Count,
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

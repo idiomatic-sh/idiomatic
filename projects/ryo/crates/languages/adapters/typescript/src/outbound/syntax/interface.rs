@@ -21,7 +21,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError>;
@@ -32,7 +32,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     );
@@ -44,7 +44,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -55,7 +55,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

@@ -14,11 +14,11 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `binding_use` rows of one TypeScript file from its syntax tree.
-pub(crate) struct BindingUseItem;
+pub(crate) struct BindingUseItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `binding-use` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingUseItem => ryo_language::BindingUse, walk(TypeScriptWalk) |file, words, rows, kit| {
+    BindingUseItem<I> => ryo_language::BindingUse, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingUse as ryo_language::RelationsItem>::Row;
         let file = &*file;

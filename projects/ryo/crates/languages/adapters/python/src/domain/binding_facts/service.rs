@@ -36,8 +36,8 @@ use ryo_language::{
 
 /// The row of one event.
 fn event_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     known: &mut FactWords,
     event: &FlowEvent,
 ) -> BindingEventRow {
@@ -60,8 +60,8 @@ fn event_row(
 
 /// The row of one definition that can reach a read.
 fn use_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     known: &mut FactWords,
     each: &FlowUse,
 ) -> BindingUseRow {
@@ -86,7 +86,10 @@ fn use_row(
 }
 
 /// Whether a node is a type parameter.
-fn type_parameter(read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
+fn type_parameter(
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> ryo_language::Flag {
     if matches!(
         ModelLexicalService.entry(&read.model.lexical.class, at),
         NodeClass::TypeVar | NodeClass::TypeVarTuple | NodeClass::ParamSpec
@@ -98,7 +101,10 @@ fn type_parameter(read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
 }
 
 /// Whether the read at `at` is in a type parameter's bound or default: evaluated after the whole schedule (PEP 695).
-fn lazy_read(read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
+fn lazy_read(
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> ryo_language::Flag {
     let mut child = at;
     while child != MODULE {
         let above = ModelLexicalService.parent_of(read.tree, child);
@@ -116,8 +122,8 @@ fn lazy_read(read: ModelRead<'_>, at: Position) -> ryo_language::Flag {
 /// Pushes the rows of one read or deletion: for each namespace on its lookup path that holds an event of its name, the latest
 /// one of the schedule so far; a type parameter of the name is its own row.
 fn resolution_rows_of(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     known: &mut FactWords,
     order: &mut ScheduleOrder,
     ordinal: Integer,
@@ -248,7 +254,7 @@ impl BindingFacts for BindingFactsService {
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v>>
+    ) -> Option<ModelRead<'v, V::Instruments>>
     where
         V: SemanticsAccess,
     {
@@ -264,8 +270,8 @@ impl BindingFacts for BindingFactsService {
 
     fn read_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowRead,
     ) -> BindingReadRow {
@@ -306,8 +312,8 @@ impl BindingFacts for BindingFactsService {
 
     fn shadow_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowShadow,
     ) -> BindingShadowRow {
@@ -337,7 +343,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn binding_event_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
         V: SemanticsAccess,
@@ -360,7 +366,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn binding_read_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
         V: SemanticsAccess,
@@ -383,7 +389,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn binding_use_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
         V: SemanticsAccess,
@@ -406,7 +412,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn binding_shadow_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
         V: SemanticsAccess,
@@ -429,7 +435,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn lookup_scope_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
         V: SemanticsAccess,
@@ -451,7 +457,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
     fn binding_resolution_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
         V: SemanticsAccess,
@@ -472,8 +478,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindingFacts
 
 /// Preserve evaluation order while substituting the reaching bindings of deferred reads.
 fn write_resolutions(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     rows: &mut impl Rows<BindingResolutionRow>,
 ) {
     let mut known = read.model.words.borrow_mut();

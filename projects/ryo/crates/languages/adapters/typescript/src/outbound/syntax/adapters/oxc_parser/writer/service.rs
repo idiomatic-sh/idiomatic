@@ -24,17 +24,17 @@ use ryo_language::{
 };
 
 /// Writes the projected flat Oxc syntax tree and parser diagnostics into `FileTreeWriter` and `WalkBuffers`.
-pub(in super::super) struct NumberedWriter<'b, 't, 'buf> {
+pub(in super::super) struct NumberedWriter<'b, 't, 'buf, I> {
     /// The file tree writer for the current file.
-    builder: &'b mut FileTreeWriter<'t>,
+    builder: &'b mut FileTreeWriter<'t, I>,
     /// Reusable per-worker scratch buffers.
     buffers: &'buf mut WalkBuffers,
 }
 
-impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
+impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I> {
     /// Creates a numbered writer over `builder` and clears `buffers` while retaining capacities.
     pub(in super::super) fn new(
-        builder: &'b mut FileTreeWriter<'t>,
+        builder: &'b mut FileTreeWriter<'t, I>,
         buffers: &'buf mut WalkBuffers,
     ) -> Self {
         buffers.semantics.references.clear();
@@ -81,7 +81,7 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
 }
 
 /// Mutable traversal state threaded through `write_numbered` without extra arguments.
-struct WriteState<'src, 'b, 't, 'buf, F> {
+struct WriteState<'src, 'b, 't, 'buf, F, I> {
     /// Field classifier for this file.
     roles: F,
     /// Count of tokens written so far.
@@ -91,11 +91,15 @@ struct WriteState<'src, 'b, 't, 'buf, F> {
     /// Reusable sibling stacks and decoded token store.
     buffers: &'buf mut WalkBuffers,
     /// Target `FileTreeWriter`.
-    builder: &'b mut FileTreeWriter<'t>,
+    builder: &'b mut FileTreeWriter<'t, I>,
 }
 
 /// Writes all linked properties on a node directly into `builder`.
-fn write_properties(arena: &FlatArena, mut prop_idx: PropIndex, builder: &mut FileTreeWriter<'_>) {
+fn write_properties(
+    arena: &FlatArena,
+    mut prop_idx: PropIndex,
+    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+) {
     let mut float_buf = FloatBuffer::default();
     while prop_idx.0 != NO_INDEX {
         let Some(&prop) = arena
@@ -125,7 +129,7 @@ fn write_leaf(
     arena: &FlatArena,
     leaf_idx: LeafIndex,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields>,
+    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields, impl ryo_language::Instruments>,
 ) {
     let Some(&leaf) = leaf_at(arena, leaf_idx) else {
         return;
@@ -161,7 +165,7 @@ fn write_numbered(
     arena: &FlatArena,
     handle: PieceHandle,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields>,
+    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields, impl ryo_language::Instruments>,
 ) {
     let node_idx = match piece_ref(handle) {
         Some(PieceRef::Leaf(leaf_idx)) => {
@@ -254,7 +258,7 @@ pub(in super::super) trait TreeProjection {
     /// Publish one projected syntax tree with all grammar roles.
     fn write_tree(
         &self,
-        out: &mut NumberedWriter<'_, '_, '_>,
+        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         arena: &FlatArena,
         root: NodeIndex,
         source: NameText<'_>,
@@ -264,7 +268,7 @@ pub(in super::super) trait TreeProjection {
 impl<I: ryo_language::Instruments> TreeProjection for OxcPasses<I> {
     fn write_tree(
         &self,
-        out: &mut NumberedWriter<'_, '_, '_>,
+        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         arena: &FlatArena,
         root: NodeIndex,
         source: NameText<'_>,

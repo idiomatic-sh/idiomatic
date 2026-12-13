@@ -43,7 +43,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Emits scope rows via `LexicalFactsService::scope_rows` and returns their count.
 fn subject(source: Input) -> usize {
-    let mut fixture = ModelFixture::default();
+    let mut fixture = ModelFixture::new(ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();

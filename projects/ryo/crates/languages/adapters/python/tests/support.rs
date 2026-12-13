@@ -25,11 +25,7 @@ impl ryo_language::Instruments for QuietKit {
 }
 
 /// Runs the named integration suite against `language` (when provided) and `manifest_dir`.
-pub(crate) fn run(
-    suite: &str,
-    language: Option<&ryo_language::LanguageConnection>,
-    manifest_dir: &str,
-) {
+pub(crate) fn run(suite: &str, language: Option<&FixtureLanguage<QuietKit>>, manifest_dir: &str) {
     match suite {
         "replay" => assert_eq!(
             replay::run(manifest_dir).map_err(|err| err.to_string()),
@@ -40,7 +36,7 @@ pub(crate) fn run(
             if let Some(linked) = language {
                 conformance::conformance(linked, manifest_dir);
             } else {
-                let linked = ryo_python::linked(QuietKit);
+                let linked = FixtureLanguage::linked(QuietKit);
                 assert!(
                     linked.is_ok(),
                     "python language should link cleanly: {:?}",
@@ -55,7 +51,7 @@ pub(crate) fn run(
             if let Some(linked) = language {
                 allocation::allocations_of_linked(linked, manifest_dir);
             } else {
-                let linked = ryo_python::linked(QuietKit);
+                let linked = FixtureLanguage::linked(QuietKit);
                 assert!(
                     linked.is_ok(),
                     "python language should link cleanly: {:?}",
@@ -72,3 +68,5 @@ pub(crate) fn run(
         other => assert!(other.is_empty(), "unknown integration test suite `{other}`"),
     }
 }
+
+ryo_replay::provider_fixture!(ryo_python::linked);

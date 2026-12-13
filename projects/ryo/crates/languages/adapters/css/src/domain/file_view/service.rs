@@ -23,32 +23,52 @@ impl FileView for FileViewService {
         FileViews { instruments }
     }
 
-    fn kind(&self, syntax: &Syntax<'_>, at: Position) -> Kind {
+    fn kind(&self, syntax: &Syntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
 
-    fn children<'f>(
+    fn children<'f, K>(
         &self,
-        syntax: &Syntax<'f>,
+        syntax: &Syntax<'f, K>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f> {
+    ) -> impl Iterator<Item = Position> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
         syntax.table.children_of(at).iter().copied()
     }
 
-    fn parent(&self, syntax: &Syntax<'_>, at: Position) -> Position {
+    fn parent(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         syntax.table.parent_of(at)
     }
 
-    fn between<'f>(&self, syntax: &Syntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
+    fn between<'f>(
+        &self,
+        syntax: &Syntax<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f> {
         syntax.text.row_text(start, end)
     }
 
-    fn written<'f>(&self, syntax: &Syntax<'f>, at: Position) -> NameText<'f> {
+    fn written<'f>(
+        &self,
+        syntax: &Syntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NameText<'f> {
         let span = syntax.table.span_of(at);
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &Syntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn decoded<'f>(
+        &self,
+        syntax: &Syntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<NameText<'f>> {
         let span = syntax.table.span_of(at);
         let range = *syntax.decodings.places.get(&span)?;
         syntax
@@ -59,15 +79,27 @@ impl FileView for FileViewService {
             .map(NameText::from)
     }
 
-    fn span_at(&self, syntax: &Syntax<'_>, at: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan {
         syntax.table.span_of(at)
     }
 
-    fn node_cell(&self, syntax: &Syntax<'_>, at: Position) -> NodeId {
+    fn node_cell(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         CellsService.node_id(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let raw: &str = text.into();
         Symbol::from(u32::from(words.intern(TextBytes::from(raw.as_bytes()))))
     }
@@ -86,13 +118,13 @@ impl FileView for FileViewService {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut CssScratch,
-    ) -> CssFile<'f> {
+    ) -> CssFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::CssPoint::WalkFinished,
         ));

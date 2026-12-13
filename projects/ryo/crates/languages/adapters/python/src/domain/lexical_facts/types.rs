@@ -52,7 +52,7 @@ pub(crate) struct LexicalWriter<I> {
 }
 
 /// Project the versioned catalog into implicit symbols for one module.
-pub(crate) struct ImplicitBuiltins<'a, R> {
+pub(crate) struct ImplicitBuiltins<'a, R, I> {
     /// The file's top-level scope.
     pub(crate) scope: ryo_language::NodeId,
     /// File requesting the inventory.
@@ -60,7 +60,7 @@ pub(crate) struct ImplicitBuiltins<'a, R> {
     /// Interned builtin label.
     pub(crate) kind: Symbol,
     /// Dictionary shared with the remaining implicit entries.
-    pub(crate) words: &'a mut ryo_language::Dictionary,
+    pub(crate) words: &'a mut ryo_language::Dictionary<I>,
     /// Symbols retained by this worker.
     pub(crate) held: &'a mut crate::domain::model_names::types::FixedWords,
     /// The actual implicit symbol output.

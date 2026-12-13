@@ -8,15 +8,31 @@ use ruff_python_ast::{AnyNodeRef, ExprBinOp, ExprUnaryOp};
 pub(crate) trait KeyFacts {
     /// Finds the class of every constant of `file`, by node id: one pass from the last node to the first, so an element's class is
     /// known before its tuple's is asked. A class is named by its last member in the file.
-    fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>);
+    fn keyed(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+    );
 
     /// Writes the key of a signed number: the operand's number, negated under a minus.
-    fn signed(&self, build: &mut KeyBuild<'_>, operation: &ExprUnaryOp) -> KeyOutcome;
+    fn signed(
+        &self,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        operation: &ExprUnaryOp,
+    ) -> KeyOutcome;
 
     /// Writes the key of `real ± imaginary`: a real number and an imaginary literal folded into one complex number.
-    fn folded(&self, build: &mut KeyBuild<'_>, operation: &ExprBinOp) -> KeyOutcome;
+    fn folded(
+        &self,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        operation: &ExprBinOp,
+    ) -> KeyOutcome;
 
     /// Writes the key of `node` into the key in hand and answers the number it stands for, if any;
     /// `KeyOutcome::NotConstant` for a node that is no constant Python compares by value.
-    fn key_words(&self, build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome;
+    fn key_words(
+        &self,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        node: AnyNodeRef<'_>,
+    ) -> KeyOutcome;
 }

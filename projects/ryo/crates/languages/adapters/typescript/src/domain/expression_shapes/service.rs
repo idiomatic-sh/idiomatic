@@ -57,9 +57,9 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
 
 /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
 fn token_word(
-    tree: &TypeScriptFile<'_>,
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
     at: Position,
-    symbols: &mut WordSink<'_>,
+    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
     numeric: Option<NameText<'_>>,
 ) -> Option<ShapeWord> {
     match SyntaxReadingService.kind(tree, at) {
@@ -88,8 +88,8 @@ fn token_word(
 impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<'_, I> {
     fn expression_shape_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     ) {
         let start = self
@@ -174,9 +174,9 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
 
     fn words(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
-        symbols: &mut WordSink<'_>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()> {
         push_word(

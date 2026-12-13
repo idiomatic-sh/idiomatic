@@ -85,7 +85,7 @@ struct RelationDemand {
 }
 
 /// Builds the list of all non-tree catalog relations Python answers with full-column demands.
-fn answered_demands(linked: &LanguageConnection) -> Vec<RelationDemand> {
+fn answered_demands(linked: &LanguageConnection<QuietKit>) -> Vec<RelationDemand> {
     let walk = linked.walk();
     CatalogService
         .all()
@@ -138,20 +138,29 @@ fn generated(count: usize) -> String {
 }
 
 /// Reusable per-file walk buffers hoisted outside timed loops.
-#[derive(Default)]
 struct WalkState {
     /// Reusable file tree arena.
-    tree: FileTree,
+    tree: FileTree<QuietKit>,
     /// Reusable symbol table arena.
     symbols: Symbols,
     /// Reusable column buffer pool.
     sink: BenchSink,
 }
+impl WalkState {
+    /// Open the worker buffers once outside the measurement loop.
+    fn new(trees: impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
+        Self {
+            tree: trees.empty(),
+            symbols: Symbols::default(),
+            sink: BenchSink::default(),
+        }
+    }
+}
 
 /// Walks `text` with pre-opened `reader` and fills every answered catalog relation into `state`,
 /// returning total rows written across all relations.
 fn read(
-    reader: &mut dyn NumberedReader,
+    reader: &mut dyn NumberedReader<Instruments = QuietKit>,
     demands: &[RelationDemand],
     state: &mut WalkState,
     path: &str,
@@ -204,11 +213,11 @@ fn read(
 
 /// Fastest wall-clock duration across `ROUNDS` full reads of `text`.
 fn timed(
-    reader: &mut dyn NumberedReader,
+    reader: &mut dyn NumberedReader<Instruments = QuietKit>,
     demands: &[RelationDemand],
     text: &str,
 ) -> std::time::Duration {
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     std::iter::repeat_with(|| {
         let started = std::time::Instant::now();
         let rows = read(reader, demands, &mut state, "generated.py", text);
@@ -257,7 +266,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "generated.py", &text);
         std::hint::black_box(rows)
@@ -286,7 +295,7 @@ fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
         .collect();
     let ref_whole = Demand::Columns(ColumnSet(ref_cols));
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let mut sink = BenchSink::default();
 
@@ -377,7 +386,7 @@ fn pinned_allocation_corpus(bencher: divan::Bencher<'_, '_>) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "bindings.py", &text);
         std::hint::black_box(rows)

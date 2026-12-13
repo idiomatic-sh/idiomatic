@@ -41,8 +41,13 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// Panics if `adapter.walk` returns `Err`.
 #[must_use = "returns the finished FileTree produced by the syntax adapter"]
-pub(crate) fn tree_of(adapter: &impl SyntaxPort, text: &[u8]) -> FileTree {
-    let mut tree = FileTree::default();
+pub(crate) fn tree_of(
+    adapter: &impl SyntaxPort,
+    text: &[u8],
+) -> FileTree<crate::fixtures::contract::QuietKit> {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let mut writer = ryo_language::writer(&mut tree, kind_count);
     let mut decodings = Decodings::default();
@@ -59,7 +64,7 @@ pub(crate) fn tree_of(adapter: &impl SyntaxPort, text: &[u8]) -> FileTree {
 }
 
 /// Whether `tree` is a pre-order tree: non-empty, root is its own parent, and every other element has an earlier parent.
-fn well_formed(tree: &FileTree) -> bool {
+fn well_formed(tree: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = usize::from(tree.element_count());
     if count == 0 {
         return false;

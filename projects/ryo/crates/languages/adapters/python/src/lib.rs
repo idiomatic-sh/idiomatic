@@ -100,7 +100,7 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -115,7 +115,7 @@ where
 pub fn linked_with_settings<I>(
     settings: PythonParserSettings,
     instruments: I,
-) -> Result<LanguageConnection, FixedNamesError>
+) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -192,7 +192,7 @@ where
 pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     register_with_settings(PythonParserSettings::default(), instruments, registrar)
 }
@@ -209,7 +209,7 @@ pub fn register_with_settings<I, R>(
 ) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {

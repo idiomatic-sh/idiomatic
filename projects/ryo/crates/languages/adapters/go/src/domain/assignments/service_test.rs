@@ -10,7 +10,7 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, Position, finished, writer};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
 type Input = Token;
 type Value = (usize, usize);
@@ -24,7 +24,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(op: Input) -> Value {
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,

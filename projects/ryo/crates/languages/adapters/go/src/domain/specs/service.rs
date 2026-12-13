@@ -19,7 +19,7 @@ use ryo_language::{Cells as _, CellsService, Count, NodeId, Position, Symbol};
 pub(crate) struct SpecsService;
 
 /// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
-fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
+fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Position) -> Count {
     Count::from(
         1 + tokens(tree, spec)
             .take_while(|each| each.token != Token::Assign)
@@ -29,14 +29,18 @@ fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
 }
 
 /// The name the `TypeSpec` at `spec` declares.
-fn name_of_spec(tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, spec: Position) -> Option<Symbol> {
+fn name_of_spec(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+    spec: Position,
+) -> Option<Symbol> {
     GoNamesService.name_of(tree, symbols, SpecsService.name(tree, spec)?)
 }
 
 /// The `type` spec of the declaration `declaration` that is named `name`.
 fn spec_named(
-    tree: &WalkedTree<'_>,
-    symbols: &WalkWords<'_>,
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
     declaration: Position,
     name: Symbol,
 ) -> Option<Position> {
@@ -48,8 +52,8 @@ fn spec_named(
 
 /// The type declaration of the scope `scope` that is named `name`.
 fn declares_type(
-    tree: &WalkedTree<'_>,
-    symbols: &WalkWords<'_>,
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    symbols: &WalkWords<'_, impl ryo_language::Instruments>,
     scope: Position,
     name: Symbol,
 ) -> Option<Position> {
@@ -71,7 +75,11 @@ impl Specs for SpecsService {
         ResolutionWriter { instruments }
     }
 
-    fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
+    fn declares(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Declares> {
         tokens(tree, parent(tree, spec)).find_map(|each| {
             if each.token == Token::Const {
                 Some(Declares::Constants)
@@ -89,13 +97,17 @@ impl Specs for SpecsService {
 
     fn names<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         spec: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         nodes(tree, spec).take(usize::from(name_count(tree, spec)))
     }
 
-    fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn value_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Position> {
         let given = nodes(tree, spec).nth(usize::from(name_count(tree, spec)))?;
         match token(tree, spec, Token::Assign) {
             Some(assign) if before(tree, assign, given) == SiblingOrder::Before => None,
@@ -103,11 +115,19 @@ impl Specs for SpecsService {
         }
     }
 
-    fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn declared_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Position> {
         nodes(tree, spec).last()
     }
 
-    fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying {
+    fn underlying(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Underlying {
         if token(tree, spec, Token::Assign).is_some() {
             return Underlying::Alias;
         }
@@ -118,23 +138,39 @@ impl Specs for SpecsService {
         }
     }
 
-    fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn name(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Position> {
         nodes(tree, spec)
             .next()
             .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
     }
 
-    fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn import_name(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Position> {
         let mut each = nodes(tree, spec);
         let first = each.next()?;
         (each.next().is_some() && kind(tree, first) == Kind::Node(Node::Ident)).then_some(first)
     }
 
-    fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
+    fn import_path(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        spec: Position,
+    ) -> Option<Position> {
         nodes(tree, spec).find(|each| kind(tree, *each) == Kind::Node(Node::BasicLit))
     }
 
-    fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position> {
+    fn written_as_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        ident: Position,
+    ) -> Option<Position> {
         let above = parent(tree, ident);
         let mut siblings = nodes(tree, above);
         let first = siblings.next();
@@ -154,8 +190,8 @@ impl Specs for SpecsService {
 
     fn binding_of(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
         name: Symbol,
     ) -> Option<Position> {
@@ -171,7 +207,11 @@ impl Specs for SpecsService {
         None
     }
 
-    fn holder(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
+    fn holder(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         let mut above = at;
         while parent(tree, above) != above {
             above = parent(tree, above);
@@ -189,8 +229,8 @@ impl Specs for SpecsService {
 impl<I: ryo_language::Instruments> super::interface::WriteResolutions for ResolutionWriter<'_, I> {
     fn resolves_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
     ) {
         let start = self

@@ -412,7 +412,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> 
         &self,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) -> Result<(), WalkError> {
         let mark = self
             .writer

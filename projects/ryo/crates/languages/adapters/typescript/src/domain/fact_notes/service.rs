@@ -19,7 +19,10 @@ use ryo_language::{Flag, NameText, Offset, Position};
 pub(crate) struct FactNotesService;
 
 /// Decoded string value of a string literal node at `at`, if any.
-fn string_at<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<'a>> {
+fn string_at<'a>(
+    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<NameText<'a>> {
     let token = SyntaxReadingService
         .children(tree, at)
         .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::String))?;
@@ -27,7 +30,10 @@ fn string_at<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<NameText<
 }
 
 /// Extracts an `ImportNote` if `at` is an import/export declaration carrying a string module specifier.
-fn import_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<ImportNote> {
+fn import_of(
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<ImportNote> {
     let element_kind = SyntaxReadingService.kind(tree, at);
     let holder = if matches!(
         element_kind,
@@ -62,7 +68,11 @@ fn import_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<ImportNote> {
 }
 
 /// Source text in `start..end` with all whitespace stripped.
-fn spelled(tree: &TypeScriptFile<'_>, start: Offset, end: Offset) -> ImportSpelling {
+fn spelled(
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+    start: Offset,
+    end: Offset,
+) -> ImportSpelling {
     let text = <&[u8]>::from(tree.source)
         .get(
             usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
@@ -74,7 +84,7 @@ fn spelled(tree: &TypeScriptFile<'_>, start: Offset, end: Offset) -> ImportSpell
 }
 
 impl<I: ryo_language::Instruments> ExtractNote for NoteExtractor<I> {
-    fn noted(&self, tree: &TypeScriptFile<'_>) -> Note {
+    fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -102,7 +112,11 @@ impl FactNotes for FactNotesService {
         NoteExtractor { instruments }
     }
 
-    fn specifier(&self, tree: &TypeScriptFile<'_>, at: Position) -> Flag {
+    fn specifier(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Flag {
         let enclosing = SyntaxReadingService.parent(tree, at);
         let enclosing_kind = SyntaxReadingService.kind(tree, enclosing);
         let imports = if matches!(

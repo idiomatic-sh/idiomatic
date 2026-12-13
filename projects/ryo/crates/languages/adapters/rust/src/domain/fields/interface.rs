@@ -44,5 +44,9 @@ pub(crate) trait Fields {
 /// Whole-file classification after the syntax writer finishes all siblings.
 pub(crate) trait ClassifyFields {
     /// Populate the written tree's field column in place.
-    fn classify(&self, tree: &mut FileTreeWriter<'_>, token_bits: &[TokenBitWord]);
+    fn classify(
+        &self,
+        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        token_bits: &[TokenBitWord],
+    );
 }

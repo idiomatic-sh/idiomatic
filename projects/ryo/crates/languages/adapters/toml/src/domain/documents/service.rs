@@ -40,7 +40,7 @@ impl Documents for DocumentsService {
 impl<I: Instruments> VisitDocument for DocumentReader<'_, I> {
     fn visit_document<D>(
         &self,
-        tree: &TomlSyntax<'_>,
+        tree: &TomlSyntax<'_, impl Instruments>,
         root: Position,
         document: &mut D,
         mut open: impl FnMut(&mut D, Header) -> Option<Position>,

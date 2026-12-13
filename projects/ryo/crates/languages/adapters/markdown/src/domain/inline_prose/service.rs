@@ -31,7 +31,7 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
     /// Appends the words of the run at `at` to `out`, one space apart.
     fn gather(
         &self,
-        syntax: &MarkdownSyntax<'_>,
+        syntax: &MarkdownSyntax<'_, impl Instruments>,
         at: Position,
         spoken: &mut Spoken,
         code: Code,
@@ -112,7 +112,7 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
             Inline::Nothing
         }
     }
-    fn has_words(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Wording {
+    fn has_words(&self, syntax: &MarkdownSyntax<'_, impl Instruments>, at: Position) -> Wording {
         let spoken = FileViewService.children(syntax, at).any(|child| {
             match self.inline_of(FileViewService.kind(syntax, child)) {
                 Inline::Words => !<&str>::from(FileViewService.written(syntax, child))
@@ -129,7 +129,12 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         }
     }
 
-    fn run_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
+    fn run_text(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl Instruments>,
+        at: Position,
+        out: &mut RowText,
+    ) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -138,7 +143,12 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         self.gather(syntax, at, &mut spoken, Code::Masked, out);
     }
 
-    fn section_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
+    fn section_text(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl Instruments>,
+        at: Position,
+        out: &mut RowText,
+    ) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -149,7 +159,7 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
 
     fn visit_runs(
         &self,
-        syntax: &MarkdownSyntax<'_>,
+        syntax: &MarkdownSyntax<'_, impl Instruments>,
         text: &mut RowText,
         mut visit: impl FnMut(Position, &RowText),
     ) {

@@ -8,9 +8,9 @@ pub(crate) struct TokenBitWord(pub(crate) u64);
 
 /// Adapter exposing a written `FileTree` plus `token_bits` as a `FieldTree` for in-place role
 /// classification.
-pub(crate) struct WrittenFieldTree<'a> {
+pub(crate) struct WrittenFieldTree<'a, I> {
     /// Completed file tree structure.
-    pub(crate) tree: &'a FileTree,
+    pub(crate) tree: &'a FileTree<I>,
     /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
     pub(crate) token_bits: &'a [TokenBitWord],
 }

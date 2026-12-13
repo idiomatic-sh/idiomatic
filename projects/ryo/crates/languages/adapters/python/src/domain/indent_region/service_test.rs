@@ -6,8 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::ColumnSink;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileRows, FileTree, LanguageNaming, NoteRequest, SourcePath,
-    Symbols, TableFill, VisitRequest, WalkRequest, layer, name_ref_literal,
+    ByteSlice, FieldRequest, FileId, FileRows, LanguageNaming, NoteRequest, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkRequest, name_ref_literal,
 };
 
 /// Source snippet fed into the `indent-region` named relation test.
@@ -66,7 +66,7 @@ fn subject(input: Input) -> Value {
         Err(error) => panic!("linked failed: {error}"),
     };
     let mut reader = connection.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let named_refs = [&INDENT_REGION];
     let request = VisitRequest {
@@ -85,7 +85,10 @@ fn subject(input: Input) -> Value {
     let mut row_count = 0_usize;
     let visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
-        let mut words = layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
         let named_req = ryo_language::NamedRequest {
             relations: &named_refs,
@@ -124,7 +127,10 @@ fn reused() -> Value {
         let reader = IndentRegionService::new(LayoutFactsService::new(QuietKit), QuietKit);
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        let mut words = layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut sink = ColumnSink::default();
         assert!(matches!(
             reader.fill(syntax, &mut regions, &mut open, &mut words, &mut sink),

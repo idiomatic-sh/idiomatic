@@ -177,7 +177,7 @@ impl<I: ryo_language::Instruments> super::interface::AttributePaths
     fn attribute_path_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<AttributePathRow>,
     ) {
         let start_point = self

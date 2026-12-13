@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BoundName, WordBuffer};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
-use ryo_language::{FrozenDictionary, Offset, Position, layer};
+use ryo_language::{FrozenDictionary, Offset, Position};
 
 type Input = usize;
 type Value = &'static str;
@@ -35,7 +35,10 @@ fn subject(count: usize) -> &'static str {
             redeclares: None,
         })
         .collect();
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     let sym = BindingsService::new(&crate::fixtures::contract::QuietKit)

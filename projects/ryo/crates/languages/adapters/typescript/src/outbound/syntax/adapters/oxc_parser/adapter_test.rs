@@ -139,7 +139,9 @@ fn subject(ask: Input) -> Value {
             }
         }
         Ask::SemanticEarlyErrorDeferredToLazyPass => {
-            let mut tree = FileTree::default();
+            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                crate::fixtures::contract::QuietKit,
+            ));
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
@@ -226,7 +228,9 @@ fn check_piggybacked_semantics() -> String {
     ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (dialect, source) in samples {
-        let mut tree = FileTree::default();
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        ));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
         let mut scratch =
@@ -307,7 +311,7 @@ fn check_flow_passes(
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
-    finalized: &FileTree,
+    finalized: &FileTree<impl Instruments>,
     scratch: &mut super::types::OxcWalkScratch,
     standalone: &SemanticFacts,
 ) -> Result<(), String> {

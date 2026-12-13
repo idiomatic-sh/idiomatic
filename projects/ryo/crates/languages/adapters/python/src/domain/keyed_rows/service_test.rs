@@ -8,7 +8,7 @@ use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
     BindingReadRow, CellWord, Cells as _, CellsService, FileId, FrozenDictionary, Intern as _,
-    Missing, Position, ReportText, Rows, ScopeRow, TextBytes, layer,
+    Missing, Position, ReportText, Rows, ScopeRow, TextBytes,
 };
 
 /// Minimal collector for keyed rows.
@@ -38,7 +38,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Queries `KeyedRowsService::scope_rows_of` for the module scope key.
 fn subject(source: Input) -> usize {
-    let mut fixture = ModelFixture::default();
+    let mut fixture = ModelFixture::new(ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let file_id = view.semantics(ModelPart::Lexical).file;
@@ -57,11 +59,16 @@ fn subject(source: Input) -> usize {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         "x = 1\ny = x\n",
         FileId::from(0_u32),
         &mut |view| {
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let key = |id: ryo_language::TextId| CellWord::from(u64::from(u32::from(id)));
             let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));

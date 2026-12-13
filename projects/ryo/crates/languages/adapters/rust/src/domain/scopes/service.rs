@@ -136,7 +136,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
     fn function_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<FunctionRow>,
     ) {
         let start_point = self

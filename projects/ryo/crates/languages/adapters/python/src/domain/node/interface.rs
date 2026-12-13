@@ -67,59 +67,98 @@ pub(crate) trait Node {
 
     /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
     #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position>;
+    fn keyed_node(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: CellWord,
+    ) -> Option<Position>;
 
     /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
     #[must_use = "returns a value that should be used by the caller"]
-    fn own_end(&self, file: &SyntaxFile<'_>) -> Position;
+    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position;
 
     /// The typed node of a syntax node id; none for a token and for an id the file does not have.
     #[must_use = "returns a value that should be used by the caller"]
-    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+    fn node_at<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>>;
 
     /// The syntax nodes of the file, in id order.
     #[cfg(test)]
-    fn typed_nodes<'f>(
+    fn typed_nodes<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+        file: &SyntaxFile<'f, K>,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
+    where
+        K: ryo_language::Instruments;
 
     /// The syntax nodes of one kind of the language, in id order.
-    fn nodes_of_kind<'f>(
+    fn nodes_of_kind<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
+        file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
+    where
+        K: ryo_language::Instruments;
 
     /// A semantic fact uses the public ID even when its typed node lives after a
     /// physical token segment in the table.
-    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+    fn semantic_node<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>>;
 
     /// Iterates every semantic node of `kind` across the file's own tree and embedded segments.
-    fn semantic_nodes_of_kind<'f>(
+    fn semantic_nodes_of_kind<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
+        file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
+    where
+        K: ryo_language::Instruments;
 
     /// Where an element is, as a row's span.
     #[must_use = "returns a value that should be used by the caller"]
-    fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan;
+    fn span_at(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> ByteSpan;
 
     /// An element as a row's node cell.
     #[must_use = "returns a value that should be used by the caller"]
-    fn node_cell(&self, file: &SyntaxFile<'_>, id: Position) -> NodeId;
+    fn node_cell(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NodeId;
 
     /// The text between two offsets of the file, as it is written; empty where the offsets are no text of the file.
     #[must_use = "returns a value that should be used by the caller"]
-    fn text_between<'f>(&self, file: &SyntaxFile<'f>, start: Offset, end: Offset) -> NameText<'f>;
+    fn text_between<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f>;
 
     /// The text an element spans, as it is written.
     #[must_use = "returns a value that should be used by the caller"]
-    fn written<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> NameText<'f>;
+    fn written<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NameText<'f>;
 
     /// A text as a row's text cell: a word of the file.
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol;
 
     /// The field a token fills under the node that holds it: a name's identifier, an operation's operator, a constant's literal, an
     /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
@@ -128,7 +167,12 @@ pub(crate) trait Node {
 
     /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
     /// the model holds none.
-    fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position;
+    fn scope_id(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        scope_of: &[Position],
+        id: Position,
+    ) -> Position;
 
     /// Visits an element of an f-string or a t-string as the library does, with an interpolation's
     /// format spec entered as the `JoinedStr` node it represents.
@@ -152,8 +196,8 @@ pub(crate) trait WriteNode {
     /// Emit the complete result of one file request.
     fn identifier_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
 }
@@ -162,6 +206,9 @@ pub(crate) trait WriteNode {
 pub(crate) trait ExpressionChildren {
     /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
     /// in the element table.
-    fn expressions_of(&self, file: &SyntaxFile<'_>, id: Position)
-    -> impl Iterator<Item = Position>;
+    fn expressions_of(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> impl Iterator<Item = Position>;
 }

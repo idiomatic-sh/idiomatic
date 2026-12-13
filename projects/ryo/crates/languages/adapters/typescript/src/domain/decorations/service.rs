@@ -35,8 +35,8 @@ impl<'i, I> DecorationsService<'i, I> {
 impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
     fn decorates_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
     ) {
         let start = self
@@ -79,8 +79,8 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
 
     fn arguments(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         let call = NameFactsService.nodes(tree, at).find(|child| {

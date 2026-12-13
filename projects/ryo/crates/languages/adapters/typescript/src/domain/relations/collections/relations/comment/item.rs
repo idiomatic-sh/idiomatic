@@ -11,11 +11,11 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
 /// Reads the `comment` rows of one TypeScript file from its syntax tree.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `comment` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CommentItem => ryo_language::Comment, walk(TypeScriptWalk) |file, words, rows| {
+    CommentItem<I> => ryo_language::Comment, walk(TypeScriptWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Comment as ryo_language::RelationsItem>::Row;
         for at in FileViewService.of_kinds(

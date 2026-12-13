@@ -20,7 +20,7 @@ impl SyntaxPort for SyntaxFake {
         _dialect: Dialect,
         _decodings: &mut Decodings,
         _open: &mut Vec<OpenConstruct>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);

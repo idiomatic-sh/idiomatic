@@ -17,8 +17,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
+    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
+    SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
@@ -136,7 +136,7 @@ where
 /// Reads `vocabulary()` for a concrete `Fillers`.
 fn vocabulary_of<W>(_: &W) -> ryo_language::WalkVocabulary
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::vocabulary(&QuietKit)
 }
@@ -144,7 +144,7 @@ where
 /// Reads `spells()` for a concrete `Fillers`.
 fn spells_of<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::spells(kind)
 }
@@ -152,7 +152,7 @@ where
 /// Reads `coverage()` for a concrete `Fillers`.
 fn coverage_of<W>(_: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::coverage(relation)
 }
@@ -172,7 +172,7 @@ fn classify_entry_fill(summary: &FillSummary) -> &'static str {
 /// Probes `FactSource::named` for an unsupported named relation.
 fn probe_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Scratch = JsonScratch>,
+    W: WalkUseCase<Instruments = QuietKit, Scratch = JsonScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.json"),
@@ -181,7 +181,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = JsonScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         unknown: FileRelation {
@@ -201,7 +202,7 @@ where
 /// Checks vocabulary alignment, spelling, recognition, and absent coverage on `instance`.
 fn check_metadata<W>(instance: &W, given: Given) -> &'static str
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     match given {
         Given::KindCount => {
@@ -318,7 +319,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DeclinesNonJson => {
             let linked = crate::linked(QuietKit).map_err(|_fixed| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+            let (mut tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+                Symbols::default(),
+            );
             reader.visit(
                 VisitRequest {
                     request: WalkRequest {
@@ -354,7 +358,8 @@ fn lazy_places() -> Result<&'static str, WalkError> {
     let mut visits = super::fixtures::OrdinalPasses::default();
     let walk = crate::build_walk(visits.clone());
     let mut scratch = JsonScratch::default();
-    let mut tree = FileTree::default();
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(visits.clone()));
     for source in [br#"{"a":[0]}"#.as_slice(), br#"{"a":1,"b":[2]}"#.as_slice()] {
         let request = WalkRequest {
             path: SourcePath::from("sample.json"),

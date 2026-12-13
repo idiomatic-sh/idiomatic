@@ -16,8 +16,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, TextCarriage, WalkError, WalkRequest, writer,
+    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
+    SourcePath, TextCarriage, WalkError, WalkRequest, writer,
 };
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -119,7 +119,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::spells(kind)
 }
@@ -127,7 +127,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::coverage(relation)
 }
@@ -135,7 +135,7 @@ where
 /// Runs `vocabulary` for a concrete `Fillers` implementation.
 fn vocabulary_for<W>(_: &W) -> ryo_language::WalkVocabulary
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::vocabulary(&QuietKit)
 }
@@ -163,7 +163,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 /// Probes an unsupported named relation through `instance`.
 fn check_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Scratch = MarkdownScratch>,
+    W: WalkUseCase<Instruments = QuietKit, Scratch = MarkdownScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.md"),
@@ -172,7 +172,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = MarkdownScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
         unknown: FileRelation {
@@ -192,7 +193,7 @@ where
 /// Checks that `instance`'s vocabulary aligns every kind and field bit with its name.
 fn check_vocabulary<W>(instance: &W) -> &'static str
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
     let names = vocabulary_for(instance);
     let kinds_ok = kinds().all(|kind| {
@@ -289,7 +290,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DeclinesNonMarkdown => {
             let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            let (mut tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+                ryo_language::Symbols::default(),
+            );
             reader.visit(
                 ryo_language::VisitRequest {
                     request: WalkRequest {

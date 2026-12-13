@@ -18,10 +18,10 @@ use ryo_language::{
 };
 
 /// The reader the `parse` contract hands the `entry` relation to, which reads its rows from a file's tree.
-pub(crate) struct EntryItem;
+pub(crate) struct EntryItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem => Entry, walk(GoWalk) |file, words, rows| {
+    EntryItem<I> => Entry, walk(GoWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Entry as RelationsItem>::Row;
         let tree = file.tree;

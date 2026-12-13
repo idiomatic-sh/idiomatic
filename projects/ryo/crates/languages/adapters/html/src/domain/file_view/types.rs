@@ -4,10 +4,12 @@ use ryo_language::{ByteSlice, FileId, FileTree, Offset};
 
 /// The html language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
 /// the language with none (`HtmlWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct HtmlWalk<P = ()> {
+#[derive(Debug)]
+pub(crate) struct HtmlWalk<P, I> {
     /// The ports the walk calls.
     pub ports: P,
+    /// Opens files with the instruments selected at link time.
+    pub views: FileViews<I>,
 }
 
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).
@@ -25,9 +27,9 @@ pub(crate) struct HtmlScratch {
 
 /// One walked file as the fillers read it: its finished file tree, raw source bytes, file id, and scratch buffers.
 #[derive(Debug)]
-pub(crate) struct HtmlFile<'f> {
+pub(crate) struct HtmlFile<'f, I> {
     /// The file's tree, finished.
-    pub tree: &'f FileTree,
+    pub tree: &'f FileTree<I>,
     /// The file's bytes.
     pub source: ByteSlice<'f>,
     /// The file's number.

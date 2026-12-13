@@ -16,7 +16,7 @@ impl RustFill for ResolvesItem {
 
     ryo_language::fills! {
         method ResolvesItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<ResolvesRow>) {
             ResolutionsService::new(kit).resolves_rows(FileViewService.split(file), words, rows);
         }
     }

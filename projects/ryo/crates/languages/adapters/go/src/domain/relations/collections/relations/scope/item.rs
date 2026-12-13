@@ -8,10 +8,10 @@ use crate::domain::scopes::service::ScopesService;
 use ryo_language::Scope;
 
 /// The reader the `parse` contract hands the `scope` relation to, which reads its rows from a file's tree.
-pub(crate) struct ScopeItem;
+pub(crate) struct ScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem => Scope, walk(GoWalk) |file, _words, rows, kit| {
+    ScopeItem<I> => Scope, walk(GoWalk<I>) |file, _words, rows, kit| {
         ScopesService.writer(kit).scope_rows(&file.tree, rows);
     }
 }

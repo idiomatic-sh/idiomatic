@@ -20,8 +20,8 @@ pub(crate) trait ExpressionTypes {
     /// expression.
     fn type_rows(
         &self,
-        file: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         id: ryo_language::Position,
         found: &Resolution,
@@ -40,9 +40,9 @@ pub(crate) trait WriteExpressionTypes {
     /// Emit the complete result of one file request.
     fn expression_type_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     );

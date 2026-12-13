@@ -3,8 +3,7 @@
 //! caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{HtmlScratch, HtmlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::{interface::Language as _, service::LanguageService};
@@ -31,8 +30,6 @@ where
 {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
-    /// Finishes the writer and borrows the file's view and scratch storage.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -62,7 +59,7 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, I> WalkUseCase for HtmlWalk<WalkPorts<S, I>>
+impl<S, I> WalkUseCase for HtmlWalk<WalkPorts<S, I>, I>
 where
     S: SyntaxPort + 'static,
     I: Instruments,
@@ -195,9 +192,9 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut HtmlScratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
         let bytes = <&[u8]>::from(request.source);
         {
@@ -212,7 +209,7 @@ where
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let mut file = self.ports.views.open(tree, &request, scratch);
+        let mut file = self.views.open(tree, &request, scratch);
         let finished_tree = file.tree;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);

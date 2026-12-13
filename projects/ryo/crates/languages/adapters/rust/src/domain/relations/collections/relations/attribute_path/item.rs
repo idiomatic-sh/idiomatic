@@ -18,7 +18,7 @@ impl RustFill for AttributePathItem {
         method AttributePathItem, kit;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-            words: &mut Dictionary,
+            words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<AttributePathRow>,
         ) {
             AttributePathsService::new(kit).attribute_path_rows(FileViewService.split(file), words, rows);

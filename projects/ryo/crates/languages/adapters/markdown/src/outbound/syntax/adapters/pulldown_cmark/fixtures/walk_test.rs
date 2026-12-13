@@ -72,7 +72,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The piece at `at` of the adapter's table, with everything under it.
-fn table_piece(elements: &FileTree, at: Position) -> Walked {
+fn table_piece(elements: &FileTree<crate::fixtures::contract::QuietKit>, at: Position) -> Walked {
     let span = elements.span_of(at);
     Walked {
         kind: elements.kind_of(at),

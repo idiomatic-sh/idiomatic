@@ -8,8 +8,7 @@ use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, Offset, Position, TreeWrite as _, finished,
-    writer,
+    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
 };
 use std::collections::BTreeSet;
 
@@ -153,7 +152,9 @@ fn subject(question: Input) -> Value {
             .to_string()
         }
         Question::WrittenTree => {
-            let mut table = FileTree::default();
+            let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                crate::fixtures::contract::QuietKit,
+            ));
             let mut builder = writer(&mut table, Count::from(kinds().count()));
             builder.enter_node(
                 kind_bits(Kind::Node(Node::File)),

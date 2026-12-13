@@ -9,10 +9,10 @@ use crate::domain::go_names::service::GoNamesService;
 use ryo_language::CallArgument;
 
 /// The reader the `parse` contract hands the `call_argument` relation to, which reads its rows from a file's tree.
-pub(crate) struct CallArgumentItem;
+pub(crate) struct CallArgumentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CallArgumentItem => CallArgument, walk(GoWalk) |file, words, rows, kit| {
+    CallArgumentItem<I> => CallArgument, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).call_argument_rows(&file.tree, &words, rows);
     }

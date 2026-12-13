@@ -60,7 +60,7 @@ impl Siblings for SiblingsService {
 
     fn siblings<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         children(tree, parent(tree, at)).filter(move |each| {
@@ -68,7 +68,12 @@ impl Siblings for SiblingsService {
         })
     }
 
-    fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
+    fn before(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+        wanted: WantedSibling,
+    ) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .take_while(|each| *each != at)
@@ -77,7 +82,12 @@ impl Siblings for SiblingsService {
         )
     }
 
-    fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
+    fn among(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+        wanted: WantedSibling,
+    ) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
@@ -85,7 +95,11 @@ impl Siblings for SiblingsService {
         )
     }
 
-    fn nodes_after(&self, tree: &WalkedTree<'_>, at: Position) -> Count {
+    fn nodes_after(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .skip_while(|each| *each != at)
@@ -95,14 +109,22 @@ impl Siblings for SiblingsService {
         )
     }
 
-    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind> {
+    fn previous(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Kind> {
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
             .map(|each| kind(tree, each))
     }
 
-    fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
+    fn first(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Standing {
         if self.siblings(tree, at).next() == Some(at) {
             Standing::Edge
         } else {
@@ -110,7 +132,11 @@ impl Siblings for SiblingsService {
         }
     }
 
-    fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
+    fn last(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Standing {
         if self.siblings(tree, at).last() == Some(at) {
             Standing::Edge
         } else {
@@ -118,7 +144,11 @@ impl Siblings for SiblingsService {
         }
     }
 
-    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token> {
+    fn opening(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        list: Position,
+    ) -> Option<Token> {
         let first = children(tree, list)
             .find(|each| self.triviality(kind(tree, *each)) == Triviality::Significant)?;
         match kind(tree, first) {
@@ -129,7 +159,11 @@ impl Siblings for SiblingsService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::ReadDeclarations for DeclarationReader<'_, I> {
-    fn name_or_type(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationPart {
+    fn name_or_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> DeclarationPart {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

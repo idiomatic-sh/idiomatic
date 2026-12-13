@@ -22,7 +22,7 @@ use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
     FactSource, FieldRequest, FileFacts, FileId, FileTree, FileTreeWriter, FileVisit,
     FrozenDictionary, LanguageNaming, NoteRequest, ProjectUse, Recognition, Relation, SourcePath,
-    SourceWords, WalkError, WalkRequest, layer, writer,
+    SourceWords, WalkError, WalkRequest, writer,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use strum::EnumCount as _;
@@ -344,7 +344,10 @@ fn subject(given: Input) -> Result<Value, Failure> {
         Given::WalkDeclined(path) => {
             let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            let (mut tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+                ryo_language::Symbols::default(),
+            );
             reader.visit(
                 ryo_language::VisitRequest {
                     request: WalkRequest {
@@ -415,7 +418,7 @@ where
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -427,7 +430,7 @@ where
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -438,7 +441,7 @@ where
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -458,7 +461,7 @@ where
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
@@ -491,12 +494,16 @@ struct FillListVisit<'a> {
 }
 
 impl FileVisit for FillListVisit<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = QuietKit>,
     {
         let frozen = FrozenDictionary::default();
-        let mut words = layer(&frozen);
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &frozen,
+        );
         for &rel in self.relations {
             let mut sink = ColumnSink::default();
             let demand = all_columns(rel);
@@ -523,8 +530,8 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
+            language: crate::domain::language::service::LanguageService::new(QuietKit),
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
@@ -534,7 +541,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             instruments: QuietKit,
         },
     };
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let kind_count = Count::from(
         crate::domain::nodes::types::Node::COUNT
             + crate::domain::tokens::types::Token::COUNT
@@ -579,7 +586,7 @@ fn refuses() {
 }
 
 fn verify_ts_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
     syms: &ryo_language::Symbols,
     src_bytes: ByteSlice<'_>,
     identifier: &dyn ryo_language::IdentifierTest,
@@ -685,7 +692,10 @@ fn check_source_words_declared_columns() {
         "}\n",
     );
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let (mut tree, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::Symbols::default(),
+    );
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader

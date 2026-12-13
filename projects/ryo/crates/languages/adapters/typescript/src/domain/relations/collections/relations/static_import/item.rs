@@ -6,11 +6,11 @@ use crate::domain::imports::interface::Imports as _;
 use crate::domain::imports::service::ImportsService;
 
 /// Reads the `static-import` rows of one TypeScript file from its syntax tree.
-pub(crate) struct StaticImportItem;
+pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticImportItem => ryo_language::StaticImport, walk(TypeScriptWalk) |file, words, rows, kit| {
+    StaticImportItem<I> => ryo_language::StaticImport, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         ImportsService::new(kit).static_import_rows(file, words, rows);
     }
 }

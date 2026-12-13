@@ -31,9 +31,9 @@ pub(super) trait Sink {
 }
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
-pub(super) struct Numbered<'b, 'w, 't, 'd, 'o> {
+pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I> {
     /// What the tree is written through.
-    pub(super) builder: &'b mut FileTreeWriter<'w>,
+    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// Where the last token written ends.
     pub(super) end: Offset,
     /// The constructs open, the file first, borrowed from worker scratch to avoid per-file allocation.
@@ -48,10 +48,10 @@ pub(super) struct Numbered<'b, 'w, 't, 'd, 'o> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 't, 'd, 'o> Numbered<'b, 'w, 't, 'd, 'o> {
+impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, 'o, I> {
     /// A tree written through `builder`, whose file node is open.
     pub(super) fn new(
-        builder: &'b mut FileTreeWriter<'w>,
+        builder: &'b mut FileTreeWriter<'w, I>,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<OpenConstruct>,
         text: JsoncText<'t>,
@@ -128,7 +128,7 @@ impl<'b, 'w, 't, 'd, 'o> Numbered<'b, 'w, 't, 'd, 'o> {
     }
 }
 
-impl Sink for Numbered<'_, '_, '_, '_, '_> {
+impl<I: ryo_language::Instruments> Sink for Numbered<'_, '_, '_, '_, '_, I> {
     fn enter(&mut self, piece: Piece, start: Offset) {
         self.fill_to(start);
         let kind = piece_kind(piece);

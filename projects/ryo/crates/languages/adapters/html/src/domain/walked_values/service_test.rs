@@ -11,7 +11,7 @@ use crate::domain::syntax::types::{Defined, Kind, Reference, Wording};
 use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{Count, FileTree, SourcePath};
+use ryo_language::{Count, SourcePath};
 
 /// Scenarios exercising `WalkedValuesService`.
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +47,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_values` scenario.
 fn subject(scenario: Scenario) -> Value {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
     let walked = syntax().read(
         SyntaxSource(b"<section id=\"s\"><h1>Hello  <span>world</span></h1><p>Read <code>x</code> <a href=\"a.html\">now</a>.</p></section>"),

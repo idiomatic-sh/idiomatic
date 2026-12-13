@@ -13,6 +13,6 @@ pub(crate) trait SyntaxPort: Send + Sync {
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     );
 }

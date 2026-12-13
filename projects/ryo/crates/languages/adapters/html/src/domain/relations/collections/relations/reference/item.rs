@@ -7,10 +7,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Reference;
 
 /// The item the engine's fill of the `reference` relation is registered on.
-pub(crate) struct ReferenceItem;
+pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem => Reference, walk(HtmlWalk) |file, words, rows, kit| {
+    ReferenceItem<I> => Reference, walk(HtmlWalk<(), I>) |file, words, rows, kit| {
         WalkedValuesService::new(kit).reference_rows(file, words, rows);
     }
 }

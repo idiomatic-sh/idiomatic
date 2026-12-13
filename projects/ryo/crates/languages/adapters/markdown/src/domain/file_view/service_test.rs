@@ -57,7 +57,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Builds a synthetic heading tree and reads its written text and heading level.
 fn check_heading_level() -> Value {
     let source = b"## hi\n";
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut decodings = Decodings::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
@@ -91,7 +93,7 @@ fn check_heading_level() -> Value {
         );
         builder.leave_node(Offset::from(6_u32));
         builder.leave_node(Offset::from(6_u32));
-        let _: &FileTree = finished(&mut builder);
+        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }
     let syntax = MarkdownSyntax {
         table: &tree,
@@ -110,7 +112,9 @@ fn check_heading_level() -> Value {
 
 /// Builds a synthetic inline-code tree and reads its recorded decoded text.
 fn check_decoded_span() -> Value {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut decodings = Decodings::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
@@ -132,7 +136,7 @@ fn check_decoded_span() -> Value {
             NameText::from("decoded-code"),
         );
         builder.leave_node(Offset::from(5_u32));
-        let _: &FileTree = finished(&mut builder);
+        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }
     let syntax = MarkdownSyntax {
         table: &tree,

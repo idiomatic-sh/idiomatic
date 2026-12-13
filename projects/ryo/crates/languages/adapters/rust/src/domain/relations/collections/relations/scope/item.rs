@@ -16,7 +16,7 @@ impl RustFill for ScopeItem {
 
     ryo_language::fills! {
         method ScopeItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, _words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<ScopeRow>) {
             ScopesService.writer(kit).scope_rows(FileViewService.split(file), rows);
         }
     }

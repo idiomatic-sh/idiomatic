@@ -2,10 +2,9 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, FileTree, FillItem, Instruments, KindBits,
-    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName,
-    RelationsItem, SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
-    WordRequest,
+    FactAnswer, FieldRequest, FileId, FillItem, Instruments, KindBits, LanguageConnection,
+    LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName, RelationsItem,
+    SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -121,7 +120,7 @@ pub(crate) struct Reading {
 ///
 /// Returns `WalkError` if walking `source` fails.
 pub(crate) fn reading<Item>(
-    language: &LanguageConnection,
+    language: &LanguageConnection<QuietKit>,
     path: SourcePath<'_>,
     source: SampleText,
 ) -> Result<Reading, WalkError>
@@ -131,7 +130,7 @@ where
 {
     let walk = language.walk();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let relation = <Item::Relation as RelationsItem>::relation();
     let width = CatalogService.kinds(relation).len();
@@ -153,7 +152,7 @@ where
     let mut summary = Reading::default();
     reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
-        let words: &mut Dictionary = file.fact_words;
+        let words: &mut Dictionary<QuietKit> = file.fact_words;
         let answer = file.facts.fill(relation, &demand, words, &mut sink);
         assert!(
             !matches!(answer, FactAnswer::Refused(_)),

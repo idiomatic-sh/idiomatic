@@ -294,7 +294,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -316,7 +316,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -327,7 +327,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -347,7 +347,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
@@ -369,7 +369,7 @@ fn report_parser_diagnostics(
     parsed: &ParserReturn<'_>,
     readable: Offset,
     length: Offset,
-    out: &mut NumberedWriter<'_, '_, '_>,
+    out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
 ) {
     let readable_bytes = u32::from(readable);
     out.accept(if parsed.diagnostics.is_empty() && readable == length {
@@ -439,7 +439,7 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        out: &mut NumberedWriter<'_, '_, '_>,
+        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
     ) {
         let source = SourceTextService::new(&self.passes.instruments)
@@ -473,7 +473,7 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
         source: NameText<'_>,
         source_type: oxc_span::SourceType,
         length: Offset,
-        out: &mut NumberedWriter<'_, '_, '_>,
+        out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
     ) -> NodeIndex {
         let root = self
@@ -504,7 +504,7 @@ impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
     fn collect_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,

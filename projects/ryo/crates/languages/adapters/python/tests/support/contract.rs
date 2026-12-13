@@ -401,7 +401,7 @@ pub(crate) fn decode_columns(
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching build-139 `expected.rs` numbering).
 #[must_use = "returns DFS pre-order node id mapping"]
-pub(crate) fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+pub(crate) fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let own = usize::try_from(u32::from(tree.own_end()))
         .unwrap_or(total)
@@ -493,9 +493,9 @@ pub(crate) fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell
 }
 
 /// Borrowed context for projecting the four native tree relations from `FileTree`.
-pub(crate) struct TreeView<'a> {
+pub(crate) struct TreeView<'a, I> {
     /// Finished file tree.
-    pub(crate) tree: &'a FileTree,
+    pub(crate) tree: &'a FileTree<I>,
     /// Numbered token words slice.
     pub(crate) words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -527,7 +527,10 @@ pub(crate) enum TreeRelation {
 
 /// Projects one of the four native tree relations into decoded `Cell` rows.
 #[must_use = "projects tree relation rows"]
-pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+pub(crate) fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)

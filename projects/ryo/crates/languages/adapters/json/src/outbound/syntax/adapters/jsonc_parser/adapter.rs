@@ -245,7 +245,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxJsoncParserAdapter<I> {
         dialect: Dialect,
         decodings: &mut Decodings,
         open: &mut Vec<OpenConstruct>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) {
         let mark = self
             .instruments

@@ -26,7 +26,7 @@ macro_rules! written {
             fn $module(
                 instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -48,7 +48,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -58,26 +58,27 @@ macro_rules! absent {
     };
 }
 
-impl<P> Fillers for HtmlWalk<P>
+impl<P, I: ryo_language::Instruments> Fillers for HtmlWalk<P, I>
 where
     P: Send + Sync + 'static,
 {
+    type Instruments = I;
     type File<'f>
-        = HtmlFile<'f>
+        = HtmlFile<'f, I>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        comment: Comment => CommentItem;
-        defines: Defines => DefinesItem;
-        prose: Prose => ProseItem;
-        reference: Reference => ReferenceItem;
-        scope: Scope => ScopeItem;
-        source_location: SourceLocation => SourceLocationItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        comment: Comment => CommentItem<I>;
+        defines: Defines => DefinesItem<I>;
+        prose: Prose => ProseItem<I>;
+        reference: Reference => ReferenceItem<I>;
+        scope: Scope => ScopeItem<I>;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     absent! {

@@ -56,7 +56,7 @@ fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
 
 /// Decodes the token at `token_pos` from `decoded`, if present.
 fn decoded_token<'a>(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     decoded: &'a TokenSpellings,
     token_pos: Position,
 ) -> Option<NameText<'a>> {
@@ -85,7 +85,7 @@ fn decoded_token<'a>(
 
 /// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
 fn string_literal_value<'a>(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     decoded: &'a TokenSpellings,
     at: Position,
 ) -> Option<NameText<'a>> {
@@ -102,7 +102,7 @@ fn string_literal_value<'a>(
 
 /// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
 fn identifier_name<'a>(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     source: NameText<'a>,
     decoded: &'a TokenSpellings,
     at: Position,
@@ -130,13 +130,17 @@ fn identifier_name<'a>(
 }
 
 /// Converts a `FileTree` `ByteSpan` into an Oxc `Span`.
-fn oxc_span_of(tree: &FileTree, at: Position) -> Span {
+fn oxc_span_of(tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Span {
     let span = tree.span_of(at);
     Span::new(u32::from(span.start), u32::from(span.end))
 }
 
 /// Collects regex literal carriers (`/.../flags`) directly from `tree.ids_of_kind(Node::Literal)`.
-fn collect_literal_carriers<'a>(tree: &FileTree, source: NameText<'a>, out: &mut Vec<Carrier<'a>>) {
+fn collect_literal_carriers<'a>(
+    tree: &FileTree<impl ryo_language::Instruments>,
+    source: NameText<'a>,
+    out: &mut Vec<Carrier<'a>>,
+) {
     let text = <&str>::from(source);
     for &host in tree.ids_of_kind(kind_bits(Kind::Node(Node::Literal))) {
         let span = oxc_span_of(tree, host);
@@ -170,7 +174,7 @@ fn collect_literal_carriers<'a>(tree: &FileTree, source: NameText<'a>, out: &mut
 
 /// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
 fn collect_constructor_carriers<'a>(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     source: NameText<'a>,
     decoded: &'a TokenSpellings,
     semantics: Option<&SemanticFacts>,
@@ -415,7 +419,7 @@ impl<'a> Visit<'a> for PatternElementCollector<'_> {
 /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
 fn collect_patterns(
     bytes: ByteSlice<'_>,
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     decoded: &TokenSpellings,
     semantics: Option<&SemanticFacts>,
     out: &mut PatternFacts,
@@ -523,7 +527,7 @@ pub(in super::super) trait PatternCollection {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
@@ -534,7 +538,7 @@ impl<I: ryo_language::Instruments> PatternCollection for OxcPasses<I> {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

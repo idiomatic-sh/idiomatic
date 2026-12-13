@@ -33,7 +33,7 @@ use ryo_language::{
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileTree`
 /// position, disambiguating shorthand properties/specifiers (`{ x }`, `import { x }`, `export { x }`).
 fn resolve_ident_position(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     sorted_idents: &[IdentPlace],
     start: Offset,
 ) -> Option<Position> {
@@ -56,9 +56,9 @@ fn resolve_ident_position(
 }
 
 /// AST visitor collecting lazy `ReferenceFact` and `RedeclarationFact` entries from `Scoping`.
-struct SemanticCollector<'s, 't, 'out> {
+struct SemanticCollector<'s, 't, 'out, I> {
     /// Finalized file tree for shorthand disambiguation.
-    tree: &'t FileTree,
+    tree: &'t FileTree<I>,
     /// All `Node::Identifier` and `Node::JSXIdentifier` positions sorted stably by `span.start`.
     sorted_idents: &'t [IdentPlace],
     /// Computed `oxc_semantic::Scoping`.
@@ -67,7 +67,7 @@ struct SemanticCollector<'s, 't, 'out> {
     out: &'out mut SemanticFacts,
 }
 
-impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
+impl<'a, I: ryo_language::Instruments> Visit<'a> for SemanticCollector<'_, '_, '_, I> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
         if let AstKind::IdentifierReference(identifier_ref) = kind
             && let Some(id) = identifier_ref.reference_id.get()
@@ -173,7 +173,7 @@ pub(in super::super) fn populate_semantics_from_return(
     readable: NameText<'_>,
     program: &Program<'_>,
     semantic: &SemanticBuilderReturn<'_>,
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
@@ -228,7 +228,7 @@ pub(in super::super) fn populate_semantics_from_return(
 pub(in super::super) fn collect_semantics(
     text: SyntaxSource<'_>,
     dialect: Dialect,
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     allocator: &Allocator,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
@@ -261,7 +261,7 @@ pub(in super::super) trait SemanticAnalysis {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
     );
@@ -272,7 +272,7 @@ impl<I: ryo_language::Instruments> SemanticAnalysis for OxcPasses<I> {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
     ) {

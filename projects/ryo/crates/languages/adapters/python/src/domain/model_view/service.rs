@@ -46,7 +46,7 @@ impl ModelView for ModelViewService {
             instruments,
         }
     }
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a, V::Instruments>
     where
         V: SemanticsAccess,
     {

@@ -15,8 +15,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
-    FileTree, Fillers, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
+    Fillers, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols, VisitRequest,
+    WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
@@ -79,13 +79,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Given::KindCount => {
-            let count =
-                usize::from(<CssWalk<WalkPorts<SyntaxFake, QuietKit>> as WalkUseCase>::KIND_COUNT);
+            let count = usize::from(
+                <CssWalk<WalkPorts<SyntaxFake, QuietKit>, QuietKit> as WalkUseCase>::KIND_COUNT,
+            );
             Ok(count == kinds().count())
         }
         Given::Vocabulary => {
-            let names =
-                <CssWalk<WalkPorts<SyntaxFake, QuietKit>> as Fillers>::vocabulary(&QuietKit);
+            let names = <CssWalk<WalkPorts<SyntaxFake, QuietKit>, QuietKit> as Fillers>::vocabulary(
+                &QuietKit,
+            );
             let kinds_ok = kinds().all(|kind| {
                 kind_of(kind_bits(kind)) == kind
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
@@ -134,7 +136,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Given::UnsupportedFile => {
             let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+            let (mut tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+                Symbols::default(),
+            );
             reader.visit(
                 VisitRequest {
                     request: WalkRequest {

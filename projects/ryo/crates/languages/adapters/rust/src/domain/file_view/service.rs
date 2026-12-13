@@ -44,7 +44,7 @@ impl FileView for FileViewService {
         value: T,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
     ) -> T
     where
         T: FileCell,
@@ -56,7 +56,7 @@ impl FileView for FileViewService {
         &self,
         instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where
         F: RustFill,
@@ -73,7 +73,12 @@ impl FileView for FileViewService {
 }
 
 impl FileCell for Symbol {
-    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self {
+    fn cell(
+        self,
+        symbols: &Symbols,
+        source: ByteSlice<'_>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+    ) -> Self {
         match SymbolTableService.text_of(symbols, source, self) {
             SymbolText::Text(text) => {
                 let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
@@ -88,7 +93,7 @@ impl FileCell for Symbol {
 macro_rules! plain_cells {
     ($($kind:ty),* $(,)?) => {$(
         impl FileCell for $kind {
-            fn cell(self, _symbols: &Symbols, _source: ByteSlice<'_>, _words: &mut Dictionary) -> Self {
+            fn cell(self, _symbols: &Symbols, _source: ByteSlice<'_>, _words: &mut Dictionary<impl ryo_language::Instruments>) -> Self {
                 self
             }
         }

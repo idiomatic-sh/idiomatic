@@ -39,14 +39,20 @@ impl<'i, I> SlotsService<'i, I> {
 }
 
 /// The name of the function whose function type is at `function_type`.
-fn signature_name(tree: &WalkedTree<'_>, function_type: Position) -> Option<Position> {
+fn signature_name(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    function_type: Position,
+) -> Option<Position> {
     SignaturesService
         .signature(tree, parent(tree, function_type))
         .name
 }
 
 /// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
-fn defines(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+fn defines(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Position> {
     AssignmentsService
         .operator(tree, at)
         .filter(|each| each.token == Token::Define)
@@ -54,7 +60,10 @@ fn defines(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
 }
 
 /// The selection at `at` when it is the longest dotted name there: it is no operand of another selection.
-fn longest(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+fn longest(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Position> {
     let above = parent(tree, at);
     (!(kind(tree, above) == Kind::Node(Node::SelectorExpr)
         && nodes(tree, above).next() == Some(at)))
@@ -62,7 +71,11 @@ fn longest(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
 }
 
 impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
-    fn slot_of(&self, tree: &WalkedTree<'_>, ident: Position) -> FieldSlot {
+    fn slot_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        ident: Position,
+    ) -> FieldSlot {
         let holder = parent(tree, ident);
         let first = || nodes(tree, holder).next() == Some(ident);
         match kind(tree, holder) {
@@ -110,7 +123,11 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
         }
     }
 
-    fn referencing(&self, tree: &WalkedTree<'_>, at: Position) -> Referencing {
+    fn referencing(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Referencing {
         if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
             return if GoNamesService.dottedness(tree, at) == Dottedness::Dotted
                 && longest(tree, at).is_some()
@@ -128,8 +145,8 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
     }
     fn reference_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
     ) {
         let start = self

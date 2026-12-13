@@ -81,14 +81,23 @@ struct RelationDemand {
 }
 
 /// Reusable walk state carried across timed iterations.
-#[derive(Default)]
 struct WalkState {
     /// File tree buffer reused across walks.
-    tree: FileTree,
+    tree: FileTree<QuietKit>,
     /// Symbol table reused across walks.
     symbols: Symbols,
     /// Column sink reused across fills.
     sink: BenchSink,
+}
+impl WalkState {
+    /// Open the worker buffers once outside the measurement loop.
+    fn new(trees: impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
+        Self {
+            tree: trees.empty(),
+            symbols: Symbols::default(),
+            sink: BenchSink::default(),
+        }
+    }
 }
 
 /// Builds a synthetic TypeScript module with `count` independent declarations and expressions.
@@ -106,7 +115,7 @@ fn generated(count: usize) -> String {
 }
 
 /// Collects every non-tree catalog relation answered by `linked` with its full-column demand.
-fn answered_demands(linked: &LanguageConnection) -> Vec<RelationDemand> {
+fn answered_demands(linked: &LanguageConnection<QuietKit>) -> Vec<RelationDemand> {
     let walk = linked.walk();
     CatalogService
         .all()
@@ -137,7 +146,7 @@ fn answered_demands(linked: &LanguageConnection) -> Vec<RelationDemand> {
 
 /// Walks `text` as `path` and fills every relation in `demands`, returning total rows filled.
 fn read(
-    reader: &mut dyn NumberedReader,
+    reader: &mut dyn NumberedReader<Instruments = QuietKit>,
     demands: &[RelationDemand],
     state: &mut WalkState,
     path: &str,
@@ -183,7 +192,7 @@ fn read(
 
 /// Returns the fastest wall duration across `ROUNDS` runs reading `text`.
 fn timed(
-    reader: &mut dyn NumberedReader,
+    reader: &mut dyn NumberedReader<Instruments = QuietKit>,
     demands: &[RelationDemand],
     state: &mut WalkState,
     text: &str,
@@ -214,7 +223,7 @@ fn complexity() {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     let small = generated(SIZE);
     let large = generated(4 * SIZE);
     let small_time = timed(&mut *reader, &demands, &mut state, &small);
@@ -248,7 +257,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "generated.ts", &text);
         std::hint::black_box(rows)
@@ -307,7 +316,7 @@ fn pinned_corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::default();
+    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let mut total = 0_usize;
         for (name, text) in &loaded {

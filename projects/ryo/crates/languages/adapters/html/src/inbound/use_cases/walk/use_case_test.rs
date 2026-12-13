@@ -3,8 +3,8 @@
 //! propagation with balanced instrumentation spans.
 
 use super::fixtures::{
-    CountingKit, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
-    failing_walk_with, fill_with,
+    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
+    failing_walk_with,
 };
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::file_view::types::HtmlScratch;
@@ -20,8 +20,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
+    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
+    SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -140,7 +140,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::spells(kind)
 }
@@ -148,7 +148,7 @@ where
 /// Runs `vocabulary` for a concrete `Fillers` implementation.
 fn vocabulary_for<W>(_: &W) -> ryo_language::WalkVocabulary
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::vocabulary(&QuietKit)
 }
@@ -156,7 +156,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     W::coverage(relation)
 }
@@ -175,7 +175,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Scratch = HtmlScratch>,
+    W: WalkUseCase<Instruments = QuietKit, Scratch = HtmlScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.html"),
@@ -184,7 +184,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = HtmlScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         unknown,
@@ -214,7 +215,10 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
     let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        Symbols::default(),
+    );
     reader.visit(
         VisitRequest {
             request: WalkRequest {
@@ -238,8 +242,7 @@ fn probe_declines_other_path() -> Result<&'static str, WalkError> {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let result = fill_with(
-        &bad,
+    let result = FillProbe::new(&bad, kit.clone()).fill(
         SourcePath::from("sample.html"),
         SyntaxSource(b"<!-- hi -->"),
         Relation::Comment,
@@ -257,7 +260,7 @@ fn probe_error_closes_span() -> &'static str {
 /// Checks that `vocabulary` names every kind and field at its numeric code.
 fn probe_vocabulary<W>(instance: &W) -> &'static str
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     let vocab = vocabulary_for(instance);
     let kinds_ok = kinds().all(|kind| {
@@ -281,7 +284,7 @@ where
 /// Checks path recognition across `.html`, `.htm`, and non-HTML paths.
 fn probe_recognition<W>(instance: &W) -> &'static str
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
     let html = instance.recognizes(SourcePath::from("index.html"));
     let htm = instance.recognizes(SourcePath::from("index.htm"));
@@ -337,8 +340,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 selected: Some("html.walk.finished".into()),
                 ..CountingKit::default()
             };
-            let summary = fill_with(
-                &crate::build_walk(kit.clone()),
+            let summary = FillProbe::new(&crate::build_walk(kit.clone()), kit.clone()).fill(
                 SourcePath::from("sample.html"),
                 SyntaxSource(b"<!-- note -->"),
                 Relation::Comment,
@@ -349,8 +351,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.html"),
                 SyntaxSource(b"<!-- note -->"),
                 Relation::Comment,
@@ -368,8 +369,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::WalkDeclinesOtherPath => probe_declines_other_path(),
         Given::LibraryError => {
             let bad = failing_walk();
-            drop(fill_with(
-                &bad,
+            drop(FillProbe::new(&bad, QuietKit).fill(
                 SourcePath::from("sample.html"),
                 SyntaxSource(b"<!-- note -->"),
                 Relation::Comment,

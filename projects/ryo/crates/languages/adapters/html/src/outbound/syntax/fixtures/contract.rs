@@ -31,7 +31,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Whether `tree` is a well-formed tree: the first element is its own parent, and every other element has a valid parent.
-fn well_formed(tree: &FileTree) -> bool {
+fn well_formed(tree: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0_u32..count).map(Position::from).all(|at| {
         let parent = tree.parent_of(at);
@@ -59,9 +59,11 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 fn with_tree<T>(
     adapter: &impl SyntaxPort,
     text: &str,
-    look: impl FnOnce(&FileTree) -> T,
+    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> Result<T, WalkError> {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
     adapter.read(
         SyntaxSource(text.as_bytes()),

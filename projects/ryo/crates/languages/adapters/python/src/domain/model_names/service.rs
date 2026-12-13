@@ -148,7 +148,11 @@ impl ModelNames for ModelNamesService {
         entry.builtin
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
@@ -156,7 +160,7 @@ impl ModelNames for ModelNamesService {
     fn name_word(
         &self,
         names: &NameTable,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol {
@@ -181,7 +185,7 @@ impl ModelNames for ModelNamesService {
 
     fn fixed_word(
         &self,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FixedWords,
         text: NameText<'static>,
     ) -> Symbol {
@@ -245,7 +249,7 @@ impl Hasher for KeyHasher {
 impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types::NameBatch<'_, I> {
     fn fixed_words<const N: usize>(
         &self,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N] {

@@ -213,7 +213,7 @@ impl LiteralFacts for LiteralFactsService {
 
     fn string_tokens(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<Position>,
     ) {
@@ -237,7 +237,11 @@ impl LiteralFacts for LiteralFactsService {
         }
     }
 
-    fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag {
+    fn specifier(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Flag {
         let arguments = (file.table).parent_of(id);
         let Some(AnyNodeRef::Arguments(typed)) = NodeService.semantic_node(file, arguments) else {
             return Flag::Lowered;
@@ -314,10 +318,10 @@ impl LiteralFacts for LiteralFactsService {
 impl<I: ryo_language::Instruments> super::interface::WriteLiteralFacts for LiteralWriter<'_, I> {
     fn bytes_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         hex: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
     ) {
         let start = self
@@ -348,10 +352,10 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralFacts for Liter
     }
     fn string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         owned: &[Position],
         joined: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     ) {
         let start = self
@@ -395,8 +399,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralFacts for Liter
     }
     fn interpolated_string_literal_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
     ) {
         let start = self
@@ -422,9 +426,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralFacts for Liter
     }
     fn literal_properties_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut crate::domain::model_names::types::FixedWords,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
     ) {
         let start = self

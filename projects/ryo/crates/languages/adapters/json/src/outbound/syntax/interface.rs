@@ -15,6 +15,6 @@ pub(crate) trait SyntaxPort: Send + Sync {
         dialect: Dialect,
         decodings: &mut Decodings,
         open: &mut Vec<OpenConstruct>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     );
 }

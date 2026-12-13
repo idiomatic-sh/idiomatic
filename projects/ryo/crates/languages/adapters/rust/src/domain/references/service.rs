@@ -362,7 +362,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
     fn reference_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) {
         let start_point = self
@@ -401,7 +401,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
     fn static_call_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<StaticCallRow>,
     ) {
         let start_point = self
@@ -440,7 +440,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
     fn call_argument_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<CallArgumentRow>,
     ) {
         let start_point = self
@@ -483,7 +483,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
     fn decorates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DecoratesRow>,
     ) {
         let start_point = self

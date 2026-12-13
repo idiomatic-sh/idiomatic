@@ -185,7 +185,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         scratch: &mut ParserScratch,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) -> Result<(), WalkError> {
         let mark = self
             .passes

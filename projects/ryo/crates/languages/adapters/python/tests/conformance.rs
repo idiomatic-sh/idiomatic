@@ -13,7 +13,7 @@ fn main() -> std::io::Result<()> {
         support::run("replay", None, env!("CARGO_MANIFEST_DIR"));
         return Ok(());
     }
-    let language = ryo_python::linked(support::QuietKit);
+    let language = support::FixtureLanguage::linked(support::QuietKit);
     assert!(
         language.is_ok(),
         "python language should link cleanly: {:?}",

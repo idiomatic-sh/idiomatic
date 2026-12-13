@@ -249,7 +249,7 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
         let start_point = self

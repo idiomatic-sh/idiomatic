@@ -436,7 +436,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
         &self,
         text: SyntaxSource<'_>,
         scratch: &mut Self::Scratch,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) {
         let mark = self
             .instruments

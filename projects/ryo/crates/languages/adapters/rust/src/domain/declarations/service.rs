@@ -445,7 +445,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
     fn defines_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) {
         let start_point = self
@@ -522,7 +522,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
     fn inherits_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<InheritsRow>,
     ) {
         let start_point = self

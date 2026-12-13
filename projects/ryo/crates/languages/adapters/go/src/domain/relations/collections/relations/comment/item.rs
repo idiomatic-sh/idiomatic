@@ -12,10 +12,10 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{Comment, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `comment` relation to, which reads its rows from a file's tree.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(GoWalk) |file, words, rows| {
+    CommentItem<I> => Comment, walk(GoWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let tree = file.tree;

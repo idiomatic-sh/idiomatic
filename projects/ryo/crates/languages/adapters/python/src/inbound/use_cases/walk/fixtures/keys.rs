@@ -6,8 +6,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::{
-    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource, FileFacts, FileTree,
-    FileVisit, FillExtent, Relation, WalkError, clear,
+    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit,
+    FillExtent, Relation, WalkError, clear,
 };
 
 /// Mode of a keyed-fill equivalence check.
@@ -49,15 +49,16 @@ struct KeyChecker<'a> {
     /// Check mode.
     asked: KeyCheck,
     /// Shared words dictionary.
-    words: &'a mut Dictionary,
+    words: &'a mut Dictionary<QuietKit>,
     /// Accumulated mismatch messages.
     faults: &'a mut Vec<String>,
 }
 
 impl FileVisit for KeyChecker<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = QuietKit>,
     {
         match self.asked {
             KeyCheck::Relation(relation) => {
@@ -139,7 +140,10 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
         KeyCheck::Relation(_) | KeyCheck::Undeclared => {}
     }
     let walk = python_walk();
-    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        PythonWalkScratch::default(),
+    );
     let mut words = match walk_words(&walk) {
         Ok(words) => words,
         Err(_error) => return Err(WalkError::Library),
@@ -179,7 +183,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
     Connection as _, ConnectionService, FileId, FrozenDictionary, Missing, NameText, PartialRows,
-    SyntaxCompleteness, layer,
+    SyntaxCompleteness,
 };
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
@@ -187,7 +191,7 @@ fn class_fill(
     file: &mut PythonFile<'_, QuietKit>,
     relation: Relation,
     demand: &Demand,
-    words: &mut Dictionary,
+    words: &mut Dictionary<QuietKit>,
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
     let answer = ConnectionService
@@ -204,7 +208,7 @@ fn check_class_refusal(relation: Relation, reason: &str) {
     let mut buffers = FillBuffers::default();
     let mut visits = 0_usize;
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0_u32),
         &mut |view| {
@@ -241,7 +245,10 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 buffers: &mut buffers,
             };
 
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(QuietKit),
+                &FrozenDictionary::default(),
+            );
             let whole = whole_demand(relation);
             let (success, columns) = class_fill(&mut file, relation, &whole, &mut words);
             assert!(matches!(success, FactAnswer::Answered(_)));

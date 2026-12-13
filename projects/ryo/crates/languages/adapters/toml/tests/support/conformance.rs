@@ -13,15 +13,15 @@ use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
+    FileTree, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
@@ -87,9 +87,9 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 }
 
 /// Borrowed context for projecting tree relations from a `FileTree`.
-struct TreeView<'a> {
+struct TreeView<'a, I> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<I>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -120,7 +120,10 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)
@@ -199,7 +202,7 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &LanguageConnection,
+    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -209,7 +212,7 @@ pub(super) fn read_catalog_fixture(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -275,7 +278,7 @@ pub(super) fn read_catalog_fixture(
 }
 
 /// Checks every catalog relation's `Coverage` matches TOML's declared partition.
-fn check_coverage(linked: &LanguageConnection) {
+fn check_coverage(linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>) {
     let walk = linked.walk();
     let mut answered = 0_usize;
     let mut elsewhere = 0_usize;
@@ -342,7 +345,7 @@ fn collect_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 /// Walks every pinned file in `dir` whose filename is recognized by `linked`, filling all answered
 /// catalog relations and recording spelled kinds.
 fn walk_pinned_dir(
-    linked: &LanguageConnection,
+    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
     dir: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<usize, String> {
@@ -370,7 +373,7 @@ fn walk_pinned_dir(
     let mut walk_needs = answered.clone();
     walk_needs.push(Relation::SyntaxTree);
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let mut walked_count = 0_usize;
@@ -415,8 +418,8 @@ fn walk_pinned_dir(
 
 /// Runs the full TOML conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+        .map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
     check_coverage(&linked);
 
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
@@ -475,6 +478,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("toml project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
+        linked.tree(),
         SourcePath::from("probe.toml"),
         ByteSlice::from(b"key = \"value\"\n".as_slice()),
         ryo_language::RenderSupport::Unsupported,

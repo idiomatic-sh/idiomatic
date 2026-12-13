@@ -41,7 +41,7 @@ impl<I: ryo_language::Instruments> LayoutFactsService<I> {
     /// Collects all indentation regions, stopping on a broken token pair.
     fn scan(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {
@@ -105,7 +105,13 @@ impl<I: ryo_language::Instruments> LayoutFactsService<I> {
 }
 
 impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
-    fn tokens<'f>(&self, file: &SyntaxFile<'f>) -> impl Iterator<Item = TokenAt> + use<'f, I> {
+    fn tokens<'f, K>(
+        &self,
+        file: &SyntaxFile<'f, K>,
+    ) -> impl Iterator<Item = TokenAt> + use<'f, K, I>
+    where
+        K: ryo_language::Instruments,
+    {
         let table = file.table;
         let from = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
         let to = u32::from(NodeService.own_end(file));
@@ -120,7 +126,7 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
 
     fn token_links<F>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         stack: &mut Vec<Opener>,
         each: &mut F,
     ) -> Pairing
@@ -132,7 +138,12 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
             .scan(self.tokens(file), stack, each)
     }
 
-    fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
+    fn link_index(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        stack: &mut Vec<Opener>,
+        index: &mut LinkIndex,
+    ) {
         let first = u32::try_from(usize::from(file.table.node_count())).unwrap_or(u32::MAX);
         let places = usize::from(NodeService.index_of(Position::from(
             u32::from(NodeService.own_end(file)).saturating_sub(first),
@@ -242,7 +253,11 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
         }
     }
 
-    fn line_starts(&self, file: &SyntaxFile<'_>, lines: &mut FileLines) {
+    fn line_starts(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        lines: &mut FileLines,
+    ) {
         lines.0.clear();
         lines.0.push(Offset::from(0_u32));
         let bytes = <&str>::from(file.text).as_bytes();
@@ -313,7 +328,7 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
 
     fn indent_regions(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {

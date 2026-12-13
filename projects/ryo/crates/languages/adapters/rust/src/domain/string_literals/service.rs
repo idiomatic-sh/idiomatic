@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start_point = self

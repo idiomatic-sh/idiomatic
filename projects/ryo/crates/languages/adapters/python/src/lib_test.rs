@@ -33,19 +33,19 @@ struct CapturingRegistrar {
     project_uses: Vec<ProjectUse>,
 }
 
-impl LanguageRegistration for CapturingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
     type Registered = LanguageName;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.names.push(name.clone());

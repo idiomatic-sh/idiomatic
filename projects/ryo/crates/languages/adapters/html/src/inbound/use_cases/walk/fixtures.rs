@@ -11,7 +11,7 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
-    FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Flag,
+    FieldRequest, FileFacts, FileId, FileRelation, FileTreeWriter, FileVisit, Flag,
     FrozenDictionary, Instruments, MeasurementCount, NamedRequest, OutcomeName, PointName,
     Relation, SourcePath, WalkError, WalkRequest,
 };
@@ -56,7 +56,7 @@ impl SyntaxPort for FailingSyntax {
         &self,
         _text: SyntaxSource<'_>,
         _at: SourcePath<'_>,
-        _builder: &mut FileTreeWriter<'_>,
+        _builder: &mut FileTreeWriter<'_, impl Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Library)
     }
@@ -64,14 +64,14 @@ impl SyntaxPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` and a caller-provided `Instruments` spy.
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
-pub(crate) fn failing_walk_with<I>(instruments: I) -> HtmlWalk<WalkPorts<FailingSyntax, I>>
+pub(crate) fn failing_walk_with<I>(instruments: I) -> HtmlWalk<WalkPorts<FailingSyntax, I>, I>
 where
     I: Instruments,
 {
     HtmlWalk {
+        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
-            views: FileViewService.opener(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
         },
@@ -80,11 +80,11 @@ where
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "returns a walk wired with FailingSyntax"]
-pub(crate) fn failing_walk() -> HtmlWalk<WalkPorts<FailingSyntax, QuietKit>> {
+pub(crate) fn failing_walk() -> HtmlWalk<WalkPorts<FailingSyntax, QuietKit>, QuietKit> {
     failing_walk_with(QuietKit)
 }
 
-/// Summary of one relation fill produced by `fill_with`.
+/// Summary of one relation fill produced by `FillProbe`.
 #[derive(Clone, Debug)]
 pub(crate) struct FillSummary {
     /// Answer returned by `FactSource::fill`.
@@ -96,7 +96,9 @@ pub(crate) struct FillSummary {
 }
 
 /// Visitor recording a relation fill's `FactAnswer` and row count.
-pub(crate) struct DemandVisitor {
+pub(crate) struct DemandVisitor<I> {
+    /// Worker words selected by the fixture.
+    words: ryo_language::Dictionary<I>,
     /// Relation to request during the visit.
     pub(crate) relation: Relation,
     /// Demand passed to `facts.fill`.
@@ -109,64 +111,80 @@ pub(crate) struct DemandVisitor {
     pub(crate) column_count: Count,
 }
 
-impl FileVisit for DemandVisitor {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+impl<I: Instruments> FileVisit for DemandVisitor<I> {
+    type Instruments = I;
+    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
-        let mut words = ryo_language::layer(&FrozenDictionary::default());
         let mut sink = ColumnSink::default();
         let answer = file
             .facts
-            .fill(self.relation, &self.demand, &mut words, &mut sink);
+            .fill(self.relation, &self.demand, &mut self.words, &mut sink);
         self.answer = Some(answer);
         self.column_count = Count::from(sink.columns.len());
         self.row_count = Count::from(sink.columns.first().map_or(0_usize, Vec::len));
     }
 }
 
-/// Runs `walk` over `source` at `path` and fills `relation` under `demand`.
-///
-/// # Errors
-///
-/// Propagates any `WalkError` returned by `WalkUseCase::walk`.
-pub(crate) fn fill_with<W>(
-    walk: &W,
-    path: SourcePath<'_>,
-    source: SyntaxSource<'_>,
-    relation: Relation,
-    demand: Demand,
-) -> Result<FillSummary, WalkError>
-where
-    W: WalkUseCase,
-{
-    let mut scratch = W::Scratch::default();
-    let mut file_tree = FileTree::default();
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
-    let mut visitor = DemandVisitor {
-        relation,
-        demand,
-        answer: None,
-        row_count: Count::from(0_usize),
-        column_count: Count::from(0_usize),
-    };
-    let request = WalkRequest {
-        path,
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.0),
-        fields: FieldRequest::Wanted,
-    };
-    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
-    let answer = visitor
-        .answer
-        .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
-    Ok(FillSummary {
-        answer,
-        columns: visitor.column_count,
-        rows: visitor.row_count,
-    })
+/// Bind each test walk to a worker tree and dictionary before walking the file.
+pub(crate) struct FillProbe<'a, W, I> {
+    /// Walk under test.
+    walk: &'a W,
+    /// Tree storage for the worker.
+    tree: ryo_language::FileTree<I>,
+    /// Words for the fill.
+    words: ryo_language::Dictionary<I>,
 }
 
+impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
+    /// Compose a single-file fixture with one selected kit.
+    pub(crate) fn new(walk: &'a W, kit: I) -> Self {
+        Self {
+            walk,
+            tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
+            words: ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(kit),
+                &FrozenDictionary::default(),
+            ),
+        }
+    }
+    /// Run the walk and collect the selected relation.
+    pub(crate) fn fill(
+        mut self,
+        path: SourcePath<'_>,
+        source: SyntaxSource<'_>,
+        relation: Relation,
+        demand: Demand,
+    ) -> Result<FillSummary, WalkError> {
+        let mut scratch = W::Scratch::default();
+        let mut tree = ryo_language::writer(&mut self.tree, W::KIND_COUNT);
+        let mut visitor = DemandVisitor {
+            words: self.words,
+            relation,
+            demand,
+            answer: None,
+            row_count: Count::from(0_usize),
+            column_count: Count::from(0_usize),
+        };
+        let request = WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.0),
+            fields: FieldRequest::Wanted,
+        };
+        self.walk
+            .walk(request, &mut tree, &mut scratch, &mut visitor)?;
+        let answer = visitor
+            .answer
+            .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
+        Ok(FillSummary {
+            answer,
+            columns: visitor.column_count,
+            rows: visitor.row_count,
+        })
+    }
+}
 /// Visitor probing an unsupported named relation request.
 pub(crate) struct UnsupportedNamedVisitor {
     /// Unknown relation descriptor sent to `FactSource::named`.
@@ -176,11 +194,15 @@ pub(crate) struct UnsupportedNamedVisitor {
 }
 
 impl FileVisit for UnsupportedNamedVisitor {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = QuietKit>,
     {
-        let mut words = ryo_language::layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &FrozenDictionary::default(),
+        );
         let mut sink = ColumnSink::default();
         let results = file.facts.named(
             NamedRequest {

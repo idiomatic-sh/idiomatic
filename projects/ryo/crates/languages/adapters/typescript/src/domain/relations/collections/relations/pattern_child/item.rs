@@ -5,11 +5,11 @@ use crate::domain::patterns::interface::Patterns as _;
 use crate::domain::patterns::service::PatternsService;
 
 /// Reads the `pattern-child` rows of one TypeScript file from its lazily parsed regex patterns.
-pub(crate) struct PatternChildItem;
+pub(crate) struct PatternChildItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `pattern-child` from the walked file: every element of a pattern under another of its own.
 ryo_language::fills! {
-    PatternChildItem => ryo_language::PatternChild, walk(TypeScriptWalk) |file, words, rows, kit| {
+    PatternChildItem<I> => ryo_language::PatternChild, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         PatternsService::new(kit).pattern_child_rows(file,words,rows);
     }
 }

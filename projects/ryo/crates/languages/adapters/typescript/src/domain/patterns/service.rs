@@ -32,8 +32,8 @@ impl<'i, I> PatternsService<'i, I> {
 impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
     fn pattern_parse_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
     ) {
         let start = self
@@ -75,8 +75,8 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
 
     fn pattern_syntax_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
     ) {
         let start = self
@@ -109,8 +109,8 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
 
     fn pattern_child_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
     ) {
         let start = self
@@ -141,8 +141,8 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
 
     fn text(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         element: &PatternElementFact,
     ) -> Symbol {
         SyntaxReadingService.derived(
@@ -163,7 +163,11 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
         }
     }
 
-    fn field(&self, symbols: &mut WordSink<'_>, element: &PatternElementFact) -> Symbol {
+    fn field(
+        &self,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        element: &PatternElementFact,
+    ) -> Symbol {
         let name = match self.role(element) {
             PatternRole::Body => BODY,
             PatternRole::Min => MIN,

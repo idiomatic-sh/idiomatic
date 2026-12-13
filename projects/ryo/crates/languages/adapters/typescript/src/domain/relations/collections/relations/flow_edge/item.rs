@@ -7,11 +7,11 @@ use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
-pub(crate) struct FlowEdgeItem;
+pub(crate) struct FlowEdgeItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-edge` from the walked file: every edge of the file's control flow graphs, once.
 ryo_language::fills! {
-    FlowEdgeItem => ryo_language::FlowEdge, walk(TypeScriptWalk) |file, words, rows, worker| {
+    FlowEdgeItem<I> => ryo_language::FlowEdge, walk(TypeScriptWalk<I>) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowEdge as ryo_language::RelationsItem>::Row;
         let file = &*file;

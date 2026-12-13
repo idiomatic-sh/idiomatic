@@ -17,10 +17,13 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
-pub(crate) struct InheritsItem;
+pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
 
 /// The type declaration that holds the embedded field at `field` of a walked file, or the struct or interface type that does.
-fn walked_declaration(tree: &WalkedTree<'_>, field: Position) -> Position {
+fn walked_declaration(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    field: Position,
+) -> Position {
     let list = parent(tree, field);
     ancestors(tree, field)
         .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
@@ -28,7 +31,7 @@ fn walked_declaration(tree: &WalkedTree<'_>, field: Position) -> Position {
 }
 
 ryo_language::fills! {
-    InheritsItem => Inherits, walk(GoWalk) |file, words, rows| {
+    InheritsItem<I> => Inherits, walk(GoWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Inherits as RelationsItem>::Row;
         let tree = file.tree;

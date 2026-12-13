@@ -9,14 +9,14 @@ use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
-    Dictionary, FactAnswer, FactSource, FileFacts, FileTree, FileVisit, FixedWord, Intern as _,
-    Lookup as _, Relation, TextBytes, WalkError, clear,
+    Dictionary, FactAnswer, FactSource, FileFacts, FileVisit, FixedWord, Intern as _, Lookup as _,
+    Relation, TextBytes, WalkError, clear,
 };
 
 /// Checks every declared fixed name is unique and non-empty.
 pub(in super::super) fn checked<W>(_walk: &W) -> String
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let names = W::vocabulary(&crate::fixtures::contract::QuietKit).fixed.0;
     if names.is_empty() {
@@ -31,15 +31,16 @@ where
 /// Visitor filling `TokenLink` to observe the cell written for `next-token`.
 struct FirstLinkVisitor<'a> {
     /// Shared words layer.
-    words: &'a mut Dictionary,
+    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
     /// Captured first link kind cell.
     cell: Option<CellWord>,
 }
 
 impl FileVisit for FirstLinkVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         let mut sink = ColumnSink::default();
         let demand = whole_demand(Relation::TokenLink);
@@ -58,9 +59,14 @@ impl FileVisit for FirstLinkVisitor<'_> {
 /// Verifies `next-token` writes the exact same fixed cell in two different files even after clearing words.
 pub(in super::super) fn same_cell<W>(walk: &W) -> Result<String, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
-    let (mut table, mut scratch) = (FileTree::default(), W::Scratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+        W::Scratch::default(),
+    );
     let mut words = match walk_words(walk) {
         Ok(words) => words,
         Err(error) => return Ok(format!("walk_words failed: {error}")),
@@ -123,13 +129,14 @@ where
 /// Visitor filling every catalog relation on a walked file.
 struct AllRelationsVisitor<'a> {
     /// Shared words layer.
-    words: &'a mut Dictionary,
+    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
 }
 
 impl FileVisit for AllRelationsVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         for relation in CatalogService.all() {
             let demand = whole_demand(*relation);
@@ -142,7 +149,12 @@ impl FileVisit for AllRelationsVisitor<'_> {
 /// Verifies every fixed text written across all fixture sources was declared in `vocabulary().fixed`.
 pub(in super::super) fn declared() -> Result<String, WalkError> {
     let walk = python_walk();
-    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+        PythonWalkScratch::default(),
+    );
     let mut words = match walk_words(&walk) {
         Ok(words) => words,
         Err(error) => return Ok(format!("walk_words failed: {error}")),

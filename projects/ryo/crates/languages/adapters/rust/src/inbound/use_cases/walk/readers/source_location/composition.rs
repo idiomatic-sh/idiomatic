@@ -47,7 +47,7 @@ impl RustFill for SourceLocationItem {
         method SourceLocationItem, kit;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-            _words: &mut Dictionary,
+            _words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
         ) {
             /// One row of the relation.

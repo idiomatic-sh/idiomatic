@@ -75,7 +75,7 @@ impl ReaderFactory for AllReaders {
 #[must_use = "caller walks Python files through this use case"]
 pub(crate) fn walk() -> PythonWalk<
     WalkPorts<
-        impl SyntaxPort,
+        impl SyntaxPort<QuietKit>,
         impl NotesPort,
         QuietKit,
         impl BraceFormatPort,

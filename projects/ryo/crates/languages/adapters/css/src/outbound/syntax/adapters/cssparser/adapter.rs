@@ -134,7 +134,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
         scratch: &mut CssScratch,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) {
         let mark = self
             .writer

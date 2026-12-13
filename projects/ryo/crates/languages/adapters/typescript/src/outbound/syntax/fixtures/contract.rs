@@ -9,7 +9,7 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Count, FileTree, NameText, Position, SourceWords, TreeRead as _, WordForm, finished, writer,
+    Count, NameText, Position, SourceWords, TreeRead as _, WordForm, finished, writer,
 };
 use strum::EnumCount as _;
 
@@ -42,7 +42,9 @@ pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
     S: SyntaxPort,
 {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let mut buffers = WalkBuffers::default();
@@ -95,7 +97,9 @@ where
         Ok(ok)
     });
     let sample = "function f(x: number) { if (x > 0) return /a+/g.test('a'); return x; }\n";
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let mut buffers = WalkBuffers::default();

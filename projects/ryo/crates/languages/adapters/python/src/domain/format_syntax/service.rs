@@ -138,7 +138,9 @@ impl std::ops::AddAssign<usize> for super::types::PositionalConsumption {
 }
 
 /// Whether the file was read whole: a percent-format reading of a file the parser or the lexer refused a part of is partial.
-fn read_whole(file: &SyntaxFile<'_>) -> ryo_language::SyntaxCompleteness {
+fn read_whole(
+    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+) -> ryo_language::SyntaxCompleteness {
     if file.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
         ryo_language::SyntaxCompleteness::Incomplete
     } else {
@@ -151,9 +153,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
 {
     fn parse_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     ) {
@@ -215,9 +217,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
     }
     fn field_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     ) {

@@ -3,7 +3,7 @@
 use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
+    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
     LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
     VisitRequest, WalkRequest, WordRequest,
 };
@@ -30,7 +30,10 @@ pub(crate) fn generated_module(count: usize) -> String {
 }
 
 /// Counts total rows written across all non-tree, non-error answered relations plus element count.
-fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usize), String> {
+fn measure_size(
+    linked: &LanguageConnection<QuietKit>,
+    count: usize,
+) -> Result<(usize, usize), String> {
     let source = generated_module(count);
     let walk = linked.walk();
     let answered: Vec<Relation> = CatalogService
@@ -50,7 +53,7 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
         })
         .collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let visit = VisitRequest {

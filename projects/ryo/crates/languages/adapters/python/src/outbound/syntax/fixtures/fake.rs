@@ -16,14 +16,17 @@ use ryo_language::{
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl SyntaxPort for SyntaxFake {
+impl SyntaxPort<crate::fixtures::contract::QuietKit> for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         _options: WalkOptions,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, crate::fixtures::contract::QuietKit>,
         mut buffers: WalkBuffers,
-        on_walked: &mut impl FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
+        on_walked: &mut impl FnMut(
+            Walked<'_, '_, '_, crate::fixtures::contract::QuietKit>,
+            &mut Vec<Position>,
+        ),
     ) -> WalkBuffers {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);

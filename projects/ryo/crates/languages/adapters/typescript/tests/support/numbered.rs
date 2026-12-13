@@ -4,9 +4,9 @@ use super::contract::QuietKit;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath,
-    Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
+    LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath, Symbols,
+    TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
 /// Captures registrations handed to `ryo_typescript::register`.
@@ -18,19 +18,19 @@ struct RecordingRegistrar {
     uses: Vec<ProjectUse>,
 }
 
-impl LanguageRegistration for RecordingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Registered = LanguageName;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.names.push(name.clone());
@@ -44,7 +44,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let language = ryo_typescript::linked(QuietKit)
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
     let mut reader = language.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
     let mut element_count = 0_usize;

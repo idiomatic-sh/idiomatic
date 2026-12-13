@@ -33,7 +33,11 @@ impl Scopes for ScopesService {
         }
     }
 
-    fn enclosing(&self, tree: &WalkedTree<'_>, at: Position) -> Position {
+    fn enclosing(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         let mut above = parent(tree, at);
         while is_root(tree, above) == Rootness::Inner
             && self.scopeness(kind(tree, above)) == Scopeness::Inner
@@ -43,11 +47,15 @@ impl Scopes for ScopesService {
         above
     }
 
-    fn owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
+    fn owner(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> NodeId {
         CellsService.node_id(tree.file, self.enclosing(tree, at))
     }
 
-    fn scope_owner(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
+    fn scope_owner(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         if is_root(tree, at) == Rootness::Root {
             CellsService.node_id(tree.file, at)
         } else {
@@ -59,7 +67,7 @@ impl Scopes for ScopesService {
 impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
     fn scope_rows(
         &self,
-        tree: &WalkedTree<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
     ) {
         let start = self

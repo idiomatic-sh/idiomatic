@@ -5,8 +5,7 @@ use crate::fixtures::contract::ColumnSink;
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
-    AbsenceCause, Dictionary, FactAnswer, FactSource, FileFacts, FileTree, FileVisit, Relation,
-    WalkError,
+    AbsenceCause, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit, Relation, WalkError,
 };
 
 /// Visitor capturing the `FactAnswer` for a single relation.
@@ -14,15 +13,16 @@ struct AnswerVisitor<'a> {
     /// Relation to query.
     relation: Relation,
     /// Shared words dictionary.
-    words: &'a mut Dictionary,
+    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
     /// Recorded answer.
     answer: Option<FactAnswer>,
 }
 
 impl FileVisit for AnswerVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         let demand = whole_demand(self.relation);
         self.answer = Some(file.facts.fill(
@@ -37,7 +37,12 @@ impl FileVisit for AnswerVisitor<'_> {
 /// Checks that querying a relation Python does not fill returns `FactAnswer::Refused(NotYetRead)`.
 pub(in super::super) fn check_absent(relation: Relation) -> Result<String, WalkError> {
     let walk = python_walk();
-    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+        PythonWalkScratch::default(),
+    );
     let mut words = walk_words(&walk).map_err(|_err| WalkError::Library)?;
     let mut visitor = AnswerVisitor {
         relation,

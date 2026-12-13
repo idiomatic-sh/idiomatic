@@ -51,7 +51,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a
 /// parent among the elements.
-fn well_formed(table: &FileTree) -> bool {
+fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).all(|at| {
         let parent = table.parent_of(at);
@@ -82,9 +82,11 @@ fn with_table<T>(
     adapter: &impl SyntaxPort,
     text: &str,
     dialect: Dialect,
-    look: impl FnOnce(&FileTree) -> T,
+    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> T {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut tree, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();

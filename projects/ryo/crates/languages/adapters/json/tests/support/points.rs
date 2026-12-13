@@ -4,9 +4,8 @@
 
 use ryo_json::JsonPoint;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
-    WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
+    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -104,7 +103,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked =
         ryo_json::linked(log.clone()).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
 
     for (idx, (path, bytes)) in [

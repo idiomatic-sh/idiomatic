@@ -28,17 +28,19 @@ pub(crate) struct OpIndex(pub(crate) usize);
 pub(crate) struct TextBuffer(pub(crate) String);
 
 /// The CSS language as the engine walks it, over the ports `P` its walk calls.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CssWalk<P = ()> {
+#[derive(Debug)]
+pub(crate) struct CssWalk<P, I> {
     /// The ports the walk calls.
     pub(crate) ports: P,
+    /// Opens files with the instruments selected at link time.
+    pub(crate) views: FileViews<I>,
 }
 
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Syntax<'f> {
+#[derive(Debug)]
+pub(crate) struct Syntax<'f, I> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -46,12 +48,18 @@ pub(crate) struct Syntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
+impl<I> Copy for Syntax<'_, I> {}
+impl<I> Clone for Syntax<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 /// The per-file view lent to every CSS relation filler (`Fillers::File`).
 #[derive(Debug)]
-pub(crate) struct CssFile<'f> {
+pub(crate) struct CssFile<'f, I> {
     /// Walked syntax tree, raw bytes, file id, and decoded token table.
-    pub(crate) syntax: Syntax<'f>,
+    pub(crate) syntax: Syntax<'f, I>,
     /// Reusable line-start offsets buffer kept on `CssScratch` so `source_location` allocates nothing.
     pub(crate) line_starts: &'f mut Vec<Offset>,
 }

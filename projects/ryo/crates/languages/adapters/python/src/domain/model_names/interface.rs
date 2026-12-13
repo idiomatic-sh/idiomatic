@@ -30,7 +30,11 @@ pub(crate) trait ModelNames {
     fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version>;
 
     /// The word of `text` among the file's words.
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol;
 
     /// The word of the name `code`, interned the first time a filler writes it into `words` and written from `known` after that;
     /// the unknown word of a wildcard import for the names one binds. A kept word is written only while `words` still holds the
@@ -39,7 +43,7 @@ pub(crate) trait ModelNames {
     fn name_word(
         &self,
         names: &NameTable,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol;
@@ -50,7 +54,7 @@ pub(crate) trait ModelNames {
     /// never a hash of the text.
     fn fixed_word(
         &self,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FixedWords,
         text: NameText<'static>,
     ) -> Symbol;
@@ -64,7 +68,7 @@ pub(crate) trait BatchNames {
     /// Preserve dictionary insertion order, duplicates and the empty symbol.
     fn fixed_words<const N: usize>(
         &self,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N];

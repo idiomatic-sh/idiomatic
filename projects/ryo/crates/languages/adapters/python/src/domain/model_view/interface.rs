@@ -5,8 +5,10 @@ use crate::domain::model_lexical::types::TypedTree;
 
 /// The per-file view as the semantic fillers read it.
 pub(crate) trait SemanticsAccess {
+    /// Instruments bound to the syntax tree owned by this file.
+    type Instruments: ryo_language::Instruments;
     /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_>;
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, Self::Instruments>;
 }
 
 /// The `model_view` concept interface.
@@ -23,7 +25,7 @@ pub(crate) trait ModelView {
     where
         I: ryo_language::Instruments;
     /// Reads the semantic model view for `part` through a per-file `SemanticsAccess` handle.
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a, V::Instruments>
     where
         V: SemanticsAccess;
 }

@@ -10,10 +10,10 @@ use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StaticImport;
 
 /// The reader the `parse` contract hands the `static_import` relation to, which reads its rows from a file's tree.
-pub(crate) struct StaticImportItem;
+pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticImportItem => StaticImport, walk(GoWalk) |file, words, rows, kit| {
+    StaticImportItem<I> => StaticImport, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).static_import_rows(&file.tree, &words, rows);
     }

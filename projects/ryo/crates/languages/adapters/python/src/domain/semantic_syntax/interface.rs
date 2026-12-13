@@ -37,9 +37,9 @@ pub(crate) trait WriteSemanticSyntax {
     /// Emit the complete result of one file request.
     fn embedded_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut FixedWords,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
     );
 }

@@ -11,9 +11,7 @@ use crate::fixtures::contracts::syntax;
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    Count, FileTree, FrozenDictionary, Lookup as _, NameText, Position, SourcePath, TextId,
-};
+use ryo_language::{Count, FrozenDictionary, Lookup as _, NameText, Position, SourcePath, TextId};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
@@ -51,7 +49,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> Value {
     match scenario {
         Scenario::WalkAndRead => {
-            let mut tree = FileTree::default();
+            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                crate::fixtures::contract::QuietKit,
+            ));
             let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
             let walked = syntax().read(
                 SyntaxSource(b"<!-- hi --><p id=\"x\">ok</p>"),
@@ -69,8 +69,8 @@ fn subject(scenario: Scenario) -> Value {
                     && <&str>::from(FileViewService.property(finished, at, Property::Value))
                         == " hi "
             });
-            let answer = reading::<CommentItem>("<!-- hi -->");
-            check::<CommentItem>(&answer);
+            let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("<!-- hi -->");
+            check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
             if root_ok && has_comment {
                 "ok"
             } else {
@@ -78,7 +78,10 @@ fn subject(scenario: Scenario) -> Value {
             }
         }
         Scenario::InternWord => {
-            let mut words = ryo_language::layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let sym = FileViewService.word(&mut words, NameText::from("html"));
             let frozen = ryo_language::share(&words);
             let raw = <&[u8]>::from(frozen.text(TextId::from(u32::from(sym))));

@@ -59,7 +59,11 @@ impl Scopes for ScopesService {
         }
     }
 
-    fn enclosing(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position {
+    fn enclosing(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         let mut above = SyntaxReadingService.parent(tree, at);
         while above != SyntaxReadingService.parent(tree, above)
             && self.opens(SyntaxReadingService.kind(tree, above)) == LexicalScope::Continues
@@ -69,11 +73,19 @@ impl Scopes for ScopesService {
         above
     }
 
-    fn owner(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
+    fn owner(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         CellsService.node_id(tree.file, self.enclosing(tree, at))
     }
 
-    fn function_form(&self, tree: &TypeScriptFile<'_>, at: Position) -> Declaredness {
+    fn function_form(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Declaredness {
         match SyntaxReadingService.kind(tree, at) {
             Kind::Node(Node::FunctionDeclaration | Node::TSDeclareFunction) => {
                 Declaredness::Function
@@ -109,8 +121,8 @@ impl Scopes for ScopesService {
 
     fn function_name(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         match self.function_form(tree, at) {
@@ -136,7 +148,7 @@ impl Scopes for ScopesService {
 impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
     fn scope_rows(
         &self,
-        file: &TypeScriptFile<'_>,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
     ) {
         let start = self
@@ -181,8 +193,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
     }
     fn function_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
     ) {
         let start = self

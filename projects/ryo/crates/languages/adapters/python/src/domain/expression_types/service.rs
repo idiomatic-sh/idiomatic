@@ -50,8 +50,8 @@ impl ExpressionTypes for ExpressionTypesService {
 
     fn type_rows(
         &self,
-        file: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         id: ryo_language::Position,
         found: &Resolution,
@@ -230,9 +230,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteExpressionTypes
 {
     fn expression_type_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         types: &[Resolution],
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {

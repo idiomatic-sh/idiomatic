@@ -19,7 +19,7 @@ pub(crate) trait KeyedRows {
     fn reference_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
@@ -30,7 +30,7 @@ pub(crate) trait KeyedRows {
     fn resolves_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
@@ -41,7 +41,7 @@ pub(crate) trait KeyedRows {
     fn binding_read_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
@@ -52,7 +52,7 @@ pub(crate) trait KeyedRows {
     fn binding_shadow_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
@@ -63,7 +63,7 @@ pub(crate) trait KeyedRows {
     fn lookup_scope_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where

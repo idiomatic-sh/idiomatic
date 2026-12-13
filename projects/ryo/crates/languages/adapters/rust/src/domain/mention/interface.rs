@@ -9,7 +9,7 @@ pub(crate) trait Mention {
     fn fill(
         &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;
 }

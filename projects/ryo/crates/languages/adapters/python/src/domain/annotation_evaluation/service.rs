@@ -34,7 +34,7 @@ const fn is_function(kind: Kind) -> Flag {
 
 /// Strictly enclosing parent of `pos`, or `None` at the root.
 #[inline]
-fn parent_of(tree: &FileTree, pos: Position) -> Option<Position> {
+fn parent_of(tree: &FileTree<impl ryo_language::Instruments>, pos: Position) -> Option<Position> {
     let parent = tree.parent_of(pos);
     (u32::from(pos) != 0_u32 && parent != pos).then_some(parent)
 }
@@ -51,7 +51,7 @@ fn within(pos: Position, count: Count) -> Flag {
 
 /// Marks annotation roots and excluded subtrees in `scratch`.
 fn mark_roots_and_bodies(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     target: Target,
     count: Count,
     scratch: &mut AnnotationScratch,
@@ -114,7 +114,7 @@ fn mark_roots_and_bodies(
 
 /// Marks parameter and return annotations on `arg` / `function-def` nodes.
 fn mark_signature_annotations(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     target: Target,
     pos: Position,
     kind: Kind,
@@ -164,7 +164,7 @@ fn mark_signature_annotations(
 
 /// Marks variable annotations on `ann-assign` statements.
 fn mark_ann_assign(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     target: Target,
     pos: Position,
     count: Count,
@@ -237,7 +237,7 @@ fn mark_ann_assign(
 
 /// Finds and caches the nearest enclosing annotation root for `element` using `scratch`.
 fn resolve_nearest_root(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     element: Position,
     scratch: &mut AnnotationScratch,
 ) -> Position {
@@ -319,7 +319,7 @@ impl<I> AnnotationEvaluationService<I> {
 }
 
 impl<I: ryo_language::Instruments> AnnotationEvaluation for AnnotationEvaluationService<I> {
-    fn has_annotation(&self, tree: &FileTree) -> Flag {
+    fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag {
         let ann_code: FieldCode = NodeService.field_code(Field::Annotation);
         let ret_code: FieldCode = NodeService.field_code(Field::Returns);
         if !tree.ids_of_field(ann_code).is_empty() || !tree.ids_of_field(ret_code).is_empty() {
@@ -350,7 +350,7 @@ impl<I: ryo_language::Instruments> AnnotationEvaluation for AnnotationEvaluation
 
     fn rows(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,
@@ -370,7 +370,7 @@ impl<I: ryo_language::Instruments> AnnotationEvaluation for AnnotationEvaluation
 
 /// Classify the annotation elements that are evaluated under this target.
 fn emit_rows(
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     target: Target,
     embedded: impl IntoIterator<Item = Position>,
     scratch: &mut AnnotationScratch,

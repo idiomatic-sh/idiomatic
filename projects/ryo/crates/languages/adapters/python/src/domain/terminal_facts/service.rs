@@ -81,8 +81,8 @@ impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
 
     fn rows(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut crate::domain::model_names::types::FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,
     ) {

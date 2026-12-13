@@ -10,10 +10,10 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{Integer, Mapping, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `mapping` relation to, which reads its rows from a file's tree.
-pub(crate) struct MappingItem;
+pub(crate) struct MappingItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem => Mapping, walk(GoWalk) |file, _words, rows| {
+    MappingItem<I> => Mapping, walk(GoWalk<I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let tree = file.tree;

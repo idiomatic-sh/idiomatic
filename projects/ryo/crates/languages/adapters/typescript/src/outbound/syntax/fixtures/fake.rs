@@ -42,7 +42,7 @@ impl SyntaxPort for SyntaxFake {
         &self,
         text: SyntaxSource<'_>,
         _dialect: Dialect,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         buffers: &mut WalkBuffers,
         _scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -78,7 +78,7 @@ impl SyntaxPort for SyntaxFake {
         &self,
         _text: SyntaxSource<'_>,
         _dialect: Dialect,
-        _tree: &FileTree,
+        _tree: &FileTree<impl ryo_language::Instruments>,
         _scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -90,7 +90,7 @@ impl SyntaxPort for SyntaxFake {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        _tree: &FileTree,
+        _tree: &FileTree<impl ryo_language::Instruments>,
         _scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -121,7 +121,7 @@ impl SyntaxPort for SyntaxFake {
     fn read_patterns(
         &self,
         _text: SyntaxSource<'_>,
-        _tree: &FileTree,
+        _tree: &FileTree<impl ryo_language::Instruments>,
         _decoded: &TokenSpellings,
         _semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

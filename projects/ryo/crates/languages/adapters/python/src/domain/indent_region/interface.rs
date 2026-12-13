@@ -10,10 +10,10 @@ pub(crate) trait IndentRegion {
     /// Fills `indent-region` rows for `file` directly into `sink`, interning indentation prefixes in `words`.
     fn fill(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;
 }

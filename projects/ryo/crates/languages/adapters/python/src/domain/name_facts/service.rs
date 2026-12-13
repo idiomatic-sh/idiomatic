@@ -68,7 +68,7 @@ impl NameFacts for NameFactsService {
 
     fn imported<'b>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>> {
@@ -116,7 +116,7 @@ impl NameFacts for NameFactsService {
 
     fn decoration<'b>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>> {
@@ -186,7 +186,11 @@ impl NameFacts for NameFactsService {
         }
     }
 
-    fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
+    fn parameter_place(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<ParameterPlace> {
         let mut holder = (file.table).parent_of(id);
         if matches!(
             NodeService.node_at(file, holder),
@@ -260,7 +264,11 @@ impl NameFacts for NameFactsService {
             })
     }
 
-    fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
+    fn decorator_ordinal(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Integer {
         let decorators = match NodeService.node_at(file, (file.table).parent_of(id)) {
             Some(AnyNodeRef::StmtFunctionDef(function)) => function.decorator_list.as_slice(),
             Some(AnyNodeRef::StmtClassDef(class)) => class.decorator_list.as_slice(),
@@ -279,8 +287,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts
 {
     fn call_argument_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {
         /// One row of the relation.

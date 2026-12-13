@@ -126,12 +126,16 @@ impl Node for NodeService {
         self.place_of_id(tree, id)
     }
 
-    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position> {
+    fn keyed_node(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: CellWord,
+    ) -> Option<Position> {
         self.keyed_id(file.file, key)
             .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
     }
 
-    fn own_end(&self, file: &SyntaxFile<'_>) -> Position {
+    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position {
         file.tree.segments.first().map_or_else(
             || {
                 Position::from(
@@ -142,26 +146,36 @@ impl Node for NodeService {
         )
     }
 
-    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
+    fn node_at<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>> {
         file.nodes.get(usize::from(self.index_of(id))).copied()
     }
 
     #[cfg(test)]
-    fn typed_nodes<'f>(
+    fn typed_nodes<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+        file: &SyntaxFile<'f, K>,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
         file.nodes.iter().enumerate().map(|(index, node)| Numbered {
             id: Position::from(u32::try_from(index).unwrap_or(u32::MAX)),
             node: *node,
         })
     }
 
-    fn nodes_of_kind<'f>(
+    fn nodes_of_kind<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
+        file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
         let nodes = file.nodes;
         file.table
             .ids_of_kind(kind_bits(kind))
@@ -176,7 +190,11 @@ impl Node for NodeService {
             })
     }
 
-    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
+    fn semantic_node<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>> {
         let place = self.place_of_id(file.tree, id)?;
         file.tree
             .nodes
@@ -184,11 +202,14 @@ impl Node for NodeService {
             .copied()
     }
 
-    fn semantic_nodes_of_kind<'f>(
+    fn semantic_nodes_of_kind<'f, K>(
         &self,
-        file: &SyntaxFile<'f>,
+        file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
         let syntax = *file;
         syntax
             .table
@@ -201,7 +222,11 @@ impl Node for NodeService {
             })
     }
 
-    fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> ByteSpan {
         let span = file.table.span_of(id);
         ByteSpan {
             start: span.start,
@@ -209,22 +234,39 @@ impl Node for NodeService {
         }
     }
 
-    fn node_cell(&self, file: &SyntaxFile<'_>, id: Position) -> NodeId {
+    fn node_cell(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NodeId {
         CellsService.node_id(file.file, id)
     }
 
-    fn text_between<'f>(&self, file: &SyntaxFile<'f>, start: Offset, end: Offset) -> NameText<'f> {
+    fn text_between<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f> {
         let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
         let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
         NameText::from(<&str>::from(file.text).get(from..to).unwrap_or_default())
     }
 
-    fn written<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> NameText<'f> {
+    fn written<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NameText<'f> {
         let span = file.table.span_of(id);
         self.text_between(file, span.start, span.end)
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
@@ -271,7 +313,12 @@ impl Node for NodeService {
         }
     }
 
-    fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position {
+    fn scope_id(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        scope_of: &[Position],
+        id: Position,
+    ) -> Position {
         self.place_of_id(file.tree, id)
             .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
             .map_or(Position::from(0_u32), |&place| {
@@ -369,8 +416,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
 {
     fn identifier_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     ) {
         /// One row of the relation.
@@ -450,7 +497,7 @@ impl<I: ryo_language::Instruments> super::interface::ExpressionChildren
 {
     fn expressions_of(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
     ) -> impl Iterator<Item = Position> {
         let table = file.table;

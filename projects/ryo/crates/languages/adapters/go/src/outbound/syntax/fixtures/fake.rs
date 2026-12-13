@@ -16,7 +16,12 @@ pub(crate) struct SyntaxFake;
 impl SyntaxPort for SyntaxFake {
     type Scratch = ();
 
-    fn read(&self, text: SyntaxSource<'_>, _scratch: &mut (), builder: &mut FileTreeWriter<'_>) {
+    fn read(
+        &self,
+        text: SyntaxSource<'_>,
+        _scratch: &mut (),
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+    ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let mut out = GoTreeWriter { builder };
         out.enter(Kind::Node(Node::File), Offset::from(0_u32));

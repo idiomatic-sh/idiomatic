@@ -26,7 +26,7 @@ impl RustFill for ExpressionShapeItem {
         method ExpressionShapeItem;
         fn fill(
             file: &mut RustFile<'_, impl RustShapes>,
-            _words: &mut Dictionary,
+            _words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<ExpressionShapeRow>,
         ) {
             let shapes = file.shapes;

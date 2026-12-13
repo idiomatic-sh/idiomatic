@@ -123,7 +123,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// One line of a node of the model's tree: `module`, or its line and the first line of its text.
-fn modelled_node(read: ModelRead<'_>, source: &str, at: Position) -> String {
+fn modelled_node(
+    read: ModelRead<'_, crate::fixtures::contract::QuietKit>,
+    source: &str,
+    at: Position,
+) -> String {
     if at == MODULE {
         return "module".to_owned();
     }
@@ -148,7 +152,9 @@ fn subject((source, line, text): Input) -> &'static str {
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         source,
         FileId::from(0),
         &mut |view| {

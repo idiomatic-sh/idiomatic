@@ -19,7 +19,10 @@ pub(crate) trait RawFormat {
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
     /// Whether the file was read whole by its parser and lexer.
-    fn source_whole(&self, file: &SyntaxFile<'_>) -> SyntaxCompleteness;
+    fn source_whole(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    ) -> SyntaxCompleteness;
 
     /// Check the ordinary string-token envelope and borrow its raw body unchanged.
     fn body<'a>(&self, token: RawFormatToken<'a>) -> Option<RawFormatBody<'a>>;
@@ -36,8 +39,8 @@ pub(crate) trait WriteRawFields {
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &mut self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     );

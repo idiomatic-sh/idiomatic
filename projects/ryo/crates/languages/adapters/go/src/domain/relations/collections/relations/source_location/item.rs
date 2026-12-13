@@ -6,10 +6,10 @@ use crate::domain::file_view::types::GoWalk;
 use ryo_language::SourceLocation;
 
 /// Fills the `source_location` rows of one Go file from its tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(GoWalk) |file, _words, rows, kit| {
+    SourceLocationItem<I> => SourceLocation, walk(GoWalk<I>) |file, _words, rows, kit| {
         FileViewService.locations(kit).source_location_rows(&file.tree, &mut file.scratch.line_starts, rows);
     }
 }

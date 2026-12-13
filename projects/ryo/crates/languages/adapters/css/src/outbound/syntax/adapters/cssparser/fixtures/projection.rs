@@ -135,7 +135,11 @@ pub(in super::super) fn dumped(print: &str) -> Option<Shape> {
 }
 
 /// The text of the element at `at`.
-pub(in super::super) fn text_at<'a>(elements: &FileTree, text: &'a str, at: Position) -> &'a str {
+pub(in super::super) fn text_at<'a>(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    text: &'a str,
+    at: Position,
+) -> &'a str {
     let span = elements.span_of(at);
     let from = usize::try_from(u32::from(span.start)).unwrap_or(0);
     let to = usize::try_from(u32::from(span.end)).unwrap_or(0);
@@ -143,7 +147,11 @@ pub(in super::super) fn text_at<'a>(elements: &FileTree, text: &'a str, at: Posi
 }
 
 /// Drops the `@charset` rule that is the first rule, from its at-keyword to its `;` or the `}` of its block.
-pub(in super::super) fn skip_charset(elements: &FileTree, text: &str, kids: &mut Vec<Position>) {
+pub(in super::super) fn skip_charset(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    text: &str,
+    kids: &mut Vec<Position>,
+) {
     let of = |position: &Position| kind_of(elements.kind_of(*position));
     let mut words = kids.iter().copied().filter(|each| {
         !matches!(
@@ -163,7 +171,7 @@ pub(in super::super) fn skip_charset(elements: &FileTree, text: &str, kids: &mut
 
 /// Projects one node of our `FileTree` into the standard's `Shape` representation.
 pub(in super::super) fn project(
-    elements: &FileTree,
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
     text: &str,
     at: Position,
     out: &mut Vec<Shape>,
@@ -256,7 +264,9 @@ pub(in super::super) fn project(
 
 /// Our tree of `text` in the standard's terms.
 pub(in super::super) fn projected(text: &str) -> Option<Shape> {
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
     cssparser(crate::fixtures::contract::QuietKit).read(

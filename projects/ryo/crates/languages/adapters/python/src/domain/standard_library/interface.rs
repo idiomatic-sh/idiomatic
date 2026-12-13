@@ -30,10 +30,10 @@ pub(crate) trait WriteStandardLibrary {
     /// Emit the complete result of one file request.
     fn standard_library_import_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         target: TargetVersion,
         names: &mut TextBuffer,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
     );
 }

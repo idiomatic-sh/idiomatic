@@ -25,7 +25,10 @@ use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows
 
 /// The type parameters the definition `owner` declares: a function's, a class's or a type alias's; none for any other node. A
 /// definition that declares one has an annotation scope between itself and its own namespace.
-fn type_parameters(read: ModelRead<'_>, owner: Position) -> &[TypeParam] {
+fn type_parameters(
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    owner: Position,
+) -> &[TypeParam] {
     if !matches!(
         ModelLexicalService.entry(&read.model.lexical.class, owner),
         NodeClass::FunctionDef | NodeClass::ClassDef | NodeClass::TypeAlias
@@ -49,7 +52,7 @@ fn type_parameters(read: ModelRead<'_>, owner: Position) -> &[TypeParam] {
 
 /// Tells `step` the scope of each of the type parameters `parameters` named as the read, at `depth` (PEP 695).
 fn named_in<F>(
-    read: ModelRead<'_>,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
     parameters: &[TypeParam],
     each: &FlowRead,
     depth: Integer,
@@ -72,7 +75,11 @@ fn named_in<F>(
 /// evaluated in whose bases, annotations, return, type parameters or alias value hold the read, not its decorators and not its
 /// own parameters' defaults. Answers the depth of the read's own scope: 1 after such a definition's type parameters, which are
 /// a namespace before it whether or not one of them has the name, and 0 with none.
-fn headed<F>(read: ModelRead<'_>, each: &FlowRead, step: &mut F) -> Integer
+fn headed<F>(
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    each: &FlowRead,
+    step: &mut F,
+) -> Integer
 where
     F: FnMut(Position, Integer),
 {
@@ -131,8 +138,8 @@ impl LookupPath for LookupPathService {
 
     fn path_rows(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowRead,
         rows: &mut impl Rows<LookupScopeRow>,
@@ -155,8 +162,12 @@ impl LookupPath for LookupPathService {
             });
         });
     }
-    fn stepped<F>(&self, read: ModelRead<'_>, each: &FlowRead, step: &mut F)
-    where
+    fn stepped<F>(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        each: &FlowRead,
+        step: &mut F,
+    ) where
         F: FnMut(Position, Integer),
     {
         let lexical = &read.model.lexical;
@@ -204,8 +215,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteLookupPath
 {
     fn paths(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<LookupScopeRow>,
     ) {
         let mark = self

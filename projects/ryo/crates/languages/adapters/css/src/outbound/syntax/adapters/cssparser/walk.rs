@@ -34,9 +34,9 @@ pub(super) struct HeldBuffers<'a> {
 }
 
 /// The tree written into the builder of a file's tree.
-pub(super) struct Numbered<'b, 'w, 't, 'd> {
+pub(super) struct Numbered<'b, 'w, 't, 'd, I> {
     /// What the tree is written through.
-    pub(super) builder: &'b mut FileTreeWriter<'w>,
+    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// The bytes of the file, which a token's text is read from.
     text: ByteSlice<'t>,
     /// How many diagnostics have been recorded for the file.
@@ -74,10 +74,10 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 'w, 't, 'd> Numbered<'b, 'w, 't, 'd> {
+impl<'b, 'w, 't, 'd, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, I> {
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
-        builder: &'b mut FileTreeWriter<'w>,
+        builder: &'b mut FileTreeWriter<'w, I>,
         text: ByteSlice<'t>,
         decodings: &'d mut Decodings,
         held: HeldBuffers<'d>,
@@ -205,7 +205,7 @@ impl<'b, 'w, 't, 'd> Numbered<'b, 'w, 't, 'd> {
     }
 }
 
-impl Out for Numbered<'_, '_, '_, '_> {
+impl<I: ryo_language::Instruments> Out for Numbered<'_, '_, '_, '_, I> {
     fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {
             self.held.ops.push(HeldOp::Enter(kind, at));

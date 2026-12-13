@@ -317,7 +317,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
     fn parameter_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ParameterRow>,
     ) {
         let start_point = self
@@ -390,7 +390,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
     fn annotates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<AnnotatesRow>,
     ) {
         let start_point = self
@@ -436,7 +436,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
     fn assigns_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<AssignsRow>,
     ) {
         let start_point = self

@@ -11,8 +11,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, Offset, Position, TreeWrite as _, finished,
-    writer,
+    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
 };
 use strum::EnumCount as _;
 
@@ -28,7 +27,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): ()) -> Option<u32> {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut builder = writer(&mut tree, kind_count);
     builder.enter_node(

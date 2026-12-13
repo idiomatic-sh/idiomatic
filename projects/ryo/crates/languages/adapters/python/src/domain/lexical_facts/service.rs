@@ -48,12 +48,18 @@ use ryo_language::{
 };
 
 /// The places of the nodes of the file's own tree, in id order.
-fn own_positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
+fn own_positions<K>(read: ModelRead<'_, K>) -> impl Iterator<Item = Position> + use<K>
+where
+    K: ryo_language::Instruments,
+{
     (0..u32::from(LexicalFactsService.own_count(read))).map(Position::from)
 }
 
 /// The positions of the file's nodes, in id order.
-fn positions(read: ModelRead<'_>) -> impl Iterator<Item = Position> + use<> {
+fn positions<K>(read: ModelRead<'_, K>) -> impl Iterator<Item = Position> + use<K>
+where
+    K: ryo_language::Instruments,
+{
     (0..u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX)).map(Position::from)
 }
 
@@ -84,8 +90,8 @@ fn refinement(word: DefinitionWord) -> NameText<'static> {
 
 /// The row of one definition.
 fn defines_row(
-    read: ModelRead<'_>,
-    words: &mut Dictionary,
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     known: &mut FactWords,
     definition: &NameDefinition,
 ) -> DefinesRow {
@@ -174,16 +180,20 @@ impl LexicalFacts for LexicalFactsService {
         super::types::LexicalWriter { instruments }
     }
 
-    fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan {
         read.table
             .span_of(NodeService.table_id(read.tree.segments, at))
     }
 
-    fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId {
+    fn node(&self, read: ModelRead<'_, impl ryo_language::Instruments>, at: Position) -> NodeId {
         CellsService.node_id(read.file, NodeService.table_id(read.tree.segments, at))
     }
 
-    fn own_count(&self, read: ModelRead<'_>) -> Position {
+    fn own_count(&self, read: ModelRead<'_, impl ryo_language::Instruments>) -> Position {
         let all = u32::try_from(read.model.lexical.class.len()).unwrap_or(u32::MAX);
         Position::from(
             read.tree
@@ -193,7 +203,11 @@ impl LexicalFacts for LexicalFactsService {
         )
     }
 
-    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow> {
+    fn scope_row(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<ScopeRow> {
         let lexical = &read.model.lexical;
         let _: ScopeForm =
             ModelLexicalService.scope_form(ModelLexicalService.entry(&lexical.class, at))?;
@@ -212,8 +226,8 @@ impl LexicalFacts for LexicalFactsService {
 
     fn reference_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         path: &mut QualifiedPath,
         at: Position,
     ) -> Option<ReferenceRow> {
@@ -258,8 +272,8 @@ impl LexicalFacts for LexicalFactsService {
 
     fn resolves_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         at: Position,
         resolved: impl FnOnce(NameCode) -> Option<Position>,
@@ -362,7 +376,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     fn defines_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         V: SemanticsAccess,
@@ -384,7 +398,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     fn reference_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         V: SemanticsAccess,
@@ -408,7 +422,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     fn resolves_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess,
@@ -436,8 +450,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     /// one.
     fn qualified_name_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
@@ -482,7 +496,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         V: SemanticsAccess,
@@ -535,7 +549,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     fn implicit_symbol_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         V: SemanticsAccess,
@@ -594,7 +608,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
     }
 }
 
-impl<R> crate::domain::qualification::interface::BuiltinRows for ImplicitBuiltins<'_, R>
+impl<R, I: ryo_language::Instruments> crate::domain::qualification::interface::BuiltinRows
+    for ImplicitBuiltins<'_, R, I>
 where
     R: Rows<ImplicitSymbolRow>,
 {

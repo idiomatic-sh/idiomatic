@@ -78,10 +78,10 @@ pub(crate) struct OpenConstruct {
 }
 
 /// A walked file's syntax: its finished file tree in place, its bytes, its file id, and decoded strings.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct JsonSyntax<'f> {
+#[derive(Debug)]
+pub(crate) struct JsonSyntax<'f, I> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -89,15 +89,21 @@ pub(crate) struct JsonSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
+impl<I> Copy for JsonSyntax<'_, I> {}
+impl<I> Clone for JsonSyntax<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 /// One walked file as the fillers read it: its syntax in place, and its model, worked out by the
 /// first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct JsonFile<'f, V> {
+pub(crate) struct JsonFile<'f, V, I> {
     /// Borrowed operations for computing the model only if a filler asks for it.
     pub(crate) views: &'f V,
     /// The file tree and the text.
-    pub(crate) syntax: JsonSyntax<'f>,
+    pub(crate) syntax: JsonSyntax<'f, I>,
     /// The model, lent from the worker's buffers.
     pub(crate) model: &'f mut JsonModel,
     /// Whether the model has been worked out for this file.
@@ -105,12 +111,18 @@ pub(crate) struct JsonFile<'f, V> {
 }
 
 /// Independent immutable view returned once the file's container model has been populated.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ModelledFile<'a> {
+#[derive(Debug)]
+pub(crate) struct ModelledFile<'a, I> {
     /// The populated container-ordinal model.
     pub(crate) model: &'a JsonModel,
     /// The walked syntax view.
-    pub(crate) syntax: JsonSyntax<'a>,
+    pub(crate) syntax: JsonSyntax<'a, I>,
+}
+impl<I> Copy for ModelledFile<'_, I> {}
+impl<I> Clone for ModelledFile<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// Whether a file's model has been worked out.

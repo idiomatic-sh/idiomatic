@@ -233,9 +233,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
 {
     fn embedded_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         memo: &mut FixedWords,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::EmbeddedExpressionRow>,
     ) {
         /// One row of the relation.

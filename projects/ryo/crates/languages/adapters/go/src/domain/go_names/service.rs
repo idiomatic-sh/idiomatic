@@ -32,24 +32,37 @@ use ryo_language::{
 pub(crate) struct GoNamesService;
 
 /// The node an expression is a selection or an instantiation of: its operand.
-fn operand(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+fn operand(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Position> {
     nodes(tree, at).next()
 }
 
 /// The identifier a selection selects: its last node.
-fn selected(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+fn selected(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Position> {
     nodes(tree, at)
         .last()
         .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
 }
 
 /// The first token among the children of the element at `of`.
-fn first_token(tree: &WalkedTree<'_>, of: Position) -> Option<Position> {
+fn first_token(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    of: Position,
+) -> Option<Position> {
     children(tree, of).find(|each| is_token(tree, *each) == Leaf::Token)
 }
 
 /// Adds the dotted name the expression at `at` writes to the reusable buffer.
-fn push_dotted(tree: &WalkedTree<'_>, name: &mut DottedBuffer, at: Position) {
+fn push_dotted(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    name: &mut DottedBuffer,
+    at: Position,
+) {
     match kind(tree, at) {
         Kind::Node(Node::Ident) => {
             if let Some(tok) = first_token(tree, at) {
@@ -75,7 +88,7 @@ fn push_dotted(tree: &WalkedTree<'_>, name: &mut DottedBuffer, at: Position) {
 }
 
 /// The base of a type: a pointer, a parenthesized type and the type arguments of a generic one are stripped.
-fn base(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+fn base(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Option<Position> {
     let mut at = at;
     while matches!(
         kind(tree, at),
@@ -87,7 +100,7 @@ fn base(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
 }
 
 /// Whether nothing but blank space is written before the element at `at` on its line.
-fn placement(tree: &WalkedTree<'_>, at: Position) -> Placement {
+fn placement(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Placement {
     let start = usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
     let before = source.get(..start).unwrap_or_default();
@@ -105,7 +118,11 @@ fn placement(tree: &WalkedTree<'_>, at: Position) -> Placement {
 }
 
 /// Whether `next` starts on the line after the one `last` ends on, with only blank space between them.
-fn adjacency(tree: &WalkedTree<'_>, last: Position, next: Position) -> NameAdjacency {
+fn adjacency(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    last: Position,
+    next: Position,
+) -> NameAdjacency {
     let from = usize::try_from(u32::from(end_at(tree, last))).unwrap_or(usize::MAX);
     let to = usize::try_from(u32::from(start_at(tree, next))).unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
@@ -142,7 +159,11 @@ impl GoNames for GoNamesService {
         TermsService.unknown_symbol(UnknownReason::from(code))
     }
 
-    fn dottedness(&self, tree: &WalkedTree<'_>, at: Position) -> Dottedness {
+    fn dottedness(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Dottedness {
         let mut at = at;
         loop {
             match kind(tree, at) {
@@ -164,8 +185,8 @@ impl GoNames for GoNamesService {
 
     fn dotted(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         if self.dottedness(tree, at) == Dottedness::Other {
@@ -180,13 +201,17 @@ impl GoNames for GoNamesService {
         Some(word(symbols, NameText::from(name.0.as_str())))
     }
 
-    fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
         child(tree, at, Kind::Token(Token::String))
     }
 
     fn string_or_unknown(
         &self,
-        symbols: &WalkWords<'_>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
     ) -> Symbol {
         decoded.map_or_else(
@@ -195,7 +220,11 @@ impl GoNames for GoNamesService {
         )
     }
 
-    fn specifier(&self, tree: &WalkedTree<'_>, at: Position) -> Flag {
+    fn specifier(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Flag {
         if kind(tree, parent(tree, at)) == Kind::Node(Node::ImportSpec) {
             Flag::Raised
         } else {
@@ -205,8 +234,8 @@ impl GoNames for GoNamesService {
 
     fn import_binding(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         let mut written_nodes = nodes(tree, at);
@@ -226,8 +255,8 @@ impl GoNames for GoNamesService {
 
     fn import_target(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         let path = nodes(tree, at).last()?;
@@ -239,8 +268,8 @@ impl GoNames for GoNamesService {
 
     fn name_of(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         ident: Position,
     ) -> Option<Symbol> {
         (kind(tree, ident) == Kind::Node(Node::Ident))
@@ -248,7 +277,11 @@ impl GoNames for GoNamesService {
             .flatten()
     }
 
-    fn blankness(&self, tree: &WalkedTree<'_>, ident: Position) -> Blankness {
+    fn blankness(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        ident: Position,
+    ) -> Blankness {
         if written(tree, ident).0 == BLANK {
             Blankness::Blank
         } else {
@@ -258,8 +291,8 @@ impl GoNames for GoNamesService {
 
     fn embedded_name(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         let at = base(tree, at)?;
@@ -273,15 +306,19 @@ impl GoNames for GoNamesService {
 
     fn base_of(
         &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         let at = base(tree, at)?;
         self.dotted(tree, symbols, at)
     }
 
-    fn callee_of(&self, tree: &WalkedTree<'_>, callee: Position) -> Callee {
+    fn callee_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        callee: Position,
+    ) -> Callee {
         if matches!(
             kind(tree, callee),
             Kind::Node(
@@ -301,7 +338,12 @@ impl GoNames for GoNamesService {
         }
     }
 
-    fn comment_text(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, at: Position) -> Symbol {
+    fn comment_text(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Symbol {
         let text = written(tree, at).0;
         let inner = text.strip_prefix(LINE_COMMENT).unwrap_or_else(|| {
             text.strip_prefix(BLOCK_COMMENT_OPEN).map_or(text, |rest| {
@@ -311,7 +353,11 @@ impl GoNames for GoNamesService {
         word(symbols, NameText::from(inner))
     }
 
-    fn documentation(&self, tree: &WalkedTree<'_>, at: Position) -> Flag {
+    fn documentation(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Flag {
         if placement(tree, at) == Placement::AfterCode {
             return Flag::Lowered;
         }
@@ -343,19 +389,28 @@ impl GoNames for GoNamesService {
         Flag::Lowered
     }
 
-    fn named(&self, symbols: &WalkWords<'_>, text: NameText<'_>) -> Symbol {
+    fn named(
+        &self,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         word(symbols, text)
     }
 
     fn arguments_of<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         nodes(tree, call).skip(1)
     }
 
-    fn passed(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, argument: Position) -> Symbol {
+    fn passed(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        argument: Position,
+    ) -> Symbol {
         let mut current = argument;
         loop {
             match kind(tree, current) {
@@ -377,8 +432,8 @@ impl GoNames for GoNamesService {
 impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'_, I> {
     fn static_import_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     ) {
         let start = self
@@ -408,8 +463,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
     }
     fn static_call_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
     ) {
         let start = self
@@ -448,8 +503,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
     }
     fn call_argument_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {
         let start = self
@@ -484,8 +539,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
     }
     fn string_literal_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
     ) {
         let start = self

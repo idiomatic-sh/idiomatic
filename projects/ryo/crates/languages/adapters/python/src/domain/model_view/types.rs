@@ -32,18 +32,24 @@ pub(crate) enum ModelPart {
 }
 
 /// What a filler reads once the model is built.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ModelRead<'v> {
+#[derive(Debug)]
+pub(crate) struct ModelRead<'v, I> {
     /// The model.
     pub model: &'v SemanticModel,
     /// The file's node table.
-    pub table: &'v FileTree,
+    pub table: &'v FileTree<I>,
     /// The parser's nodes, as the model read them.
     pub tree: TypedTree<'v, 'v>,
     /// The file's number in the run.
     pub file: FileId,
     /// Whether the syntax was read in full: a file whose syntax is not whole gives no complete answer from its model.
     pub syntax: ryo_language::SyntaxCompleteness,
+}
+impl<I> Copy for ModelRead<'_, I> {}
+impl<I> Clone for ModelRead<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// The text of a dotted or qualified name being written.

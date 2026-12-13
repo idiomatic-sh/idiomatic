@@ -12,8 +12,8 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::reading::reading;
 use ryo_language::{
-    ByteSlice, Count, FileId, FileTree, FrozenDictionary, Lookup as _, NameText, Offset, Position,
-    TextId, TreeWrite as _, finished, layer, writer,
+    ByteSlice, Count, FileId, FrozenDictionary, Lookup as _, NameText, Offset, Position, TextId,
+    TreeWrite as _, finished, writer,
 };
 
 /// Scenarios exercising `FileViewService`.
@@ -53,7 +53,9 @@ fn subject(scenario: Input) -> Value {
     match scenario {
         Scenario::ReadTreeAndDecodings => {
             let text = b"/* hi */";
-            let mut tree = FileTree::default();
+            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                crate::fixtures::contract::QuietKit,
+            ));
             let mut decodings = Decodings::default();
             let mut sink = writer(&mut tree, Count::from(64_usize));
             let none = field_bits(Field::None);
@@ -90,12 +92,15 @@ fn subject(scenario: Input) -> Value {
                 && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
                 && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
                 && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
-            let answer = reading::<CommentItem>("/* hi */");
-            check::<CommentItem>(&answer);
+            let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("/* hi */");
+            check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
             if ok { "ok" } else { "mismatch" }
         }
         Scenario::InternWord => {
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let sym = FileViewService.word(&mut words, NameText::from("hello"));
             let frozen = ryo_language::share(&words);
             let bytes: &[u8] = frozen.text(TextId::from(u32::from(sym))).into();

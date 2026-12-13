@@ -80,8 +80,10 @@ fn document_blocks() -> Value {
         service::{field_bits, kind_bits},
         types::Field,
     };
-    use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, Position, TreeWrite as _};
-    let mut file = FileTree::default();
+    use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
+    let mut file = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut writer = ryo_language::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
     let empty = field_bits(Field::None);

@@ -15,11 +15,15 @@ pub(crate) trait FactNotes {
         I: ryo_language::Instruments;
 
     /// Whether the string literal at `at` is an import specifier.
-    fn specifier(&self, tree: &TypeScriptFile<'_>, at: Position) -> Flag;
+    fn specifier(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Flag;
 }
 
 /// Extract a complete file note before passing it to the codec.
 pub(crate) trait ExtractNote {
     /// Collects every module imported by a string specifier in `tree`, in source order.
-    fn noted(&self, tree: &TypeScriptFile<'_>) -> Note;
+    fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note;
 }

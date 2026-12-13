@@ -36,14 +36,14 @@ macro_rules! written {
             fn $module(
                 instruments: &impl ryo_language::Instruments,
                 $file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                let target: &mut GoFile<'_> = $extract;
+                let target: &mut GoFile<'_,I> = $extract;
                 let answer = ConnectionService.filled::<$item>(instruments, target, words, demand, rows);
                 instruments.leave(start, &[]);
                 answer
@@ -59,7 +59,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -137,7 +137,7 @@ macro_rules! each_absent {
 }
 
 /// Computes `FileCompleteness` for one Go file from its finished syntax tree.
-fn file_completeness(file: &GoFile<'_>) -> FileCompleteness {
+fn file_completeness(file: &GoFile<'_, impl ryo_language::Instruments>) -> FileCompleteness {
     let said = if usize::from(file.tree.table.syntax_error_count()) == 0 {
         SyntaxCompleteness::Complete
     } else {
@@ -150,7 +150,7 @@ fn file_completeness(file: &GoFile<'_>) -> FileCompleteness {
 }
 
 /// Computes `FillCompleteness` for one Go file: complete iff syntax is complete.
-fn file_fills_are_complete(file: &GoFile<'_>) -> FillCompleteness {
+fn file_fills_are_complete(file: &GoFile<'_, impl ryo_language::Instruments>) -> FillCompleteness {
     if file_completeness(file).syntax == SyntaxCompleteness::Complete {
         FillCompleteness::Complete
     } else {
@@ -287,9 +287,10 @@ fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
     }
 }
 
-impl Fillers for GoWalk<()> {
+impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
+    type Instruments = I;
     type File<'f>
-        = GoFile<'f>
+        = GoFile<'f, I>
     where
         Self: 'f;
 
@@ -297,25 +298,25 @@ impl Fillers for GoWalk<()> {
 
     written! {
         file => file;
-        source_location: SourceLocation => SourceLocationItem;
-        defines: Defines => DefinesItem;
-        reference: Reference => ReferenceItem;
-        resolves: Resolves => ResolvesItem;
-        parameter: Parameter => ParameterItem;
-        inherits: Inherits => InheritsItem;
-        annotates: Annotates => AnnotatesItem;
-        assigns: Assigns => AssignsItem;
-        static_call: StaticCall => StaticCallItem;
-        call_argument: CallArgument => CallArgumentItem;
-        entry: Entry => EntryItem;
-        function: Function => FunctionItem;
-        mapping: Mapping => MappingItem;
-        scope: Scope => ScopeItem;
-        comment: Comment => CommentItem;
-        directive: Directive => DirectiveItem;
-        static_import: StaticImport => StaticImportItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        defines: Defines => DefinesItem<I>;
+        reference: Reference => ReferenceItem<I>;
+        resolves: Resolves => ResolvesItem<I>;
+        parameter: Parameter => ParameterItem<I>;
+        inherits: Inherits => InheritsItem<I>;
+        annotates: Annotates => AnnotatesItem<I>;
+        assigns: Assigns => AssignsItem<I>;
+        static_call: StaticCall => StaticCallItem<I>;
+        call_argument: CallArgument => CallArgumentItem<I>;
+        entry: Entry => EntryItem<I>;
+        function: Function => FunctionItem<I>;
+        mapping: Mapping => MappingItem<I>;
+        scope: Scope => ScopeItem<I>;
+        comment: Comment => CommentItem<I>;
+        directive: Directive => DirectiveItem<I>;
+        static_import: StaticImport => StaticImportItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     each_absent!(absent);
@@ -358,8 +359,9 @@ where
     N: NotesPort + 'static,
     I: ryo_language::Instruments,
 {
+    type Instruments = I;
     type File<'f>
-        = GoWalkFile<'f, WalkNotes<N, I>>
+        = GoWalkFile<'f, WalkNotes<N, I>, I>
     where
         Self: 'f;
 
@@ -367,25 +369,25 @@ where
 
     written! {
         file => &mut file.file;
-        source_location: SourceLocation => SourceLocationItem;
-        defines: Defines => DefinesItem;
-        reference: Reference => ReferenceItem;
-        resolves: Resolves => ResolvesItem;
-        parameter: Parameter => ParameterItem;
-        inherits: Inherits => InheritsItem;
-        annotates: Annotates => AnnotatesItem;
-        assigns: Assigns => AssignsItem;
-        static_call: StaticCall => StaticCallItem;
-        call_argument: CallArgument => CallArgumentItem;
-        entry: Entry => EntryItem;
-        function: Function => FunctionItem;
-        mapping: Mapping => MappingItem;
-        scope: Scope => ScopeItem;
-        comment: Comment => CommentItem;
-        directive: Directive => DirectiveItem;
-        static_import: StaticImport => StaticImportItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        defines: Defines => DefinesItem<I>;
+        reference: Reference => ReferenceItem<I>;
+        resolves: Resolves => ResolvesItem<I>;
+        parameter: Parameter => ParameterItem<I>;
+        inherits: Inherits => InheritsItem<I>;
+        annotates: Annotates => AnnotatesItem<I>;
+        assigns: Assigns => AssignsItem<I>;
+        static_call: StaticCall => StaticCallItem<I>;
+        call_argument: CallArgument => CallArgumentItem<I>;
+        entry: Entry => EntryItem<I>;
+        function: Function => FunctionItem<I>;
+        mapping: Mapping => MappingItem<I>;
+        scope: Scope => ScopeItem<I>;
+        comment: Comment => CommentItem<I>;
+        directive: Directive => DirectiveItem<I>;
+        static_import: StaticImport => StaticImportItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     each_absent!(absent);
