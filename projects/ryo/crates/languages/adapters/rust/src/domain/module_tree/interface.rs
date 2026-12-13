@@ -28,9 +28,9 @@ pub(crate) trait ModuleTree {
 
 /// Draw a single crate's module tree from the run's kept files.
 pub(crate) trait BuildTree {
-    /// Provider selection for paths.
+    /// Resolves repository-relative files and directories.
     type Paths;
-    /// Provider selection for instruments.
+    /// Measures work on the current project worker.
     type Instruments;
     /// Bind the project worker's path conventions and instrumentation.
     fn new(paths: Self::Paths, instruments: Self::Instruments) -> Self;
@@ -59,7 +59,7 @@ pub(crate) trait BuildTree {
         tree: &mut super::types::ModuleTree,
         active: &mut Vec<RepoPath>,
         file: &RepoPath,
-        location: (&[ModuleSegment], &RepoPath),
+        location: super::types::ModuleLocation<'_>,
         facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     );
     /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.

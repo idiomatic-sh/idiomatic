@@ -53,9 +53,9 @@ pub(crate) trait Batch {
 
 /// Resolve manifest declarations against repository paths and platform conditions.
 pub(crate) trait ReadDeclarations {
-    /// Provider selection for paths.
+    /// Resolves repository-relative files and directories.
     type Paths;
-    /// Provider selection for conditions.
+    /// Interprets platform conditions in Cargo manifests.
     type Conditions;
     /// Bind declaration discovery at registration.
     fn new(paths: Self::Paths, conditions: Self::Conditions) -> Self;

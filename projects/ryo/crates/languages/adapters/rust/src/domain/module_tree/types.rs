@@ -251,3 +251,12 @@ pub(crate) struct TreeBuilder<I, P> {
     /// Kit selected by the composition root.
     pub(crate) instruments: I,
 }
+
+/// Where a declared module lives and where to find its children.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModuleLocation<'a> {
+    /// Path of the current module within its crate.
+    pub(crate) module: &'a [ModuleSegment],
+    /// Directory relative to which nested modules resolve.
+    pub(crate) base: &'a RepoPath,
+}

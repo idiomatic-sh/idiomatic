@@ -308,24 +308,6 @@ impl<
         Ok(root)
     }
 
-    /// The dependency a member's manifest declares, as the packages hold it: from the member's manifest.
-    fn dependency_of(member: &RepoPath, dependency: DeclaredDependency) -> Dependency {
-        Dependency {
-            source: member.clone(),
-            target: dependency.target,
-            origin: dependency.origin,
-            binding: dependency.binding,
-            package: dependency.package,
-            kind: dependency.kind,
-            condition: dependency.condition,
-            optional: dependency.optional,
-            requirement: dependency.requirement,
-            checkout: dependency.checkout,
-            inheritance: dependency.inheritance,
-            replacement: dependency.replacement,
-        }
-    }
-
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
     fn discover(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
         let mut candidates: Vec<&RepoPath> = manifests
@@ -451,7 +433,7 @@ impl<
         {
             packages
                 .dependencies
-                .push(Self::dependency_of(member, dependency));
+                .push(dependency_of(member, dependency));
         }
     }
     #[cfg(test)]
@@ -482,5 +464,23 @@ impl<
         let answer = self.discover(manifests, looking);
         self.instruments.leave(start, &[]);
         answer
+    }
+}
+
+/// The dependency a member's manifest declares, as the packages hold it: from the member's manifest.
+fn dependency_of(member: &RepoPath, dependency: DeclaredDependency) -> Dependency {
+    Dependency {
+        source: member.clone(),
+        target: dependency.target,
+        origin: dependency.origin,
+        binding: dependency.binding,
+        package: dependency.package,
+        kind: dependency.kind,
+        condition: dependency.condition,
+        optional: dependency.optional,
+        requirement: dependency.requirement,
+        checkout: dependency.checkout,
+        inheritance: dependency.inheritance,
+        replacement: dependency.replacement,
     }
 }

@@ -53,19 +53,19 @@ pub(crate) trait Links {
 
 /// Combines completed per-file work into one project result.
 pub(crate) trait MergeLinks {
-    /// Provider selection for paths.
+    /// Resolves repository-relative files and directories.
     type Paths;
-    /// Provider selection for dependencies.
+    /// Resolves dependency declarations for this pass.
     type Dependencies;
-    /// Provider selection for index.
+    /// Maps source files to owning packages.
     type Index;
-    /// Provider selection for modules.
+    /// Resolves paths within a crate.
     type Modules;
-    /// Provider selection for trees.
+    /// Builds module trees for project files.
     type Trees;
-    /// Provider selection for notes.
+    /// Reads module declarations from file notes.
     type Notes;
-    /// Provider selection for instruments.
+    /// Measures work on the current project worker.
     type Instruments;
     /// Assemble one link worker with the project’s readers and resolver.
     fn new(

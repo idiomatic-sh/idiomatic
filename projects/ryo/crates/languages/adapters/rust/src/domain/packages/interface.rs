@@ -1,6 +1,5 @@
 //! Contract for the `packages` domain concept.
 
-use crate::domain::dependencies::types::DeclaredDependency;
 use crate::domain::dependencies::types::Dependency;
 use std::collections::BTreeMap;
 
@@ -62,15 +61,15 @@ pub(crate) trait Packages {
 
 /// Perform one pass over the supplied paths and the repository answers available so far.
 pub(crate) trait ReadPackages {
-    /// Provider selection for instruments.
+    /// Measures work on the current project worker.
     type Instruments;
-    /// Provider selection for paths.
+    /// Resolves repository-relative files and directories.
     type Paths;
-    /// Provider selection for workspaces.
+    /// Resolves workspace membership and inherited settings.
     type Workspaces;
-    /// Provider selection for targets.
+    /// Discovers Cargo target roots.
     type Targets;
-    /// Provider selection for dependencies.
+    /// Resolves dependency declarations for this pass.
     type Dependencies;
     /// Bind a complete Cargo discovery pass at the provider root.
     fn new(
@@ -95,9 +94,7 @@ pub(crate) trait ReadPackages {
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
-    /// The dependency a member's manifest declares, as the packages hold it: from the member's manifest.
-    fn dependency_of(member: &RepoPath, dependency: DeclaredDependency) -> Dependency;
-    /// Perform the discover step.
+    /// Discover all supplied packages and their workspace members.
     #[must_use = "discarding the returned value drops computed data"]
     fn discover(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
     /// Records targets, library, membership, and dependencies for one workspace `member`.

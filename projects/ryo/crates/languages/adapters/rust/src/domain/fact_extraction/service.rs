@@ -181,20 +181,6 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> ExtractNote
             .collect()
     }
 
-    /// The span of the innermost block of statements or inline module around `node`.
-    fn scope_of(tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
-        let scope = ancestors(tree, node).find(|each| {
-            matches!(
-                kind(tree, *each),
-                Kind::Node(Node::StmtList | Node::ItemList)
-            )
-        })?;
-        Some(ByteSpan {
-            start: start(tree, scope),
-            end: end(tree, scope),
-        })
-    }
-
     /// Adds each leaf of `use_tree`, under the segments `prefix` its groups write.
     fn flatten<'a>(
         &self,
@@ -249,7 +235,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> ExtractNote
                 end: NoteOffset(u32::from(end(tree, use_tree))),
                 text: spelled(tree, use_tree),
                 bound,
-                scope: Self::scope_of(tree, use_node),
+                scope: scope_of(tree, use_node),
             });
         }
         prefix.truncate(before);
@@ -349,4 +335,18 @@ fn spelled<'a>(tree: &Tree<'a>, at: Position) -> NoteName<'a> {
     } else {
         NoteName(Cow::Borrowed(text))
     }
+}
+
+/// The span of the innermost block of statements or inline module around `node`.
+fn scope_of(tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
+    let scope = ancestors(tree, node).find(|each| {
+        matches!(
+            kind(tree, *each),
+            Kind::Node(Node::StmtList | Node::ItemList)
+        )
+    })?;
+    Some(ByteSpan {
+        start: start(tree, scope),
+        end: end(tree, scope),
+    })
 }

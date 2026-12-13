@@ -114,13 +114,13 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
     ) -> BTreeSet<RepoPath> {
         let named: BTreeSet<TargetName> = declared
             .iter()
-            .map(|each| Self::target_name(each, default_name))
+            .map(|each| target_name(each, default_name))
             .collect();
         let mut paths: BTreeSet<RepoPath> = declared
             .iter()
             .filter_map(|each| match &each.path {
                 Section::Present(path) => self.paths.join(directory, &Relative(path.0.clone())),
-                Section::Absent => found.get(&Self::target_name(each, default_name)).cloned(),
+                Section::Absent => found.get(&target_name(each, default_name)).cloned(),
             })
             .collect();
         if discovery == Discovery::Automatic {
@@ -134,13 +134,6 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
         paths
     }
 
-    /// The name a declared target goes by: its own, or the package's when it gives none.
-    fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName {
-        match &each.name {
-            Section::Present(name) => name.clone(),
-            Section::Absent => TargetName(default_name.0.clone()),
-        }
-    }
     fn library_of(
         &self,
         directory: &RepoPath,
@@ -303,5 +296,13 @@ impl<I: ryo_language::Instruments> super::interface::Batch for super::types::Tar
                 }
             },
         );
+    }
+}
+
+/// The name a declared target goes by: its own, or the package's when it gives none.
+fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName {
+    match &each.name {
+        Section::Present(name) => name.clone(),
+        Section::Absent => TargetName(default_name.0.clone()),
     }
 }

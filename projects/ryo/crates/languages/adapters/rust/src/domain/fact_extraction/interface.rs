@@ -5,7 +5,7 @@ use crate::domain::fact_notes::types::{
     DeclaredNote, NoteFlag, NoteName, NotePath, StepNote, WrittenNote,
 };
 use crate::domain::syntax::types::LexemeText;
-use ryo_language::{ByteSpan, Decoded, ElementReads};
+use ryo_language::{Decoded, ElementReads};
 use ryo_language::{Flag, Position, Tree};
 
 /// Operations extracting module notes and `#[path = ...]` specifiers from a syntax tree.
@@ -18,11 +18,11 @@ pub(crate) trait FactExtraction {
 
 /// Extract a complete file note before passing it to the codec.
 pub(crate) trait ExtractNote {
-    /// Provider selection for elements.
+    /// Reads syntax elements and their children.
     type Elements;
-    /// Provider selection for decoded.
+    /// Decodes literal values before recording path attributes.
     type Decoded;
-    /// Provider selection for instruments.
+    /// Measures work on the current project worker.
     type Instruments;
     /// Bind element navigation and decoding for all notes produced on this worker.
     fn new(
@@ -48,8 +48,6 @@ pub(crate) trait ExtractNote {
     fn written_paths<'a>(&self, tree: &Tree<'a>, out: &mut Vec<WrittenNote<'a>>);
     /// The names of the inline `mod name { ... }` blocks around `node`, outermost first.
     fn enclosing_of<'a>(&self, tree: &Tree<'a>, node: Position) -> Vec<NoteName<'a>>;
-    /// The span of the innermost block of statements or inline module around `node`.
-    fn scope_of(tree: &Tree<'_>, node: Position) -> Option<ByteSpan>;
     /// Adds each leaf of `use_tree`, under the segments `prefix` its groups write.
     fn flatten<'a>(
         &self,

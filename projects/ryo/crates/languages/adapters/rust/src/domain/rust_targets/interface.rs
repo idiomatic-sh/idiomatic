@@ -40,7 +40,7 @@ pub(crate) trait Batch {
 
 /// Discover Cargo package targets using repository path semantics.
 pub(crate) trait DiscoverTargets {
-    /// Provider selection for paths.
+    /// Resolves repository-relative files and directories.
     type Paths;
     /// Bind target discovery to the repository's path conventions.
     fn new(paths: Self::Paths) -> Self;
@@ -67,8 +67,6 @@ pub(crate) trait DiscoverTargets {
         default_name: &PackageName,
         discovery: Discovery,
     ) -> BTreeSet<RepoPath>;
-    /// The name a declared target goes by: its own, or the package's when it gives none.
-    fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName;
     /// The root file of the library of a package, when it has one: where `[lib]` puts it, or `src/lib.rs` when Cargo finds it there.
     fn library_of(
         &self,

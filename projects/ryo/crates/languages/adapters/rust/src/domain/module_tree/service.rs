@@ -3,11 +3,11 @@
 use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
-use super::types::TreeBuilder;
 use super::types::{
     Body, Exposure, ModDeclaration, ModuleFacts, ModulePath, ModuleSegment, ModuleText, ModuleTree,
     Placing, SourceCount, TestGate, Unfollowed,
 };
+use super::types::{ModuleLocation, TreeBuilder};
 use crate::domain::paths::interface::Paths;
 
 use crate::domain::paths::types::RepoPath;
@@ -182,7 +182,10 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
             &mut drawn,
             &mut active,
             root,
-            (&[], &self.paths.directory_of(root)),
+            ModuleLocation {
+                module: &[],
+                base: &self.paths.directory_of(root),
+            },
             facts_of,
         );
         drawn
@@ -196,7 +199,7 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
         tree: &mut ModuleTree,
         active: &mut Vec<RepoPath>,
         file: &RepoPath,
-        (module, base): (&[ModuleSegment], &RepoPath),
+        ModuleLocation { module, base }: ModuleLocation<'_>,
         facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
     ) {
         let Some(facts) = facts_of(file) else { return };
@@ -279,7 +282,17 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
             };
             let depth = active.len();
             active.push(target.clone());
-            self.visit(files, tree, active, target, (&child, &next_base), facts_of);
+            self.visit(
+                files,
+                tree,
+                active,
+                target,
+                ModuleLocation {
+                    module: &child,
+                    base: &next_base,
+                },
+                facts_of,
+            );
             active.truncate(depth);
         }
     }
