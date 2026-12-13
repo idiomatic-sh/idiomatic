@@ -1,0 +1,34 @@
+description = "The syntax operations implemented by the scaffolded service."
+why = "A new provider starts with a trait beside its syntax service. Each provider keeps the operations its readers require and may use a shared interface."
+content = '''
+{% if scaffold | default(false) -%}
+//! Read the provider's syntax through the injected domain service.
+
+compile_error!("TM: import the tree, identifier and byte slice contracts");
+
+pub(crate) trait SyntaxServicePort {
+    fn node(&self, file: FileId, at: Position) -> NodeId;
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static>;
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a>;
+}
+{% endif -%}
+'''
+
+[given]
+file = 'src/domain/syntax/interface.rs'
+
+[[scenarios]]
+id = 'syntax-interface'
+scenario = 'A provider keeps the operations its readers use.'
+given.files.'src/domain/syntax/interface.rs' = '''
+pub(crate) trait SyntaxServicePort {
+    fn is_token(&self, at: ryo_language::Position) -> bool;
+}
+'''
+
+[[scenarios]]
+id = 'required-template-instance-missing'
+scenario = 'Standalone template scenarios use the default count of one. The language placement overrides the minimum to zero, as tested by optional-syntax-interface in language-crate.'
+then.findings = [
+  { rule = 'language-domain-syntax-interface#count', path = '.' },
+]

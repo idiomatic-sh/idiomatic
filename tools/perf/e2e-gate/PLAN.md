@@ -12,7 +12,7 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 The six crate designs are the delivery list. Check shared components as part of their parent design. A shared fix applies to every instance. Benchmarks, packaging and replay tools retain their existing gates and do not expand this migration. Follow the [authoring and acceptance criteria](../../../.agents/skills/enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules).
 
-**Local evidence** — The last completed workspace scan at [464c8d1b0](https://github.com/idiomatic-sh/idiomatic/commit/464c8d1b0) reported 6,534 findings and 97 suppressions, with no changed finding fingerprints. The workflow, language and SDK changes below passed 301 repository, 361 Ryo, 327 Asymptote and 327 Tastemaker definition checks. A production migration has not begun for this batch. The remote maintenance [run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49152699334) is separate. The macOS API check passed. The release awaits the full gate.
+**Local evidence** — The last completed workspace scan at [30edccd56](https://github.com/idiomatic-sh/idiomatic/commit/30edccd56) reported 6,534 findings and 97 suppressions. Eleven outbound interface findings moved to the port template. The paths and missing declarations were unchanged. The workflow, language and SDK changes below passed 301 repository, 361 Ryo, 327 Asymptote and 327 Tastemaker definition checks. A production migration has not begun for this batch. The remote maintenance [run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49152699334) is separate. The macOS API check passed. The release awaits the full gate.
 
 **Status key** — Active means someone is working on the spec. Queued means the fresh proof is outstanding. For a check-only spec, verify discovery and rejection on two differently named instances. For a scaffold, require dependency-free first output, specific errors for required blanks, passing filled examples, and safe repeated generation. When verified, link the proposal with the command, tree, interfaces and evidence. Record remote CI separately.
 
@@ -22,9 +22,9 @@ The six crate designs are the delivery list. Check shared components as part of 
 |---|---|---|
 | [`domain-crate`](specs/domain.md) | Active | Two filled services passed TM and Rust. External imports of both concrete implementations failed. Check production integration. |
 | [`domain-adapter-crate`](specs/domain-adapter.md) | Active | Two filled services passed TM and Rust. Adapter collection discovery passed native TM scenarios. Check nested module linkage. |
-| [`workflow-crate`](specs/workflow.md) | Active | Two workflows each caught 53 slots in TM and Rust. Verify the filled workflow and consumer boundary. |
-| [`language-crate`](specs/language.md) | Active | All 182 slots reached in TM and Rust. Verify filled registration, linking and worker behavior. |
-| [`cli-crate`](specs/cli.md) | Active | 68 CLI and 44 command blanks were rejected. Verify filled wiring across products. The existing Remedy contract mismatch remains. |
+| [`workflow-crate`](specs/workflow.md) | Active | 53 slots rejected. Filled example passed TM, 12 Rust tests and a separate caller. Four private imports failed. Verify production integration. |
+| [`language-crate`](specs/language.md) | Active | 185 slots reached in TM and Rust. Existing JSON tests passed. The worker interface and production consumers still differ. |
+| [`cli-crate`](specs/cli.md) | Active | 113 slots flagged. An isolated Asymptote copy passed TM and 74 tests after updating contract names and test gates. Verify production roots. |
 | [`sdk-crate`](specs/sdk.md) | Active | 32 blanks rejected. A filled isolated operation passed TM and five Rust tests. Exercise the production root. |
 
 ### Standalone spec ownership

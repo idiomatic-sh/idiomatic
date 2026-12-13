@@ -63,7 +63,15 @@ Fill the allocator and process startup in `main.rs`. Define the project, working
 
 Implement presentation, error remedies, timing, progress, paging and dry-run behavior. Supply the parser and runtime dependencies in the owning crate. Complete the unit, binary, tree, README and installation tests. The tree test writes the required `tests/command_tree/surface.txt` when run with `SNAPSHOTS=overwrite`. A CLI with its own `src/output/render.rs` uses the caller-driven presentation layout and omits the local timing and dry-run modules.
 
-The isolated CLI and command scaffold produced 34 files. Released `tm check` reported all 112 named slots once each, including 68 owned by the CLI. Rust rejected all 68 CLI slots and all 44 command slots in test builds of the generated files. The filled product integration is still open. Repeating the command preserved every file. Run `tm check` and the crate's tests after filling the slots and registering modules in the crate root.
+### CLI and command verification
+
+Verified the combined specs on the released `tm 0.1.4` binary. The new CLI rule inspects executable calls inside their owning functions, including the declared library’s command entry and the binding passed to resource dispatch. The command rule accepts `pub` and `pub(crate)` argument types. The template separately requires the parser derive. These syntax checks complement compilation and runtime tests. They do not prove arbitrary control flow.
+
+- A fresh `tm scaffold idiomatic.arch/cli --at apps/lantern --set resource=lamp --set command=light` produced 34 files, with 68 CLI blanks and 45 command blanks. All 113 received individual findings. No dedicated renderer or product feature appeared.
+- A disposable copy of Asymptote’s CLI used its real core and values crates. The isolated TM manifest applied the current CLI and crate specs. To migrate the copy, I renamed `Remedy` and `Encoded` to their `ServicePort` names, gated the command fixtures with `cfg(test)`, and removed ignore directives for rules outside this isolated check. No production files changed.
+- The filled copy passed `tm check` with zero findings or suppressions. `cargo test --locked --offline -p idiomatic-sh-asymptote --lib --test command_line --test command_tree` passed 56 library, 7 binary and 11 command tree tests.
+- Changing the startup library, disconnecting `run_from`, forwarding a different edge and restricting command arguments to `pub(super)` produced four separate findings. Restoring the copy returned it to zero.
+- Replacing its timing module and phase files with the new scaffold and running `cargo test --locked --offline -p idiomatic-sh-asymptote --lib --no-run` rejected all eight observer and observer-test blanks without enabling a feature. The two observer blanks were also reached during the ordinary library build.
 
 ## Command
 

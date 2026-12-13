@@ -91,4 +91,14 @@ The fake and real adapter both call the port's `fixtures::contract::check` in te
 
 Two independent workflows generated 35 files each. After adding a library root declaring private application and outbound modules and public inbound and composition modules, both TM and a Rust test build rejected all 53 named blanks in each workflow. A second scaffold preserved the file hashes. The test build caught a missing link to the acceptance module during development. The generated module now includes that test.
 
-The first render has no third-party imports. Filled error declarations still require a binding for the error derive. Filled workflow execution, caller privacy and production integration remain open.
+The first render has no third-party imports. Filled error declarations still require a binding for the error derive. Production integration remains open.
+
+## Filled example
+
+An isolated workflow filled all 35 files and added an optional connection wrapper for a caller-supplied file. The composition root supplied the same instruments to the disk adapter, application service and inbound operation. The optional local service implements the application contract’s `weigh` method. Its name must match that contract when filling the scaffold.
+
+TM passed with zero suppressions. Seven Rust tests, a public caller doctest and four compile-fail doctests passed. The tests included the fake and real disk adapter through the same contract and a three-step Cucumber scenario. Scaffolding again preserved every source file hash.
+
+A separate caller read the byte 42 through the public operation and received a weight of 84. Reading past the end returned `PlanError::Missing`. The alternate implementation returned 61 for the same request. Importing either service, the inbound implementation or the disk adapter failed with E0603.
+
+Changing the multiplier from two to three failed the application test, inbound contract and acceptance scenario with 126 instead of 84. Restoring it returned the suite to green. This example used Unix positional reads. The shared case runner warned about two unused variants.

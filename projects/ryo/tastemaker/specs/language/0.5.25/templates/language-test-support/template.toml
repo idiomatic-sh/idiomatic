@@ -1,0 +1,48 @@
+description = "The provider's shared test runner for the three closed integration targets."
+why = "The allocation, conformance and route targets delegate to provider-owned support. Supply the measurements, fixture checks and frozen route comparison here."
+content = '''
+//! The provider's integration checks.
+
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+{% if scaffold | default(false) %}
+    match check {
+        "allocation" => compile_error!("TM: compare parser and provider allocation on the same pinned input"),
+        "conformance" => compile_error!("TM: check vocabulary, relation and project fixtures against the provider"),
+        "routes" => compile_error!("TM: compare each provider route with frozen row digests"),
+        _ => Err(format!("unknown provider check {check}")),
+    }
+{% endif %}
+}
+'''
+
+[given]
+file = "tests/support.rs"
+
+[[scenarios]]
+id = "provider-owned-support"
+scenario = "The provider can divide its test helpers into modules."
+given.files.'tests/support.rs' = '''
+mod allocation;
+mod routes;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    routes::run(check, root)
+}
+'''
+
+[[scenarios]]
+id = "missing-run"
+scenario = "The supporting modules cannot replace the entry point the targets call."
+given.files.'tests/support.rs' = '''
+mod allocation;
+mod routes;
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+'''
+then.findings = [{ rule = "language-test-support#template", path = "tests/support.rs" }]
+
+[[scenarios]]
+id = "absent-support"
+scenario = "A standalone test support placement requires the file."
+then.findings = [{ rule = "language-test-support#count", path = "." }]

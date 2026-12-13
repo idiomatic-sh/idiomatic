@@ -1,0 +1,179 @@
+description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the service implements its operations on an injected owner."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{% if scaffold | default(false) -%}
+//! Bind the provider vocabulary and its node encoder.
+
+use super::interface::SyntaxServicePort;
+compile_error!("TM: import the measurement, cell and tree interfaces");
+compile_error!("TM: map node, token and extra kinds to their stable vocabulary codes");
+
+pub(crate) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        compile_error!("TM: encode the node through the supplied cells and instruments")
+    }
+
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
+        compile_error!("TM: resolve the provider kind at this position")
+    }
+
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        compile_error!("TM: return the checked token span in the original bytes")
+    }
+}
+{% else -%}
+//! The syntax service reads kinds and text from the language's syntax tree.
+
+use super::types::Kind;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+
+ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+{% endif -%}
+'''
+
+[given]
+file = 'src/domain/syntax/service.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/syntax/service.rs' = '''
+//! The syntax service reads kinds and text from the language's syntax tree.
+
+use super::types::Kind;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+
+ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
+use super::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
+
+/// Reads syntax using the provider's node encoding and kit.
+pub(crate) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    /// Bind the provider kit and cell encoder.
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || {
+                if table.form_of(at) == ElementForm::Token {
+                    let span = table.span_of(at);
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
+                } else {
+                    ByteSlice::from([].as_slice())
+                }
+            },
+        )
+    }
+}
+
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/syntax/service.rs' = '''
+//! The syntax service reads kinds and text from the language's syntax tree.
+
+use super::types::Kind;
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+
+ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
+
+use super::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
+
+/// Reads syntax using the provider's node encoding and kit.
+pub(crate) struct SyntaxService<I, C> {
+    instruments: I,
+    cells: C,
+}
+
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    /// Bind the provider kit and cell encoder.
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
+    }
+}
+
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
+            || self.cells.node_id(file, at),
+        )
+    }
+
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
+            || {
+                if table.form_of(at) == ElementForm::Token {
+                    let span = table.span_of(at);
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
+                } else {
+                    ByteSlice::from([].as_slice())
+                }
+            },
+        )
+    }
+}
+
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-syntax-service#count', path = '.' },
+]
