@@ -11,7 +11,14 @@ pub(crate) mod outbound;
 mod domain;
 
 /// Compose the syntax port and file walk once for either entry point.
-fn build_walk<I>(instruments: I) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::{{ walk_struct }}<
+    crate::inbound::use_cases::walk::use_case::WalkPorts<
+        impl crate::outbound::syntax::interface::SyntaxPort<I>,
+        I,
+        impl ryo_language::Connection + Send + Sync + 'static,
+        impl domain::language::interface::Language + Send + Sync + 'static,
+    >,
+>
 where
     I: ryo_language::Instruments,
 {
@@ -22,13 +29,15 @@ where
     {{ walk_struct }} {
         ports: WalkPorts {
             syntax: {{ library }}(instruments.clone()),
+            connection: ryo_language::ConnectionService,
+            language: domain::language::service::LanguageService::new(instruments.clone()),
             instruments,
         },
     }
 }
 
 /// Compose the project reader for the same provider.
-fn build_project<I>(instruments: I) -> impl ryo_language::project::interface::ProjectUseCase
+fn build_project<I>(instruments: I) -> crate::inbound::use_cases::project::use_case::ProjectContract<I>
 where
     I: ryo_language::Instruments,
 {
@@ -206,16 +215,17 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 fn build_walk() { todo!() }
 fn build_project() { todo!() }
 
-pub fn linked<I: Instruments>(instruments: I) -> Result<LanguageConnection, FixedNamesError> {
+pub fn linked<I: Instruments>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError> {
     let _ = instruments;
     todo!()
 }
 
-pub fn register<I: Instruments, R: LanguageRegistration>(
+pub fn register<I: Instruments, R: LanguageRegistration<I>>(
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, FixedNamesError> {
-    let _ = (instruments, registrar);
+    let _ = (instruments, dictionaries, registrar);
     todo!()
 }
 

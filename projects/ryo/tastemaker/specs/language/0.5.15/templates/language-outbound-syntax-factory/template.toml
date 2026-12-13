@@ -7,8 +7,11 @@ content = '''
 //! only by an edge.
 
 /// The `{{ library }}` syntax adapter: the parser library the language reads with.
-pub(crate) fn {{ library }}() -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::{{ library }}::adapter::Syntax{{ library | pascal }}Adapter
+pub(crate) fn {{ library }}<I>(instruments: I) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::{{ library }}::adapter::Syntax{{ library | pascal }}Adapter { instruments }
 }
 '''
 
