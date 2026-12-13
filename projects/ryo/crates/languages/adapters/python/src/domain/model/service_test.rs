@@ -46,6 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Populates a key table, clears it via `ModelService`, and returns the combined remaining length.
 fn subject(input: Input) -> usize {
+    let model = ModelService::new();
     let mut table: KeyTable<u32, KeyWord> = KeyTable::default();
     table.classes.push(Some(1_u32));
     table
@@ -54,7 +55,7 @@ fn subject(input: Input) -> usize {
     if matches!(input, Scenario::Oversized) {
         assert_eq!(
             super::types::KeyTablePreparer {
-                model: ModelService,
+                model,
                 instruments: crate::fixtures::contract::QuietKit
             }
             .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
@@ -65,7 +66,7 @@ fn subject(input: Input) -> usize {
         assert_eq!(table.pending.len(), 0);
         assert_eq!(
             super::types::KeyTablePreparer {
-                model: ModelService,
+                model,
                 instruments: crate::fixtures::contract::QuietKit
             }
             .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
@@ -75,7 +76,7 @@ fn subject(input: Input) -> usize {
     }
     if matches!(input, Scenario::Staging) {
         assert_eq!(
-            ModelService.reserve_pending(&mut table, ryo_language::Count::from(usize::MAX)),
+            model.reserve_pending(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
@@ -83,12 +84,12 @@ fn subject(input: Input) -> usize {
         assert_eq!(table.pending.len(), 0);
     }
     if matches!(input, Scenario::Refusal) {
-        ModelService.refuse_key_table(&mut table);
+        model.refuse_key_table(&mut table);
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
     }
-    ModelService.clear_key_table(&mut table);
+    model.clear_key_table(&mut table);
     assert_eq!(table.state, KeyTableState::Whole);
     table.classes.len().saturating_add(table.pending.len())
 }

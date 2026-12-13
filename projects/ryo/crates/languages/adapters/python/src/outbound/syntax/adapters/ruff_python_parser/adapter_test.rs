@@ -20,7 +20,6 @@ use strum::EnumCount as _;
 
 use super::composition::parser;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::service::NodeService;
 use crate::domain::syntax::service::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_in, elements_of};
 use crate::settings::parser_settings::value::PythonParserSettings;
@@ -130,7 +129,7 @@ fn subject(ask: Input) -> Value {
         PythonParserSettings::default(),
         QuietKit,
         crate::node_fields(QuietKit),
-        NodeService,
+        crate::python_nodes(),
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -176,7 +175,7 @@ fn subject(ask: Input) -> Value {
                 PythonParserSettings::default(),
                 observer.clone(),
                 crate::node_fields(observer.clone()),
-                NodeService,
+                crate::python_nodes(),
             );
             let trees = FileTreeFactory::new(observer.clone());
             let parsed = elements_in(&configured, trees.empty(), "def good():\n    pass\n");
@@ -231,7 +230,7 @@ fn succeeds() {
         PythonParserSettings::default(),
         QuietKit,
         crate::node_fields(QuietKit),
-        NodeService,
+        crate::python_nodes(),
     );
     check(&adapter);
     assert_eq!(
@@ -279,7 +278,7 @@ fn check_selected_projection() -> String {
         PythonParserSettings::default(),
         QuietKit,
         &fields,
-        NodeService,
+        crate::python_nodes(),
     );
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut builder = writer(
@@ -358,7 +357,7 @@ fn annotation_validation_reuses_the_target_of_the_single_module_parse() {
             &options,
             QuietKit,
             crate::node_fields(QuietKit),
-            NodeService,
+            crate::python_nodes(),
         );
 
         let mut tree = FileTreeFactory::new(QuietKit).empty();
@@ -458,8 +457,9 @@ fn nested_declarations_use_the_selected_scope_index() {
 }
 
 /// Use a distinctive field for name tokens and record each nested lookup.
-#[derive(Default)]
-struct TraversalProbe {
+struct TraversalProbe<N> {
+    /// Original parser traversal for unmodified fields.
+    nodes: N,
     /// Number of module node collections.
     modules: AtomicUsize,
     /// Number of expression collections for a further round.
@@ -470,25 +470,25 @@ struct TraversalProbe {
     names: AtomicUsize,
 }
 
-impl NodePositions for &TraversalProbe {
+impl<N: NodePositions> NodePositions for &TraversalProbe<N> {
     fn index_of(&self, position: Position) -> Count {
-        NodeService.index_of(position)
+        self.nodes.index_of(position)
     }
     fn field_code(&self, field: Field) -> FieldCode {
-        NodeService.field_code(field)
+        self.nodes.field_code(field)
     }
 }
 
-impl NodeIdentity for &TraversalProbe {
+impl<N: NodeIdentity> NodeIdentity for &TraversalProbe<N> {
     fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
         let _previous = self.hosts.fetch_add(1, Ordering::Relaxed);
-        NodeService.table_id(segments, place)
+        self.nodes.table_id(segments, place)
     }
     fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position> {
-        NodeService.place_of_id(tree, id)
+        self.nodes.place_of_id(tree, id)
     }
     fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
-        NodeService.keyed_id(file, key)
+        self.nodes.keyed_id(file, key)
     }
     fn keyed_place(
         &self,
@@ -496,11 +496,11 @@ impl NodeIdentity for &TraversalProbe {
         tree: TypedTree<'_, '_>,
         key: CellWord,
     ) -> Option<Position> {
-        NodeService.keyed_place(file, tree, key)
+        self.nodes.keyed_place(file, tree, key)
     }
 }
 
-impl NodeTraversal for &TraversalProbe {
+impl<N: NodeTraversal> NodeTraversal for &TraversalProbe<N> {
     fn token_field(
         &self,
         parent: AnyNodeRef<'_>,
@@ -511,7 +511,7 @@ impl NodeTraversal for &TraversalProbe {
             let _previous = self.names.fetch_add(1, Ordering::Relaxed);
             Field::Returns
         } else {
-            NodeService.token_field(parent, kind, named)
+            self.nodes.token_field(parent, kind, named)
         }
     }
     fn visit_element<'a, V>(
@@ -521,7 +521,7 @@ impl NodeTraversal for &TraversalProbe {
     ) where
         V: ruff_python_ast::visitor::source_order::SourceOrderVisitor<'a>,
     {
-        NodeService.visit_element(visitor, element);
+        self.nodes.visit_element(visitor, element);
     }
     fn collect_mod_nodes<'t>(
         &self,
@@ -529,7 +529,7 @@ impl NodeTraversal for &TraversalProbe {
         nodes: &mut Vec<AnyNodeRef<'t>>,
     ) {
         let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
-        NodeService.collect_mod_nodes(module, nodes);
+        self.nodes.collect_mod_nodes(module, nodes);
     }
     fn collect_expr_nodes<'t>(
         &self,
@@ -537,7 +537,7 @@ impl NodeTraversal for &TraversalProbe {
         nodes: &mut Vec<AnyNodeRef<'t>>,
     ) {
         let _previous = self.expressions.fetch_add(1, Ordering::Relaxed);
-        NodeService.collect_expr_nodes(exprs, nodes);
+        self.nodes.collect_expr_nodes(exprs, nodes);
     }
 }
 
@@ -545,7 +545,13 @@ impl NodeTraversal for &TraversalProbe {
 fn one_traversal_writes_the_module_and_nested_annotations() {
     use crate::domain::syntax::{service::kind_bits, types::Kind};
     use ryo_language::{TreeRead as _, finished};
-    let probe = TraversalProbe::default();
+    let probe = TraversalProbe {
+        nodes: crate::python_nodes(),
+        modules: AtomicUsize::new(0),
+        expressions: AtomicUsize::new(0),
+        hosts: AtomicUsize::new(0),
+        names: AtomicUsize::new(0),
+    };
     let adapter = parser(
         PythonParserSettings::default(),
         QuietKit,
@@ -579,7 +585,10 @@ fn one_traversal_writes_the_module_and_nested_annotations() {
             }
         },
     );
-    assert_eq!(fields, vec![NodeService.field_code(Field::Returns); 3]);
+    assert_eq!(
+        fields,
+        vec![crate::python_nodes().field_code(Field::Returns); 3]
+    );
     assert_eq!(probe.names.load(Ordering::Relaxed), 3);
     assert_eq!(probe.modules.load(Ordering::Relaxed), 1);
     assert_eq!(probe.expressions.load(Ordering::Relaxed), 1);

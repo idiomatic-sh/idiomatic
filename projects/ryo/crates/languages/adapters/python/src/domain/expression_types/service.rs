@@ -4,7 +4,8 @@
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::service::{category_of, kind_of};
+use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::service::kind_of;
 use ryo_language::TreeRead as _;
 
 use super::interface::ExpressionTypes;
@@ -32,7 +33,9 @@ use crate::domain::nodes::types::Node;
 
 /// The `expression_types` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ExpressionTypesService<I, N, W> {
+pub(crate) struct ExpressionTypesService<I, N, W, S> {
+    /// Classify syntax using the selected grammar.
+    syntax: S,
     /// Typed syntax projections.
     nodes: N,
     /// Fixed relation names.
@@ -40,10 +43,11 @@ pub(crate) struct ExpressionTypesService<I, N, W> {
     /// Recording kit selected at the provider root.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, N, W> ExpressionTypesService<I, N, W> {
+impl<I: ryo_language::Instruments, N, W, S: Syntax> ExpressionTypesService<I, N, W, S> {
     /// Bind the worker and its projections at link time.
-    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+    pub(crate) const fn new(nodes: N, syntax: S, names: W, instruments: I) -> Self {
         Self {
+            syntax,
             nodes,
             names,
             instruments,
@@ -51,10 +55,11 @@ impl<I: ryo_language::Instruments, N, W> ExpressionTypesService<I, N, W> {
     }
 }
 impl<
+    S: Syntax,
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
     W: crate::domain::model_names::interface::ModelNames,
-> ExpressionTypes for ExpressionTypesService<I, N, W>
+> ExpressionTypes for ExpressionTypesService<I, N, W, S>
 {
     fn type_rows(
         &self,
@@ -65,7 +70,7 @@ impl<
         found: &Resolution,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {
-        if category_of(kind_of((file.table).kind_of(id))) != Category::Expression {
+        if self.syntax.category_of(kind_of((file.table).kind_of(id))) != Category::Expression {
             return;
         }
         let mut write = |resolution: ryo_language::NameText<'static>,
@@ -234,10 +239,11 @@ impl<
 }
 
 impl<
+    S: Syntax,
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
     W: crate::domain::model_names::interface::ModelNames,
-> super::interface::WriteExpressionTypes for ExpressionTypesService<I, N, W>
+> super::interface::WriteExpressionTypes for ExpressionTypesService<I, N, W, S>
 {
     fn expression_type_rows(
         &self,

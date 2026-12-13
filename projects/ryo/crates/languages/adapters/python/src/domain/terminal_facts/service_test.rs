@@ -4,7 +4,6 @@ use super::interface::TerminalFacts as _;
 use super::service::TerminalFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -50,13 +49,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
+    let nodes = crate::python_nodes();
     let mut shown: Vec<&'static str> = Vec::new();
     with_file(source, &mut |file| {
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in nodes.typed_nodes(file) {
             if let AnyNodeRef::StmtFunctionDef(function) = numbered.node {
                 shown.push(<&str>::from(
                     TerminalFactsService::new(
-                        NodeService,
+                        nodes,
                         crate::model_names(&crate::fixtures::contract::QuietKit),
                         crate::domain::terminal_flow::service::TerminalFlowService::new(
                             crate::fixtures::contract::QuietKit,

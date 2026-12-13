@@ -150,7 +150,7 @@ fn subject(input: Input) -> Value {
                 FileId::from(0),
                 &mut |view| {
                     use crate::domain::node::interface::NodeLookup as _;
-                    let nodes = crate::domain::node::service::NodeService;
+                    let nodes = crate::python_nodes();
                     let reader = crate::lexical_reader(&QuietKit);
                     let tree = view.tree;
                     let root = Position::from(0);

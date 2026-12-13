@@ -6,7 +6,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
-use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -57,6 +56,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
+    let nodes = crate::python_nodes();
     let Input::Source(source) = input else {
         return Err(preflight());
     };
@@ -76,9 +76,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 text: &mut text,
             },
         );
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in nodes.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = NodeService.id_of(&*statement.value).and_then(|id| {
+                let class = nodes.id_of(&*statement.value).and_then(|id| {
                     index
                         .classes
                         .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
@@ -87,7 +87,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
-                    |found| <&str>::from(NodeService.written(file, found)).to_owned(),
+                    |found| <&str>::from(nodes.written(file, found)).to_owned(),
                 ));
             }
         }

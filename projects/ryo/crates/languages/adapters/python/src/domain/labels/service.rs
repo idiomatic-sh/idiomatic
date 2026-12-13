@@ -87,6 +87,13 @@ const fn field_index(field: Field) -> ryo_language::FieldCode {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LabelsService;
 
+impl LabelsService {
+    /// Select Python's labels policy.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
 impl Labels for LabelsService {
     type Vocabulary<I: ryo_language::Instruments> = super::types::OrderedFields<I, Self>;
 

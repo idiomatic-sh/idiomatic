@@ -5,7 +5,6 @@ use super::interface::SpecFacts as _;
 use super::service::SpecFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeWords as _;
-use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
 
@@ -34,10 +33,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
+    let nodes = crate::python_nodes();
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut owned = Vec::new();
-        let facts = SpecFactsService::new(NodeService, crate::fixtures::contract::QuietKit);
+        let facts = SpecFactsService::new(nodes, crate::fixtures::contract::QuietKit);
         facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
@@ -46,8 +46,8 @@ fn subject(source: Input) -> &'static str {
                     .map_or_else(|| "-".to_owned(), |place| place.0.to_string());
                 shown.push(format!(
                     "{}:{}^{parent}",
-                    <&str>::from(NodeService.written(file, each.owner)),
-                    <&str>::from(NodeService.written(file, each.field))
+                    <&str>::from(nodes.written(file, each.owner)),
+                    <&str>::from(nodes.written(file, each.field))
                 ));
             }
         }

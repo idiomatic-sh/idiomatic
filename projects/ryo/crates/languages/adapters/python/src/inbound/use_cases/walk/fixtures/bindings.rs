@@ -24,7 +24,7 @@ use std::sync::{
 };
 
 /// Record the two table resets, retaining the model's real cleanup behavior.
-struct ObservedModel(Arc<AtomicUsize>);
+struct ObservedModel(Arc<AtomicUsize>, ModelService);
 
 impl Model for ObservedModel {
     type Preparer<I: ryo_language::Instruments> = <ModelService as Model>::Preparer<I>;
@@ -34,15 +34,15 @@ impl Model for ObservedModel {
         table: &mut KeyTable<Class, Word>,
         additional: Count,
     ) -> KeyTableState {
-        ModelService.reserve_pending(table, additional)
+        self.1.reserve_pending(table, additional)
     }
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
-        ModelService.refuse_key_table(table);
+        self.1.refuse_key_table(table);
     }
     fn clear_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
         assert_eq!(table.state, KeyTableState::Partial);
         let _previous = self.0.fetch_add(1, Ordering::Relaxed);
-        ModelService.clear_key_table(table);
+        self.1.clear_key_table(table);
     }
 }
 
@@ -88,7 +88,7 @@ pub(in super::super) fn substitutions() {
         ports: WalkPorts {
             formats,
             metadata: WalkMetadataService::new(SelectedFields, QuietKit),
-            model: ObservedModel(Arc::clone(&resets)),
+            model: ObservedModel(Arc::clone(&resets), ModelService::new()),
             fills: registered.ports.fills,
             indexer: registered.ports.indexer,
             nodes: registered.ports.nodes,

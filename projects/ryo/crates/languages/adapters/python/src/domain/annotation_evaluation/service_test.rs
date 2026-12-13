@@ -68,11 +68,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies annotation evaluation mode for `(future, version)`.
 fn subject((future, version): Input) -> Value {
-    AnnotationEvaluationService::new(
-        crate::domain::node::service::NodeService,
-        crate::fixtures::contract::QuietKit,
-    )
-    .target(future, version)
+    AnnotationEvaluationService::new(crate::python_nodes(), crate::fixtures::contract::QuietKit)
+        .target(future, version)
 }
 
 #[test]
@@ -86,14 +83,16 @@ fn succeeds() {
 }
 
 /// Swap the annotation and assignment fields for the test tree.
-struct ReversedFields;
-impl crate::domain::node::interface::NodePositions for ReversedFields {
+struct ReversedFields<N>(N);
+impl<N: crate::domain::node::interface::NodePositions> crate::domain::node::interface::NodePositions
+    for ReversedFields<N>
+{
     fn index_of(&self, position: ryo_language::Position) -> ryo_language::Count {
-        crate::domain::node::service::NodeService.index_of(position)
+        self.0.index_of(position)
     }
     fn field_code(&self, field: crate::domain::labels::types::Field) -> ryo_language::FieldCode {
         use crate::domain::labels::types::Field;
-        crate::domain::node::service::NodeService.field_code(if field == Field::Annotation {
+        self.0.field_code(if field == Field::Annotation {
             Field::Target
         } else if field == Field::Target {
             Field::Annotation
@@ -105,8 +104,10 @@ impl crate::domain::node::interface::NodePositions for ReversedFields {
 
 fn selected_fields_determine_which_subtree_is_evaluated() {
     use crate::domain::node::interface::NodeWords as _;
-    let reader =
-        AnnotationEvaluationService::new(ReversedFields, crate::fixtures::contract::QuietKit);
+    let reader = AnnotationEvaluationService::new(
+        ReversedFields(crate::python_nodes()),
+        crate::fixtures::contract::QuietKit,
+    );
     crate::fixtures::syntax_files::with_file("result: int\n", &mut |file| {
         let mut roots = Vec::new();
         reader.rows(
@@ -119,9 +120,7 @@ fn selected_fields_determine_which_subtree_is_evaluated() {
             &mut super::types::AnnotationScratch::default(),
             &mut |row| {
                 if row.id == row.root {
-                    roots.push(<&str>::from(
-                        crate::domain::node::service::NodeService.written(file, row.root),
-                    ));
+                    roots.push(<&str>::from(crate::python_nodes().written(file, row.root)));
                 }
             },
         );
@@ -147,8 +146,7 @@ fn module_flag_metadata() {
     };
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{Count, FieldCode, FileTrees as _, NameText, Offset, TreeWrite as _};
-    let reader =
-        AnnotationEvaluationService::new(crate::domain::node::service::NodeService, QuietKit);
+    let reader = AnnotationEvaluationService::new(crate::python_nodes(), QuietKit);
     for (property, expected) in [
         (None, None),
         (Some("mistyped"), None),

@@ -8,6 +8,13 @@ use ryo_language::Count;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ModelService;
 
+impl ModelService {
+    /// Select Python's model policy.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
 impl Model for ModelService {
     type Preparer<I: ryo_language::Instruments> = super::types::KeyTablePreparer<I, Self>;
     fn reserve_pending<Class, Word>(

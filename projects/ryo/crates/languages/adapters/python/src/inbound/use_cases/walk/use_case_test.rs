@@ -440,21 +440,22 @@ where
             );
         }
     }
-    if names.fields.0.len() != LabelsService.fields().count() || names.fields.0.is_empty() {
+    let labels = LabelsService::new();
+    if names.fields.0.len() != labels.fields().count() || names.fields.0.is_empty() {
         let _written: std::fmt::Result = writeln!(
             found,
             "{} fields named, {} in the language",
             names.fields.0.len(),
-            LabelsService.fields().count()
+            labels.fields().count()
         );
     }
-    for field in LabelsService.fields() {
-        let code = usize::from(u16::from(LabelsService.field_bits(field)));
-        if names.fields.0.get(code) != Some(&LabelsService.field_name(field)) {
+    for field in labels.fields() {
+        let code = usize::from(u16::from(labels.field_bits(field)));
+        if names.fields.0.get(code) != Some(&labels.field_name(field)) {
             let _written: std::fmt::Result = writeln!(
                 found,
                 "field {code} is not named {}",
-                <&str>::from(LabelsService.field_name(field))
+                <&str>::from(labels.field_name(field))
             );
         }
     }

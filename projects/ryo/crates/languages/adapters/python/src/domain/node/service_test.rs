@@ -3,7 +3,6 @@
 use super::interface::{
     IndexNodes as _, Node as _, NodeLookup as _, NodeTraversal as _, NodeWords as _,
 };
-use super::service::NodeService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::types::Numbered;
 use crate::domain::tokens::types::Token;
@@ -15,6 +14,8 @@ use ryo_language::Position;
 /// What a case asks.
 #[derive(Clone, Copy, Debug)]
 enum Asked {
+    /// Exercise nonstandard node and field projections.
+    Projections,
     /// The field of a token of this kind and name under the first expression of this source.
     Token(&'static str, TokenKind, Token),
     /// Whether every node of this source's walked file answers its own id, and what the last name of the file is written as.
@@ -29,6 +30,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("selected_node_and_field_encodings_are_used_in_both_directions"),
+        word: Word::Succeeds,
+        input: || Asked::Projections,
+        expect: Expect::Value("projected"),
+    },
     Case {
         name: CaseName("a_name_s_identifier_fills_id"),
         word: Word::Succeeds,
@@ -67,30 +74,33 @@ fn first_expression(body: &[Stmt]) -> Option<&Expr> {
 }
 
 fn subject(asked: Input) -> Result<Value, Failure> {
+    let nodes = crate::python_nodes();
     match asked {
+        Asked::Projections => {
+            projections();
+            Ok("projected")
+        }
         Asked::Token(source, kind, named) => {
             let parsed = ruff_python_parser::parse_module(source).map_err(|_refused| ())?;
             let expression = first_expression(&parsed.syntax().body).ok_or(())?;
-            Ok(NodeService
+            Ok(nodes
                 .token_field(AnyNodeRef::from(expression), kind, named)
                 .into())
         }
         Asked::Ids(source) => {
             let mut found = String::new();
             with_file(source, &mut |file| {
-                for Numbered { id, node } in NodeService.typed_nodes(file) {
-                    if NodeService.id_of(node) != Some(id)
-                        || NodeService.node_at(file, id).is_none()
-                    {
+                for Numbered { id, node } in nodes.typed_nodes(file) {
+                    if nodes.id_of(node) != Some(id) || nodes.node_at(file, id).is_none() {
                         found.push_str("a node does not answer its id; ");
                     }
                 }
-                let last = NodeService
+                let last = nodes
                     .typed_nodes(file)
                     .filter(|each| matches!(each.node, AnyNodeRef::ExprName(_)))
                     .last()
                     .map_or(Position::from(0), |each| each.id);
-                found.push_str(<&str>::from(NodeService.written(file, last)));
+                found.push_str(<&str>::from(nodes.written(file, last)));
             });
             Ok(Box::leak(found.into_boxed_str()))
         }
@@ -100,4 +110,57 @@ fn subject(asked: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Use the high half for the local position and the low half for the file.
+#[derive(Clone, Copy)]
+struct SwappedCells;
+
+impl super::interface::NodeCells for SwappedCells {
+    fn encode_node(&self, file: ryo_language::FileId, position: Position) -> ryo_language::NodeId {
+        ryo_language::NodeId::from(
+            (u64::from(u32::from(position)) << 32_u32) | u64::from(u32::from(file)),
+        )
+    }
+
+    fn decode_position(&self, node: ryo_language::NodeId) -> Position {
+        Position::from(u32::try_from(u64::from(node) >> 32_u32).expect("upper half"))
+    }
+}
+
+/// A single selected role with a nonstandard field code.
+#[derive(Clone, Copy)]
+struct SelectedLabels;
+
+use crate::domain::labels::types::Field;
+impl crate::domain::labels::interface::Labels for SelectedLabels {
+    type Vocabulary<I: ryo_language::Instruments> =
+        crate::domain::labels::types::OrderedFields<I, Self>;
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        assert_eq!(field, Field::Id);
+        ryo_language::FieldCode::from(3_u16)
+    }
+    fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
+        assert_eq!(field, Field::Id);
+        ryo_language::NameText::from("selected-id")
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> {
+        std::iter::once(Field::Id)
+    }
+}
+
+/// Verify key validation, row projection and token labels against the selected dependencies.
+fn projections() {
+    use super::interface::{NodeIdentity as _, NodePositions as _, NodeRows as _};
+    use ryo_language::{CellWord, FileId};
+    let reader = super::service::NodeService::new(SwappedCells, SelectedLabels);
+    assert_eq!(u16::from(reader.field_code(Field::Id)), 3);
+    with_file("x = 1\n", &mut |file| {
+        let position = Position::from(1_u32);
+        let id = reader.node_cell(file, position);
+        assert_eq!(u64::from(id), 1_u64 << 32_u32);
+        let key = CellWord::from(u64::from(id));
+        assert_eq!(reader.keyed_id(file.file, key), Some(position));
+        assert_eq!(reader.keyed_id(FileId::from(1_u32), key), None);
+    });
 }

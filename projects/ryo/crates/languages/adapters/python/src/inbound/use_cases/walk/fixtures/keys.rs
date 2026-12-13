@@ -249,8 +249,8 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 "{relation:?} exposed stale classes"
             );
         }
-        ModelService.clear_key_table(&mut file.buffers.keys);
-        ModelService.clear_key_table(&mut file.buffers.shapes);
+        ModelService::new().clear_key_table(&mut file.buffers.keys);
+        ModelService::new().clear_key_table(&mut file.buffers.shapes);
         file.analysed = Analysed::default();
         for (demand, answer) in [(&whole, success), (&keyed, key_success)] {
             let (recovered, output) = class_fill(&sources, file, relation, demand, &mut words);

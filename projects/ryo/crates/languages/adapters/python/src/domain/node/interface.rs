@@ -232,3 +232,11 @@ pub(crate) trait NodeLookup {
         id: Position,
     ) -> Position;
 }
+
+/// Project node keys without depending on the wider row codec.
+pub(crate) trait NodeCells {
+    /// Encode the file and position of a node.
+    fn encode_node(&self, file: FileId, position: Position) -> NodeId;
+    /// Decode the local position of an encoded node.
+    fn decode_position(&self, node: NodeId) -> Position;
+}

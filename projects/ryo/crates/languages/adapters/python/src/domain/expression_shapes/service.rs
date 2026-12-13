@@ -3,28 +3,36 @@
 use super::interface::ExpressionShapes;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::service::{category_of, kind_of};
+use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::service::kind_of;
 use crate::domain::tokens::types::Token;
 use ryo_language::TreeRead as _;
 
 /// The `expression_shapes` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ExpressionShapesService<I, N> {
+pub(crate) struct ExpressionShapesService<I, N, S> {
+    /// Classify syntax using the selected grammar.
+    syntax: S,
     /// Typed syntax projections.
     nodes: N,
     /// Recording kit selected at the provider root.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, N> ExpressionShapesService<I, N> {
+impl<I: ryo_language::Instruments, N, S: Syntax> ExpressionShapesService<I, N, S> {
     /// Bind the worker and its projections at link time.
-    pub(crate) const fn new(nodes: N, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(crate) const fn new(nodes: N, syntax: S, instruments: I) -> Self {
+        Self {
+            syntax,
+            nodes,
+            instruments,
+        }
     }
 }
 impl<
+    S: Syntax,
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
-> ExpressionShapes for ExpressionShapesService<I, N>
+> ExpressionShapes for ExpressionShapesService<I, N, S>
 {
     fn shape_row(
         &self,
@@ -32,7 +40,8 @@ impl<
         id: ryo_language::Position,
         class: ryo_language::Position,
     ) -> Option<ryo_language::ExpressionShapeRow> {
-        let expression = category_of(kind_of(file.table.kind_of(id))) == Category::Expression;
+        let expression =
+            self.syntax.category_of(kind_of(file.table.kind_of(id))) == Category::Expression;
         expression.then(|| ryo_language::ExpressionShapeRow {
             id: self.nodes.node_cell(file, id),
             shape: self.nodes.node_cell(file, class),
@@ -72,9 +81,10 @@ impl<
 }
 
 impl<
+    S: Syntax,
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
-> super::interface::WriteExpressionShapes for ExpressionShapesService<I, N>
+> super::interface::WriteExpressionShapes for ExpressionShapesService<I, N, S>
 {
     fn expression_shape_rows(
         &self,

@@ -1,12 +1,11 @@
 //! The `node` service: implementation of `Node` over a walked file.
 
 use super::interface::{
-    IndexNodes, Node, NodeIdentity, NodePositions, NodeRows, NodeWords, SemanticNodes,
+    IndexNodes, Node, NodeCells, NodeIdentity, NodePositions, NodeRows, NodeWords, SemanticNodes,
 };
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::interface::Labels;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::nodes::types::Node as TypedNode;
@@ -20,8 +19,8 @@ use ruff_python_ast::visitor::source_order::{
 };
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::{
-    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId,
-    Intern as _, NameText, NodeId, Offset, Position, Symbol, TextBytes, TreeRead as _,
+    ByteSpan, CellWord, Cells, Count, Dictionary, FieldCode, FileId, Intern as _, NameText, NodeId,
+    Offset, Position, Symbol, TextBytes, TreeRead as _,
 };
 
 /// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
@@ -48,10 +47,32 @@ const fn operator_field(named: Token, field: Field) -> Field {
 }
 
 /// The `node` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NodeService;
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NodeService<C, L> {
+    /// File-local node encoding.
+    cells: C,
+    /// The field vocabulary used by the walk.
+    labels: L,
+}
 
-impl NodeIdentity for NodeService {
+impl<C: NodeCells, L: Labels> NodeService<C, L> {
+    /// Bind file identity and field projections to the same parser traversal.
+    pub(crate) const fn new(cells: C, labels: L) -> Self {
+        Self { cells, labels }
+    }
+}
+
+impl<C: Cells> NodeCells for C {
+    fn encode_node(&self, file: FileId, position: Position) -> NodeId {
+        self.node_id(file, position)
+    }
+
+    fn decode_position(&self, node: NodeId) -> Position {
+        self.node_position(node)
+    }
+}
+
+impl<C: NodeCells + Copy, L: Labels + Copy> NodeIdentity for NodeService<C, L> {
     fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
         let after = segments.partition_point(|segment| segment.first <= place);
         after
@@ -82,8 +103,8 @@ impl NodeIdentity for NodeService {
     }
 
     fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
-        let id = CellsService.node_position(NodeId::from(u64::from(key)));
-        (u64::from(CellsService.node_id(file, id)) == u64::from(key)).then_some(id)
+        let id = self.cells.decode_position(NodeId::from(u64::from(key)));
+        (u64::from(self.cells.encode_node(file, id)) == u64::from(key)).then_some(id)
     }
 
     fn keyed_place(
@@ -97,13 +118,13 @@ impl NodeIdentity for NodeService {
     }
 }
 
-impl Node for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> Node for NodeService<C, L> {
     type Writer<I: ryo_language::Instruments> = super::types::IdentifierWriter<I, Self>;
     #[cfg(test)]
     fn typed_nodes<'f, K>(
         &self,
         file: &SyntaxFile<'f, K>,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, C, L>
     where
         K: ryo_language::Instruments,
     {
@@ -114,7 +135,7 @@ impl Node for NodeService {
     }
 }
 
-impl super::interface::NodeTraversal for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> super::interface::NodeTraversal for NodeService<C, L> {
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field {
         if matches!(parent, AnyNodeRef::ExprName(_)) && named == Token::Name {
             Field::Id
@@ -185,7 +206,7 @@ impl super::interface::NodeTraversal for NodeService {
     }
 }
 
-impl super::interface::IndexAst for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> super::interface::IndexAst for NodeService<C, L> {
     fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
         let mut collector = NodeCollector { nodes: &mut nodes };
@@ -325,28 +346,28 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords + NodePositions + Nod
     }
 }
 
-impl NodePositions for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> NodePositions for NodeService<C, L> {
     fn index_of(&self, position: Position) -> Count {
         Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
     }
 
     fn field_code(&self, field: Field) -> FieldCode {
-        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+        self.labels.field_bits(field)
     }
 }
 
-impl IndexNodes for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> IndexNodes for NodeService<C, L> {
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
         node.into().node_index().load().as_u32().map(Position::from)
     }
 }
 
-impl NodeRows for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> NodeRows for NodeService<C, L> {
     fn nodes_of_kind<'f, K>(
         &self,
         file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, C, L>
     where
         K: ryo_language::Instruments,
     {
@@ -382,11 +403,11 @@ impl NodeRows for NodeService {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
     ) -> NodeId {
-        CellsService.node_id(file.file, id)
+        self.cells.encode_node(file.file, id)
     }
 }
 
-impl NodeWords for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> NodeWords for NodeService<C, L> {
     fn text_between<'f>(
         &self,
         file: &SyntaxFile<'f, impl ryo_language::Instruments>,
@@ -417,7 +438,7 @@ impl NodeWords for NodeService {
     }
 }
 
-impl SemanticNodes for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> SemanticNodes for NodeService<C, L> {
     fn semantic_node<'f>(
         &self,
         file: &SyntaxFile<'f, impl ryo_language::Instruments>,
@@ -434,7 +455,7 @@ impl SemanticNodes for NodeService {
         &self,
         file: &SyntaxFile<'f, K>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, C, L>
     where
         K: ryo_language::Instruments,
     {
@@ -452,7 +473,7 @@ impl SemanticNodes for NodeService {
     }
 }
 
-impl super::interface::NodeRange for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> super::interface::NodeRange for NodeService<C, L> {
     fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position {
         file.tree.segments.first().map_or_else(
             || {
@@ -465,7 +486,7 @@ impl super::interface::NodeRange for NodeService {
     }
 }
 
-impl super::interface::NodeLookup for NodeService {
+impl<C: NodeCells + Copy, L: Labels + Copy> super::interface::NodeLookup for NodeService<C, L> {
     fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
         tree.parents
             .get(usize::from(self.index_of(at)))

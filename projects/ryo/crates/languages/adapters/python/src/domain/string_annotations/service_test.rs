@@ -10,7 +10,6 @@ use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::NodeWords as _;
-use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
 
 use crate::domain::node::types::{AnnotationSeed, StringSite};
@@ -77,6 +76,7 @@ impl QualifyName for UnknownForms {
 }
 
 fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
+    let nodes = crate::python_nodes();
     let annotations = StringAnnotationsService::new(
         crate::model_builder(QuietKit),
         facts,
@@ -86,7 +86,7 @@ fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
     );
     let mut shown: Vec<String> = Vec::new();
     with_file(asked.0, &mut |file| {
-        let aliases: Vec<Position> = NodeService
+        let aliases: Vec<Position> = nodes
             .typed_nodes(file)
             .filter(|each| matches!(each.node, AnyNodeRef::Alias(_)))
             .map(|each| each.id)
@@ -102,7 +102,7 @@ fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
             built: &mut built,
             path: &mut path,
         };
-        let sites = NodeService
+        let sites = nodes
             .typed_nodes(file)
             .filter(|each| matches!(each.node, AnyNodeRef::ExprStringLiteral(_)))
             .map(|each| StringSite {
@@ -114,7 +114,7 @@ fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
         let mut hosts = vec![Position::from(0_u32)];
         annotations.type_strings(&mut source, &sites, &mut hosts);
         for host in hosts {
-            shown.push(<&str>::from(NodeService.written(file, host)).to_owned());
+            shown.push(<&str>::from(nodes.written(file, host)).to_owned());
         }
         shown.push(format!("model built: {}", built != Built::default()));
     });

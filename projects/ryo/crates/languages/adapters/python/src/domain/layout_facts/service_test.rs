@@ -5,7 +5,6 @@ use super::interface::LayoutFacts as _;
 use super::types::FileLines;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeWords as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinks as _;
 
 use crate::domain::token_links::types::Pairing;
@@ -47,6 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
+    let nodes = crate::python_nodes();
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
@@ -56,8 +56,8 @@ fn subject(source: Input) -> &'static str {
         );
         let pairing = layout.token_links(file, &mut stack, &mut |link| {
             let (from, to) = (
-                <&str>::from(NodeService.written(file, link.source)),
-                <&str>::from(NodeService.written(file, link.target)),
+                <&str>::from(nodes.written(file, link.source)),
+                <&str>::from(nodes.written(file, link.target)),
             );
             shown.push(format!(
                 "{} {from:?}>{to:?}",

@@ -23,13 +23,12 @@ use crate::outbound::manifest_reading::types::{
 use composition::{
     format_syntax, indent_region, layout_facts, literal_expression_parsing, literal_facts,
     model_names, name_facts, resolution, selected_declarations, selected_definitions,
-    selected_lexical, selected_model, semantic_syntax, standard, unresolved,
+    selected_lexical, selected_model, semantic_syntax, shape_rows, standard, type_rows, unresolved,
 };
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::binding_facts::interface::BindingFacts;
-use domain::expression_shapes::service::ExpressionShapesService;
-use domain::expression_types::service::ExpressionTypesService;
 use domain::keyed_rows::interface::KeyedRows;
+use domain::labels::service::LabelsService;
 use domain::lexical_facts::interface::LexicalFacts;
 use domain::links::service::LinksService;
 use domain::lookup_path::interface::LookupPath;
@@ -98,7 +97,7 @@ where
         selected_lexical(names.clone(), &instruments),
         names.clone(),
         resolution(names, &instruments),
-        NodeService,
+        python_nodes(),
         ryo_language::CellsService,
         ports,
         instruments,
@@ -169,7 +168,7 @@ where
         lexical,
         bindings,
         names.clone(),
-        NodeService,
+        python_nodes(),
         domain::keyed_rows::types::SyntaxReaders {
             diagnostics,
             layout: layout_facts(names.clone(), instruments.clone()),
@@ -185,11 +184,11 @@ where
     I: Instruments,
 {
     domain::key_facts::service::KeyFactsService::new(
-        NodeService,
+        python_nodes(),
         ryo_language::KeysService,
-        ModelService,
+        ModelService::new(),
         domain::model::types::KeyTablePreparer {
-            model: ModelService,
+            model: ModelService::new(),
             instruments: instruments.clone(),
         },
         domain::constant_numbers::service::ConstantNumbersService::new(instruments.clone()),
@@ -203,14 +202,14 @@ where
     I: Instruments,
 {
     domain::shape_facts::service::ShapeFactsService::new(
-        NodeService,
+        python_nodes(),
         ryo_language::KeysService,
-        ModelService,
+        ModelService::new(),
         domain::model::types::KeyTablePreparer {
-            model: ModelService,
+            model: ModelService::new(),
             instruments: instruments.clone(),
         },
-        domain::labels::service::LabelsService,
+        LabelsService::new(),
         shape_rows(instruments.clone()),
         instruments,
     )
@@ -222,7 +221,7 @@ where
     I: Instruments,
 {
     NumericLiteralsService::new(
-        NodeService,
+        python_nodes(),
         model_names(&instruments),
         ryo_language::DecodedService,
         instruments,
@@ -240,20 +239,12 @@ where
     )
 }
 
-/// Bind expression shapes to the provider kit.
-fn shape_rows<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::ExpressionShapes
-where
-    I: Instruments,
-{
-    ExpressionShapesService::new(NodeService, instruments)
-}
+/// Node projections selected for all Python readers.
+type PythonNodes = NodeService<ryo_language::CellsService, LabelsService>;
 
-/// Bind expression types to the provider kit.
-fn type_rows<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::ExpressionTypes
-where
-    I: Instruments,
-{
-    ExpressionTypesService::new(NodeService, model_names(&instruments), instruments)
+/// Bind the same field numbering and file key codec for every reader.
+const fn python_nodes() -> PythonNodes {
+    NodeService::new(ryo_language::CellsService, LabelsService::new())
 }
 
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
@@ -265,8 +256,8 @@ use std::sync::Arc;
 /// Formatting projection selected with the walk vocabulary.
 type FormatSpec<I, W> = domain::standard_format_spec::service::StandardFormatSpecService<
     I,
-    NodeService,
-    SpecFactsService<I, NodeService>,
+    PythonNodes,
+    SpecFactsService<I, PythonNodes>,
     <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
     W,
     <PythonSemantics as SemanticProvider<I>>::Unresolved,
@@ -278,8 +269,8 @@ where
     I: Instruments,
 {
     domain::standard_format_spec::service::StandardFormatSpecService::new(
-        NodeService,
-        SpecFactsService::new(NodeService, instruments.clone()),
+        python_nodes(),
+        SpecFactsService::new(python_nodes(), instruments.clone()),
         literal_facts(instruments.clone()),
         names,
         unresolved(&instruments),
@@ -296,22 +287,22 @@ use inbound::use_cases::walk::readers::{
 /// Literal decoder for format fields and literal expressions. The spec writer binds its own decoder.
 type Literals<I> = <PythonSemantics as SemanticProvider<I>>::LiteralFacts;
 /// The selected percent-format projection.
-type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
+type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, PythonNodes, W>;
 /// Token grammar shared by literal and raw-format readers.
 type RawGrammar<I, W> =
-    domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>;
+    domain::raw_format::service::RawFormatService<I, PythonNodes, W, Percent<I, W>>;
 /// Decoded brace strings shared with the format specification writer.
-type Braces<I, B, W> = BraceFormatReader<B, Literals<I>, NodeService, W>;
+type Braces<I, B, W> = BraceFormatReader<B, Literals<I>, PythonNodes, W>;
 
 /// Annotation grammar answers projected into literal rows.
 type LiteralWriter<I, W> =
-    domain::literal_expression_parsing::service::LiteralExpressionParsingService<I, NodeService, W>;
+    domain::literal_expression_parsing::service::LiteralExpressionParsingService<I, PythonNodes, W>;
 /// Complete set of bound string readers.
 type Formats<I, W, B, F, L> = FormatReaders<
     Braces<I, B, W>,
-    FormatReader<F, Percent<I, W>, Literals<I>, NodeService>,
-    LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, NodeService, RawGrammar<I, W>>,
-    RawFormatReader<F, Literals<I>, NodeService, W, RawGrammar<I, W>>,
+    FormatReader<F, Percent<I, W>, Literals<I>, PythonNodes>,
+    LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, PythonNodes, RawGrammar<I, W>>,
+    RawFormatReader<F, Literals<I>, PythonNodes, W, RawGrammar<I, W>>,
     FormatSpecificationReader<Braces<I, B, W>, FormatSpec<I, W>>,
 >;
 
@@ -335,13 +326,13 @@ where
 {
     let percent = format_syntax(names.clone(), instruments.clone());
     let braces = Arc::new(BraceFormatReader::new(
-        NodeService,
+        python_nodes(),
         names.clone(),
         Arc::clone(&literals),
         brace,
     ));
     let grammar = Arc::new(domain::raw_format::service::RawFormatService::new(
-        NodeService,
+        python_nodes(),
         names.clone(),
         percent.clone(),
         instruments.clone(),
@@ -355,14 +346,14 @@ where
         brace_format: braces,
         raw_format: RawFormatReader::new(
             Arc::clone(&grammar),
-            NodeService,
+            python_nodes(),
             names.clone(),
             Arc::clone(&literals),
             Arc::clone(&syntax),
         ),
-        percent: FormatReader::new(NodeService, Arc::clone(&literals), syntax, percent),
+        percent: FormatReader::new(python_nodes(), Arc::clone(&literals), syntax, percent),
         literal_expression: LiteralExpressionReader::new(
-            NodeService,
+            python_nodes(),
             literals,
             ruff_string_annotation(instruments.clone()),
             literal_expression_parsing(names, instruments),
@@ -372,20 +363,19 @@ where
 }
 
 /// Ordered field vocabulary exposed at registration.
-type FieldVocabulary<I> =
-    <domain::labels::service::LabelsService as domain::labels::interface::Labels>::Vocabulary<I>;
+type FieldVocabulary<I> = <LabelsService as domain::labels::interface::Labels>::Vocabulary<I>;
 /// Concrete worker graph selected for Python at the provider root.
 type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
     WalkPorts<
         S,
-        WalkNotes<N, FactNotesService<I, NodeService>>,
+        WalkNotes<N, FactNotesService<I, PythonNodes>>,
         I,
         Braces<I, B, W>,
-        FormatReader<F, Percent<I, W>, Literals<I>, NodeService>,
-        LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, NodeService, RawGrammar<I, W>>,
+        FormatReader<F, Percent<I, W>, Literals<I>, PythonNodes>,
+        LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, PythonNodes, RawGrammar<I, W>>,
         ryo_language::FillService<I, ryo_language::CatalogService, R>,
         A,
-        RawFormatReader<F, Literals<I>, NodeService, W, RawGrammar<I, W>>,
+        RawFormatReader<F, Literals<I>, PythonNodes, W, RawGrammar<I, W>>,
         domain::rendering::service::RenderingService<I>,
         WalkMetadataService<I, FieldVocabulary<I>>,
         ModelService,
@@ -433,7 +423,7 @@ where
                 instruments.clone(),
                 readers,
             ),
-            nodes: NodeService,
+            nodes: python_nodes(),
             children: domain::node_categories::service::NodeCategoriesService::new(
                 instruments.clone(),
             ),
@@ -442,16 +432,16 @@ where
             type_rows: type_rows(instruments.clone()),
             name_facts: name_facts(instruments.clone()),
             standard: standard(instruments.clone()),
-            indexer: NodeService,
+            indexer: python_nodes(),
             identifiers: domain::node::types::IdentifierWriter {
-                nodes: NodeService,
+                nodes: python_nodes(),
                 instruments: instruments.clone(),
             },
             numbers: numeric_literals(instruments.clone()),
             literals: Arc::clone(&literals),
-            evaluations: AnnotationEvaluationService::new(NodeService, instruments.clone()),
+            evaluations: AnnotationEvaluationService::new(python_nodes(), instruments.clone()),
             terminals: domain::terminal_facts::service::TerminalFactsService::new(
-                NodeService,
+                python_nodes(),
                 model_names(&instruments),
                 TerminalFlowService::new(instruments.clone()),
                 instruments.clone(),
@@ -460,7 +450,7 @@ where
             keys: keys_pass(instruments.clone()),
             renderer: domain::rendering::service::RenderingService::new(instruments.clone()),
             types: TypeFactsService::new(
-                NodeService,
+                python_nodes(),
                 literal_facts(instruments.clone()),
                 type_rows(instruments.clone()),
                 instruments.clone(),
@@ -479,21 +469,21 @@ where
                 settings,
                 instruments.clone(),
                 node_fields(instruments.clone()),
-                NodeService,
+                python_nodes(),
             ),
             notes: WalkNotes {
-                facts: FactNotesService::new(NodeService, instruments.clone()),
+                facts: FactNotesService::new(python_nodes(), instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments: instruments.clone(),
             metadata: WalkMetadataService::new(
                 domain::labels::types::OrderedFields {
-                    labels: domain::labels::service::LabelsService,
+                    labels: LabelsService::new(),
                     instruments: instruments.clone(),
                 },
                 instruments.clone(),
             ),
-            model: ModelService,
+            model: ModelService::new(),
             formats: format_readers(
                 names,
                 instruments.clone(),
