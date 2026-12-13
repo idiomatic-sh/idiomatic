@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait as a parameter or generic/where bound, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves via crate or a sibling module to a local data struct, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves via crate or a sibling module to a local data struct, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -304,19 +304,7 @@ let facade-traits = project(from=facade-traits-filtered, columns=["trait_name"])
 let collaborators-union = union(left=base-collaborators, right=facade-traits);
 let collaborators = project(from=collaborators-union, columns=["trait_name"]);
 let all-fns = select * from tree-nodes where kind = "fn" and not glob_any(file, "{**/src/lib.rs,src/lib.rs,**/src/main.rs,src/main.rs,**/factory.rs,factory.rs,**/composition.rs,composition.rs,**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
-let all-traits = select l."id" as "id" from tree-nodes as l where l."kind" = "trait";
-let trait-list-edges = select r."child" as "child" from all-traits as l join "syntax-child" as r on l."id" = r."parent";
-let trait-lists = select r."id" as "id" from trait-list-edges as l join assoc-lists as r on l."child" = r."id";
-let trait-fn-edges = select r."child" as "id" from trait-lists as l join "syntax-child" as r on l."id" = r."parent";
-let trait-fns = select l."id" as "id" from all-fns as l join trait-fn-edges as r on l."id" = r."id";
-let trait-impls = select l."id" as "id" from all-impls as l join trait-impl-ids as r on l."id" = r."id";
-let trait-impl-list-edges = select r."child" as "child" from trait-impls as l join "syntax-child" as r on l."id" = r."parent";
-let trait-impl-lists = select r."id" as "id" from trait-impl-list-edges as l join assoc-lists as r on l."child" = r."id";
-let trait-impl-fn-edges = select r."child" as "id" from trait-impl-lists as l join "syntax-child" as r on l."id" = r."parent";
-let trait-impl-fns = select l."id" as "id" from all-fns as l join trait-impl-fn-edges as r on l."id" = r."id";
-let excluded-contract-fns = union(left=trait-fns, right=trait-impl-fns);
-let non-contract-fns = antijoin(left=all-fns, right=excluded-contract-fns, left-on=["id"], right-on=["id"]);
-let fn-children = select l."id" as "fn", l."file" as "file", r."child" as "child" from non-contract-fns as l join "syntax-child" as r on l."id" = r."parent";
+let fn-children = select l."id" as "fn", l."file" as "file", r."child" as "child" from all-fns as l join "syntax-child" as r on l."id" = r."parent";
 let fn-name-nodes = select l."fn" as "fn", l."file" as "file", r."id" as "name_node", r."span" as "span" from fn-children as l join name-nodes as r on l."child" = r."id";
 let fn-named = select l."fn" as "fn", l."file" as "file", l."span" as "span", r."text" as "fn_name" from fn-name-nodes as l join token-edges as r on l."name_node" = r."parent";
 let fn-plists = select l."fn" as "fn", r."id" as "plist" from fn-children as l join param-lists as r on l."child" = r."id";
@@ -346,8 +334,10 @@ let wrap-first-named = select l."fn" as "fn", r."tname" as "tname" from wrap-fir
 let wrap-first-leaf = select l."fn" as "fn", r."leaf_name" as "leaf_name" from wrap-first-edges as l join ptype-leaf as r on l."child" = r."ptype";
 let wrap-self-rows = select * from wrap-first-named where tname = "Self";
 let ret-wrap-self-fns = project(from=wrap-self-rows, columns=["fn"]);
-let impl-target-leaf = select l."impl_id" as "impl_id", r."leaf_name" as "self_type" from impl-children as l join ptype-leaf as r on l."child" = r."ptype";
-let impl-lists = select l."impl_id" as "impl_id", r."id" as "list" from impl-children as l join assoc-lists as r on l."child" = r."id";
+let method-owners = select * from tree-nodes where glob_any(kind, "{impl,trait}");
+let owner-children = select l."id" as "impl_id", r."child" as "child" from method-owners as l join "syntax-child" as r on l."id" = r."parent";
+let impl-target-leaf = select l."impl_id" as "impl_id", l."sname" as "self_type" from all-impl-targets as l;
+let impl-lists = select l."impl_id" as "impl_id", r."id" as "list" from owner-children as l join assoc-lists as r on l."child" = r."id";
 let impl-fn-edges = select l."impl_id" as "impl_id", r."child" as "fn" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
 let impl-fns = select l."impl_id" as "impl_id", r."fn" as "fn", r."file" as "file", r."span" as "span", r."fn_name" as "fn_name" from impl-fn-edges as l join fn-named as r on l."fn" = r."fn";
 let impl-fn-self-type = select l."fn" as "fn", r."self_type" as "self_type" from impl-fns as l join impl-target-leaf as r on l."impl_id" = r."impl_id";
@@ -441,27 +431,30 @@ let cand-tp-nnodes = select l."fn" as "fn", l."file" as "file", l."span" as "spa
 let cand-tp-names = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."tp" as "tp", r."text" as "param_name" from cand-tp-nnodes as l join token-edges as r on l."name_node" = r."parent";
 let cand-tp-blists = select l."tp" as "tp", r."id" as "blist" from cand-tp-children as l join bound-lists as r on l."child" = r."id";
 let cand-tp-traits = select l."tp" as "tp", r."trait_name" as "trait_name" from cand-tp-blists as l join blist-traits as r on l."blist" = r."blist";
-let fn-gpl-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-tp-names as l join cand-tp-traits as r on l."tp" = r."tp";
-let fn-own-tp-names = project(from=cand-tp-names, columns=["fn", "param_name"]);
+let fn-gpl-bounds-all = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-tp-names as l join cand-tp-traits as r on l."tp" = r."tp";
+let contract-fns = antijoin(left=impl-fns, right=inherent-impls, left-on=["impl_id"], right-on=["id"]);
+let helper-tps = antijoin(left=cand-tp-names, right=contract-fns, left-on=["fn"], right-on=["fn"]);
+let helper-tp-names = project(from=helper-tps, columns=["fn", "param_name"]);
 let fn-bare-param-names = project(from=param-bare-raw, columns=["fn", "param_name"]);
 let fn-stored-prefix-names = select l."fn" as "fn", l."prefix" as "param_name" from param-stored-assoc as l;
 let fn-stored-assoc-names = select l."fn" as "fn", l."assoc_name" as "param_name" from param-stored-assoc as l;
-let fn-wc-elig-a = union(left=fn-own-tp-names, right=fn-bare-param-names);
-let fn-wc-elig-b = union(left=fn-stored-prefix-names, right=fn-stored-assoc-names);
-let fn-wc-eligible = union(left=fn-wc-elig-a, right=fn-wc-elig-b);
+let fn-bound-elig-a = union(left=helper-tp-names, right=fn-bare-param-names);
+let fn-bound-elig-b = union(left=fn-stored-prefix-names, right=fn-stored-assoc-names);
+let fn-bound-eligible = union(left=fn-bound-elig-a, right=fn-bound-elig-b);
+let fn-gpl-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", l."trait_name" as "trait_name" from fn-gpl-bounds-all as l join fn-bound-eligible as r on l."fn" = r."fn" and l."param_name" = r."param_name";
 let cand-wcs = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "wc" from cand-children as l join where-clauses as r on l."child" = r."id";
 let cand-wp-edges = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from cand-wcs as l join "syntax-child" as r on l."wc" = r."parent";
 let cand-wps = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."id" as "wp" from cand-wp-edges as l join where-preds as r on l."child" = r."id";
 let cand-wp-children = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", r."child" as "child" from cand-wps as l join "syntax-child" as r on l."wp" = r."parent";
 let cand-wp-names = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", r."leaf_name" as "param_name" from cand-wp-children as l join ptype-leaf as r on l."child" = r."ptype";
-let cand-wp-eligible = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", l."param_name" as "param_name" from cand-wp-names as l join fn-wc-eligible as r on l."fn" = r."fn" and l."param_name" = r."param_name";
+let cand-wp-eligible = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."wp" as "wp", l."param_name" as "param_name" from cand-wp-names as l join fn-bound-eligible as r on l."fn" = r."fn" and l."param_name" = r."param_name";
 let cand-wp-blists = select l."wp" as "wp", r."id" as "blist" from cand-wp-children as l join bound-lists as r on l."child" = r."id";
 let cand-wp-traits = select l."wp" as "wp", r."trait_name" as "trait_name" from cand-wp-blists as l join blist-traits as r on l."blist" = r."blist";
 let fn-wc-bounds = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."param_name" as "param_name", r."trait_name" as "trait_name" from cand-wp-eligible as l join cand-wp-traits as r on l."wp" = r."wp";
 let fn-param-bounds = union(left=fn-gpl-bounds, right=fn-wc-bounds);
 let fn-non-comb-bounds = antijoin(left=fn-param-bounds, right=combinator-params, left-on=["fn", "param_name"], right-on=["fn", "param_name"]);
 let bound-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from fn-non-comb-bounds as l join collaborators as r on l."trait_name" = r."trait_name";
-let impl-gpl = select l."impl_id" as "impl_id", r."id" as "gpl" from impl-children as l join gen-param-lists as r on l."child" = r."id";
+let impl-gpl = select l."impl_id" as "impl_id", r."id" as "gpl" from owner-children as l join gen-param-lists as r on l."child" = r."id";
 let impl-tp-edges = select l."impl_id" as "impl_id", r."child" as "child" from impl-gpl as l join "syntax-child" as r on l."gpl" = r."parent";
 let impl-tps = select l."impl_id" as "impl_id", r."id" as "tp" from impl-tp-edges as l join type-params as r on l."child" = r."id";
 let impl-tp-children = select l."impl_id" as "impl_id", l."tp" as "tp", r."child" as "child" from impl-tps as l join "syntax-child" as r on l."tp" = r."parent";
@@ -471,7 +464,7 @@ let impl-tp-blists = select l."impl_id" as "impl_id", l."tp" as "tp", r."id" as 
 let impl-tp-traits = select l."impl_id" as "impl_id", l."tp" as "tp", r."trait_name" as "trait_name" from impl-tp-blists as l join blist-traits as r on l."blist" = r."blist";
 let impl-tp-collab = select l."impl_id" as "impl_id", l."tp" as "tp", l."trait_name" as "trait_name" from impl-tp-traits as l join collaborators as r on l."trait_name" = r."trait_name";
 let inline-collab-params = select l."impl_id" as "impl_id", l."param_name" as "param_name", r."trait_name" as "trait_name" from impl-tp-names as l join impl-tp-collab as r on l."impl_id" = r."impl_id" and l."tp" = r."tp";
-let impl-wc = select l."impl_id" as "impl_id", r."id" as "wc" from impl-children as l join where-clauses as r on l."child" = r."id";
+let impl-wc = select l."impl_id" as "impl_id", r."id" as "wc" from owner-children as l join where-clauses as r on l."child" = r."id";
 let impl-wp-edges = select l."impl_id" as "impl_id", r."child" as "child" from impl-wc as l join "syntax-child" as r on l."wc" = r."parent";
 let impl-wps = select l."impl_id" as "impl_id", r."id" as "wp" from impl-wp-edges as l join where-preds as r on l."child" = r."id";
 let impl-wp-children = select l."impl_id" as "impl_id", l."wp" as "wp", r."child" as "child" from impl-wps as l join "syntax-child" as r on l."wp" = r."parent";
@@ -917,7 +910,7 @@ pub fn compose<P: ColumnPool, I: Instruments>(_pool: P, _instruments: I) {}
 
 [[scenarios]]
 id = 'service-reads-collaborators-from-self'
-scenario = 'A service holding collaborators on self passes, and trait declarations and trait impls are excluded.'
+scenario = 'Reading collaborators from self passes. Drilling a generic collaborator is reported on both the declaration and implementation.'
 given.files.'src/factory_port/interface.rs' = '''
 use crate::pool::interface::ColumnPool;
 
@@ -950,6 +943,112 @@ impl<P: ColumnPool, I: Instruments> QueryService<P, I> {
     pub fn run(&self, count: usize) -> usize {
         self.instruments.record("run");
         self.pool.allocate(count)
+    }
+}
+'''
+then.findings = [
+  { path = 'src/factory_port/interface.rs', line = 4 },
+  { path = 'src/factory_port/service.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'trait-operations-inherit-stored-collaborator-bounds'
+scenario = 'A service field identifies a new business collaborator. Operations passing it directly inherit bounds from their trait and implementation, while constructors and operations reading self pass.'
+given.files.'src/dispatch/interface.rs' = '''
+pub trait DeliveryWindow {
+    fn open(&self) -> bool;
+}
+
+pub trait Dispatch<W: DeliveryWindow> {
+    fn build(window: W) -> Self;
+    fn send(&self, window: &W) -> bool;
+    fn ready(&self) -> bool;
+}
+'''
+given.files.'src/dispatch/service.rs' = '''
+use super::interface::{DeliveryWindow, Dispatch};
+
+pub struct Courier<W: DeliveryWindow> {
+    schedule: W,
+}
+
+impl<W> Dispatch<W> for Courier<W>
+where
+    W: DeliveryWindow,
+{
+    fn build(window: W) -> Self { Self { schedule: window } }
+    fn send(&self, window: &W) -> bool { window.open() }
+    fn ready(&self) -> bool { self.schedule.open() }
+}
+'''
+then.findings = [
+  { path = 'src/dispatch/interface.rs', line = 7 },
+  { path = 'src/dispatch/service.rs', line = 12 },
+]
+
+[[scenarios]]
+id = 'contract-method-generic-bounds-need-direct-parameters'
+scenario = 'Trait operation bounds used only in nominal data pass. Transparent wrappers still expose collaborator arguments, and free helpers retain generic-bound checks.'
+given.files.'src/batch/interface.rs' = '''
+use crate::instruments::interface::Instruments;
+
+pub struct NumberedWalk<W, I>(pub W, pub I);
+pub struct RunService<I>(pub I);
+pub struct KernelRun<R>(pub R);
+
+pub trait Batch {
+    fn register<W, I>(&mut self, walk: NumberedWalk<W, I>) where I: Instruments;
+    fn kernel<I: Instruments>(&self, run: &mut KernelRun<RunService<I>>);
+    fn record<I: Instruments>(&self, walk: NumberedWalk<(), I>, handle: Option<&I>);
+    fn finish<I>(&self, handle: Box<I>) where I: Instruments;
+}
+'''
+given.files.'src/batch/service.rs' = '''
+use super::interface::{Batch, NumberedWalk, KernelRun, RunService};
+use crate::instruments::interface::Instruments;
+
+pub struct Worker;
+
+impl Batch for Worker {
+    fn register<W, I>(&mut self, _: NumberedWalk<W, I>) where I: Instruments {}
+    fn kernel<I: Instruments>(&self, _: &mut KernelRun<RunService<I>>) {}
+    fn record<I: Instruments>(&self, _: NumberedWalk<(), I>, _: Option<&I>) {}
+    fn finish<I>(&self, _: Box<I>) where I: Instruments {}
+}
+
+fn helper<I: Instruments>(_: NumberedWalk<(), I>) {}
+'''
+then.findings = [
+  { path = 'src/batch/interface.rs', line = 10 },
+  { path = 'src/batch/interface.rs', line = 11 },
+  { path = 'src/batch/service.rs', line = 9 },
+  { path = 'src/batch/service.rs', line = 10 },
+  { path = 'src/batch/service.rs', line = 13 },
+]
+
+[[scenarios]]
+id = 'worker-local-tables-in-trait-operations'
+scenario = 'Worker-local tables and associated values passed per call remain data in trait declarations and implementations. The service stores only the allocator.'
+given.files.'src/worker/interface.rs' = '''
+use crate::tables::interface::Tables;
+
+pub trait Worker<S: Tables> {
+    fn visit(&self, store: &mut S, output: S::Filler);
+}
+'''
+given.files.'src/worker/service.rs' = '''
+use super::interface::Worker;
+use crate::pool::interface::ColumnPool;
+use crate::tables::interface::Tables;
+
+pub struct Writer<P: ColumnPool> {
+    allocator: P,
+}
+
+impl<P: ColumnPool, S: Tables> Worker<S> for Writer<P> {
+    fn visit(&self, store: &mut S, _output: S::Filler) {
+        let _ = self.allocator.allocate(1);
+        let _ = store.fill();
     }
 }
 '''

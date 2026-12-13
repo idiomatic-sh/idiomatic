@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.5
+
+Check operations declared on traits and defined in trait implementations. Match direct parameter types against both method and inherited bounds. Ignore bounds used only inside nominal data arguments on these operations. Keep constructors and per-call worker data eligible under the same rules as inherent methods.
+
 ## 0.1.4
 
 Check the module and package of local data structs before matching direct parameters by trait name. Keep trait objects, bounds, collaborator structs and unresolved paths subject to the existing checks.
