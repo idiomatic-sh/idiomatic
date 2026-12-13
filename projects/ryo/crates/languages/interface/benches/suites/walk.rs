@@ -26,7 +26,7 @@ use ryo_language::{
 };
 
 /// Verify that this fixture rejects an omitted reset and permits reuse after reset.
-fn check_scratch_lifecycle() -> Result<(), ReplayError> {
+fn check_fixture_reset_guard() -> Result<(), ReplayError> {
     use ryo_language::WalkScratch as _;
     let mut scratch = crate::numbered_fake::BatchScratch::default();
     if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
@@ -138,7 +138,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_scratch_lifecycle()?;
+        check_fixture_reset_guard()?;
         let fixture: LanguageFixture = decode_capture(capture)?;
         check_operation_count(
             capture,

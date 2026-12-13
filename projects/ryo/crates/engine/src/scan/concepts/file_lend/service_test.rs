@@ -379,7 +379,7 @@ fn missing_tree_preserves_worker_symbols() {
         let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
         // Refusing a visit without a tree must not discard the retained symbol table.
         let core = scratch.core_mut().expect("worker core");
-        let tree = core.visit_tree.take();
+        core.visit_tree = None;
         let empty = ryo_language::ByteSlice::from(&b""[..]);
         let marker = ryo_table::NameText::from("retained");
         let symbol = ryo_language::SymbolTable::intern_derived(
@@ -407,7 +407,6 @@ fn missing_tree_preserves_worker_symbols() {
             ),
             ryo_language::SymbolText::Text(marker),
         );
-        retained.visit_tree = tree;
     });
 }
 
@@ -520,7 +519,7 @@ impl ryo_language::FactSource for DummyFacts {
     }
 }
 
-enum TestReader {
+pub(in crate::scan) enum TestReader {
     Abort,
     Fail,
     Deliver(usize),

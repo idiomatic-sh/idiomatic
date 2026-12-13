@@ -4,6 +4,7 @@
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 
+use super::concepts::file_lend::service_test::TestReader;
 use crate::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule,
     EnabledRules, ExecutablePermission, FactAccess, FileAnswers, FileBytes, FileLanguage, FileLend,
@@ -18,8 +19,8 @@ use fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_language::{
     Bytes, FilePath, FileProject, LanguageNaming, LanguageNumber, ManifestText, NoteRequest,
-    NumberedConsumer, ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath,
-    SourcePath, SymbolTableService, Symbols, TypedReader, VisitRequest, WalkError,
+    ObservedEntries, ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
+    SymbolTableService,
 };
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
@@ -32,7 +33,7 @@ use ryo_programs::{
 use ryo_relations::{CatalogService, FileId, Relation, TermsService};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
 use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
-use ryo_tree::{FileTree, LocateService};
+use ryo_tree::LocateService;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -215,22 +216,7 @@ impl Run<TestStore> for TestStub {
         Ok(())
     }
 }
-impl TypedReader for TestStub {
-    type Instruments = Off;
-    fn visit(
-        &mut self,
-        _: VisitRequest<'_>,
-        _: &mut FileTree<Off>,
-        _: &mut Symbols,
-        _: &mut impl NumberedConsumer<Instruments = Off>,
-    ) -> Result<(), WalkError> {
-        if self.0 {
-            std::panic::resume_unwind(Box::new(()));
-        }
-        Ok(())
-    }
-}
-struct StubWorker<'s>(&'s ScanService<TestStub>);
+struct StubWorker<'s>(&'s ScanService<TestStub>, TestReader);
 impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for StubWorker<'_> {
     type Instruments = Off;
     fn scan<O>(
@@ -240,7 +226,7 @@ impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for Stub
     where
         O: FileProject,
     {
-        let mut reader = TestStub(true, 0_usize);
+        let mut reader = std::mem::replace(&mut self.1, TestReader::Deliver(1));
         self.0.visit_file(file, &mut reader)
     }
 }
@@ -250,7 +236,7 @@ impl WholeFileOpeners<TestStore, LocateService<Off>, TestStub, TestStub, ScanSer
     type Instruments = Off;
     type Worker<'s> = StubWorker<'s>;
     fn open<'s>(&'s self, _: LanguageNumber, scan: &'s ScanService<Self>) -> Self::Worker<'s> {
-        StubWorker(scan)
+        StubWorker(scan, TestReader::Deliver(1))
     }
 }
 impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for TestStub {
@@ -435,7 +421,9 @@ fn check_worker_recovery<'s>(
     sink: &mut TestStub,
 ) {
     // Drive a real scan through the worker loan and an aborting language reader.
-    scratch.workers.push(Some(StubWorker(service)));
+    scratch
+        .workers
+        .push(Some(StubWorker(service, TestReader::Abort)));
     let claimed = ScanFile {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         ..file
@@ -451,7 +439,13 @@ fn check_worker_recovery<'s>(
             .visit_tree
             .is_some()
     );
-    let recovered = service.scan(file, scratch, findings, sink);
-    recovered.status.expect("manifest after worker unwinds");
+    assert!(matches!(
+        scratch.workers.first(),
+        Some(Some(StubWorker(_, TestReader::Deliver(1))))
+    ));
+    let recovered = service.scan(claimed, scratch, findings, sink);
+    recovered
+        .status
+        .expect("the same claimed file succeeds on retry");
     assert_eq!(sink.1, 2_usize);
 }
