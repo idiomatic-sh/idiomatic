@@ -87,7 +87,7 @@ fn rich_python(count: usize) -> String {
 }
 
 /// Collects all non-tree catalog relations answered by `linked`.
-fn non_tree_answered(linked: &LanguageConnection<super::QuietKit>) -> Vec<Relation> {
+fn non_tree_answered(linked: &LanguageConnection<super::contract::QuietKit>) -> Vec<Relation> {
     let walk = linked.walk();
     CatalogService
         .all()
@@ -141,14 +141,14 @@ fn allocation_samples(fixtures_dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Str
 fn walk_and_fill<R>(
     reader: &mut R,
     answered: &[Relation],
-    tree: &mut FileTree<super::QuietKit>,
+    tree: &mut FileTree<super::contract::QuietKit>,
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     path: &str,
     source: &[u8],
 ) -> Result<usize, String>
 where
-    R: NumberedReader<Instruments = super::QuietKit> + ?Sized,
+    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
 {
     let visit = VisitRequest {
         request: WalkRequest {
@@ -187,13 +187,14 @@ where
 /// `DiscardWriter`) vs full `WalkUseCase` comparison (REQ-LANGUAGES-4, decision 11):
 /// 3 paired warm-ups followed by two separate windows of 20 serial traversals per sample.
 fn paired_allocation_comparison(
-    linked: &LanguageConnection<super::QuietKit>,
+    linked: &LanguageConnection<super::contract::QuietKit>,
     samples: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(super::QuietKit));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        super::contract::QuietKit,
+    ));
     let mut symbols = Symbols::default();
 
     for (name, bytes) in samples {
@@ -298,7 +299,7 @@ fn paired_allocation_comparison(
 /// Reusable per-file walk buffers for single-relation column reuse probes.
 struct ReuseBuffers {
     /// Reusable file tree arena.
-    tree: FileTree<super::QuietKit>,
+    tree: FileTree<super::contract::QuietKit>,
     /// Reusable symbol table arena.
     symbols: Symbols,
     /// Reusable column buffer pool.
@@ -306,7 +307,7 @@ struct ReuseBuffers {
 }
 impl ReuseBuffers {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: &impl ryo_language::FileTrees<Instruments = super::QuietKit>) -> Self {
+    fn new(trees: &impl ryo_language::FileTrees<Instruments = super::contract::QuietKit>) -> Self {
         Self {
             tree: trees.empty(),
             symbols: Symbols::default(),
@@ -362,7 +363,7 @@ fn fill_one_relation<R>(
     probe: ProbeFile<'_>,
 ) -> Result<(usize, u64, u64, usize, bool), String>
 where
-    R: NumberedReader<Instruments = super::QuietKit> + ?Sized,
+    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
 {
     let visit = VisitRequest {
         request: WalkRequest {
@@ -450,7 +451,7 @@ fn fill_one_indent_region<R>(
     probe: ProbeFile<'_>,
 ) -> Result<(usize, u64, usize), String>
 where
-    R: NumberedReader<Instruments = super::QuietKit> + ?Sized,
+    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
 {
     let walk_req = WalkRequest {
         path: SourcePath::from(probe.path),
@@ -531,12 +532,12 @@ where
 /// Negative control: a sink whose `take()` returns `Vec::new()` must allocate blocks on fill.
 fn check_non_reusing_negative_control<R>(
     reader: &mut R,
-    tree: &mut FileTree<super::QuietKit>,
+    tree: &mut FileTree<super::contract::QuietKit>,
     symbols: &mut Symbols,
     source: &str,
 ) -> Result<(), String>
 where
-    R: NumberedReader<Instruments = super::QuietKit> + ?Sized,
+    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
 {
     let demand = all_columns(Relation::Defines);
     let visit = VisitRequest {
@@ -594,7 +595,7 @@ fn check_catalog_column_reuse<R>(
     second_source: &str,
 ) -> Result<(), String>
 where
-    R: NumberedReader<Instruments = super::QuietKit> + ?Sized,
+    R: NumberedReader<Instruments = super::contract::QuietKit> + ?Sized,
 {
     let checked_relations = [
         Relation::Defines,
@@ -684,7 +685,7 @@ where
 /// reallocations and zero retained heap growth across catalog relations plus `indent-region`, and
 /// verifies a non-reusing sink allocates blocks.
 fn a_second_files_fill_allocates_no_column(
-    linked: &LanguageConnection<super::QuietKit>,
+    linked: &LanguageConnection<super::contract::QuietKit>,
 ) -> Result<(), String> {
     let walk = linked.walk();
     let decls = walk.named_declarations();
@@ -698,7 +699,9 @@ fn a_second_files_fill_allocates_no_column(
     let second_source = rich_python(32);
 
     let mut reader = walk.open();
-    let mut bufs = ReuseBuffers::new(&ryo_language::FileTreeFactory::new(super::QuietKit));
+    let mut bufs = ReuseBuffers::new(&ryo_language::FileTreeFactory::new(
+        super::contract::QuietKit,
+    ));
 
     check_catalog_column_reuse(
         &mut *reader,
@@ -767,13 +770,14 @@ fn a_second_files_fill_allocates_no_column(
 /// Checks that `TableFill::take` and `TableFill::column` are crossed once per requested column and
 /// never once per row (REQ-LANGUAGES-4).
 fn a_fill_crosses_once_per_column_and_never_per_row(
-    linked: &LanguageConnection<super::QuietKit>,
+    linked: &LanguageConnection<super::contract::QuietKit>,
 ) -> Result<(), String> {
     let source = rich_python(40);
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(super::QuietKit));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        super::contract::QuietKit,
+    ));
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let expected_cols = CatalogService.kinds(Relation::Defines).len();
@@ -884,13 +888,15 @@ fn assert_leak_free_and_linear(
 const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 74;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Python module.
-fn check_parse_memory_budget(language: &LanguageConnection<super::QuietKit>) {
+fn check_parse_memory_budget(language: &LanguageConnection<super::contract::QuietKit>) {
     let source = rich_python(650);
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         check_parse_memory_multiplier(
             language,
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(super::QuietKit)),
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                super::contract::QuietKit,
+            )),
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.py"),
                 source: ByteSlice::from(source.as_bytes()),
@@ -909,12 +915,14 @@ fn check_parse_memory_budget(language: &LanguageConnection<super::QuietKit>) {
 const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 
 /// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
-fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::QuietKit>) {
+fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract::QuietKit>) {
     let large_source = rich_python(650);
     let tiny_source = b"def greet(name: str) -> str:\n    return name\n";
     let routing = check_naming_routing(
         language,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(super::QuietKit)),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            super::contract::QuietKit,
+        )),
         SourcePath::from("routing.py"),
         SourcePath::from("routing.unknown"),
         ByteSlice::from(tiny_source.as_slice()),
@@ -926,8 +934,8 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::QuietKit
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
-            ryo_language::FileTreeFactory::new(super::QuietKit),
-            &super::QuietKit,
+            ryo_language::FileTreeFactory::new(super::contract::QuietKit),
+            &super::contract::QuietKit,
         )
         .check_scratch_high_water_shrink(
             language,
@@ -949,7 +957,7 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::QuietKit
 /// Runs the DHAT paired parser comparison, zero-allocation reuse, column-crossing, leak-freedom,
 /// and linear allocation scaling proofs on `language`.
 pub(crate) fn allocations_of_linked(
-    language: &LanguageConnection<super::QuietKit>,
+    language: &LanguageConnection<super::contract::QuietKit>,
     manifest_dir: &str,
 ) {
     let profiler = dhat::Profiler::builder().testing().build();
@@ -979,8 +987,9 @@ pub(crate) fn allocations_of_linked(
         let small_source = rich_python(16);
         let large_source = rich_python(64);
         let mut reader = walk.open();
-        let mut tree =
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(super::QuietKit));
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            super::contract::QuietKit,
+        ));
         let mut symbols = Symbols::default();
         let mut sink = ColumnSink::default();
 

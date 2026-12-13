@@ -96,7 +96,7 @@ impl WalkScratch for MarkdownScratch {
 
 impl<S, I> WalkUseCase for MarkdownWalk<WalkPorts<S, I>, I>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = MarkdownScratch;

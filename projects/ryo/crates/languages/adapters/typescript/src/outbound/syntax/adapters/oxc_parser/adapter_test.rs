@@ -147,7 +147,7 @@ fn subject(ask: Input) -> Value {
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
             let mut scratch =
-                <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+                <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort<crate::fixtures::contract::QuietKit>>::Scratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -228,13 +228,12 @@ fn check_piggybacked_semantics() -> String {
     ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (dialect, source) in samples {
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        ));
+        let mut tree =
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
         let mut scratch =
-            <SyntaxOxcParserAdapter<OxcPassLog> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+            <SyntaxOxcParserAdapter<OxcPassLog> as crate::outbound::syntax::interface::SyntaxPort<OxcPassLog>>::Scratch::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -311,7 +310,7 @@ fn check_flow_passes(
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
-    finalized: &FileTree<impl Instruments>,
+    finalized: &FileTree<OxcPassLog>,
     scratch: &mut super::types::OxcWalkScratch,
     standalone: &SemanticFacts,
 ) -> Result<(), String> {

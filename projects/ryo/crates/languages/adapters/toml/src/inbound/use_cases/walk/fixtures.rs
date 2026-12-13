@@ -44,13 +44,13 @@ impl Instruments for CountingKit {
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl SyntaxPort for FailingSyntax {
+impl<I: Instruments> SyntaxPort<I> for FailingSyntax {
     fn read(
         &self,
         _text: SyntaxSource<'_>,
         _decodings: &mut Decodings,
         _scratch: &mut ParserScratch,
-        _builder: &mut FileTreeWriter<'_, impl Instruments>,
+        _builder: &mut FileTreeWriter<'_, I>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Library)
     }

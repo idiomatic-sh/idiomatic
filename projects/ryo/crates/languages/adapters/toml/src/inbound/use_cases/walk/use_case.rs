@@ -100,7 +100,7 @@ impl WalkScratch for TomlScratch {
 
 impl<S, I> WalkUseCase for TomlWalk<WalkPorts<S, I>, I>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = TomlScratch;

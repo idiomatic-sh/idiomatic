@@ -249,7 +249,7 @@ pub(crate) fn validate_fill(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(crate) fn read_catalog_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -320,7 +320,7 @@ pub(crate) fn read_catalog_fixture(
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.
 pub(super) fn read_mention_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     shown: &str,
     source: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
@@ -488,7 +488,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for Rust.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     covered: &[Relation],
 ) {
     let walk = linked.walk();
@@ -906,7 +906,7 @@ where
 /// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through
 /// `linked.project()`, verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
@@ -1001,7 +1001,7 @@ fn check_manifest_fixtures(
 /// Walks every `.rs` file in `spelled/`, `suite/`, and `corpus/` to verify zero panics, valid
 /// trees, and spelled-kind coverage.
 fn check_suite_and_corpus(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -1062,7 +1062,7 @@ fn check_suite_and_corpus(
 
 /// Runs the full Rust conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
     assert_eq!(
         linked.name().as_ref(),
@@ -1132,7 +1132,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {

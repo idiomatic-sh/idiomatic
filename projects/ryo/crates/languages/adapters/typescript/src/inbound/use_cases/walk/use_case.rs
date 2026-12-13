@@ -179,7 +179,7 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 /// Walk use case implementation for TypeScript.
 impl<S, E, N, I> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I>>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,

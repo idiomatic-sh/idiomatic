@@ -241,7 +241,7 @@ pub(super) struct FixtureReader<'a, I> {
 
 impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
     /// Open the production walk port for this group of fixture inputs.
-    pub(super) fn new(linked: &'a crate::support::FixtureLanguage<I>) -> Self {
+    pub(super) fn new(linked: &'a crate::support::contract::FixtureLanguage<I>) -> Self {
         Self {
             reader: linked.walk().open(),
             tree: linked.tree(),
@@ -253,7 +253,7 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
     /// Decode one selected relation through the same walk and fact ports used in conformance.
     pub(super) fn read(
         &mut self,
-        linked: &crate::support::FixtureLanguage<I>,
+        linked: &crate::support::contract::FixtureLanguage<I>,
         relation: Relation,
         shown: &str,
         bytes: &[u8],
@@ -334,7 +334,7 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
 
 /// Checks all 23 catalog relation fixtures in `tests/fixtures/relations/<name>/`.
 fn check_relation_fixtures(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -367,7 +367,7 @@ fn check_relation_fixtures(
 
 /// Verifies exact `(walk.coverage, project.coverage)` for every catalog relation.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
 ) {
     let walk = linked.walk();
     let project = linked.project();
@@ -713,7 +713,7 @@ where
 /// Runs manifest project fixtures (`workspace`, `invalid-module`) through `linked.project()`,
 /// verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
@@ -808,7 +808,7 @@ fn check_manifest_fixtures(
 /// Walks every `.go` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`, and
 /// `tests/fixtures/spelled/`, checking that every walk succeeds and fills every non-tree relation.
 fn check_corpus_suite_and_spelled(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -889,7 +889,7 @@ fn check_corpus_suite_and_spelled(
 
 /// Runs the complete Go conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_go::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let mut seen_spelled = BTreeSet::new();
@@ -921,7 +921,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {

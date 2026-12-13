@@ -200,7 +200,7 @@ fn project_tree_relation(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -391,7 +391,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for CSS.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     covered: &[Relation],
 ) {
     let walk = linked.walk();
@@ -447,7 +447,7 @@ fn collect_css_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Walks every `.css` file under `dir` and verifies every answered relation fills cleanly.
 fn walk_directory(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     dir: &Path,
     seen_spelled: &mut BTreeSet<String>,
@@ -525,7 +525,7 @@ fn walk_directory(
 
 /// Runs the full CSS conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_css::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let fixtures = catalog_fixtures();

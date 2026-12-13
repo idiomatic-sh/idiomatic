@@ -140,8 +140,8 @@ fn assert_embedded_blocks(events: &[Event]) {
 fn check_binding_index_lifetime() -> Result<(), String> {
     use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
     let log = PointLog::default();
-    let linked =
-        crate::support::FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+        .map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
@@ -211,7 +211,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_projections()?;
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = crate::support::FixtureLanguage::linked(log.clone())
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
 
     let mut reader = linked.walk().open();
@@ -488,7 +488,7 @@ fn check_writer_batches<const N: usize>(
 ) -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
-        let linked = crate::support::FixtureLanguage::linked(log.clone())
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
             .map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
@@ -566,8 +566,8 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         (Relation::AnalyzedSource, &[demand, link][..]),
     ] {
         let log = PointLog::default();
-        let linked =
-            crate::support::FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+            .map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             ..*request
@@ -605,8 +605,8 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
 /// Each numbered field scan runs only for the corresponding child inside a tree write.
 fn check_field_projections() -> Result<(), String> {
     let log = PointLog::default();
-    let linked =
-        crate::support::FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+        .map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
     let write = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
@@ -721,8 +721,8 @@ fn check_flow_words() -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked =
-            crate::support::FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+            .map_err(|err| err.to_string())?;
         let rows = super::conformance::read_relation_file(
             &linked,
             relation,

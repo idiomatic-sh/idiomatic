@@ -128,13 +128,13 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxCssparserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
         scratch: &mut CssScratch,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
             .writer

@@ -202,7 +202,7 @@ fn project_tree_relation(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -278,7 +278,9 @@ pub(super) fn read_catalog_fixture(
 }
 
 /// Checks every catalog relation's `Coverage` matches TOML's declared partition.
-fn check_coverage(linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>) {
+fn check_coverage(
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+) {
     let walk = linked.walk();
     let mut answered = 0_usize;
     let mut elsewhere = 0_usize;
@@ -345,7 +347,7 @@ fn collect_files(root: &Path) -> Result<Vec<PathBuf>, String> {
 /// Walks every pinned file in `dir` whose filename is recognized by `linked`, filling all answered
 /// catalog relations and recording spelled kinds.
 fn walk_pinned_dir(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     dir: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<usize, String> {
@@ -418,7 +420,7 @@ fn walk_pinned_dir(
 
 /// Runs the full TOML conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
     check_coverage(&linked);
 

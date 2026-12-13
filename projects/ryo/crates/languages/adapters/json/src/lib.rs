@@ -19,7 +19,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete JSON walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> JsonWalk<WalkPorts<impl SyntaxPort, I>, I>
+fn build_walk<I>(instruments: I) -> JsonWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
 where
     I: Instruments,
 {

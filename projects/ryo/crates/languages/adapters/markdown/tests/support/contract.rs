@@ -481,3 +481,5 @@ pub(crate) fn verify_spelled_kind_coverage(
         "spelled grammar kinds never observed in fixture corpus: {missing:?}"
     );
 }
+
+ryo_replay::provider_fixture!(ryo_markdown::linked);

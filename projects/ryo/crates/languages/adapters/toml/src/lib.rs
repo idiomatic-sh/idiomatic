@@ -17,7 +17,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete TOML walk wired with its `toml_parser` syntax adapter and measuring kit.
-fn build_walk<I>(instruments: I) -> TomlWalk<WalkPorts<impl SyntaxPort, I>, I>
+fn build_walk<I>(instruments: I) -> TomlWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
 where
     I: Instruments,
 {

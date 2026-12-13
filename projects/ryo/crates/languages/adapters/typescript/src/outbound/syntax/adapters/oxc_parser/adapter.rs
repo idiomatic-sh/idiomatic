@@ -287,14 +287,14 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxOxcParserAdapter<I> {
     type Scratch = OxcWalkScratch;
 
     fn read(
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -316,7 +316,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -327,7 +327,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -347,7 +347,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

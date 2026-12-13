@@ -10,7 +10,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real `toml_parser` syntax adapter.
 #[must_use = "builds the concrete TOML walk for crate unit tests"]
-pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit> {
+pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>, QuietKit> {
     TomlWalk {
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {

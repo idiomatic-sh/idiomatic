@@ -604,3 +604,19 @@ pub(crate) fn project_tree_relation(
     }
     rows
 }
+
+ryo_replay::provider_fixture!(ryo_python::linked);
+
+/// Silent `Instruments` kit shared by integration test binaries.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct QuietKit;
+
+impl ryo_language::Instruments for QuietKit {
+    type Start = ();
+
+    fn enter(&self, _point: ryo_language::PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
+
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+}

@@ -105,7 +105,7 @@ impl WalkScratch for CssScratch {
 
 impl<S, I> WalkUseCase for CssWalk<WalkPorts<S, I>, I>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = CssScratch;

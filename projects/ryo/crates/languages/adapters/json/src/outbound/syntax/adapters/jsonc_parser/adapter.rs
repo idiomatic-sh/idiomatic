@@ -238,14 +238,14 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxJsoncParserAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
         decodings: &mut Decodings,
         open: &mut Vec<OpenConstruct>,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
             .instruments

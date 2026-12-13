@@ -83,7 +83,7 @@ impl WalkScratch for JsonScratch {
 
 impl<S, I> WalkUseCase for JsonWalk<WalkPorts<S, I>, I>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = JsonScratch;

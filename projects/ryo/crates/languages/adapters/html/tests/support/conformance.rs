@@ -197,7 +197,7 @@ fn project_tree_relation(
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids.
 pub(super) fn read_catalog_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -380,7 +380,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for HTML.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     covered: &[Relation],
 ) {
     let walk = linked.walk();
@@ -437,7 +437,7 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
 /// Walks every `.html` / `.htm` fixture under `tests/fixtures/{suite,corpus,spelled,allocation}`
 /// and records every spelled token kind seen.
 fn walk_pinned_fixtures(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<usize, String> {
@@ -485,7 +485,7 @@ fn walk_pinned_fixtures(
 
 /// Runs the full HTML conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_html::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let relations_dir = fixtures_root.join("relations");

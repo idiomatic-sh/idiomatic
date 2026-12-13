@@ -7,7 +7,10 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `cssparser` syntax adapter: Servo's CSS parser.
 #[must_use = "discarding the constructed adapter drops the parser"]
-pub(crate) fn cssparser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
+pub(crate) fn cssparser<I>(instruments: I) -> impl SyntaxPort<I>
+where
+    I: ryo_language::Instruments,
+{
     super::adapters::cssparser::adapter::SyntaxCssparserAdapter {
         writer: SheetWriter { instruments },
     }

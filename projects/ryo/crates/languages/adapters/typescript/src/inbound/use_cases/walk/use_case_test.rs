@@ -408,9 +408,9 @@ struct CountingSyntax<S> {
     patterns: AtomicUsize,
 }
 
-impl<S> SyntaxPort for CountingSyntax<S>
+impl<S, I: ryo_language::Instruments> SyntaxPort<I> for CountingSyntax<S>
 where
-    S: SyntaxPort,
+    S: SyntaxPort<I>,
 {
     type Scratch = S::Scratch;
 
@@ -418,7 +418,7 @@ where
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -430,7 +430,7 @@ where
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -441,7 +441,7 @@ where
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -461,7 +461,7 @@ where
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

@@ -477,3 +477,5 @@ pub(crate) fn verify_all_spelled_kinds_seen(
     }
     Ok(())
 }
+
+ryo_replay::provider_fixture!(ryo_json::linked);

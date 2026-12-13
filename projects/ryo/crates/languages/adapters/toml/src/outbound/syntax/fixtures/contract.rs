@@ -42,7 +42,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Panics if `adapter.walk` returns `Err`.
 #[must_use = "returns the finished FileTree produced by the syntax adapter"]
 pub(crate) fn tree_of(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     text: &[u8],
 ) -> FileTree<crate::fixtures::contract::QuietKit> {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
@@ -88,7 +88,7 @@ fn well_formed(tree: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |text| {
         Ok(well_formed(&tree_of(adapter, text.as_bytes())))
     });
@@ -97,7 +97,10 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 
 /// Every element of the tree the adapter reads `source` into, in preorder: its kind and the text it spans.
 #[must_use = "returns preorder (kind, slice) pairs for the syntax adapter's tree"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    source: &str,
+) -> Vec<(Kind, String)> {
     let tree = tree_of(adapter, source.as_bytes());
     let mut out = Vec::new();
     if usize::from(tree.element_count()) == 0 {

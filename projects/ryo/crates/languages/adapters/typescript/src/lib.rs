@@ -167,7 +167,7 @@ fn build_walk<I>(
     instruments: I,
 ) -> TypeScriptWalk<
     WalkPorts<
-        impl outbound::syntax::interface::SyntaxPort,
+        impl outbound::syntax::interface::SyntaxPort<I>,
         impl EmbeddedReaders,
         impl outbound::notes::interface::NotesPort,
         I,

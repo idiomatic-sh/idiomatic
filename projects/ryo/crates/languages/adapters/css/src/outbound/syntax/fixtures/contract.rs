@@ -49,7 +49,7 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(adapter, text, well_formed))
     });
@@ -58,7 +58,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T>(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     text: &str,
     look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> T {
@@ -78,7 +78,10 @@ fn with_table<T>(
 
 /// Every element of the tree the adapter walks `source` into, in preorder: its kind and the text it spans.
 #[must_use = "discarding the collected elements drops test assertions"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    source: &str,
+) -> Vec<(Kind, String)> {
     with_table(adapter, source, |table| {
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];

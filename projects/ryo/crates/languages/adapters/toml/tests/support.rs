@@ -32,5 +32,3 @@ pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String>
         other => Err(format!("unknown integration test target: {other}")),
     }
 }
-
-ryo_replay::provider_fixture!(ryo_toml::linked);

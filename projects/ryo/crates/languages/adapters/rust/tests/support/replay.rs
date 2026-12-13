@@ -8,10 +8,10 @@ use std::{collections::BTreeSet, path::Path};
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = crate::support::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        crate::support::FixtureLanguage::linked(kit)
+        crate::support::contract::FixtureLanguage::linked(kit)
             .map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
@@ -30,7 +30,7 @@ impl RowProvider for Provider {
             .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
     fn read(
-        port: &crate::support::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -49,7 +49,7 @@ enum Named {
 
 impl RowProvider for Named {
     type Selection = Self;
-    type Port = crate::support::FixtureLanguage<ComponentKit>;
+    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         Provider::open(kit)
@@ -61,7 +61,7 @@ impl RowProvider for Named {
         Ok(super::relations::mention_expected().rows)
     }
     fn read(
-        port: &crate::support::FixtureLanguage<ComponentKit>,
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
         Self::Mention: Self,
         shown: &str,
         bytes: &[u8],
@@ -177,7 +177,10 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
     const POINT: &'static str =
         "ryo_rust::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &crate::support::FixtureLanguage<ComponentKit>, path: &str) -> &'static str {
+    fn classify(
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        path: &str,
+    ) -> &'static str {
         match port
             .project()
             .primary_role(ryo_language::SourcePath::from(path))
@@ -307,7 +310,10 @@ impl ryo_replay::rows::PathQuery for ManifestRole {
     const POINT: &'static str =
         "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &crate::support::FixtureLanguage<ComponentKit>, path: &str) -> &'static str {
+    fn classify(
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        path: &str,
+    ) -> &'static str {
         ProjectRole::classify(port, path)
     }
 }

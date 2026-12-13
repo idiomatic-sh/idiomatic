@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{Decodings, WalkBuffers};
 use ryo_language::FileTreeWriter;
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort: Send + Sync {
+pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
     /// Reads Markdown text into the file tree `builder` builds, numbered as the walk numbers it;
     /// `decodings` and `walk` are reused per-worker buffers.
     fn read(
@@ -13,6 +13,6 @@ pub(crate) trait SyntaxPort: Send + Sync {
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
     );
 }

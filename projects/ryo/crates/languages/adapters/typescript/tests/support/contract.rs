@@ -636,3 +636,5 @@ pub(crate) fn verify_spelled_kind_coverage(
     }
     Ok(())
 }
+
+ryo_replay::provider_fixture!(ryo_typescript::linked);

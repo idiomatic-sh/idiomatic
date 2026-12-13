@@ -194,13 +194,13 @@ fn handle_event(
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxPulldownCmarkAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
             .instruments

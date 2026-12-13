@@ -266,7 +266,10 @@ impl Instruments for PointLog {
 }
 
 /// Checks no selected hosts, a shared batch, and a nested forward reference.
-fn exercise_string_rounds(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_string_rounds(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     const ATTRIBUTE: &str =
         "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields";
     const MODULE: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module";
@@ -339,7 +342,10 @@ fn exercise_string_rounds(language: &crate::support::FixtureLanguage<PointLog>, 
 }
 
 /// Exercises `WalkSyntax`, `WalkFinished`, and `WalkModel` telemetry points on `language`.
-fn exercise_walk_points(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_walk_points(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     let mut reader = language.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
@@ -472,7 +478,10 @@ fn exercise_walk_error_points(
 }
 
 /// Exercises `ProjectManifest` and `ProjectContext` across happy and error paths.
-fn exercise_project_points(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_project_points(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     // Happy path: valid manifest + complete Given inventory recording consulted markers.
     let root = RootPath::from(".".to_owned());
     let files = [
@@ -572,7 +581,7 @@ fn exercise_project_points(language: &crate::support::FixtureLanguage<PointLog>,
 
 /// Exercises error-path span balancing for malformed manifests and invalid disk-root context.
 fn exercise_project_error_points(
-    language: &crate::support::FixtureLanguage<PointLog>,
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
 ) {
     // Error path 3: bad manifest still balances ProjectManifest cleanly.
@@ -678,7 +687,7 @@ fn exercise_project_error_points(
 /// Verifies every `PythonPoint` enters and leaves in strict LIFO order across happy and error paths.
 pub(crate) fn run() {
     let log = PointLog::default();
-    let language = crate::support::FixtureLanguage::linked(log.clone());
+    let language = crate::support::contract::FixtureLanguage::linked(log.clone());
     assert!(
         language.is_ok(),
         "python language should link cleanly: {:?}",
@@ -774,7 +783,10 @@ pub(crate) fn run() {
 
 /// A syntax-only read builds no model. Resolution shares the lexical pass with flow, and
 /// repeating any of the requests must return the same columns without rebuilding anything.
-fn exercise_semantic_passes(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_semantic_passes(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     check_semantic_passes(language, log, "x = 1\nx\n", 1);
     // The nonlocal target skips middle. Rebuild definitions with its corrected owner.
     check_semantic_passes(
@@ -787,7 +799,7 @@ fn exercise_semantic_passes(language: &crate::support::FixtureLanguage<PointLog>
 
 /// Exercise each demand twice on exactly the same file and verify the ordered prefix of work.
 fn check_semantic_passes(
-    language: &crate::support::FixtureLanguage<PointLog>,
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
     source: &str,
     definition_passes: usize,
@@ -876,7 +888,10 @@ fn check_semantic_passes(
 }
 
 /// Both kinds of functions share a single batch. Unannotated files skip evaluation entirely.
-fn exercise_writers(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_writers(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     let mut reader = language.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
@@ -946,7 +961,7 @@ fn exercise_writers(language: &crate::support::FixtureLanguage<PointLog>, log: &
 /// Each expression index is independent. Reading the same node by key after the whole
 /// relation must reuse the index and produce the same single row on this file.
 fn exercise_expression_passes(
-    language: &crate::support::FixtureLanguage<PointLog>,
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
 ) {
     let mut reader = language.walk().open();
@@ -1037,7 +1052,10 @@ fn exercise_expression_passes(
 }
 
 /// Exercise one populated selection, a repeat, and a miss for each semantic key.
-fn exercise_keyed_writers(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_keyed_writers(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     use ryo_language::{Catalog as _, CatalogService, CellWord, ColumnNumber, FillExtent};
     let request = VisitRequest {
         request: WalkRequest {
@@ -1172,7 +1190,10 @@ fn keyed_writers() -> [(Relation, ryo_language::Column, &'static str); 6] {
 }
 
 /// One writer per demand, including files without matching syntax.
-fn exercise_file_writers(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_file_writers(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     let writers = [
         (
             Relation::BytesLiteral,
@@ -1274,7 +1295,7 @@ fn exercise_file_writers(language: &crate::support::FixtureLanguage<PointLog>, l
 
 /// Repeated demands return identical rows and use one writer span per call.
 fn exercise_batches<const N: usize>(
-    language: &crate::support::FixtureLanguage<PointLog>,
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
     writers: [(Relation, &'static str); N],
     cases: [(&str, [usize; N]); 2],
@@ -1347,7 +1368,10 @@ fn assert_link_demand(log: &PointLog, expected: usize, scenario: &str) {
 }
 
 /// The percent grammar emits summaries even for malformed inputs, fields only for successful ones.
-fn exercise_percent_writers(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_percent_writers(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,
@@ -1391,7 +1415,10 @@ fn assert_package_reads(log: &PointLog, additional: usize) {
 }
 
 /// Reuse the buffers over several literals and a malformed middle segment.
-fn exercise_raw_fields(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_raw_fields(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,
@@ -1404,7 +1431,10 @@ fn exercise_raw_fields(language: &crate::support::FixtureLanguage<PointLog>, log
 }
 
 /// Exercise the independent grammar and embedded expression passes.
-fn exercise_string_readers(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_string_readers(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     exercise_percent_writers(language, log);
     exercise_raw_fields(language, log);
     exercise_batches(
@@ -1428,7 +1458,10 @@ fn exercise_string_readers(language: &crate::support::FixtureLanguage<PointLog>,
 }
 
 /// Each requested numeric batch contains exactly one float. Other literals never invoke the formatter.
-fn exercise_binary64_writer(language: &crate::support::FixtureLanguage<PointLog>, log: &PointLog) {
+fn exercise_binary64_writer(
+    language: &crate::support::contract::FixtureLanguage<PointLog>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,

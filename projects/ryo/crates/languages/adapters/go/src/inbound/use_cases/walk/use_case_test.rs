@@ -342,6 +342,7 @@ fn succeeds() {
         crate::domain::relations::collections::relations::function::item::FunctionItem<
             crate::fixtures::contract::QuietKit,
         >,
+        _,
     >(&answer);
     run(CASES, Word::Succeeds, subject);
 }

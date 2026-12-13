@@ -203,7 +203,7 @@ fn project_tree_relation(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token/extra kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -400,7 +400,7 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for JSON.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     covered: &[Relation],
 ) {
     let walk = linked.walk();
@@ -456,7 +456,7 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
 
 /// Walks a directory of suite or corpus files, asserting `expected_acceptance` on each matching file.
 fn check_fixture_group(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     subdir: &str,
     expected_acceptance: SyntaxAcceptance,
@@ -528,7 +528,7 @@ fn check_fixture_group(
 
 /// Walks every `y_` valid file and `n_` invalid file in `JSONTestSuite` plus all corpus files.
 fn check_suite_and_corpus(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -561,7 +561,7 @@ fn check_suite_and_corpus(
 
 /// Runs the complete JSON conformance check suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_json::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let relations_root = fixtures_root.join("relations");

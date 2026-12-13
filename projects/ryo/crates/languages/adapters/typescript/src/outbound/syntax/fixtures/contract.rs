@@ -40,7 +40,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
-    S: SyntaxPort,
+    S: SyntaxPort<crate::fixtures::contract::QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -78,7 +78,7 @@ where
 /// Runs the shared `SyntaxPort` contract rows on `adapter`.
 pub(crate) fn check<S>(adapter: &S)
 where
-    S: SyntaxPort,
+    S: SyntaxPort<crate::fixtures::contract::QuietKit>,
 {
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {

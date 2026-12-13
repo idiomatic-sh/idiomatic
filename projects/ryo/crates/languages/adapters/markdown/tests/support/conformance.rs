@@ -225,7 +225,7 @@ fn collect_markdown_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// Verifies every catalog relation has the exact expected coverage verdict for Markdown.
 fn check_catalog_coverage(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
 ) {
     let walk = linked.walk();
     let mut answered = 0_usize;
@@ -277,7 +277,7 @@ pub(super) struct FixtureReader<'a, I> {
 
 impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
     /// Open the production walk port for this group of fixture inputs.
-    pub(super) fn new(linked: &'a crate::support::FixtureLanguage<I>) -> Self {
+    pub(super) fn new(linked: &'a crate::support::contract::FixtureLanguage<I>) -> Self {
         Self {
             reader: linked.walk().open(),
             tree: linked.tree(),
@@ -289,7 +289,7 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
     /// Decode one selected relation through the same walk and fact ports used in conformance.
     pub(super) fn read(
         &mut self,
-        linked: &crate::support::FixtureLanguage<I>,
+        linked: &crate::support::contract::FixtureLanguage<I>,
         relation: Relation,
         shown: &str,
         bytes: &[u8],
@@ -366,7 +366,7 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
 
 /// Verifies all 12 catalog relation fixtures under `tests/fixtures/relations/` against `expected.rs`.
 fn check_relation_fixtures(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<u16>,
 ) -> Result<(), String> {
@@ -393,7 +393,7 @@ fn check_relation_fixtures(
 /// Walks every pinned suite, corpus, and spelled fixture file verifying lossless tree construction
 /// and non-refused fills across all 8 answered non-tree relations.
 fn walk_pinned_files(
-    linked: &crate::support::FixtureLanguage<impl ryo_language::Instruments>,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<u16>,
 ) -> Result<(), String> {
@@ -475,7 +475,7 @@ fn walk_pinned_files(
 
 /// Runs the full Markdown conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = crate::support::FixtureLanguage::linked(QuietKit)
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
         .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     check_catalog_coverage(&linked);

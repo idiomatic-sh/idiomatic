@@ -358,7 +358,7 @@ pub(super) fn all_columns_demand(relation: Relation) -> Demand {
 
 /// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
 fn check_one_catalog_relation<I>(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     reader: &mut dyn ryo_language::NumberedReader<Instruments = I>,
     tree: &mut FileTree<I>,
     symbols: &mut Symbols,
@@ -465,7 +465,7 @@ pub(crate) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     relations_dir: &Path,
 ) {
     let walk = language.walk();
@@ -506,7 +506,7 @@ fn check_catalog_relation_fixtures(
 
 /// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
 fn check_indent_region_fixture(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     relations_dir: &Path,
 ) {
     let shown = "indent_region/input.py";
@@ -523,7 +523,7 @@ fn check_indent_region_fixture(
 
 /// Decodes the production named relation with the same column and DFS mapping as conformance.
 pub(super) fn read_indent_region_fixture(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     shown: &str,
     indent_bytes: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
@@ -818,7 +818,7 @@ pub(super) struct LoadedManifestCase {
 
 /// Prepare project inputs and notes in the same order as the fixture files.
 fn load_manifest_case(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     raw_files: &[(String, Vec<u8>)],
 ) -> LoadedManifestCase {
     let project_engine = language.project();
@@ -877,7 +877,7 @@ fn load_manifest_case(
 
 /// Load and check every project input before the selected operation.
 pub(super) fn load_replay_manifest(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -904,7 +904,7 @@ fn workspace_scope() -> ProjectSearchScope {
 /// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
 /// project relations.
 fn check_workspace_manifest_fixture(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     fixtures: &Path,
     manifest_relations: &[Relation],
 ) {
@@ -949,7 +949,7 @@ fn check_workspace_manifest_fixture(
 
 /// Verifies `tests/fixtures/manifests/invalid-project` emits exact decoded `ManifestDiagnostic` rows.
 fn check_invalid_manifest_fixture(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     fixtures: &Path,
 ) {
     let project_engine = language.project();
@@ -1019,7 +1019,7 @@ fn check_invalid_manifest_fixture(
 
 /// Verifies all 8 project/manifest relations against `tests/fixtures/manifests/{workspace,invalid-project}`.
 fn check_manifest_fixtures(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     fixtures: &Path,
 ) {
     let project_engine = language.project();
@@ -1047,7 +1047,7 @@ fn check_manifest_fixtures(
 /// Verifies public entrypoints (`linked`, `linked_with_settings`, `register`, `register_with_settings`)
 /// and target version configuration identity.
 fn check_public_api_and_settings() {
-    let default_lang = crate::support::FixtureLanguage::linked(QuietKit);
+    let default_lang = crate::support::contract::FixtureLanguage::linked(QuietKit);
     assert!(
         default_lang.is_ok(),
         "linked failed: {:?}",
@@ -1133,7 +1133,7 @@ fn check_public_api_and_settings() {
 
 /// Runs the conformance suite against `language` and `manifest_dir`.
 pub(crate) fn conformance(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     manifest_dir: &str,
 ) {
     let fixtures = Path::new(manifest_dir).join("tests/fixtures");
@@ -1230,7 +1230,7 @@ fn manifest_row(
 
 /// Run one requested relation through the public project port and decode every emitted cell.
 pub(super) fn replay_manifest(
-    language: &crate::support::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
     loaded: &LoadedManifestCase,
     folder: &str,
     relation: Relation,

@@ -35,14 +35,14 @@ impl IdentifierTest for FakeIdentifierTest {
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl SyntaxPort for SyntaxFake {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
     type Scratch = ();
 
     fn read(
         &self,
         text: SyntaxSource<'_>,
         _dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: &mut WalkBuffers,
         _scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
@@ -78,7 +78,7 @@ impl SyntaxPort for SyntaxFake {
         &self,
         _text: SyntaxSource<'_>,
         _dialect: Dialect,
-        _tree: &FileTree<impl ryo_language::Instruments>,
+        _tree: &FileTree<I>,
         _scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
@@ -90,7 +90,7 @@ impl SyntaxPort for SyntaxFake {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        _tree: &FileTree<impl ryo_language::Instruments>,
+        _tree: &FileTree<I>,
         _scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -121,7 +121,7 @@ impl SyntaxPort for SyntaxFake {
     fn read_patterns(
         &self,
         _text: SyntaxSource<'_>,
-        _tree: &FileTree<impl ryo_language::Instruments>,
+        _tree: &FileTree<I>,
         _decoded: &TokenSpellings,
         _semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,

@@ -7,7 +7,7 @@ use crate::domain::syntax::types::Dialect;
 use ryo_language::{FileTree, FileTreeWriter, SourceWords, WalkError, WalkScratch};
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort: Send + Sync {
+pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
     /// Per-worker reusable projection and lazy-pass scratch owned by the adapter across file walks.
     type Scratch: WalkScratch;
 
@@ -21,7 +21,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError>;
@@ -32,7 +32,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     );
@@ -44,7 +44,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read_flow(
         &self,
         input: FlowInput<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
@@ -55,7 +55,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read_patterns(
         &self,
         text: SyntaxSource<'_>,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
