@@ -120,7 +120,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
@@ -180,7 +180,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
         }
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

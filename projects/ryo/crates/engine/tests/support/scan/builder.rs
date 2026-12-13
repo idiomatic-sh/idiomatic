@@ -93,12 +93,13 @@ where
     walk: &'s NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
 }
 
-impl<I, C> WholeFileWorker<Store<C>, LocateService<Off>, DemoHost, DemoProjectTables, I>
+impl<I, C> WholeFileWorker<Store<C>, LocateService<Off>, DemoHost, DemoProjectTables>
     for DemoWorker<'_, I, C>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
+    type Instruments = I;
     fn scan<O>(
         &mut self,
         file: WorkerFile<'_, '_, Store<C>, LocateService<Off>, DemoHost, DemoProjectTables, O, I>,
@@ -112,7 +113,7 @@ where
 }
 
 /// `WholeFileOpeners` spawning `DemoWorker` instances over `NumberedWalk<DemoWalk>`.
-pub(crate) struct DemoOpeners<I> {
+pub(crate) struct DemoOpeners<I: Instruments> {
     walk: Arc<NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 }
 
@@ -139,12 +140,12 @@ impl<I, C>
         DemoHost,
         DemoProjectTables,
         ScanService<DemoScanEnv<I, C>>,
-        I,
     > for DemoOpeners<I>
 where
     I: Instruments + Clone + 'static,
     C: CrossingCounter + 'static,
 {
+    type Instruments = I;
     type Worker<'s> = DemoWorker<'s, I, C>;
 
     fn open<'s>(
@@ -169,7 +170,6 @@ where
     type Screen = crate::subject::ScreenService<RecordedScreenEnv<I>>;
     type Symbols = SymbolTableService;
     type Instruments = I;
-    type Trees = ryo_tree::FileTreeFactory<I>;
 }
 
 /// Concrete `ScanEnv` wiring every real `ryo_engine` and kernel service.
@@ -210,7 +210,6 @@ where
     let pass = ScreeningPassService::new(
         screen_service(instruments.clone()),
         SymbolTableService,
-        ryo_tree::FileTreeFactory::new(instruments.clone()),
         instruments.clone(),
     );
     let run = RunService::new(

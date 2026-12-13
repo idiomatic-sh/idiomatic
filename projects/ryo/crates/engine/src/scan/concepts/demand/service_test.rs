@@ -73,7 +73,10 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
         );
         sources.push(InputSource::Filled(Relation::Function));
     }
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     ryo_programs::bound_programs(

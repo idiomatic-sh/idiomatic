@@ -47,10 +47,10 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(
+    fn fill<W, K: instrumentation::Instruments>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
@@ -116,24 +116,24 @@ impl Screen for EmptyScreen {
 
 struct EmptyRunner;
 impl Run<TestStore> for EmptyRunner {
-    fn run(
+    fn run<K: instrumentation::Instruments>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding(
+    fn as_of_excluding<K: instrumentation::Instruments>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _excluded_files: &[ryo_table::CellWord],
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -207,6 +207,8 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
     let empty_prepared = visit.share(ScanInputs {
@@ -223,7 +225,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let non_cut_place = BindingPlace(Count::from(8_usize));
     let mut cut_bindings = FxHashSet::default();
     let _inserted = cut_bindings.insert(cut_place);
-    let frozen = FrozenScan::<EmptyHost> {
+    let frozen = FrozenScan::<EmptyHost, Off> {
         bindings: &[],
         languages: &[],
         paths: &[],
@@ -282,7 +284,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         group_named: &group_named,
     };
     let dispatch = RuleDispatchService::new(EmptyRunner, OperatorCatalogService::new(Off), Off);
-    let mut lent: Option<LentFile<'_, NoFactSource>> = None;
+    let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
     let mut batches = BTreeMap::new();
     let mut next_block = CarriedBlock::from(0_u32);
     let mut frontiers = Vec::new();

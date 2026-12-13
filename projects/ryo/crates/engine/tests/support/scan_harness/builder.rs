@@ -248,9 +248,9 @@ impl
         ryo_tree::LocateService<instrumentation::Off>,
         LargeTextHost,
         DemoProjectTables,
-        instrumentation::Off,
     > for HostWorker<'_>
 {
+    type Instruments = instrumentation::Off;
     fn scan<O>(
         &mut self,
         file: crate::subject::WorkerFile<
@@ -290,9 +290,9 @@ impl
         LargeTextHost,
         DemoProjectTables,
         ScanService<HostScanEnv>,
-        instrumentation::Off,
     > for HostOpeners
 {
+    type Instruments = instrumentation::Off;
     type Worker<'s> = HostWorker<'s>;
 
     fn open<'s>(
@@ -374,12 +374,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
     ScanService::new(ScanParts {
         trees: ryo_tree::FileTreeFactory::new(Off),
         dictionaries: ryo_symbols::DictionaryFactory::new(Off),
-        pass: ScreeningPassService::new(
-            screen_service(Off),
-            SymbolTableService,
-            ryo_tree::FileTreeFactory::new(Off),
-            Off,
-        ),
+        pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
         run: RunService::new(
             KernelsService::new(CompareService::new(Off), Off),
             StopsService::new(Off),

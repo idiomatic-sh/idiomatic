@@ -38,14 +38,14 @@ fn worker_file_parts_round_trip_and_debug() {
     let observe = DummyObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let empty_projects: [(); 0] = [];
-    let mut scratch = ScanScratch::<TestStore, LocateService<Off>, (), ()>::from_parts(
+    let mut scratch = ScanScratch::<TestStore, LocateService<Off>, (), (), Off>::from_parts(
         None,
         OpenCounters::default(),
         Vec::new(),
-        (),
+        Off,
     );
     let mut findings = FileAnswers::<TestStore>::default();
-    let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
+    let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
     let file = ScanFile {
         file: FileId::from(1_u32),
         path: SourcePath::from("a.src"),

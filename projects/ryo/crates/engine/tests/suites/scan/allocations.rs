@@ -142,7 +142,7 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     );
     let (reqs, conn) = (
         ScreenRequirements::for_programs(&programs),
-        demo_connection("alpha"),
+        demo_connection("alpha", Off),
     );
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];

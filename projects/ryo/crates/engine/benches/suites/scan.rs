@@ -14,11 +14,11 @@ use crate::walk::{CountingSink, EmptyHost, ScanWalk, mk_scan_file};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage, Handover,
-    JobRules, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanEnv, ScanInputs,
-    ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanService, ScanTarget, ScanWorkers,
-    ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners,
-    WholeFileWorker, WorkerFile, WorkerState as _,
+    AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage,
+    Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanEnv,
+    ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanService, ScanTarget,
+    ScanWorkers, ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate,
+    WholeFileOpeners, WholeFileWorker, WorkerFile, WorkerState as _,
 };
 use ryo_language::{
     FileProject, LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath,
@@ -43,13 +43,16 @@ type BenchStore = Store;
 /// Concrete scan service alias used by scan benchmarks.
 type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Worker file alias for `WholeFileWorker` and `WholeFileOpeners`.
-type BenchWorkerFile<'a, 'b, O> =
-    WorkerFile<'a, 'b, BenchStore, LocateService<Off>, EmptyHost, EmptyHost, O>;
+type BenchWorkerFile<'a, 'b, O, I> =
+    WorkerFile<'a, 'b, BenchStore, LocateService<Off>, EmptyHost, EmptyHost, O, I>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Concrete typed worker driving `NumberedWalk::open_typed()` through `Scan::visit_file`.
-struct TypedScanWorker<'s, I>(&'s ScanSvc<I>, &'s NumberedWalk<ScanWalk, Off>)
+struct TypedScanWorker<'s, I>(
+    &'s ScanSvc<I>,
+    &'s NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
+)
 where
     I: Instruments;
 impl<I> WholeFileWorker<BenchStore, LocateService<Off>, EmptyHost, EmptyHost>
@@ -57,7 +60,8 @@ impl<I> WholeFileWorker<BenchStore, LocateService<Off>, EmptyHost, EmptyHost>
 where
     I: Instruments,
 {
-    fn scan<O>(&mut self, file: BenchWorkerFile<'_, '_, O>) -> ScanResult
+    type Instruments = I;
+    fn scan<O>(&mut self, file: BenchWorkerFile<'_, '_, O, I>) -> ScanResult
     where
         O: FileProject,
     {
@@ -65,13 +69,16 @@ where
         self.0.visit_file(file, &mut reader)
     }
 }
-/// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk, Off>`].
-struct ScanOpeners(Arc<NumberedWalk<ScanWalk, Off>>);
+/// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].
+struct ScanOpeners<I: Instruments>(
+    Arc<NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
+);
 impl<I> WholeFileOpeners<BenchStore, LocateService<Off>, EmptyHost, EmptyHost, ScanSvc<I>>
-    for ScanOpeners
+    for ScanOpeners<I>
 where
     I: Instruments,
 {
+    type Instruments = I;
     type Worker<'s>
         = TypedScanWorker<'s, I>
     where
@@ -100,7 +107,9 @@ where
     type Project = EmptyHost;
     type Stores = Store;
     type Locate = LocateService<Off>;
-    type Openers = ScanOpeners;
+    type Openers = ScanOpeners<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
     type ScreeningPass = ScreeningPassService<Self>;
     type Run = BenchRunner;
     type Bind = ryo_programs::BindService<BenchBindEnv<Off>>;
@@ -173,7 +182,7 @@ fn verify_rows<const N: usize>(
 pub(crate) struct ScanPrepared<I>(
     ScanSvc<I>,
     Programs,
-    LanguageConnection,
+    LanguageConnection<I>,
     Vec<(String, Vec<u8>)>,
 )
 where
@@ -198,11 +207,19 @@ where
     }
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
-        NumberedWalk::new(ScanWalk(Arc::clone(&shared_map)), Off)
-            .map_err(|err| ReplayError::new(err.to_string()))?,
+        NumberedWalk::new(
+            ScanWalk(Arc::clone(&shared_map), kit.clone()),
+            ryo_symbols::DictionaryFactory::new(kit.clone()),
+            kit.clone(),
+        )
+        .map_err(|err| ReplayError::new(err.to_string()))?,
     );
-    let conn_walk = NumberedWalk::new(ScanWalk(shared_map), Off)
-        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let conn_walk = NumberedWalk::new(
+        ScanWalk(shared_map, kit.clone()),
+        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .map_err(|err| ReplayError::new(err.to_string()))?;
     let conn = LanguageConnection::new(
         LanguageName::from("corpus".to_owned()),
         LanguageBuild::from("1".to_owned()),
@@ -221,6 +238,8 @@ where
         operators: OperatorCatalogService::new(Off),
         symbols: SymbolTableService,
         openers: ScanOpeners(walk_arc),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
         instruments: kit,
     });
     Ok(ScanPrepared(svc, programs, conn, files))

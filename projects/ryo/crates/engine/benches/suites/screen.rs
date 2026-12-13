@@ -41,7 +41,7 @@ type BenchTable = TestTable;
 struct PreparedFile(
     String,
     Vec<u8>,
-    FileTree,
+    FileTree<Off>,
     ParseRecovery,
     Vec<TextId>,
     BenchTable,
@@ -51,12 +51,12 @@ struct PreparedFile(
 struct CorpusScreenFile<'a>(
     &'a PreparedFile,
     &'a BenchStore,
-    &'a Dictionary,
+    &'a Dictionary<Off>,
     &'a BenchTable,
 );
 
 impl ScreenFile for CorpusScreenFile<'_> {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r>
         = FakeReader<'r>
     where
@@ -157,9 +157,9 @@ fn prepare_file(
     store: &mut BenchStore,
     fn_shape: &Shape,
     link_shape: &Shape,
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
 ) -> Result<PreparedFile, ReplayError> {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut writer = tree_write::service::writer(&mut tree, Count::from(512));
     write_file_tree(&mut writer, &file.events);
     let _done = tree_write::service::finished(&mut writer);
@@ -235,7 +235,7 @@ pub(crate) struct ScreenPrepared<I>(
     Programs,
     BoundPrograms,
     BenchStore,
-    Dictionary,
+    Dictionary<Off>,
     BenchTable,
     Vec<PreparedFile>,
 )
@@ -252,8 +252,10 @@ where
     I: Instruments,
 {
     let programs = build_engine_programs(present);
-    let mut dict =
-        ryo_symbols::intern::service::seeded(ryo_programs::load::service::symbols(&programs));
+    let mut dict = ryo_symbols::Dictionaries::seeded(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        ryo_programs::load::service::symbols(&programs),
+    );
     let linked = bench_linked_language();
     let workers = [0_u32, 1].map(|ord| WorkerRule {
         rule: RuleOrdinal::from(ord),

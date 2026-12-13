@@ -404,17 +404,18 @@ where
     }
 
     /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
-    /// cloning on cache hit, and records `language` so lazy per-language worker groups open before scan.
+    /// cloning on cache hit.
     #[must_use = "Use the borrowed FileDemand to drive the file visit."]
-    pub(crate) fn resolve_file_demand<'a, S, L, H>(
+    pub(crate) fn resolve_file_demand<'a, S, L, H, K>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        core: &ScanScratchCore<'_, S, L, H, I>,
+        core: &ScanScratchCore<'_, S, L, H, K>,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand
     where
         S: Tables,
+        K: instrumentation::Instruments,
     {
         let point = ScanPoint::ScanDemand.into();
         let start = self.instruments.enter(point);

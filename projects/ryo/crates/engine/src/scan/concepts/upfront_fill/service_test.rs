@@ -167,12 +167,12 @@ impl ProjectTables for MalformedWitnessProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W>(
+    fn witness<W, K: instrumentation::Instruments>(
         &self,
         _relation: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -184,9 +184,9 @@ impl ProjectTables for MalformedWitnessProject {
         output.column(col);
         WitnessAvailability::Known
     }
-    fn file_tables<O, W>(
+    fn file_tables<O, W, K: instrumentation::Instruments>(
         &self,
-        _request: FileTablesRequest<'_, O, W>,
+        _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -259,7 +259,10 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let stores = Store::default();
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
-        dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        dictionary: ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+            &FrozenDictionary::default(),
+        ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
@@ -306,7 +309,11 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         source_bytes: Count::from(0_usize),
         file: &file,
     };
-    fill_group_upfront::<_, _, _, NoFactSource>(&fill_ctx, None, &mut worker_group);
+    fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(
+        &fill_ctx,
+        None,
+        &mut worker_group,
+    );
     let ord = Count::from(usize::from(CatalogService.number_of(project_rel)));
     let slot = worker_group
         .fact_cache
@@ -322,10 +329,13 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         .release_all(&mut worker_group.buffers);
 }
 
-fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
+fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, instrumentation::Off> {
     GroupWorkerState {
         buffers: ryo_operators::run::service::open(stores, WorkerShare(Count::from(1_usize))),
-        dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        dictionary: ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+            &FrozenDictionary::default(),
+        ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
@@ -418,7 +428,7 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             source_bytes: Count::from(sample_bytes.len()),
             file: &file,
         };
-        fill_group_upfront::<_, _, _, NoFactSource>(&ctx, None, &mut wg);
+        fill_group_upfront::<_, _, _, NoFactSource, instrumentation::Off>(&ctx, None, &mut wg);
         let populated = wg
             .fact_cache
             .slot(line_ord)

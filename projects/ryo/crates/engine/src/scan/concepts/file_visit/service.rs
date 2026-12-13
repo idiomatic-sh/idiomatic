@@ -918,6 +918,130 @@ where
         reserved
     }
 
+    /// Fills job-referenced host tables into each prepared group's base dictionary before freezing it,
+    /// guaranteeing exact `TextId` alignment across all files scanned by this worker.
+    #[cfg(test)]
+    fn open_worker_host_tables<S, H>(
+        &self,
+        shared: &FrozenScan<'_, H, I>,
+        rules: JobRules<'_>,
+        rel_count: Count,
+        seeded_groups: Vec<SeededGroup<S>>,
+        host_buffers: &mut ryo_operators::FileBuffers<S>,
+    ) -> OpenedWorkerHosts<S, I>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let mut host_sources_by_load: BTreeMap<Count, Vec<HostSource>> = BTreeMap::new();
+        let mut all_host_sources: Vec<HostSource> = Vec::new();
+        for &place in rules.0 {
+            let idx = usize::from(place.0);
+            if let Some(binding) = shared.state().bindings.get(idx)
+                && !binding.hosted.is_empty()
+            {
+                host_sources_by_load
+                    .entry(binding.load)
+                    .or_default()
+                    .extend(binding.hosted.iter().copied());
+                all_host_sources.extend(binding.hosted.iter().copied());
+            }
+        }
+        let mut groups: BTreeMap<GroupKey, GroupWorkerState<S, I>> = BTreeMap::new();
+        let mut host_refusals = BTreeMap::new();
+        let mut group_host_tables = BTreeMap::new();
+        let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
+        for SeededGroup {
+            key,
+            buffers,
+            reserved,
+        } in seeded_groups
+        {
+            let group_sources = host_sources_by_load
+                .get(&key.load)
+                .map_or(&[][..], Vec::as_slice);
+            let group_dict = shared
+                .state()
+                .groups
+                .get(&key)
+                .map(|group| &group.dictionary);
+            let dictionary = if group_sources.is_empty() {
+                group_dict.map_or_else(
+                    || {
+                        self.dictionaries
+                            .layer(&ryo_symbols::FrozenDictionary::default())
+                    },
+                    |words| self.dictionaries.layer(words),
+                )
+            } else {
+                let mut base_dict = group_dict.map_or_else(
+                    || {
+                        self.dictionaries
+                            .layer(&ryo_symbols::FrozenDictionary::default())
+                    },
+                    |words| self.dictionaries.seeded(words),
+                );
+                let tables = fill_job_host_tables(
+                    group_sources,
+                    shared.state().hosted,
+                    host_buffers,
+                    &mut base_dict,
+                );
+                for (&src, res) in &tables {
+                    let _inserted = filled_sources.insert(src);
+                    if let Err(err) = res {
+                        let _entry = host_refusals.entry(src).or_insert_with(|| err.clone());
+                    }
+                }
+                let _old_tables = group_host_tables.insert(key, tables);
+                let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
+                self.dictionaries.layer(&base_frozen)
+            };
+            let _old = groups.insert(
+                key,
+                GroupWorkerState {
+                    buffers,
+                    dictionary,
+                    fact_cache: FileFactCache::new(rel_count),
+                    file_word_cache: WordTranslationCache::default(),
+                    named_word_cache: WordTranslationCache::default(),
+                    reserved,
+                    answer_words: AnswerWords::new(),
+                    screen_scratch: ScreenScratch::default(),
+                    lines_interned: Presence::Absent,
+                },
+            );
+        }
+        let ungrouped_sources: Vec<HostSource> = all_host_sources
+            .into_iter()
+            .filter(|src| !filled_sources.contains(src))
+            .collect();
+        if !ungrouped_sources.is_empty() {
+            let mut scratch_dict = self
+                .dictionaries
+                .layer(&ryo_symbols::FrozenDictionary::default());
+            let extra = fill_job_host_tables(
+                &ungrouped_sources,
+                shared.state().hosted,
+                host_buffers,
+                &mut scratch_dict,
+            );
+            for (src, res) in extra {
+                match res {
+                    Ok(table) => ryo_operators::run::service::release(host_buffers, table),
+                    Err(err) => {
+                        let _entry = host_refusals.entry(src).or_insert(err);
+                    }
+                }
+            }
+        }
+        OpenedWorkerHosts {
+            groups,
+            host_refusals,
+            group_host_tables,
+        }
+    }
+
     /// Opens a worker's [`ScanScratchCore`]: clones the locator, seeds group dictionaries and buffers,
     /// and fills only the [`HostSource`] tables referenced by `rules`.
     #[cfg(test)]
@@ -947,8 +1071,13 @@ where
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
         let mut host_buffers = ryo_operators::run::service::open(&self.stores, share);
-        let opened_hosts =
-            open_worker_host_tables(shared, rules, rel_count, seeded_groups, &mut host_buffers);
+        let opened_hosts = self.open_worker_host_tables(
+            shared,
+            rules,
+            rel_count,
+            seeded_groups,
+            &mut host_buffers,
+        );
         self.instruments.leave(host_start, &[]);
 
         let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
@@ -1111,123 +1240,6 @@ where
     host_refusals: BTreeMap<HostSource, FileRefusal>,
     /// Owned per-group host tables (single owner) released back to `host_buffers` on worker close.
     group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
-}
-
-/// Fills job-referenced host tables into each prepared group's base dictionary before freezing it,
-/// guaranteeing exact `TextId` alignment across all files scanned by this worker.
-#[cfg(test)]
-fn open_worker_host_tables<S, H, I>(
-    shared: &FrozenScan<'_, H, I>,
-    rules: JobRules<'_>,
-    rel_count: Count,
-    seeded_groups: Vec<SeededGroup<S>>,
-    host_buffers: &mut ryo_operators::FileBuffers<S>,
-) -> OpenedWorkerHosts<S, I>
-where
-    I: Instruments,
-    S: Tables,
-    H: HostTables,
-{
-    let mut host_sources_by_load: BTreeMap<Count, Vec<HostSource>> = BTreeMap::new();
-    let mut all_host_sources: Vec<HostSource> = Vec::new();
-    for &place in rules.0 {
-        let idx = usize::from(place.0);
-        if let Some(binding) = shared.state().bindings.get(idx)
-            && !binding.hosted.is_empty()
-        {
-            host_sources_by_load
-                .entry(binding.load)
-                .or_default()
-                .extend(binding.hosted.iter().copied());
-            all_host_sources.extend(binding.hosted.iter().copied());
-        }
-    }
-    let mut groups: BTreeMap<GroupKey, GroupWorkerState<S, I>> = BTreeMap::new();
-    let mut host_refusals = BTreeMap::new();
-    let mut group_host_tables = BTreeMap::new();
-    let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
-    for SeededGroup {
-        key,
-        buffers,
-        reserved,
-    } in seeded_groups
-    {
-        let group_sources = host_sources_by_load
-            .get(&key.load)
-            .map_or(&[][..], Vec::as_slice);
-        let group_dict = shared
-            .state()
-            .groups
-            .get(&key)
-            .map(|group| &group.dictionary);
-        let dictionary = if group_sources.is_empty() {
-            group_dict.map_or_else(
-                || ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
-                ryo_symbols::intern::service::layer,
-            )
-        } else {
-            let mut base_dict = group_dict.map_or_else(
-                || ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
-                ryo_symbols::intern::service::seeded,
-            );
-            let tables = fill_job_host_tables(
-                group_sources,
-                shared.state().hosted,
-                host_buffers,
-                &mut base_dict,
-            );
-            for (&src, res) in &tables {
-                let _inserted = filled_sources.insert(src);
-                if let Err(err) = res {
-                    let _entry = host_refusals.entry(src).or_insert_with(|| err.clone());
-                }
-            }
-            let _old_tables = group_host_tables.insert(key, tables);
-            let base_frozen = ryo_symbols::intern::service::freeze(base_dict);
-            ryo_symbols::intern::service::layer(&base_frozen)
-        };
-        let _old = groups.insert(
-            key,
-            GroupWorkerState {
-                buffers,
-                dictionary,
-                fact_cache: FileFactCache::new(rel_count),
-                file_word_cache: WordTranslationCache::default(),
-                named_word_cache: WordTranslationCache::default(),
-                reserved,
-                answer_words: AnswerWords::new(),
-                screen_scratch: ScreenScratch::default(),
-                lines_interned: Presence::Absent,
-            },
-        );
-    }
-    let ungrouped_sources: Vec<HostSource> = all_host_sources
-        .into_iter()
-        .filter(|src| !filled_sources.contains(src))
-        .collect();
-    if !ungrouped_sources.is_empty() {
-        let mut scratch_dict =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-        let extra = fill_job_host_tables(
-            &ungrouped_sources,
-            shared.state().hosted,
-            host_buffers,
-            &mut scratch_dict,
-        );
-        for (src, res) in extra {
-            match res {
-                Ok(table) => ryo_operators::run::service::release(host_buffers, table),
-                Err(err) => {
-                    let _entry = host_refusals.entry(src).or_insert(err);
-                }
-            }
-        }
-    }
-    OpenedWorkerHosts {
-        groups,
-        host_refusals,
-        group_host_tables,
-    }
 }
 
 /// Per-load deduplicated host sources and eager demand-time host refusals for one worker job.

@@ -563,7 +563,7 @@ fn scan_crossings_equal_the_cells_read() {
     let service = scan_service_with(Off, Store::new(crossings.clone()));
     let programs = build_crossing_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
-    let conn = demo_connection("alpha");
+    let conn = demo_connection("alpha", Off);
     let linked = linked_language(
         "alpha",
         &KIND_NAMES,
@@ -1026,7 +1026,7 @@ fn host_table_text_interning_matches_low_and_high_text_ids_with_zero_false_colli
     let programs = build_host_join_programs(host_shape, &KIND_NAMES);
     let service = build_host_scan_service();
     let reqs = ScreenRequirements::for_programs(&programs);
-    let conn = demo_connection("alpha");
+    let conn = demo_connection("alpha", Off);
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
     let offers = [available_offer(Relation::SyntaxTree)];
     let (kinds, fields) = (demo_kinds(), demo_fields());

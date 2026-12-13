@@ -164,7 +164,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     );
 }
 
-fn sample_visit(files: Vec<FilePath>) -> VisitContext<Off> {
+fn sample_visit<I: instrumentation::Instruments>(files: Vec<FilePath>) -> VisitContext<I> {
     VisitContext {
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
@@ -449,10 +449,10 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-struct DummyWalkEngine;
+struct DummyWalkEngine<I>(std::marker::PhantomData<I>);
 
-impl ryo_language::WalkEngine for DummyWalkEngine {
-    type Instruments = Off;
+impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngine<I> {
+    type Instruments = I;
     fn capabilities(&self) -> Vec<ryo_relations::OptionalCapability> {
         Vec::new()
     }
@@ -477,7 +477,7 @@ impl ryo_language::WalkEngine for DummyWalkEngine {
         &[]
     }
 
-    fn open(&self) -> Box<dyn ryo_language::NumberedReader<Instruments = Off> + '_> {
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader<Instruments = I> + '_> {
         panic!("open unused in per-file support test");
     }
 
@@ -533,7 +533,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     let conn = LanguageConnection::new(
         LanguageName::from("unsupported-lang".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine,
+        DummyWalkEngine(std::marker::PhantomData),
         PanicOnPerFileProjectEngine,
     );
     let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
@@ -689,7 +689,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
     let conn = LanguageConnection::new(
         LanguageName::from("py-like".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine,
+        DummyWalkEngine(std::marker::PhantomData),
         PerFileNamespaceAndWholeAnalyzedProject,
     );
     let factory = Arc::new(Store::default());
@@ -744,7 +744,7 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
     visit.connections.push(LanguageConnection::new(
         LanguageName::from("py-like".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine,
+        DummyWalkEngine(std::marker::PhantomData),
         PerFileNamespaceAndWholeAnalyzedProject,
     ));
     let mut buffers =
@@ -758,7 +758,7 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         &prep,
     )];
     let mut result = ProjectFileRead::default();
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
     let request = VisitReadRequest {
         file: FileId::from(7_u32),
         path: SourcePath::from("a.py"),

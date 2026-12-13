@@ -47,7 +47,12 @@ impl HostTables for TestStub {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(&self, _: HostedNumber, _: &mut Dictionary, _: &mut W) -> Result<(), FileRefusal>
+    fn fill<W, K: instrumentation::Instruments>(
+        &self,
+        _: HostedNumber,
+        _: &mut Dictionary<K>,
+        _: &mut W,
+    ) -> Result<(), FileRefusal>
     where
         W: TableFill,
     {
@@ -59,12 +64,12 @@ impl ProjectTables for TestStub {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W>(
+    fn witness<W, K: instrumentation::Instruments>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
-        _: &mut Dictionary,
+        _: &mut Dictionary<K>,
         _: &mut W,
     ) -> WitnessAvailability
     where
@@ -72,9 +77,9 @@ impl ProjectTables for TestStub {
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W>(
+    fn file_tables<O, W, K: instrumentation::Instruments>(
         &self,
-        _request: FileTablesRequest<'_, O, W>,
+        _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -133,16 +138,16 @@ impl Screen for TestStub {
     {
     }
 }
-impl ScreeningPass<TestStore, LocateService<Off>, Self, Self> for TestStub {
+impl ScreeningPass<TestStore, LocateService<Off>, Self, Self, Off> for TestStub {
     fn pass<O, F>(
         &self,
         _: &ScanFile<'_, Self, O>,
-        _: FileLend<'_, '_, F>,
-        _: &mut ScanScratch<'_, TestStore, LocateService<Off>, Self>,
+        _: FileLend<'_, '_, F, Off>,
+        _: &mut ScanScratch<'_, TestStore, LocateService<Off>, Self, (), Off>,
     ) -> ScreenedFile
     where
         O: FileProject,
-        F: FactAccess,
+        F: FactAccess<Off>,
     {
         ScreenedFile::new(Vec::new())
     }
@@ -181,44 +186,46 @@ impl Bind for TestStub {
     }
 }
 impl Run<TestStore> for TestStub {
-    fn run(
+    fn run<K: instrumentation::Instruments>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore>,
-        _: &mut impl Resources,
+        _: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding(
+    fn as_of_excluding<K: instrumentation::Instruments>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &[ryo_table::CellWord],
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore>,
-        _: &mut impl Resources,
+        _: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
 }
 impl TypedReader for TestStub {
+    type Instruments = Off;
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
-        _: &mut FileTree,
+        _: &mut FileTree<Off>,
         _: &mut Symbols,
-        _: &mut impl NumberedConsumer,
+        _: &mut impl NumberedConsumer<Instruments = Off>,
     ) -> Result<(), WalkError> {
         Ok(())
     }
 }
 struct StubWorker<'s>(&'s ScanService<TestStub>);
 impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for StubWorker<'_> {
+    type Instruments = Off;
     fn scan<O>(
         &mut self,
-        file: WorkerFile<'_, '_, TestStore, LocateService<Off>, TestStub, TestStub, O>,
+        file: WorkerFile<'_, '_, TestStore, LocateService<Off>, TestStub, TestStub, O, Off>,
     ) -> ScanResult
     where
         O: FileProject,
@@ -230,15 +237,16 @@ impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for Stub
 impl WholeFileOpeners<TestStore, LocateService<Off>, TestStub, TestStub, ScanService<TestStub>>
     for TestStub
 {
+    type Instruments = Off;
     type Worker<'s> = StubWorker<'s>;
     fn open<'s>(&'s self, _: LanguageNumber, scan: &'s ScanService<Self>) -> Self::Worker<'s> {
         StubWorker(scan)
     }
 }
 impl CrossFileSink<TestStore> for TestStub {
-    fn carry<'t>(
+    fn carry<'t, K: instrumentation::Instruments>(
         &mut self,
-        _: CarrySource<'_>,
+        _: CarrySource<'_, K>,
         _: &mut FileBuffers<TestStore>,
         _: FileId,
         _: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
@@ -255,6 +263,8 @@ impl CrossFileSink<TestStore> for TestStub {
     }
 }
 impl ScanEnv for TestStub {
+    type Trees = ryo_tree::FileTreeFactory<Off>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
     type Host = Self;
     type Project = Self;
     type Openers = Self;
@@ -287,9 +297,14 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
         operators: OperatorCatalogService::new(Off),
         symbols: SymbolTableService,
         openers: stub,
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         instruments: Off,
     });
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(dict);
     (
