@@ -14,23 +14,38 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-At [`aa688c975`](https://github.com/idiomatic-sh/idiomatic/commit/aa688c975), the full local Tastemaker scan found **4,541 findings across 22 crates**. This batch removed 305 findings from the 4,846 at `7fba90019` and added none. The comparison counts each rule, source path and message with multiplicity. Since the [receiver baseline](https://github.com/idiomatic-sh/idiomatic/commit/cbb067df0), the net reduction is 412. Profiling remains paused.
+At [`e30977526`](https://github.com/idiomatic-sh/idiomatic/commit/e30977526), the full workspace scan found **4,373 findings across 22 crates**. Compared with `aa688c975` at 4,541, this removes 168 and adds 0 by rule, file and message, counting repeated occurrences. The published PRs have their own comparisons below.
 
-| Rule | Removed this batch | Removed since baseline | Remaining |
+| Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 52 | 68 | 1,905 |
-| component-construction-at-root | 189 | 189 | 1,646 |
-| concrete-service-implementation | 5 | 8 | 246 |
-| no-collaborator-params | 24 | 38 | 187 |
-| service-constructor-kit | 6 | 6 | 168 |
-| no-operation-dependency-params | 24 | 43 | 148 |
-| role-construction-at-root | 1 | 46 | 140 |
-| no-ignored-port-params | 0 | 0 | 63 |
-| provider-fill-receivers | 0 | 0 | 25 |
+| service-operations-on-traits | 1 | 69 | 1,904 |
+| component-construction-at-root | 71 | 260 | 1,575 |
+| concrete-service-implementation | 1 | 9 | 245 |
+| no-collaborator-params | 27 | 65 | 160 |
+| service-constructor-kit | 6 | 12 | 162 |
+| no-operation-dependency-params | 27 | 70 | 121 |
+| role-construction-at-root | 3 | 49 | 137 |
+| no-ignored-port-params | 3 | 3 | 60 |
+| provider-fill-receivers | 25 | 25 | 0 |
 | no-unwrap-or-default | 0 | 0 | 9 |
-| contract-operation-receiver | 4 | 14 | 4 |
+| contract-operation-receiver | 4 | 18 | 0 |
 
-### What changed in this batch
+### Worker-bound relation dispatch
+
+| Scope | Evidence |
+|---|---|
+| Wiring | Both Python entry points call the same walk and project builders. The Python fixtures now use those builders too. Eight adapters derive reader bounds from their relation lists. Rust retains its own typed file view and shares the selected reader with its writers. The provider composition roots select the internal dispatcher and catalog. The CLI and SDK supply the instruments. |
+| Regression tests | A replacement walk changes the returned rows, including supported keys and unsupported-key fallback. The caller and item use separate test recorders to catch misattribution. Rust verifies traversal and cell conversion with a substitute reader. Two compile-failure cases reject a missing keyed implementation and a mismatched borrowed view. Python checks populated flow rows before forcing an incomplete analysis. |
+| Published | [#794](https://github.com/idiomatic-sh/idiomatic/pull/794) removed 26 against #793, reaching 4,977. [#795](https://github.com/idiomatic-sh/idiomatic/pull/795) removed 52 against #794, reaching 4,925. Neither scan added findings. Both had passing Opus reviews. The initial #794 title failed Commitizen. The corrected title triggered a fresh run. |
+| Correctness | [#796](https://github.com/idiomatic-sh/idiomatic/pull/796) fixes a failure discovered by running the same source-location query for all nine languages. HTML creates implied nodes without source bytes. The native projection now omits the exact missing-span sentinel even for count-only queries. Invalid real offsets still fail. The CLI regression checks the affected file. The operator test independently checks counts and invalid offsets. 659 operator and 52 CLI tests, 48 contracts, 113 replay checks and Opus passed. The production change left the full scan at 4,925. |
+| Integrated tests | Strict workspace Clippy, 2,484 library tests, 29 compile cases and 17 language contracts passed on the worker snapshot at `d363e0682`. The Rust fixture now uses atomic counters and propagates a missing sample. The test exercises traversal in each of the five injected writers, source spans and diagnostics. Opus passed `d363e0682` after the extra substitution checks. At `c6dc33861`, all 101 Rust tests, strict Rust Clippy and workspace formatting passed after the fixture updates. |
+| Replay verification | The earlier workspace at `6e42ba314` passed all 1,778 captures and wrong-answer controls. A concurrent audit saw an intermediate Python compile error in the next batch. The Python all-target check passed after correcting that type. Verify the integrated snapshot separately. |
+| Remote CI | At 06:57 UTC on December 13, stack 781 had 62 PRs through #796. 33 passed, 25 failed and four were in progress. [#791](https://github.com/idiomatic-sh/idiomatic/actions/runs/49074726999/job/150956059215) reported 26 timing regressions and [#792](https://github.com/idiomatic-sh/idiomatic/actions/runs/49075555307/job/150958710823) reported 124. Both runs also reported architecture violations. The totals include several observations of a single operation. No cause is assumed and the checks remain active. |
+| In review | [Worker checkpoint `0df7afbca`](https://github.com/idiomatic-sh/idiomatic/commit/0df7afbca) adds a reader bound to the shared dispatcher. All 235 interface unit tests, 30 compile cases and 17 contracts passed, including a missing-reader rejection. The TypeScript adapter passed 63 unit tests. Python passed 105 unit tests and conformance, plus 2,640 replay checks with 192 wrong-answer controls. Opus requested more evidence for notes and recorder selection in TypeScript, and consistent reader selection across Python whole and keyed fills. Track these separately from the 4,373 scan. |
+| Next | Check the shared reader bounds, TypeScript name resolution and Python semantic writers against this snapshot, including cases where the provider omits a required reader. Keep resolving the remaining architecture findings before profiling. Investigate outstanding remote timing failures before claiming performance gains. |
+
+### Previous integration at aa688c975
+
 
 | Work | Evidence and remaining checks |
 |---|---|
@@ -48,7 +63,7 @@ At [`aa688c975`](https://github.com/idiomatic-sh/idiomatic/commit/aa688c975), th
 
 **Review follow-ups.** All three PRs received Opus review with revisions requested. Track alternate alias input validation, independent lexical visitor selection and nonlocal routing on #793. Opus identified the reader's initial concrete binding, duplicated benchmark setup and missing route checks. The generic reader now accepts `FileSources`, the screen benchmark owns its actual corpus, and the public borrowed binding remains available for direct use. The parity test covers metadata and named status. Row output, rendering and keyed fallback need their own substitution tests in the generated fill work. Shared borrowed shape, table, file and expansion services remain to migrate. The Python builder still has a type equality constraint from the portless fill macro.
 
-**Next actions.** Convert six language interface macro sites and 19 adapter macro sites to receiver dispatch, along with the four static trait operations for rendering, whole fills, keyed fills and Rust file-view fills. Preserve the keyed fallback, typed row constraints, duplicate-key compile failures and existing replay point identities. Continue the other workspace rules until the full scan is clean.
+**Follow-up.** The worker-bound dispatch batch above addresses the six shared macro sites, 19 provider macro sites and four static contract operations. The HTML defect has a separate fix in #796. The remaining architecture migration still precedes profiling.
 
 ### Operator review and integration
 
