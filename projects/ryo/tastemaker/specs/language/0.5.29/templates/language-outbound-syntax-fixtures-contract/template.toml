@@ -2,8 +2,38 @@ description = "A file of the syntax port, which the parser library implements: `
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
 {% if scaffold | default(false) -%}
-compile_error!("TM: Define the shared syntax cases with independent tree and error expectations");
-compile_error!("TM: Run each case against the supplied syntax adapter");
+//! Run the same independently specified syntax cases against each implementation.
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::types::SyntaxSource;
+
+type Input = &'static str;
+type Value = compile_error!("TM: specify the syntax observations to compare");
+type Failure = ();
+
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name a representative parse")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide valid source text"),
+        expect: Expect::Value(compile_error!("TM: specify the exact tree and spans independently")),
+    },
+    Case {
+        name: CaseName(compile_error!("TM: name a recovery case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide incomplete source text"),
+        expect: Expect::Value(compile_error!("TM: specify the recovered tree and diagnostics independently")),
+    },
+];
+
+pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+    run(CASES, Word::Succeeds, |text| {
+        let tree = adapter.read(SyntaxSource(text.as_bytes()));
+        Ok(compile_error!("TM: collect the declared observations from the returned tree"))
+    });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
+}
 {% else -%}
 //! What every `syntax` adapter must pass.
 

@@ -411,6 +411,32 @@ fn run(worker: &mut impl WalkUseCase, request: WalkRequest<'_>) -> Result<(), Ru
 }
 ```
 
+## Shared syntax behavior
+
+Both generated tests call the same checker in `src/outbound/syntax/fixtures/contract.rs`. Fill the writer slot with the configured test writer. The adapter test uses the component factory and the fake test supplies its own scripted implementation.
+
+```rust
+// adapters/willow/adapter_test.rs
+#[test]
+fn passes_contract() {
+    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
+    let mut subject = super::factory::new(QuietKit, writer);
+    check(&mut subject);
+}
+```
+
+```rust
+// fixtures/fake_test.rs
+#[test]
+fn passes_contract() {
+    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
+    let mut subject = SyntaxFake::new(writer);
+    check(&mut subject);
+}
+```
+
+The shared cases cover valid and incomplete text. State the expected tree, spans and recovery diagnostics independently of the parser. The runner accepts a mutable closure so each case can use the configured writer. Once all comparisons pass, the checker records the concrete subject. TM requires both calls and CI checks the passing test, checker and subject.
+
 ## Constructor checks
 
 The TM scenarios reject a missing or bypassed worker builder, substituted dependencies, and a replaced dictionary or registrar. The shared constructor check recognizes direct named arguments to a qualified macro returned from a factory. The provider check verifies the particular registration macro. Neither check proves what expanded code does.

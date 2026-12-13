@@ -447,7 +447,7 @@ pub(crate) struct Case<I, V, E> {
 pub(crate) fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
     cases: &[Case<I, V, E>],
     word: Word,
-    subject: impl Fn(I) -> Result<V, E>,
+    mut subject: impl FnMut(I) -> Result<V, E>,
 ) {
     assert!(
         cases.iter().any(|case| case.word == word),
@@ -12511,7 +12511,7 @@ pub(crate) struct Case<I, V, E> {
 pub(crate) fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
     cases: &[Case<I, V, E>],
     word: Word,
-    subject: impl Fn(I) -> Result<V, E>,
+    mut subject: impl FnMut(I) -> Result<V, E>,
 ) {
     assert!(
         cases.iter().any(|case| case.word == word),

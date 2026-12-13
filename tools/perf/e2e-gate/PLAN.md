@@ -4,6 +4,12 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Provider test scaffolding
+
+The full TM 0.1.4 scan through [#819](https://github.com/idiomatic-sh/idiomatic/pull/819) reproduced all 12,819 findings across 24 crates with 98 suppressions. There were zero fingerprint additions or removals against the [#815 inventory](specs/inventory.md). PRs #815 through #819 are open with checks running. The two previously failing Tastemaker scaffold tests passed on the new #815 head.
+
+In a fresh language scaffold the adapter and fake both missed the shared test. The revised [templates](specs/language.md#shared-syntax-behavior) emitted both calls. Removing them brought back both port findings. Four isolated Rust tests passed with the example slots filled against test stand-ins. The unfilled provider still has 320 findings, including required input slots. The proof concerns the shared syntax checker only. Opus reviewed the changes.
+
 ### Complete regression measurements
 
 [Worker attribution](https://github.com/idiomatic-sh/idiomatic/pull/818) is published. The timing check now fails when an inner point disappears even if its enclosing operation can still be compared. Moving a capture preserves that obligation. A changed positive call count is allowed, though that point is only timed against an equivalent workload.

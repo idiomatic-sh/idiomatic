@@ -5,6 +5,8 @@ content = '''
 //! Check the injected test writer and fixture tree.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::syntax::fixtures::contract::check;
+use super::SyntaxFake;
 
 type Input = compile_error!("TM: specify the fixture input type");
 type Value = compile_error!("TM: specify the expected result type");
@@ -26,6 +28,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn passes_contract() {
+    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
+    let mut subject = SyntaxFake::new(writer);
+    check(&mut subject);
 }
 {% else -%}
 //! The `syntax` port's fake runs the port's contract.
