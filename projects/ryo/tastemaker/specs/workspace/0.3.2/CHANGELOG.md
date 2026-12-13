@@ -1,4 +1,8 @@
-# 0.3.1
+## 0.3.2
+
+Recognize concrete factory, port and use case implementations by role.
+
+## 0.3.1
 
 Check inferred collaborators in trait signatures and implementations.
 

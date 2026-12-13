@@ -1,0 +1,154 @@
+description = "Select implementations of injected roles at composition roots."
+why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. Compare written type names and direct import aliases across the placement. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+
+query = '''
+param roles: set<string>;
+param roots: set<string>;
+param constructors: set<string>;
+let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let nodes = select id, kind, file from "syntax-tree" where text = "";
+let declarations = select id from nodes where kind = "impl";
+let test-impls = axis(from=tests, relation="syntax-child", direction=descendant, domain=declarations);
+let non-test-modules = antijoin(left=declarations, right=test-impls, left-on=["id"], right-on=["related"]);
+let impls = antijoin(left=non-test-modules, right=tests, left-on=["id"], right-on=["id"]);
+let parts = select l.id as impl, r.child as child, r.ordinal as pos from impls as l join "syntax-child" as r on l.id = r.parent;
+let headers = select l.impl as impl, l.pos as pos, r.id as ty from parts as l join nodes as r on l.child = r.id where r.kind = "path-type";
+let paths = select l.impl as impl, l.pos as pos, r.child as id from headers as l join "syntax-child" as r on l.ty = r.parent;
+let written = select l.impl as impl, l.pos as pos, r.file as file, r.target as target from paths as l join "reference" as r on l.id = r.occurrence;
+let imports = select file, binding, target from "static-import";
+let renamed = select l.impl as impl, l.pos as pos, l.file as file, r.target as target from written as l join imports as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=written, right=renamed, left-on=["impl","pos"], right-on=["impl","pos"]);
+let resolved = union(left=direct, right=renamed);
+let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
+let earlier = select l.impl as impl, l.pos as pos from names as l join names as r on l.impl = r.impl where l.pos < r.pos;
+let owners = antijoin(left=names, right=earlier, left-on=["impl","pos"], right-on=["impl","pos"]);
+let links = select l.impl as impl, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and glob_any(l.leaf, $roles) and not glob_any(r.leaf, "{Arc,Box,Rc}");
+let params = select l.impl as impl, r.child as id from parts as l join "syntax-child" as r on l.child = r.parent;
+let generics = select l.impl as impl, r.id as id from params as l join nodes as r on l.id = r.id where r.kind = "type-param";
+let labels = select l.impl as impl, r.child as id from generics as l join "syntax-child" as r on l.id = r.parent;
+let identifiers = select l.impl as impl, r.id as id from labels as l join nodes as r on l.id = r.id where r.kind = "name";
+let words = select l.impl as impl, r.child as id from identifiers as l join "syntax-child" as r on l.id = r.parent;
+let variables = select l.impl as impl, r.text as leaf from words as l join "syntax-tree" as r on l.id = r.id;
+let implementations = antijoin(left=links, right=variables, left-on=["impl","leaf"], right-on=["impl","leaf"]);
+let selected = select leaf from implementations;
+
+let expressions = select id from nodes where glob_any(kind, "{path-expr,record-expr}") and not glob_any(file, $roots);
+let uses = select l.child as id from "syntax-child" as l join expressions as r on l.parent = r.id;
+let refs = select l.occurrence as id, l.file as file, l.span as span, l.target as target from "reference" as l join uses as r on l.occurrence = r.id;
+let assoc = capture(from=refs, path="target", pattern="{*owner}::{method}", captures=["owner","method"]);
+let calls = select id, file, span, owner as target from assoc where glob_any(method, $constructors);
+let default-paths = select id from refs where glob_any(target, "{Default::default,*::Default::default}");
+let default-exprs = select l.parent as id from "syntax-child" as l join default-paths as r on l.child = r.id;
+let default-calls = select l.parent as id from "syntax-child" as l join default-exprs as r on l.child = r.id;
+let initializers = select l.parent as id from "syntax-child" as l join default-calls as r on l.child = r.id;
+let assignments = select l.id as id from initializers as l join "syntax-tree" as r on l.id = r.id where r.kind = "let-stmt";
+let type-refs = select occurrence as id, file, span, target from "reference";
+let annotation-nodes = select l.child as id from "syntax-child" as l join assignments as r on l.parent = r.id;
+let annotation-types = select l.id as id from annotation-nodes as l join "syntax-tree" as r on l.id = r.id where r.kind = "path-type";
+let annotations = select l.child as related from "syntax-child" as l join annotation-types as r on l.parent = r.id;
+let inferred = select r.id as id, r.file as file, r.span as span, r.target as target from annotations as l join type-refs as r on l.related = r.id;
+let concrete-paths = union(left=refs, right=calls);
+let values = union(left=concrete-paths, right=inferred);
+let aliases = select l.id as id, l.file as file, l.span as span, r.target as target from values as l join imports as r on l.file = r.file and l.target = r.binding;
+let original = antijoin(left=values, right=aliases, left-on=["id"], right-on=["id"]);
+let concrete = union(left=original, right=aliases);
+let leaves = replace(from=concrete, text="target", pattern="^.*::", replacement="", output="leaf");
+let candidates = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let testing = axis(from=tests, relation="syntax-child", direction=descendant, domain=candidates);
+let production = antijoin(left=candidates, right=testing, left-on=["id"], right-on=["related"]);
+let contained = axis(from=impls, relation="syntax-child", direction=descendant, domain=production);
+let local = select l.related as id, r.leaf as leaf from contained as l join owners as r on l.id = r.impl;
+let findings = antijoin(left=production, right=local, left-on=["id","leaf"], right-on=["id","leaf"]);
+emit findings subject "file" key("span");
+'''
+
+[params.roles]
+type = "set<string>"
+description = "Trait names or glob patterns for collaborator roles."
+
+[params.roots]
+type = "set<string>"
+description = "Files that may choose implementations. Their declarations still identify collaborators."
+
+[params.constructors]
+type = "set<string>"
+description = "Associated functions that construct an implementation."
+
+[diagnostic]
+primary = "span"
+message = "concrete role implementation `{leaf}` selected outside composition"
+help = "Supply the implementation at composition and inject it through its trait."
+
+[given]
+include = ["crates/**/src/**/*.rs"]
+params = { roles = ["*Factory", "*Port", "*UseCase"], roots = ["**/composition.rs", "**/factory.rs"], constructors = ["new", "default", "from_parts"] }
+
+[[scenarios]]
+id = "unregistered-implementations"
+scenario = "A provider's trait identifies an arbitrary name across crates, including renamed imports on both sides."
+given.files.'crates/provider/src/service.rs' = '''
+use ports::SnapshotFactory as Create;
+impl<T> Create for Spool<T> {}
+impl crate::ClockPort for Wall {}
+impl LoadUseCase for Restore {}
+'''
+given.files.'crates/consumer/src/service.rs' = '''
+use provider::Spool as Pending;
+fn run() {
+    let _ = Pending::<K>::new(kit);
+    let _ = provider::Spool::from_parts(parts);
+    let _ = Wall;
+    let _ = Restore { clock };
+    let pending: Pending<K> = Default::default();
+}
+'''
+then.findings = [
+  { path = "crates/consumer/src/service.rs", line = 3 },
+  { path = "crates/consumer/src/service.rs", line = 4 },
+  { path = "crates/consumer/src/service.rs", line = 5 },
+  { path = "crates/consumer/src/service.rs", line = 6 },
+  { path = "crates/consumer/src/service.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "declarations-at-root"
+scenario = "A root can define and select a collaborator. The same implementation cannot be selected by operations."
+given.files.'crates/edge/src/composition.rs' = '''
+impl ReaderFactory for Local {}
+fn build() { Local::new(); }
+'''
+given.files.'crates/edge/src/service.rs' = 'fn run() { Local::default(); }'
+then.findings = [{ path = "crates/edge/src/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "owner-and-data"
+scenario = "An implementation can construct itself and ordinary data. Conditional test code neither defines a production role nor selects one."
+given.files.'crates/store/src/service.rs' = '''
+impl<T> Pool<T> { fn new(input: T) -> Self { Pool(input) } }
+impl<T> ScratchFactory for Pool<T> { fn worker(&self) { Scratch::new(); } }
+impl Tables for Scratch {}
+#[cfg(test)]
+impl MockPort for Sample {}
+fn example() { Sample::new(); }
+#[cfg(test)]
+fn test() { Pool::new(input); }
+'''
+given.files.'crates/store/src/factory.rs' = 'fn build() { Pool::new(input); }'
+then.findings = []
+
+[[scenarios]]
+id = "forwarding"
+scenario = "A forwarding implementation cannot turn ordinary ownership wrappers or generic parameters into concrete adapters."
+given.files.'crates/provider/src/service.rs' = '''
+use std::sync::Arc as Shared;
+impl<T: ClockPort + ?Sized> ClockPort for Shared<T> {}
+impl<T: ClockPort + ?Sized> ClockPort for Box<T> {}
+impl<T: ClockPort + ?Sized> ClockPort for std::rc::Rc<T> {}
+impl<T: Support> ClockPort for T {}
+'''
+given.files.'crates/consumer/src/service.rs' = '''
+fn use_data() {
+    let data = Arc::new(Box::new(Rc::new(T::new())));
+}
+'''
+then.findings = []

@@ -10,6 +10,7 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
+  { rule = "idiomatic.arch/role-construction-at-root@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { roles = ["*Factory", "*Port", "*UseCase"], roots = ["crates/languages/adapters/*/src/lib.rs", "**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs"], constructors = ["new", "default", "from_parts"] }, description = "Discover concrete factories, ports and use cases from their trait implementations across the workspace." },
   { alias = "non-provider-library", rule = "idiomatic.arch/component-construction-at-root@0.1.0", include = ["crates/**/src/lib.rs"], exclude = ["crates/languages/adapters/*/src/lib.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"], constructors = ["new", "default", "from_parts"] }, description = "Language registration assembles a provider with the caller’s kit. Other library modules expose the product API." },
   { alias = "inherited-provider-kit", rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.0", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/composition.rs", "crates/**/src/**/connections.rs"], exclude = ["crates/edges/**", "**/fixtures/**", "**/*_test/**"], params = { concrete-implementers = ["idiomatic_instrumentation::Off", "instrumentation::Off"] }, description = "Nested builders inherit the process kit even when they create local workers." },
   { alias = "implementation-operations", rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["crates/**/src/**/use_case.rs", "crates/**/src/**/adapter.rs", "crates/**/src/**/collections/**/item.rs"], exclude = ["crates/**/src/**/fixtures/**", "crates/kernel/relations/src/catalog/collections/relations/*/item.rs", "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs"], description = "A trait implementation on a role must not sit beside an exposed free-function or inherent bypass." },
@@ -375,3 +376,52 @@ then.findings = [
   { rule = "idiomatic.arch/no-concrete-collaborator-in-core", path = "crates/languages/adapters/demo/src/outbound/syntax/factory.rs", line = 1 },
   { rule = "idiomatic.arch/component-construction-at-root", path = "crates/kernel/demo/src/lib.rs", line = 1 },
 ]
+
+[[scenarios]]
+id = "factory-selection"
+scenario = "A worker cannot construct the run-wide factory directly or through an import alias. A new port implementation follows the same rule."
+given.files.'crates/kernel/table/adapters/store/src/tables/concepts/stores/service.rs' = 'impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {}'
+given.files.'crates/workflows/query/src/outbound/cache/adapters/local/adapter.rs' = 'impl CachePort for LocalCache {}'
+given.files.'crates/engine/src/scan/service.rs' = '''
+use ryo_store::Stores as Local;
+fn run() {
+    let _ = Stores::new(pool, kit);
+    let _ = Local::new(pool, kit);
+    let _ = ryo_store::Stores::new(pool, kit);
+    let _ = LocalCache::default();
+}
+'''
+then.only = ["idiomatic.arch/role-construction-at-root"]
+then.findings = [
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 3 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 4 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 5 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "worker-scratch"
+scenario = "Composition supplies the factory. The factory creates a worker store, and operations borrow worker-local tables as data."
+given.files.'crates/edges/sdk/src/resources/query/run/composition.rs' = 'fn build() { ScanService::new(Stores::new(pool, kit)); }'
+given.files.'crates/kernel/table/adapters/store/src/tables/concepts/stores/service.rs' = '''
+impl<P, I> Stores<P, I> {
+    fn shared(pool: P, instruments: I) -> Self { Stores::new(pool, instruments) }
+    fn new(pool: P, instruments: I) -> Self { Self { pool, instruments } }
+}
+impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {
+    type Store = Store<P, I>;
+    fn worker(&self, share: WorkerShare) -> Self::Store {
+        Store::from_parts(self.pool.for_share(share), self.instruments.clone())
+    }
+}
+'''
+given.files.'crates/engine/src/scan/service.rs' = '''
+struct ScanService<F>(F);
+impl<F: StoreFactory> ScanService<F> {
+    fn new(stores: F) -> Self { Self(stores) }
+    fn run(&self, share: WorkerShare) { self.visit(&mut self.0.worker(share)); }
+    fn visit<S: Tables>(&self, scratch: &mut S) {}
+}
+'''
+then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root"]
+then.findings = []
