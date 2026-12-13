@@ -423,7 +423,7 @@ impl<F: StoreFactory> ScanService<F> {
     fn visit<S: Tables>(&self, scratch: &mut S) {}
 }
 '''
-then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root"]
+then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root", "idiomatic.arch/no-collaborator-params"]
 then.findings = []
 
 [[scenarios]]

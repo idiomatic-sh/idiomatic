@@ -1,6 +1,6 @@
 ---
 name: interface-ownership
-description: Design or review Ryo component boundaries, Rust traits, dependency inversion, constructor injection and composition roots.
+description: Decide where data, operations and policy belong across Rust boundaries. Review Ryo traits, dependency inversion, constructor injection and composition roots.
 ---
 
 # Interface ownership
