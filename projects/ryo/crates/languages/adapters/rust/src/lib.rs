@@ -12,7 +12,7 @@ pub use types::RustPoint;
 use crate::domain::conditions::service::ConditionsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fact_extraction::interface::ExtractNote as _;
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
+use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
@@ -59,12 +59,11 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     RustMentions<I>,
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
-    FieldsService,
+    FieldsService<I, domain::labels::service::LabelsService>,
     domain::file_view::service::FileViewService,
     ryo_language::ConnectionService,
     domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
-    domain::fields::types::FieldClassifier<I>,
 >;
 /// Macro mention readers for one worker.
 type RustMentions<I> = domain::mention::service::MentionService<
@@ -346,11 +345,10 @@ where
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
             files: domain::file_view::service::FileViewService,
             connection: ryo_language::ConnectionService,
             model: domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
+            fields: FieldsService::new(domain::labels::service::LabelsService, instruments.clone()),
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),

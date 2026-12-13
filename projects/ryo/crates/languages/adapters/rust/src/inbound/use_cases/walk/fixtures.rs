@@ -1,7 +1,7 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
+use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -38,7 +38,6 @@ pub(crate) fn declining_walk() -> impl WalkUseCase {
             language: DeclineFiles,
             builders: selected.builders,
             expansion_marks: selected.expansion_marks,
-            roles: selected.roles,
             files: selected.files,
             connection: selected.connection,
             model: selected.model,
@@ -94,11 +93,13 @@ where
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
             files: crate::domain::file_view::service::FileViewService,
             connection: ryo_language::ConnectionService,
             model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
+            fields: FieldsService::new(
+                crate::domain::labels::service::LabelsService,
+                instruments.clone(),
+            ),
             mentions: crate::mentions(instruments.clone()),
             shapes: crate::rust_shapes(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
@@ -133,11 +134,10 @@ pub(crate) fn failing_walk()
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
             files: crate::domain::file_view::service::FileViewService,
             connection: ryo_language::ConnectionService,
             model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(QuietKit),
+            fields: FieldsService::new(crate::domain::labels::service::LabelsService, QuietKit),
             mentions: crate::mentions(QuietKit),
             shapes: crate::rust_shapes(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),

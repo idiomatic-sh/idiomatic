@@ -14,10 +14,3 @@ pub(crate) struct WrittenFieldTree<'a, I> {
     /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
     pub(crate) token_bits: &'a [TokenBitWord],
 }
-
-/// Assigns grammar roles across a single written file.
-#[derive(Debug)]
-pub(crate) struct FieldClassifier<I> {
-    /// Instruments bound at provider construction.
-    pub(crate) instruments: I,
-}

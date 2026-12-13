@@ -1,7 +1,7 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
 use crate::domain::conditions::service::ConditionsService;
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
+use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::service::LinksService;
 use crate::domain::package_index::{
@@ -174,11 +174,13 @@ where
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
             files: crate::domain::file_view::service::FileViewService,
             connection: ryo_language::ConnectionService,
             model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
+            fields: FieldsService::new(
+                crate::domain::labels::service::LabelsService,
+                instruments.clone(),
+            ),
             mentions: crate::mentions(instruments.clone()),
             shapes: crate::rust_shapes(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),

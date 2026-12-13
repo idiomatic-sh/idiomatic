@@ -238,7 +238,7 @@ impl<I: Instruments> Output for DirectSink<'_, '_, I> {
     }
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
+impl<S, N, I, F, H, M, B, X, R, V, C, D, L> WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>
 where
     I: Instruments,
     B: ryo_language::Builders,
@@ -269,7 +269,7 @@ where
             }
             let kind = tree.kind_of(pos);
             let span = tree.span_of(pos);
-            if self.roles.leaf_at(token_bits, pos) == Leaf::Token {
+            if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
                 match tree.property_of(pos, PropertyId::from(0_u16)) {
                     PropertyText::Recorded(decoded) => {
                         self.builders.decoded_token(
@@ -305,8 +305,8 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>, I, H>
+impl<S, N, I, F, H, M, B, X, R, V, C, D, L>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>, I, H>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
@@ -392,7 +392,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>
 where
     I: Instruments,
 {
@@ -400,8 +400,6 @@ where
     pub(crate) builders: B,
     /// Attaches macro origins to replayed elements.
     pub(crate) expansion_marks: X,
-    /// Distinguishes tokens from syntax nodes.
-    pub(crate) roles: R,
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
     /// Exposes facts to the visitor.
@@ -413,7 +411,7 @@ where
     /// Prepares the structural index on demand.
     pub(crate) shapes: H,
     /// Assigns grammar roles once the complete tree is available.
-    pub(crate) fields: A,
+    pub(crate) fields: R,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Syntax parser adapter.
@@ -424,8 +422,8 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> WalkUseCase
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, C, D, L> WalkUseCase
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
@@ -434,7 +432,6 @@ where
     C: ryo_language::Connection + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
-    A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,

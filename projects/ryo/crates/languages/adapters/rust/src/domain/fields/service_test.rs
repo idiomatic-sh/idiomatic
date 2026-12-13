@@ -44,9 +44,10 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
+            let fields = FieldsService::new(LabelsService, crate::fixtures::contract::QuietKit);
             let has_name = ElementReadsService
                 .positions(&elements)
-                .any(|pos| FieldsService.field_of(&tree, pos) == Field::Name);
+                .any(|pos| fields.field_of(&tree, pos) == Field::Name);
             let label = <&str>::from(LabelsService.field_name(Field::Name));
             let status = if has_name { "found" } else { "missing" };
             Box::leak(format!("{label},{status}").into_boxed_str())
