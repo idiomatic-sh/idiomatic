@@ -128,7 +128,7 @@ impl super::interface::NodeCells for SwappedCells {
     }
 }
 
-/// A single selected role with a nonstandard field code.
+/// A small vocabulary with an identifier at code one.
 #[derive(Clone, Copy)]
 struct SelectedLabels;
 
@@ -137,25 +137,47 @@ impl crate::domain::labels::interface::Labels for SelectedLabels {
     type Vocabulary<I: ryo_language::Instruments> =
         crate::domain::labels::types::OrderedFields<I, Self>;
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        assert_eq!(field, Field::Id);
-        ryo_language::FieldCode::from(3_u16)
+        ryo_language::FieldCode::from(u16::from(field == Field::Id))
     }
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
-        assert_eq!(field, Field::Id);
-        ryo_language::NameText::from("selected-id")
+        ryo_language::NameText::from(if field == Field::Id {
+            "selected-id"
+        } else {
+            "none"
+        })
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        std::iter::once(Field::Id)
+        [Field::None, Field::Id].into_iter()
     }
 }
 
 /// Verify key validation, row projection and token labels against the selected dependencies.
 fn projections() {
     use super::interface::{NodeIdentity as _, NodePositions as _, NodeRows as _};
+    use crate::domain::labels::{interface::OrderedFieldNames as _, types::OrderedFields};
     use ryo_language::{CellWord, FileId};
-    let reader = super::service::NodeService::new(SwappedCells, SelectedLabels);
-    assert_eq!(u16::from(reader.field_code(Field::Id)), 3);
+    let labels = SelectedLabels;
+    let reader = super::service::NodeService::new(SwappedCells, labels);
+    let vocabulary = OrderedFields {
+        labels,
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .names();
     with_file("x = 1\n", &mut |file| {
+        let name = file
+            .nodes
+            .iter()
+            .copied()
+            .find(|node| matches!(node, AnyNodeRef::ExprName(_)))
+            .expect("assignment target");
+        let field = reader.token_field(name, TokenKind::Identifier, Token::Name);
+        assert_eq!(field, Field::Id);
+        let code = u16::from(reader.field_code(field));
+        assert_eq!(code, 1);
+        assert_eq!(
+            vocabulary.0.get(usize::from(code)),
+            Some(&ryo_language::NameText::from("selected-id"))
+        );
         let position = Position::from(1_u32);
         let id = reader.node_cell(file, position);
         assert_eq!(u64::from(id), 1_u64 << 32_u32);

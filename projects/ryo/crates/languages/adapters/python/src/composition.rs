@@ -28,7 +28,18 @@ use domain::numeric_literals::service::NumericLiteralsService;
 use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
 use domain::unresolved_names::service::UnresolvedNamesService;
-use ryo_language::Instruments;
+use ryo_language::{Cells as _, FileId, Instruments, NodeId, Position};
+
+impl domain::node::interface::NodeCells for ryo_language::CellsService {
+    fn encode_node(&self, file: FileId, position: Position) -> NodeId {
+        self.node_id(file, position)
+    }
+
+    fn decode_position(&self, node: NodeId) -> Position {
+        self.node_position(node)
+    }
+}
+
 /// Token traversal and row projection for the selected vocabulary.
 type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
     I,

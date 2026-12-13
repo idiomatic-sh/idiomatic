@@ -5,7 +5,6 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::interface::Syntax;
-use crate::domain::syntax::service::kind_of;
 use ryo_language::TreeRead as _;
 
 use super::interface::ExpressionTypes;
@@ -70,7 +69,7 @@ impl<
         found: &Resolution,
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     ) {
-        if self.syntax.category_of(kind_of((file.table).kind_of(id))) != Category::Expression {
+        if self.syntax.category_of(file.table.kind_of(id)) != Category::Expression {
             return;
         }
         let mut write = |resolution: ryo_language::NameText<'static>,

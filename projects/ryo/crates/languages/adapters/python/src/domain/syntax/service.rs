@@ -20,8 +20,8 @@ impl SyntaxService {
 }
 
 impl Syntax for SyntaxService {
-    fn category_of(&self, kind: Kind) -> Category {
-        match kind {
+    fn category_of(&self, bits: ryo_language::KindBits) -> Category {
+        match kind_of(bits) {
             Kind::Node(each) => Category::from(each),
             Kind::Token(_) | Kind::Extra(_) => Category::Other,
         }

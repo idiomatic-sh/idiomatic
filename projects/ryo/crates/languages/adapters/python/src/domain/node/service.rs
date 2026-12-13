@@ -19,7 +19,7 @@ use ruff_python_ast::visitor::source_order::{
 };
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement};
 use ryo_language::{
-    ByteSpan, CellWord, Cells, Count, Dictionary, FieldCode, FileId, Intern as _, NameText, NodeId,
+    ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, Intern as _, NameText, NodeId,
     Offset, Position, Symbol, TextBytes, TreeRead as _,
 };
 
@@ -59,16 +59,6 @@ impl<C: NodeCells, L: Labels> NodeService<C, L> {
     /// Bind file identity and field projections to the same parser traversal.
     pub(crate) const fn new(cells: C, labels: L) -> Self {
         Self { cells, labels }
-    }
-}
-
-impl<C: Cells> NodeCells for C {
-    fn encode_node(&self, file: FileId, position: Position) -> NodeId {
-        self.node_id(file, position)
-    }
-
-    fn decode_position(&self, node: NodeId) -> Position {
-        self.node_position(node)
     }
 }
 

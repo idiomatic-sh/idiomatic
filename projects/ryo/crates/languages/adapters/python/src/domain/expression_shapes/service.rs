@@ -4,7 +4,6 @@ use super::interface::ExpressionShapes;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::interface::Syntax;
-use crate::domain::syntax::service::kind_of;
 use crate::domain::tokens::types::Token;
 use ryo_language::TreeRead as _;
 
@@ -40,8 +39,7 @@ impl<
         id: ryo_language::Position,
         class: ryo_language::Position,
     ) -> Option<ryo_language::ExpressionShapeRow> {
-        let expression =
-            self.syntax.category_of(kind_of(file.table.kind_of(id))) == Category::Expression;
+        let expression = self.syntax.category_of(file.table.kind_of(id)) == Category::Expression;
         expression.then(|| ryo_language::ExpressionShapeRow {
             id: self.nodes.node_cell(file, id),
             shape: self.nodes.node_cell(file, class),

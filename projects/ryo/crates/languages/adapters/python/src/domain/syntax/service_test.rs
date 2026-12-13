@@ -51,7 +51,7 @@ fn kinds_roundtrip() -> Value {
             return format!("duplicate kind bits for {kind:?}");
         }
         if matches!(kind, Kind::Token(_) | Kind::Extra(_))
-            && syntax.category_of(kind) != Category::Other
+            && syntax.category_of(bits) != Category::Other
         {
             return format!("non-node kind {kind:?} had non-Other category");
         }
@@ -72,8 +72,11 @@ fn succeeds() {
 struct ModuleExpression;
 
 impl super::interface::Syntax for ModuleExpression {
-    fn category_of(&self, kind: Kind) -> Category {
-        assert_eq!(kind, Kind::Node(crate::domain::nodes::types::Node::Module));
+    fn category_of(&self, bits: ryo_language::KindBits) -> Category {
+        assert_eq!(
+            bits,
+            kind_bits(Kind::Node(crate::domain::nodes::types::Node::Module))
+        );
         Category::Expression
     }
 }
