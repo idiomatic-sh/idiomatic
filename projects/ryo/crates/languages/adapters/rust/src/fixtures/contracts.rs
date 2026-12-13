@@ -26,6 +26,7 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
-pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
+pub(crate) fn project()
+-> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
     crate::build_project(QuietKit)
 }

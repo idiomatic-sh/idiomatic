@@ -14,6 +14,8 @@ use crate::domain::workspaces::types::Exclusion;
 enum Scenario {
     /// Keep only Cargo manifest paths among mixed inputs.
     Candidates,
+    /// Swapping the declaration reader changes the transitive membership.
+    Restricted,
     /// The workspace of a package below a workspace's directory.
     RootOfMember,
     /// The workspace a package says it is in.
@@ -79,6 +81,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         })
     };
     match scenario {
+        Scenario::Restricted => restricted_members(),
         Scenario::Candidates => {
             let inputs = [
                 "b/Cargo.toml",
@@ -148,6 +151,12 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("workspace_uses_the_selected_paths_and_declaration_reader"),
+        word: Word::Succeeds,
+        input: || Scenario::Restricted,
+        expect: Expect::Value("app/Cargo.toml"),
+    },
     Case {
         name: CaseName("workspace_candidates_keep_only_cargo_manifests_in_supply_order"),
         word: Word::Succeeds,
@@ -238,4 +247,40 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+/// Check both selectors on real workspace manifests.
+fn restricted_members() -> Result<Value, Failure> {
+    use super::fixtures::PATH_MEMBER;
+    use super::service::WorkspacesService;
+    use crate::domain::paths::service::PathsService;
+    use crate::fixtures::contract::QuietKit;
+    use crate::fixtures::project::{NoDeclarations, RestrictedPaths};
+    let path = |text: &str| RepoPath(text.into());
+    let restricted = WorkspacesService::new(
+        RestrictedPaths(PathsService),
+        crate::declarations(),
+        QuietKit,
+    );
+    assert!(
+        answering(FILES, |looking| restricted
+            .root_of(looking, &path("elsewhere/Cargo.toml")))
+        .is_none()
+    );
+    let root = path("Cargo.toml");
+    let standard = answering(PATH_MEMBER, |looking| {
+        crate::workspaces(QuietKit).members_of(looking, &root)
+    })?;
+    assert!(standard.members.contains(&path("helper/Cargo.toml")));
+    let reader = WorkspacesService::new(PathsService, NoDeclarations, QuietKit);
+    let found = answering(PATH_MEMBER, |looking| reader.members_of(looking, &root))?;
+    Ok(Box::leak(
+        found
+            .members
+            .into_iter()
+            .map(|member| member.0)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into_boxed_str(),
+    ))
 }

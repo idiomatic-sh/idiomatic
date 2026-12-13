@@ -410,6 +410,9 @@ fn subject(given: Input) -> Result<Value, Failure> {
         return unparsable_cargo_config();
     }
     let prepared = prepare_case(given);
+    if matches!(given, Given::Linked) {
+        verify_project_demands(&prepared)?;
+    }
     let contract = ryo_language::LinkedProject::new(
         use_case(prepared.held),
         crate::fixtures::contract::QuietKit,
@@ -468,4 +471,42 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+/// Request listing alone and then both linking and placement on the same worker.
+fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
+    use ryo_language::Relation;
+    use ryo_language::project::interface::ProjectUseCase as _;
+    let project = use_case(input.held.clone());
+    with_request(
+        &input.manifests,
+        &input.notes,
+        &input.files,
+        Relation::WorkspaceMember,
+        |request| {
+            let listing = project.resolve(request)?.derived;
+            assert_eq!(listing.placement.len(), 0);
+            assert_eq!(listing.analyzed.len(), 0);
+            let listed = listing.located.expect("the workspace was read").listed;
+            assert!(!listed.is_empty());
+            let wanted = [
+                Relation::SourceDependency,
+                Relation::FilePackage,
+                Relation::PackageDependency,
+            ];
+            let mixed = project
+                .resolve(&ryo_language::ProjectRequest {
+                    wanted: &wanted,
+                    ..*request
+                })?
+                .derived;
+            assert_ne!(mixed.placement.len(), 0);
+            assert_ne!(mixed.analyzed.len(), 0);
+            assert_eq!(
+                mixed.located.expect("the workspace was read").listed,
+                listed
+            );
+            Ok(())
+        },
+    )
 }

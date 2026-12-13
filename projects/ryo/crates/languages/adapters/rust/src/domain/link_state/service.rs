@@ -3,26 +3,27 @@
 
 use crate::domain::packages::types::{Located, Packages};
 use crate::domain::paths::types::RepoPath;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 /// Resolves manifest numbers using the reader's worker.
 #[derive(Debug)]
-pub(crate) struct LinkStateService<'i, I> {
+pub(crate) struct LinkStateService<I> {
     /// The provider's selected worker.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I> LinkStateService<'i, I> {
+impl<I: ryo_language::Instruments> LinkStateService<I> {
     /// Bind the worker that requested the relation.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateService<'_, I> {
+impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateService<I> {
     fn located_of(
         &self,
-        listed: &BTreeMap<RepoPath, ryo_language::FileId>,
-        packages: &Packages,
+        files: &[ryo_language::FilePath],
+        names: BTreeSet<RepoPath>,
+        packages: Packages,
     ) -> Located {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
@@ -30,9 +31,26 @@ impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateServ
                 stringify!(::),
                 stringify!(LinkStateService.located_of)
             )),
-            || Located {
-                packages: packages.clone(),
-                listed: listed.clone(),
+            || {
+                // Sorted names give unlisted manifests their stable suffix after the supplied files.
+                let mut next = files.len();
+                let listed = names
+                    .into_iter()
+                    .map(|name| {
+                        let index = files
+                            .binary_search_by(|file| file.as_ref().cmp(&*name.0))
+                            .unwrap_or_else(|_| {
+                                let assigned = next;
+                                next += 1;
+                                assigned
+                            });
+                        (
+                            name,
+                            ryo_language::FileId::from(u32::try_from(index).unwrap_or(u32::MAX)),
+                        )
+                    })
+                    .collect();
+                Located { packages, listed }
             },
         )
     }

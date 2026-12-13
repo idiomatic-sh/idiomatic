@@ -59,13 +59,14 @@ fn files() -> Vec<FilePath> {
         .collect()
 }
 
-fn numbers(files: &[FilePath]) -> std::collections::BTreeMap<RepoPath, ryo_language::FileId> {
-    crate::package_reader(crate::fixtures::contract::QuietKit).numbered(files, &declared())
+fn located(files: &[FilePath]) -> crate::domain::packages::types::Located {
+    let names =
+        crate::package_reader(crate::fixtures::contract::QuietKit).named_manifests(&declared());
+    LinkStateService::new(crate::fixtures::contract::QuietKit).located_of(files, names, declared())
 }
 
 fn listed() -> String {
-    let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&numbers(&files()), &declared());
+    let located = located(&files());
     format!(
         "{:?}",
         located
@@ -77,16 +78,11 @@ fn listed() -> String {
 }
 
 fn packages_declared() -> String {
-    (LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&numbers(&files()), &declared())
-        .packages
-        == declared())
-    .to_string()
+    (located(&files()).packages == declared()).to_string()
 }
 
 fn unlisted() -> String {
-    let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&numbers(&files()[..2]), &declared());
+    let located = located(&files()[..2]);
     format!(
         "{:?}",
         located

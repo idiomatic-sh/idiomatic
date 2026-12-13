@@ -388,26 +388,32 @@ where
 }
 
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
-fn build_project<I>(instruments: I) -> ProjectContract<impl ProjectPorts>
+fn build_project<I>(
+    instruments: I,
+) -> ProjectContract<impl ProjectPorts, impl domain::link_state::interface::LinkState>
 where
     I: Instruments,
 {
-    ProjectContract::new(RustProjectPorts {
-        indexer: package_index(instruments.clone()),
-        selector: CargoSelection::new(instruments.clone()),
-        paths: PathsService,
-        links: LinksService,
-        platforms: platform_batch(instruments.clone()),
-        context: ProjectContextService,
-        package_reader: package_reader(instruments.clone()),
-        merger: link_merger(instruments.clone()),
-        manifest: toml(instruments.clone()),
-        matching: globset(instruments.clone()),
-        scheduler: job_scheduler(instruments.clone()),
-        conditions: cargo_platform(instruments.clone()),
-        notes: postcard(instruments.clone()),
-        instruments,
-    })
+    let listing = domain::link_state::service::LinkStateService::new(instruments.clone());
+    ProjectContract::new(
+        RustProjectPorts {
+            indexer: package_index(instruments.clone()),
+            selector: CargoSelection::new(instruments.clone()),
+            paths: PathsService,
+            links: LinksService,
+            platforms: platform_batch(instruments.clone()),
+            context: ProjectContextService,
+            package_reader: package_reader(instruments.clone()),
+            merger: link_merger(instruments.clone()),
+            manifest: toml(instruments.clone()),
+            matching: globset(instruments.clone()),
+            scheduler: job_scheduler(instruments.clone()),
+            conditions: cargo_platform(instruments.clone()),
+            notes: postcard(instruments.clone()),
+            instruments,
+        },
+        listing,
+    )
 }
 
 /// The Rust language, composed over its ports: what an edge links to read Rust.

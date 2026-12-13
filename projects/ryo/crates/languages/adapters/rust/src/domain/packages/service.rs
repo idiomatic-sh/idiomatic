@@ -4,7 +4,7 @@
 use crate::domain::dependencies::types::Dependency;
 use crate::domain::rust_targets::types::Library;
 use crate::domain::workspaces::types::Exclusion;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
@@ -14,7 +14,6 @@ use super::types::{
 };
 
 use crate::domain::dependencies::types::{DeclaredDependency, Shared};
-use crate::domain::package_index::types::ListIndex;
 use crate::domain::paths::constants::{MANIFEST, SEPARATOR};
 
 use crate::domain::paths::types::Section;
@@ -243,33 +242,6 @@ impl<
                     .is_err()
             })
             .collect()
-    }
-
-    /// The number of each manifest the packages name: its place among the `files` the run lists, which are in the order of their paths,
-    /// or, for a manifest the run does not list, the place it has after them.
-    fn numbered(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &Packages,
-    ) -> BTreeMap<RepoPath, ryo_language::FileId> {
-        let number =
-            |at: ListIndex| ryo_language::FileId::from(u32::try_from(at.0).unwrap_or(u32::MAX));
-        let listed = self
-            .named_manifests(packages)
-            .into_iter()
-            .filter_map(|manifest| {
-                match files.binary_search_by(|each| each.as_ref().cmp(&*manifest.0)) {
-                    Ok(at) => Some((manifest, number(ListIndex(at)))),
-                    // The search answers where the manifest would go: the run does not list it.
-                    Err(_) => None,
-                }
-            });
-        let unlisted = self
-            .unlisted_among(files, packages)
-            .into_iter()
-            .enumerate()
-            .map(|(after, manifest)| (manifest, number(ListIndex(files.len() + after))));
-        listed.chain(unlisted).collect()
     }
 
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {

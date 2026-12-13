@@ -397,7 +397,7 @@ pub(crate) fn with_request<R>(
 /// The contract over a repository holding these files, read by the real manifest and matching adapters.
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
-) -> ProjectContract<impl ProjectPorts> {
+) -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
     let mut files: Vec<(String, String)> = held
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
@@ -405,23 +405,26 @@ pub(crate) fn use_case(
     for source in ["a/src/lib.rs", "a/src/b.rs", "a/src/c.rs"] {
         files.push((source.to_owned(), String::new()));
     }
-    ProjectContract::new(FakeProjectPorts {
-        indexer: crate::package_index(QuietKit),
-        selector: crate::CargoSelection::new(QuietKit),
-        paths: PathsService,
-        links: LinksService,
-        platforms: crate::platform_batch(QuietKit),
-        context: ProjectContextService,
-        package_reader: crate::package_reader(QuietKit),
-        merger: crate::link_merger(QuietKit),
-        manifest: toml(QuietKit),
-        files,
-        matching: globset(QuietKit),
-        scheduler: JobSchedulingFake,
-        conditions: cargo_platform(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    ProjectContract::new(
+        FakeProjectPorts {
+            indexer: crate::package_index(QuietKit),
+            selector: crate::CargoSelection::new(QuietKit),
+            paths: PathsService,
+            links: LinksService,
+            platforms: crate::platform_batch(QuietKit),
+            context: ProjectContextService,
+            package_reader: crate::package_reader(QuietKit),
+            merger: crate::link_merger(QuietKit),
+            manifest: toml(QuietKit),
+            files,
+            matching: globset(QuietKit),
+            scheduler: JobSchedulingFake,
+            conditions: cargo_platform(QuietKit),
+            notes: postcard(QuietKit),
+            instruments: QuietKit,
+        },
+        crate::domain::link_state::service::LinkStateService::new(QuietKit),
+    )
 }
 
 /// Repository supplied to a single project item reader.
@@ -595,4 +598,111 @@ where
             ),
         })
     })
+}
+
+/// Retain the repository layout but deny resolution of relative paths and pending answers.
+pub(crate) struct RestrictedPaths(pub(crate) PathsService);
+
+use crate::domain::paths::types::{
+    Asked, Entry, EntryName, Height, Lying, Ownership, Relative, RepoPath, Settlement,
+};
+impl crate::domain::paths::interface::Paths for RestrictedPaths {
+    type Selector<I: ryo_language::Instruments> = crate::domain::paths::types::ProjectSelector<I>;
+    fn present<T>(&self, section: Section<T>) -> Option<T> {
+        self.0.present(section)
+    }
+
+    fn directory_of(&self, path: &RepoPath) -> RepoPath {
+        self.0.directory_of(path)
+    }
+
+    fn name_of(&self, path: &RepoPath) -> EntryName {
+        self.0.name_of(path)
+    }
+
+    fn join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
+        None
+    }
+
+    fn written(&self, directory: &RepoPath, relative: &Relative) -> RepoPath {
+        self.0.written(directory, relative)
+    }
+
+    fn manifest_in(&self, directory: &RepoPath) -> RepoPath {
+        self.0.manifest_in(directory)
+    }
+
+    fn within(&self, path: &RepoPath, directory: &RepoPath) -> Lying {
+        self.0.within(path, directory)
+    }
+
+    fn stem(&self, file: &RepoPath) -> EntryName {
+        self.0.stem(file)
+    }
+
+    fn owns_directory(&self, file: &RepoPath) -> Ownership {
+        self.0.owns_directory(file)
+    }
+
+    fn lexical_join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
+        None
+    }
+
+    fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath {
+        self.0.found_above(directory, height, name)
+    }
+
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+    where
+        K: Ord + Clone,
+        V: Clone,
+    {
+        self.0.told(asked, key, pending)
+    }
+
+    fn settlement_of<K, V>(&self, asked: &Asked<K, V>) -> Settlement
+    where
+        K: Ord,
+    {
+        self.0.settlement_of(asked)
+    }
+
+    fn entries_among(
+        &self,
+        files: &[ryo_language::FilePath],
+        supplied: &[ryo_language::ManifestFile],
+        directory: &RepoPath,
+    ) -> Vec<Entry> {
+        self.0.entries_among(files, supplied, directory)
+    }
+
+    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, _: impl FnMut(&K) -> V)
+    where
+        K: Ord,
+    {
+        asked.wanted.clear();
+    }
+}
+
+/// A source that reports no dependencies for any manifest.
+pub(crate) struct NoDeclarations;
+
+impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations {
+    type Paths = ();
+    type Conditions = ();
+    fn new((): (), (): ()) -> Self {
+        Self
+    }
+    fn declared_of(
+        &self,
+        _directory: &RepoPath,
+        _manifest: &crate::domain::rust_targets::types::Manifest,
+        _shared: crate::domain::dependencies::types::Shared<'_>,
+        _platforms: &mut Asked<
+            crate::domain::rust_targets::types::Platform,
+            crate::domain::conditions::types::PlatformCondition,
+        >,
+    ) -> Vec<crate::domain::dependencies::types::DeclaredDependency> {
+        Vec::new()
+    }
 }

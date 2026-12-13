@@ -49,6 +49,18 @@ fn subject(scenario: Scenario) -> &'static str {
                 .seen
                 .insert(first.clone(), PlatformCondition("unix".into()));
             let _new = pending.wanted.insert(other.clone());
+            let mut restricted = Asked::default();
+            let _added = restricted.wanted.insert(other.clone());
+            super::types::PlatformBatch::new(
+                crate::fixtures::project::RestrictedPaths(
+                    crate::domain::paths::service::PathsService,
+                ),
+                crate::fixtures::contract::QuietKit,
+            )
+            .resolve(&mut restricted, |_| {
+                panic!("restricted paths discard platform requests")
+            });
+            assert!(restricted.wanted.is_empty() && restricted.seen.is_empty());
             let mut calls = 0_usize;
             let batch = crate::platform_batch(crate::fixtures::contract::QuietKit);
             for _ in 0..2 {

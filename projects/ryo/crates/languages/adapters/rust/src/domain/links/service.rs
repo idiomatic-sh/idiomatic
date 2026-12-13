@@ -10,8 +10,8 @@ use crate::domain::paths::interface::Paths;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
-    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkMerger, LinkRun, Linked, Packaged,
-    Placed, SourceDependencyLink, TargetRole, UnplacedLink,
+    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkMerger, LinkRun, Linked, Placed,
+    SourceDependencyLink, TargetRole, UnplacedLink,
 };
 
 use crate::domain::fact_notes::types::{Naming, Note};
@@ -262,15 +262,13 @@ impl<
     fn packaged_in(
         &self,
         files: &[FilePath],
-        packages: &Packages,
-        listed: BTreeMap<RepoPath, ryo_language::FileId>,
         indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Packaged {
+    ) -> Vec<Placed> {
         let crate::domain::package_index::types::IndexedProject {
             kept,
             owners: index,
         } = indexed;
-        let placed: Vec<Placed> = files
+        files
             .iter()
             .enumerate()
             .filter(|(_, file)| kept.contains(&RepoPath(file.as_ref().into())))
@@ -283,12 +281,7 @@ impl<
                     package: self.paths.manifest_in(directory),
                 })
             })
-            .collect();
-        Packaged {
-            files: placed,
-            listed,
-            refused: packages.refused.clone(),
-        }
+            .collect()
     }
 
     /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of

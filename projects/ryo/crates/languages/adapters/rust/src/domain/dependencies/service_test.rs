@@ -150,6 +150,17 @@ fn subject(scenario: Input) -> Value {
         }],
         ..Manifest::default()
     };
+    if matches!(scenario, Scenario::Inherited) {
+        verify_selection(
+            &directory,
+            &manifest,
+            Shared {
+                directory: &root,
+                dependencies: &workspace,
+                patches: &patches,
+            },
+        );
+    }
     let found = answering(&[], |looking| {
         crate::declarations().declared_of(
             &directory,
@@ -333,6 +344,12 @@ fn externs() -> Value {
             ..local
         },
     ];
+    let mut selected = Vec::new();
+    super::types::DependencyBatch::new(RenamedTargets, crate::fixtures::contract::QuietKit)
+        .visit_externs(&dependencies, &libraries, |_, _, _, name| {
+            selected.push(name.0);
+        });
+    assert_eq!(selected.join(", "), "library, alternate");
     let mut actual = Vec::new();
     crate::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
         &dependencies,
@@ -342,4 +359,43 @@ fn externs() -> Value {
         },
     );
     Box::leak(actual.join(", ").into_boxed_str())
+}
+
+/// Use a recognizable spelling for the default dependency condition.
+struct AlternateConditions;
+impl crate::domain::conditions::interface::Conditions for AlternateConditions {
+    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
+        crate::domain::conditions::types::PlatformBatch<I, P>;
+    fn unconditional(&self) -> crate::domain::conditions::types::PlatformCondition {
+        crate::domain::conditions::types::PlatformCondition("selected".into())
+    }
+}
+
+/// Give aliases a spelling independent of the package name.
+struct RenamedTargets;
+impl crate::domain::rust_targets::interface::RustTargets for RenamedTargets {
+    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
+        crate::domain::rust_targets::types::TargetBatch<I, P>;
+    type Discovery<P: crate::domain::paths::interface::Paths> =
+        crate::domain::rust_targets::types::TargetDiscovery<P>;
+    fn crate_name(&self, _: &PackageName) -> crate::domain::rust_targets::types::TargetName {
+        crate::domain::rust_targets::types::TargetName("alternate".into())
+    }
+}
+
+/// Verify both dependencies against the inherited path declaration.
+fn verify_selection(directory: &RepoPath, manifest: &Manifest, shared: Shared<'_>) {
+    let reader = super::types::DeclarationReader::new(
+        crate::fixtures::project::RestrictedPaths(crate::domain::paths::service::PathsService),
+        AlternateConditions,
+    );
+    let found = reader.declared_of(
+        directory,
+        manifest,
+        shared,
+        &mut crate::domain::paths::types::Asked::default(),
+    );
+    assert_eq!(found.len(), 1);
+    assert!(found[0].target.is_none());
+    assert_eq!(&*found[0].condition.0, "selected");
 }

@@ -8,7 +8,7 @@ use crate::domain::paths::interface::Paths;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Packaged, SourceDependencyLink};
+use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Placed, SourceDependencyLink};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleTree, Unfollowed};
 use crate::domain::package_index::types::{Index, ListIndex, Package};
@@ -71,10 +71,8 @@ pub(crate) trait MergeLinks {
     fn packaged_in(
         &self,
         files: &[FilePath],
-        packages: &Packages,
-        listed: BTreeMap<RepoPath, ryo_language::FileId>,
         indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Packaged;
+    ) -> Vec<Placed>;
 
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
