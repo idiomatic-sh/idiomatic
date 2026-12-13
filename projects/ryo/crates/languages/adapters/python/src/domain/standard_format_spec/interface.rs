@@ -4,6 +4,9 @@ use super::types::{FormatSpecText, NestedFields, StandardFormatTarget, StandardS
 
 /// The `standard_format_spec` concept interface.
 pub(crate) trait StandardFormatSpec: WriteFString {
+    /// Vocabulary shared by brace and f-string projections.
+    fn names(&self) -> &impl crate::domain::model_names::interface::ModelNames;
+
     /// The label of an outcome, as the relation names it.
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static>;
 

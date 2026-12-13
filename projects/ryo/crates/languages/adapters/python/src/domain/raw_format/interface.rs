@@ -8,11 +8,17 @@ use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 
 /// The `raw_format` concept interface.
-pub(crate) trait RawFormat {
-    /// Group fields by literal and preserve segment order and ordinal.
-    fn field_rows(
+pub(crate) trait RawFormat: Sized {
+    /// Field writer bound once to a file's lending stream.
+    type Writer<'a, S: SegmentStream>: WriteRawFields<'a, S, Self>
+    where
+        Self: 'a;
+    /// Recorder shared by the grammar and each bound writer.
+    fn instruments(&self) -> &impl ryo_language::Instruments;
+    /// Emit a fully parsed literal, keeping ordinals continuous across its tokens.
+    fn literal_fields(
         &self,
-        strings: impl SegmentStream,
+        segments: RawSegments<'_>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
@@ -37,4 +43,18 @@ pub(crate) trait RawFormat {
 pub(crate) trait SegmentStream {
     /// Borrow the next literal and its answers until the next advance.
     fn next_segments(&mut self) -> Option<RawSegments<'_>>;
+}
+
+/// Execute one file's raw-field projection over its bound stream.
+pub(crate) trait WriteRawFields<'a, S: SegmentStream, P: RawFormat> {
+    /// Bind the provider grammar and file-local stream without collecting its answers.
+    fn new(policy: &'a P, strings: S) -> Self;
+    /// Project the complete file or report a partial read.
+    fn field_rows(
+        &mut self,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        memo: &mut FixedWords,
+        rows: &mut impl Rows<RawFormatFieldRow>,
+    );
 }

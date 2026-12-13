@@ -150,6 +150,8 @@ fn module_flag_metadata() {
     };
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{Count, FieldCode, FileTrees as _, NameText, Offset, TreeWrite as _};
+    assert_eq!(MODULE_FUTURE_ANNOTATIONS_ENABLED, "enabled");
+    assert_eq!(MODULE_FUTURE_ANNOTATIONS_DISABLED, "disabled");
     let reader =
         AnnotationEvaluationService::new(crate::domain::node::service::NodeService, QuietKit);
     for (property, expected) in [

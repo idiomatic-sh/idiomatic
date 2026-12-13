@@ -21,6 +21,7 @@ pub(crate) fn walk() -> crate::ProviderWalk<
     impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
     impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
     crate::domain::model_names::service::ModelNamesService,
+    impl crate::domain::indent_region::interface::IndentRegion + Send + Sync,
 > {
     crate::build_walk(
         PythonParserSettings::default(),

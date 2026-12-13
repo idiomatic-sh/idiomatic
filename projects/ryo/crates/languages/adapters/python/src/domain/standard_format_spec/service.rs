@@ -61,6 +61,10 @@ impl<
     U: crate::domain::unresolved_names::interface::UnresolvedNames,
 > StandardFormatSpec for StandardFormatSpecService<I, N, F, L, W, U>
 {
+    fn names(&self) -> &impl crate::domain::model_names::interface::ModelNames {
+        &self.names
+    }
+
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static> {
         ryo_language::NameText::from(match outcome {
             StandardSpecOutcome::Recognized => RECOGNIZED,

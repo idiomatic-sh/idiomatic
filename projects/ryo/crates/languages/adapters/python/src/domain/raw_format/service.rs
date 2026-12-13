@@ -107,86 +107,108 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames, F: Fo
         quoted.get(width..end).map(RawFormatBody)
     }
 
-    fn field_rows(
+    type Writer<'a, S: SegmentStream>
+        = super::types::RawFieldWriter<'a, S, Self>
+    where
+        Self: 'a;
+
+    fn instruments(&self) -> &impl ryo_language::Instruments {
+        &self.instruments
+    }
+
+    fn literal_fields(
         &self,
-        mut strings: impl SegmentStream,
+        RawSegments { id, tokens, parses }: RawSegments<'_>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(POINT_FIELD_ROWS));
-        let source = self.source_whole(syntax);
+        let mut first_field = 0_usize;
+        for (segment_index, (token, parse_result)) in tokens.iter().zip(parses.iter()).enumerate() {
+            let Some(FormatParseResult::Parsed(segment_format)) = parse_result else {
+                continue;
+            };
+            for field in &segment_format.fields {
+                let mut buffer = [0_u8; 4];
+                let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
+                let among = first_field.saturating_add(field.ordinal.0);
+                rows.write(RawFormatFieldRow {
+                    id: self.nodes.node_cell(syntax, id),
+                    segment: self.nodes.node_cell(syntax, *token),
+                    segment_ordinal: ryo_language::Integer::from(
+                        i64::try_from(segment_index).unwrap_or(i64::MAX),
+                    ),
+                    ordinal: ryo_language::Integer::from(i64::try_from(among).unwrap_or(i64::MAX)),
+                    segment_field_ordinal: ryo_language::Integer::from(
+                        i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
+                    ),
+                    argument_kind: self.names.fixed_word(
+                        words,
+                        memo,
+                        self.format.argument_kind(&field.argument),
+                    ),
+                    mapping_key: self
+                        .nodes
+                        .word(words, self.format.mapping_key(&field.argument)),
+                    conversion: self
+                        .nodes
+                        .word(words, ryo_language::NameText::from(conversion)),
+                    width_mode: self.names.fixed_word(
+                        words,
+                        memo,
+                        self.format.quantity_mode(field.width),
+                    ),
+                    precision_mode: self.names.fixed_word(
+                        words,
+                        memo,
+                        self.format.quantity_mode(field.precision),
+                    ),
+                    file: syntax.file,
+                    span: self.nodes.span_at(syntax, *token),
+                    flags: self.names.fixed_word(
+                        words,
+                        memo,
+                        ryo_language::NameText::from(self.format.flag_text(field.flags).0),
+                    ),
+                });
+            }
+            first_field = first_field.saturating_add(segment_format.fields.len());
+        }
+    }
+}
+
+impl<'a, S: SegmentStream, P: RawFormat> super::interface::WriteRawFields<'a, S, P>
+    for super::types::RawFieldWriter<'a, S, P>
+{
+    fn new(policy: &'a P, strings: S) -> Self {
+        Self { policy, strings }
+    }
+    fn field_rows(
+        &mut self,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        memo: &mut FixedWords,
+        rows: &mut impl Rows<RawFormatFieldRow>,
+    ) {
+        use ryo_language::Instruments as _;
+        let kit = self.policy.instruments();
+        let mark = kit.enter(ryo_language::PointName::from(POINT_FIELD_ROWS));
+        let source = self.policy.source_whole(syntax);
         let mut whole = source;
-        while let Some(RawSegments { id, tokens, parses }) = strings.next_segments() {
-            if self.segments_whole(parses) == SyntaxCompleteness::Incomplete {
+        while let Some(segments) = self.strings.next_segments() {
+            if self.policy.segments_whole(segments.parses) == SyntaxCompleteness::Incomplete {
                 whole = SyntaxCompleteness::Incomplete;
                 continue;
             }
-            if source == SyntaxCompleteness::Incomplete {
-                continue;
-            }
-            let mut first_field = 0_usize;
-            for (segment_index, (token, parse_result)) in
-                tokens.iter().zip(parses.iter()).enumerate()
-            {
-                let Some(FormatParseResult::Parsed(segment_format)) = parse_result else {
-                    continue;
-                };
-                for field in &segment_format.fields {
-                    let mut buffer = [0_u8; 4];
-                    let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
-                    let among = first_field.saturating_add(field.ordinal.0);
-                    rows.write(RawFormatFieldRow {
-                        id: self.nodes.node_cell(syntax, id),
-                        segment: self.nodes.node_cell(syntax, *token),
-                        segment_ordinal: ryo_language::Integer::from(
-                            i64::try_from(segment_index).unwrap_or(i64::MAX),
-                        ),
-                        ordinal: ryo_language::Integer::from(
-                            i64::try_from(among).unwrap_or(i64::MAX),
-                        ),
-                        segment_field_ordinal: ryo_language::Integer::from(
-                            i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
-                        ),
-                        argument_kind: self.names.fixed_word(
-                            words,
-                            memo,
-                            self.format.argument_kind(&field.argument),
-                        ),
-                        mapping_key: self
-                            .nodes
-                            .word(words, self.format.mapping_key(&field.argument)),
-                        conversion: self
-                            .nodes
-                            .word(words, ryo_language::NameText::from(conversion)),
-                        width_mode: self.names.fixed_word(
-                            words,
-                            memo,
-                            self.format.quantity_mode(field.width),
-                        ),
-                        precision_mode: self.names.fixed_word(
-                            words,
-                            memo,
-                            self.format.quantity_mode(field.precision),
-                        ),
-                        file: syntax.file,
-                        span: self.nodes.span_at(syntax, *token),
-                        flags: self.names.fixed_word(
-                            words,
-                            memo,
-                            ryo_language::NameText::from(self.format.flag_text(field.flags).0),
-                        ),
-                    });
-                }
-                first_field = first_field.saturating_add(segment_format.fields.len());
+            if source == SyntaxCompleteness::Complete {
+                self.policy
+                    .literal_fields(segments, syntax, words, memo, rows);
             }
         }
         if whole == SyntaxCompleteness::Incomplete {
             rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
-        self.instruments.leave(mark, &[]);
+        kit.leave(mark, &[]);
     }
 }

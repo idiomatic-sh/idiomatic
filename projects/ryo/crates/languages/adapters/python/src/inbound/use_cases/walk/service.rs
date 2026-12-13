@@ -547,7 +547,6 @@ where
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatSpecificationReader {
-            names: self.ports.fills.readers().names(),
             port: &self.ports.brace_format,
             writer: &self.ports.format_spec,
         };

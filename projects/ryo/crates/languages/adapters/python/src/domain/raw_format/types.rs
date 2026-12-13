@@ -161,3 +161,11 @@ pub(crate) struct RawSegments<'a> {
     /// One answer per token, absent when its spelling was unavailable.
     pub(crate) parses: &'a [Option<crate::domain::format_syntax::types::FormatParseResult>],
 }
+
+/// One raw-field request with its provider policy and file-local lending stream.
+pub(crate) struct RawFieldWriter<'a, S, P> {
+    /// Grammar and recording kit selected by the root.
+    pub(crate) policy: &'a P,
+    /// Literals advanced only after the previous literal has been written.
+    pub(crate) strings: S,
+}

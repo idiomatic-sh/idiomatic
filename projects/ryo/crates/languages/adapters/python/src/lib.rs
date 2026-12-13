@@ -367,7 +367,7 @@ where
 }
 
 /// Concrete worker graph selected for Python at the provider root.
-type ProviderWalk<I, S, N, B, F, L, R, A, W> = PythonWalk<
+type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
     WalkPorts<
         S,
         N,
@@ -386,24 +386,9 @@ type ProviderWalk<I, S, N, B, F, L, R, A, W> = PythonWalk<
             W,
         >,
         FormatSpec<I, W>,
-        Indentation<I, W>,
+        J,
     >,
 >;
-/// Token traversal and row projection for the selected vocabulary.
-type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
-    I,
-    NodeService,
-    domain::token_links::service::TokenLinksService<I, NodeService, W>,
->;
-
-/// Named indentation projection over the same physical layout policy.
-type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
-    I,
-    Layout<I, W>,
-    NodeService,
-    ryo_language::CellsService,
->;
-
 /// The selected percent-format projection.
 type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
 
@@ -423,6 +408,7 @@ fn build_walk<I, W>(
     impl KeyedRows + Send + Sync,
     impl StringAnnotations + Send + Sync,
     W,
+    impl domain::indent_region::interface::IndentRegion + Send + Sync,
 >
 where
     I: Instruments,

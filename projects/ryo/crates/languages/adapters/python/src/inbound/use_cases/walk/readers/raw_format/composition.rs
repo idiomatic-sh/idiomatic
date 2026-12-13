@@ -6,7 +6,7 @@ use crate::domain::literal_facts::interface::LiteralFacts;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::node::interface::NodeIdentity;
 use crate::domain::node::interface::{NodeRows, NodeWords, SemanticNodes};
-use crate::domain::raw_format::interface::{RawFormat, SegmentStream};
+use crate::domain::raw_format::interface::{RawFormat, SegmentStream, WriteRawFields as _};
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
 
@@ -310,8 +310,7 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        self.policy.field_rows(
-            strings,
+        P::Writer::new(self.policy, strings).field_rows(
             &syntax,
             words,
             &mut file.model.words.get_mut().fixed,

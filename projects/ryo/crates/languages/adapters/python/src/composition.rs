@@ -1,5 +1,4 @@
 //! Syntax projections selected by the Python provider root.
-use super::{Indentation, Layout, Percent};
 use crate::domain;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::name_facts::service::NameFactsService;
@@ -8,6 +7,21 @@ use crate::domain::node::types::RowProjection;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::Instruments;
+
+/// Token traversal and row projection for the selected vocabulary.
+type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
+    I,
+    NodeService,
+    domain::token_links::service::TokenLinksService<I, NodeService, W>,
+>;
+
+/// Named indentation projection over the same physical layout policy.
+type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
+    I,
+    Layout<I, W>,
+    NodeService,
+    ryo_language::CellsService,
+>;
 
 /// Syntax and vocabulary for all row writers in a linked walk.
 fn projection<W>(names: W) -> RowProjection<NodeService, W> {
@@ -48,7 +62,10 @@ where
 }
 
 /// Bind decoded percent-format projection and grammar flags.
-pub(crate) fn format_syntax<I, W>(names: W, instruments: I) -> Percent<I, W>
+pub(crate) fn format_syntax<I, W>(
+    names: W,
+    instruments: I,
+) -> domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>
 where
     I: Instruments,
     W: ModelNames,

@@ -1,6 +1,6 @@
 //! Inject the brace grammar into a language fact reader, independently of lint call policy.
 use super::constants::PARTIAL_CAUSE;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::standard_format_spec::interface::StandardFormatSpec;
 
@@ -23,16 +23,14 @@ use crate::outbound::brace_format::interface::BraceFormatPort;
 use ryo_language::TreeRead as _;
 
 /// Reads the standard format specifications of whole string carriers through an injected brace port.
-pub(crate) struct FormatSpecificationReader<'p, B, S, W> {
-    /// Selected fixed vocabulary.
-    pub(crate) names: &'p W,
+pub(crate) struct FormatSpecificationReader<'p, B, S> {
     /// File-level interpolation analysis linked to this worker.
     pub(crate) writer: &'p S,
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
 }
 
-impl<B, S: StandardFormatSpec, W: ModelNames> FormatSpecificationReader<'_, B, S, W>
+impl<B, S: StandardFormatSpec> FormatSpecificationReader<'_, B, S>
 where
     B: BraceFormatPort,
 {
@@ -55,7 +53,7 @@ where
             port: self.port,
             literals: file.literals,
             nodes: file.nodes,
-            names: self.names,
+            names: self.writer.names(),
         };
         brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
             if kind_of((syntax.table).kind_of(id)) != Kind::Node(Node::Constant) {
@@ -77,9 +75,9 @@ where
                     ordinal: ryo_language::Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
                     parent_ordinal: parent_ordinal(&field.context),
                     origin: file.nodes.node_cell(&syntax, id),
-                    source_kind: self.names.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
+                    source_kind: self.writer.names().fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
                     value: file.nodes.word(words, ryo_language::NameText::from(spec.0.as_ref())),
-                    outcome: self.names.fixed_word(words, memo, self.writer.label(outcome)),
+                    outcome: self.writer.names().fixed_word(words, memo, self.writer.label(outcome)),
                     invalid_type: self.writer.invalid_type_word(words, outcome),
                     selector: file.nodes.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
                     conversion: self.writer.conversion_word(words, field.conversion),
