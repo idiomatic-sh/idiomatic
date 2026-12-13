@@ -1,6 +1,6 @@
 # 0.5.18
 
-Use OutboundPort for outbound interfaces, adapter implementations, and factory returns. Use ServicePort for local service contracts and check both roles with the shared naming rules.
+Use contract 0.8.7 and construct WalkUseCaseImpl and ProjectUseCaseImpl for every provider. Use OutboundPort for outbound interfaces, adapter implementations, and factory returns. Use ServicePort for local service contracts and check both roles with the shared naming rules.
 
 # 0.5.17
 

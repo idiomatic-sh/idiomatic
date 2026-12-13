@@ -5,8 +5,8 @@ specs = [
   { alias = "file-recognition", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/language"], params = { item-trait = [], implements = [], contracts = [] }, description = "Each provider owns path classification behind its LanguageServicePort interface." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::FillItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.10", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
-  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.6", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
-  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.6", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
+  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
+  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "src/outbound/syntax/adapters/{library}/writer.rs", count = { min = 0 }, description = "Optional parser-library traversal and serialization, owned by the syntax adapter and using its schemas and plain types." },
@@ -1348,7 +1348,7 @@ files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
 use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -1363,6 +1363,19 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
@@ -1373,7 +1386,7 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -1547,7 +1560,7 @@ pub(crate) mod outbound;
 mod domain;
 
 /// Compose the syntax port and file walk once for either entry point.
-fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::DemoWalk<
+fn build_walk<I>(instruments: I) -> crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl<
     crate::inbound::use_cases::walk::use_case::WalkPorts<
         impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
         I,
@@ -1557,25 +1570,22 @@ fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::DemoWalk<
 where
     I: ryo_language::Instruments,
 {
-    use crate::domain::file_view::types::DemoWalk;
-    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
     use crate::outbound::syntax::factory::demo_parser;
 
-    DemoWalk {
-        ports: WalkPorts {
-            syntax: demo_parser(instruments.clone()),
-            language: domain::language::service::LanguageService::new(instruments.clone()),
-            instruments,
-        },
-    }
+    WalkUseCaseImpl::new(WalkPorts {
+        syntax: demo_parser(instruments.clone()),
+        language: domain::language::service::LanguageService::new(instruments.clone()),
+        instruments,
+    })
 }
 
 /// Compose the project reader for the same provider.
-fn build_project<I>(instruments: I) -> crate::inbound::use_cases::project::use_case::ProjectContract<I>
+fn build_project<I>(instruments: I) -> crate::inbound::use_cases::project::use_case::ProjectUseCaseImpl<I>
 where
     I: ryo_language::Instruments,
 {
-    crate::inbound::use_cases::project::use_case::ProjectContract::new(instruments)
+    crate::inbound::use_cases::project::use_case::ProjectUseCaseImpl::new(instruments)
 }
 
 /// Links demo with the caller's measuring kit.
@@ -2404,19 +2414,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -2433,7 +2443,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -2726,19 +2736,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -2755,7 +2765,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -3108,19 +3118,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -3137,7 +3147,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -3474,19 +3484,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -3503,7 +3513,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -3815,19 +3825,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -3844,7 +3854,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -4173,19 +4183,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -4202,7 +4212,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -4626,19 +4636,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -4655,7 +4665,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -5340,11 +5350,11 @@ given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 use ryo_language::{ManifestName, Project};
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub struct ProjectContract {
+pub struct ProjectUseCaseImpl {
     pub tool: &'static str,
 }
 
-impl ProjectContract {
+impl ProjectUseCaseImpl {
     /// `project` over the ports it calls, which the edge injects.
     #[must_use]
     pub(crate) fn new() -> Self {
@@ -5726,19 +5736,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -5755,7 +5765,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -6091,19 +6101,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -6120,7 +6130,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -6541,19 +6551,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -6570,7 +6580,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -6988,19 +6998,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -7017,7 +7027,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -7435,19 +7445,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -7464,7 +7474,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -7838,19 +7848,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -7867,7 +7877,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -8274,19 +8284,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -8303,7 +8313,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -8760,19 +8770,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -8789,7 +8799,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -9216,19 +9226,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -9245,7 +9255,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -9759,19 +9769,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -9788,7 +9798,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -9937,13 +9947,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo;
 
     ryo_language::link!(
         stringify!(demo),
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -10245,19 +10255,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -10274,7 +10284,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -10683,19 +10693,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -10712,7 +10722,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -11129,19 +11139,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -11158,7 +11168,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -11569,19 +11579,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -11598,7 +11608,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -12140,19 +12150,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -12169,7 +12179,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -12590,19 +12600,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -12619,7 +12629,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -13162,19 +13172,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -13191,7 +13201,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -13724,19 +13734,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -13753,7 +13763,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -14175,19 +14185,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -14204,7 +14214,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -14666,19 +14676,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -14695,7 +14705,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -15133,19 +15143,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -15162,7 +15172,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -15624,19 +15634,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -15653,7 +15663,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -16115,19 +16125,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -16144,7 +16154,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -16663,7 +16673,7 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
 use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -16678,6 +16688,19 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
@@ -16688,7 +16711,7 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -16786,19 +16809,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -16815,7 +16838,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -16958,13 +16981,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -17316,7 +17339,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 118 },
 ]
 
 [[scenarios]]
@@ -17587,7 +17610,7 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
 use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -17602,6 +17625,19 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
@@ -17612,7 +17648,7 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -17711,19 +17747,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -17740,7 +17776,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -17883,13 +17919,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -18241,7 +18277,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 108 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 121 },
 ]
 
 [[scenarios]]
@@ -18525,12 +18561,12 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
 /// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub(crate) struct WalkContract<L> {
+pub(crate) struct WalkUseCaseImpl<L> {
     language: L,
     syntax: Arc<dyn SyntaxOutboundPort>,
 }
 
-impl<L> WalkContract<L> {
+impl<L> WalkUseCaseImpl<L> {
     /// `walk` over the ports it calls, which the edge injects.
     #[must_use]
     pub fn new(language: L, syntax: Arc<dyn SyntaxOutboundPort>) -> Self {
@@ -18538,7 +18574,7 @@ impl<L> WalkContract<L> {
     }
 }
 
-impl<L: LanguageServicePort> WalkUseCase for WalkContract<L> {
+impl<L: LanguageServicePort> WalkUseCase for WalkUseCaseImpl<L> {
     type FileModel = crate::domain::model::types::Model;
 
     fn file_model(&self, _tree: &ryo_language::Tree<'_>, _model: &mut ()) {}
@@ -18718,19 +18754,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -18747,7 +18783,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -18890,13 +18926,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -19521,7 +19557,7 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
 use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -19536,6 +19572,19 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
@@ -19546,7 +19595,7 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -19642,19 +19691,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -19671,7 +19720,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -19814,13 +19863,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -20443,7 +20492,7 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
 use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -20458,6 +20507,19 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
@@ -20468,7 +20530,7 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -20566,19 +20628,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -20595,7 +20657,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -20738,13 +20800,13 @@ pub fn linked() -> ryo_language::Language {
     use std::sync::Arc;
 
     use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
-    use crate::inbound::contracts::project::contract::ProjectContract;
+    use crate::inbound::contracts::project::contract::ProjectUseCaseImpl;
     use crate::outbound::syntax::factory::demo_parser;
 
     ryo_language::link!(
         domain::language::constants::NAME,
         parse: Arc::new(WalkUseCaseImpl::new(Arc::new(demo_parser()))),
-        project: Arc::new(ProjectContract::new()),
+        project: Arc::new(ProjectUseCaseImpl::new()),
     )
 }
 
@@ -21096,7 +21158,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 106 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 119 },
 ]
 
 [[scenarios]]
@@ -21286,19 +21348,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -21315,7 +21377,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -21802,19 +21864,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -21831,7 +21893,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);
@@ -22316,19 +22378,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I> {
+pub(crate) struct ProjectUseCaseImpl<I> {
     /// The measuring kit selected for this provider.
     instruments: I,
 }
 
-impl<I> ProjectContract<I> {
+impl<I> ProjectUseCaseImpl<I> {
     /// Build the project reader with the provider's kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -22345,7 +22407,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectContract.primary_role)
+                stringify!(ProjectUseCaseImpl.primary_role)
             )),
             || {
                 let raw = <&str>::from(path);

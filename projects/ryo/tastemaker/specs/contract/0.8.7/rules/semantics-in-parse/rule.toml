@@ -52,9 +52,9 @@ scenario = 'The parse contract implements Semantics in its semantics.rs.'
 given.files.'src/inbound/use_cases/walk/semantics.rs' = '''
 use ryo_language::{self, Semantics};
 
-use super::contract::WalkContract;
+use super::use_case::WalkUseCaseImpl;
 
-impl ryo_language::Semantics<()> for WalkContract {}
+impl ryo_language::Semantics<()> for WalkUseCaseImpl {}
 '''
 
 [[scenarios]]
@@ -63,11 +63,11 @@ scenario = 'The parse contract implements Semantics in use_case.rs.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::{self, Parse};
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {}
+impl WalkUseCase for WalkUseCaseImpl {}
 
-impl ryo_language::Semantics<()> for WalkContract {}
+impl ryo_language::Semantics<()> for WalkUseCaseImpl {}
 '''
 then.findings = [
   { path = 'src/inbound/use_cases/walk/use_case.rs' },
@@ -79,9 +79,9 @@ scenario = 'A semantics.rs under the project contract implements Semantics.'
 given.files.'src/inbound/use_cases/project/semantics.rs' = '''
 use ryo_language::Semantics;
 
-use super::contract::ProjectContract;
+use super::use_case::ProjectUseCaseImpl;
 
-impl Semantics for ProjectContract {}
+impl Semantics for ProjectUseCaseImpl {}
 '''
 then.findings = [
   { path = 'src/inbound/use_cases/project/semantics.rs' },

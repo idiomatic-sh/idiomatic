@@ -67,9 +67,9 @@ scenario = 'A method that fills the buffer it is given.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     type FileModel = ();
 
     fn read_tree(&self, request: &Request, out: &mut Buffer) -> Result<(), Error> {
@@ -87,9 +87,9 @@ scenario = 'A method with no file answers once for the language.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     fn unknown_reasons(&self) -> Vec<AbsenceCause> {
         Vec::new()
     }
@@ -106,9 +106,9 @@ scenario = 'A per-file method returning a Vec.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     fn read_tree(&self, request: &Request) -> Vec<u8> {
         Vec::new()
     }
@@ -124,9 +124,9 @@ scenario = 'A per-file method returning a String.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     fn describe(&self, request: &Request) -> String {
         String::new()
     }
@@ -142,9 +142,9 @@ scenario = 'A Box inside a Result.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     fn read_tree(&self, request: &Request) -> Result<Box<[u8]>, Error> {
         Ok(Box::new([]))
     }
@@ -160,9 +160,9 @@ scenario = 'An associated type returned by value.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 use ryo_language::walk::interface::WalkUseCase;
 
-pub struct WalkContract;
+pub struct WalkUseCaseImpl;
 
-impl WalkUseCase for WalkContract {
+impl WalkUseCase for WalkUseCaseImpl {
     type FileModel = ();
 
     fn file_model(&self, tree: &Tree) -> Self::FileModel {}
@@ -178,9 +178,9 @@ scenario = 'The state a project derives for the whole run, inside a Result.'
 given.files.'src/inbound/use_cases/project/use_case.rs' = '''
 use ryo_language::project::interface::ProjectUseCase;
 
-pub struct ProjectContract;
+pub struct ProjectUseCaseImpl;
 
-impl ProjectUseCase for ProjectContract {
+impl ProjectUseCase for ProjectUseCaseImpl {
     type Derived = Linked;
 
     fn resolve(&self, request: &Request) -> Result<Resolved<Self::Derived>, Error> {

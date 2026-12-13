@@ -2,7 +2,6 @@ description = "The provider composition root exposes direct linking and registra
 why = "Both entry points use `build_walk` and `build_project` to inject the selected collaborators and measuring kit. `linked` builds a dictionary factory and returns a `LanguageConnection`. `register` uses the caller’s dictionaries and registrar. Both paths use `ryo_language::link!`."
 content = '''
 {%- set library = captures.library | default(["library"]) | first -%}
-{%- set walk_struct = "TypeScriptWalk" if lang == "typescript" else (lang | pascal ~ "Walk") -%}
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 
 pub(crate) mod inbound;
@@ -11,7 +10,7 @@ pub(crate) mod outbound;
 mod domain;
 
 /// Compose the syntax port and file walk once for either entry point.
-fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::{{ walk_struct }}<
+fn build_walk<I>(instruments: I) -> crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl<
     crate::inbound::use_cases::walk::use_case::WalkPorts<
         impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
         I,
@@ -21,25 +20,22 @@ fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::{{ walk_str
 where
     I: ryo_language::Instruments,
 {
-    use crate::domain::file_view::types::{{ walk_struct }};
-    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
     use crate::outbound::syntax::factory::{{ library }};
 
-    {{ walk_struct }} {
-        ports: WalkPorts {
-            syntax: {{ library }}(instruments.clone()),
-            language: domain::language::service::LanguageService::new(instruments.clone()),
-            instruments,
-        },
-    }
+    WalkUseCaseImpl::new(WalkPorts {
+        syntax: {{ library }}(instruments.clone()),
+        language: domain::language::service::LanguageService::new(instruments.clone()),
+        instruments,
+    })
 }
 
 /// Compose the project reader for the same provider.
-fn build_project<I>(instruments: I) -> crate::inbound::use_cases::project::use_case::ProjectContract<I>
+fn build_project<I>(instruments: I) -> crate::inbound::use_cases::project::use_case::ProjectUseCaseImpl<I>
 where
     I: ryo_language::Instruments,
 {
-    crate::inbound::use_cases::project::use_case::ProjectContract::new(instruments)
+    crate::inbound::use_cases::project::use_case::ProjectUseCaseImpl::new(instruments)
 }
 
 /// Links {{ lang }} with the caller's measuring kit.
@@ -120,16 +116,13 @@ fn build_walk<I>(instruments: I) -> impl ryo_language::walk::interface::WalkUseC
 where
     I: ryo_language::Instruments,
 {
-    use crate::domain::file_view::types::DemoWalk;
-    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
     use crate::outbound::syntax::factory::library;
 
-    DemoWalk {
-        ports: WalkPorts {
-            syntax: library(instruments.clone()),
-            instruments,
-        },
-    }
+    WalkUseCaseImpl::new(WalkPorts {
+        syntax: library(instruments.clone()),
+        instruments,
+    })
 }
 
 /// Compose the project reader for the same provider.
@@ -137,7 +130,7 @@ fn build_project<I>(instruments: I) -> impl ryo_language::project::interface::Pr
 where
     I: ryo_language::Instruments,
 {
-    crate::inbound::use_cases::project::use_case::ProjectContract::new(instruments)
+    crate::inbound::use_cases::project::use_case::ProjectUseCaseImpl::new(instruments)
 }
 
 /// Links demo with the caller's measuring kit.

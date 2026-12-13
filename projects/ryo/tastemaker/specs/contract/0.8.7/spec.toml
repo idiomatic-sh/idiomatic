@@ -50,11 +50,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -64,6 +64,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -75,11 +88,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 
@@ -253,11 +266,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -267,6 +280,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -278,11 +304,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 
@@ -459,11 +485,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -473,6 +499,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -484,11 +523,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 
@@ -652,11 +691,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -666,6 +705,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -677,11 +729,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 
@@ -853,9 +905,17 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 
 use ryo_language::walk::interface::WalkUseCase;
 
-/// `walk`, implementing `ryo_language::walk::interface::WalkUseCase`.
-pub struct WalkContract {
-    pub extension: &'static str,
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
 }
 '''
 given.files.'src/inbound/use_cases/walk/use_case_test.rs' = '''
@@ -965,11 +1025,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -979,6 +1039,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -990,11 +1063,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 
@@ -1164,11 +1237,11 @@ given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
-use crate::domain::language::interface::Language;
+use crate::domain::file_view::types::{DemoFile, DemoScratch};
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -1178,6 +1251,19 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(crate) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, I, L> {
@@ -1189,11 +1275,11 @@ pub(crate) struct WalkPorts<S, I, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
+impl<S, I, L> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L>>
 where
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
 

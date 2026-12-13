@@ -1,3 +1,7 @@
+# contract 0.8.7
+
+Generate WalkUseCaseImpl and ProjectUseCaseImpl in their use case modules. Keep provider-specific file and scratch types and bind the walk ports at construction.
+
 # contract 0.8.6
 
 Document the walk and project use cases, the ports they receive and the shared builders behind both entry points.

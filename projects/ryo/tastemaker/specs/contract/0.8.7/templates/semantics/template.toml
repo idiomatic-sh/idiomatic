@@ -7,9 +7,9 @@ content = '''
 
 use ryo_language::{self, AbsenceCause, Reader, Support};
 
-use super::contract::{{ part | pascal }}Contract;
+use super::use_case::{{ part | pascal }}UseCaseImpl;
 
-impl ryo_language::Semantics for {{ part | pascal }}Contract {
+impl<P> ryo_language::Semantics for {{ part | pascal }}UseCaseImpl<P> {
     fn embedded_expression(&self) -> Support<Reader<ryo_language::EmbeddedExpression, ()>> {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }
@@ -176,9 +176,9 @@ given.files.'semantics.rs' = '''
 
 use ryo_language::{self, AbsenceCause, Reader, Support};
 
-use super::contract::WalkContract;
+use super::use_case::WalkUseCaseImpl;
 
-impl ryo_language::Semantics for WalkContract {
+impl<P> ryo_language::Semantics for WalkUseCaseImpl<P> {
     fn embedded_expression(&self) -> Support<Reader<ryo_language::EmbeddedExpression, ()>> {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }
@@ -334,7 +334,7 @@ given.files.'semantics.rs' = '''
 
 use ryo_language::{self, AbsenceCause, Reader, Support};
 
-use super::contract::WalkContract;
+use super::use_case::WalkUseCaseImpl;
 '''
 then.findings = [
   { rule = 'semantics#template', path = 'semantics.rs' },

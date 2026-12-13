@@ -83,7 +83,7 @@ given.files.'src/collections/shapes/circle/item.rs' = '''
 pub(crate) struct CircleItem;
 
 ryo_language::fills! {
-    CircleItem => ryo_language::Circle, walk(DemoWalk) |file, words, rows| {
+    CircleItem => ryo_language::Circle, walk(WalkUseCaseImpl) |file, words, rows| {
         let _ = (file, words, rows);
     }
 }
