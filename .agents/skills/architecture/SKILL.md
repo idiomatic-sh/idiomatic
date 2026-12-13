@@ -5,7 +5,7 @@ description: Locate the governing Tastemaker specs before adding or changing a c
 
 # Repository architecture
 
-Start in the workspace that owns the change. Read its `tastemaker.toml` and run `tm explain <existing-path>` on a sibling with the same role. Follow the resolved versions in `tastemaker.lock`. Check nested manifests too.
+Start in the workspace that owns the change. Read its `tastemaker.toml` and run `tm explain <existing-path>` on a sibling with the same role. Follow the resolved versions in `tastemaker.lock`. If a pinned design conflicts with the target architecture, migrate its assets and lock together before changing instances. Check nested manifests too.
 
 | Change | Where to start |
 |---|---|

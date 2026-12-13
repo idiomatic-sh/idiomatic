@@ -26,7 +26,7 @@ Bind readers, writers, visitors and factories when building the worker or sessio
 
 - Callers choose filters and output. The shared wrapper owns routing, gating, caching, containment, errors and lifecycle. Adapters perform leaf operations without policy hints. The wrapper calls one scratch reset-and-shrink trait method on success and failure.
 - Restrict constructors. Validate values like `ContainedPath` once and require them across related methods. Return I/O, serialization and path errors through `Result`. Never swallow failures as absence or defaults.
-- Require every input, field, dependency and result in contracts we own. Name meaningful absence. Split optional capabilities into smaller traits, using `Option<&dyn SubServicePort>` where allowed. Reject ignored inputs and stubs such as `NotApplicable`, `Unsupported` or a fake `Ok(empty)`.
+- Require every input, field, dependency and result in contracts we own. Name meaningful absence. Give each optional capability a small trait and bind it at construction. Keep capability selection out of operation parameters. Reject ignored inputs and stubs such as `NotApplicable`, `Unsupported` or a fake `Ok(empty)`.
 - Migrate all callers and delete obsolete APIs, shims, aliases, forwarding exports and duplicate policy.
 
 Use [enforcement](../enforce-with-tools/SKILL.md) for structural checks and [contract tests](../testing-contracts/SKILL.md) to prove substitutability and wiring.
