@@ -10,7 +10,7 @@ use crate::outbound::brace_format::interface::BraceFormatPort;
 
 /// The parser selected for decoded Python brace-format strings.
 #[derive(Debug)]
-pub(super) struct BraceFormatRuffLiteralBraceformatAdapter<I, G> {
+pub(crate) struct BraceFormatRuffLiteralBraceformatAdapter<I, G> {
     /// Grammar chosen for decoded format strings.
     grammar: G,
     /// Recorder selected at provider construction.

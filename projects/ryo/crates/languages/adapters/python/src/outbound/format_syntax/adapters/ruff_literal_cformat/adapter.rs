@@ -12,7 +12,7 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]
-pub(super) struct FormatSyntaxRuffLiteralCformatAdapter<I, G> {
+pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter<I, G> {
     /// Grammar chosen for decoded format strings.
     grammar: G,
     /// Recorder selected at provider construction.

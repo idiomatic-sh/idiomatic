@@ -211,7 +211,7 @@ impl<I: ryo_language::Instruments, F: ReadFlags> PercentGrammarService<I, F> {
 }
 
 /// Parse decoded percent strings before translating the grammar's failures.
-pub(super) trait ParsePercent {
+pub(crate) trait ParsePercent {
     /// Parse all conversions and retain their ordered argument consumption summary.
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
 }

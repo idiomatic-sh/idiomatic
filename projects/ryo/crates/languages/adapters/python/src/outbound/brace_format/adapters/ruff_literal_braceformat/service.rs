@@ -219,7 +219,7 @@ fn add_field(
 }
 
 /// Parse replacement fields before translating failures to language outcomes.
-pub(super) trait ParseBraces {
+pub(crate) trait ParseBraces {
     /// Parse a complete decoded format string with nested field provenance.
     fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
 }

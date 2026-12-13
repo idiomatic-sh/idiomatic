@@ -28,7 +28,7 @@ pub(super) struct ParsedField {
 }
 
 /// Syntax failure or inability to retain a complete result.
-pub(super) enum Failure {
+pub(crate) enum Failure {
     /// A concrete grammar diagnostic.
     Malformed(FormatParseError),
     /// The input could not be retained completely.
