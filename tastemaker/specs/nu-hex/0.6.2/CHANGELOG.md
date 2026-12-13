@@ -1,3 +1,7 @@
+# nu-hex 0.6.2
+
+- Select the application and inbound roles that accept injected services.
+
 ## 0.6.1
 
 - Replace RyoQL `in [...]` in role-filenames and pin tm 0.1.4-compatible child versions.

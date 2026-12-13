@@ -4,6 +4,7 @@ specs = [
   { spec = "idiomatic.arch/subconcept@0.1.0", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
 ]
 templates = [
+  { template = "interface", file = "interface.rs", count = { min = 0 }, description = "A local operation contract when the service does not implement an existing one." },
   { template = "service", file = "service.rs", description = "One concrete operation holding injected ports and explicitly owned invocation state." },
   { alias = "service-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "application" }, description = "Plain #[test] behavioral proofs using injected fakes." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Only data owned by this operation." },
@@ -15,6 +16,7 @@ templates = [
   { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
 ]
 rules = [
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declare only the operation contract and its handles." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "concepts/*/*_test.rs"], description = "Proofs execute a real subject." },
   { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "types.rs is plain data and trait impls." },
   { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "types.rs declares at least one type." },
@@ -30,6 +32,7 @@ rules = [
 
 [given]
 at = 'src/short'
+files.'src/short/interface.rs' = 'pub trait Short { fn apply(&self, value: u8) -> u8; }'
 files.'src/short/service.rs' = '''
 //! The `short` application operation.
 
@@ -44,8 +47,11 @@ impl ShortService {
         Self { scale }
     }
 
+}
+
+impl super::interface::Short for ShortService {
     /// Multiplies `value` by the configured scale.
-    pub const fn apply(&self, value: u8) -> u8 {
+    fn apply(&self, value: u8) -> u8 {
         value * self.scale
     }
 }
@@ -57,7 +63,7 @@ scenario = 'An application operation with its service and plain #[test] behavior
 given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
 
-use super::service::ShortService;
+use super::{interface::Short, service::ShortService};
 
 #[test]
 fn applies_configured_scale() {
@@ -78,7 +84,7 @@ id = 'single-level-subconcept'
 scenario = 'An application operation with a single-level private sub-concept under concepts/ passes cleanly.'
 given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
-use super::service::ShortService;
+use super::{interface::Short, service::ShortService};
 #[test]
 fn applies_unit_scale() { assert_eq!(ShortService::new(1).apply(5), 5); }
 '''
@@ -86,7 +92,9 @@ given.files.'src/short/concepts.rs' = 'pub(crate) mod helper;'
 given.files.'src/short/concepts/helper.rs' = 'pub(crate) mod service;'
 given.files.'src/short/concepts/helper/service.rs' = '''
 //! Helper.
-pub(crate) fn one() -> u8 { 1 }
+pub(crate) struct HelperService<I>(I);
+impl<I: Instruments> HelperService<I> { pub fn new(kit: I) -> Self { Self(kit) } }
+impl<I: Instruments> One for HelperService<I> { fn one(&self) -> u8 { 1 } }
 '''
 
 [[scenarios]]
@@ -94,7 +102,7 @@ id = 'rejects-inherent-impl-in-types'
 scenario = 'An inherent impl placed in types.rs is refused.'
 given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
-use super::service::ShortService;
+use super::{interface::Short, service::ShortService};
 #[test]
 fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
 '''
@@ -113,7 +121,7 @@ id = 'rejects-wrong-error-name'
 scenario = 'An errors.rs enum that does not end with Error is refused.'
 given.files.'src/short/service_test.rs' = '''
 //! Behavioral proof of `short`.
-use super::service::ShortService;
+use super::{interface::Short, service::ShortService};
 #[test]
 fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
 '''
@@ -125,3 +133,14 @@ then.only = ['idiomatic.arch/error-name']
 then.findings = [
   { rule = 'idiomatic.arch/error-name', path = 'src/short/errors.rs', line = 2 },
 ]
+
+[[scenarios]]
+id = "no-default-operation"
+scenario = "An application contract must leave the implementation to the injected service."
+given.files.'src/short/interface.rs' = 'pub trait Short { fn apply(&self, value: u8) -> u8 { value } }'
+given.files.'src/short/service_test.rs' = '''
+use super::{interface::Short, service::ShortService};
+#[test]
+fn scales() { assert_eq!(ShortService::new(2).apply(3), 6); }
+'''
+then.findings = [{ rule = "idiomatic.arch/interface-shape", path = "src/short/interface.rs", line = 1 }]

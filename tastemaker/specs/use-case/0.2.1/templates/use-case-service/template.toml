@@ -1,7 +1,7 @@
-description = "Private free functions belonging to one use case."
-why = "A use case can extract local coordination into private free functions without inventing a domain concept or independent injectable service. SDK-facing contracts may additionally expose their implementation helpers."
+description = "An injected service implementing a contract used by this use case."
+why = "The service owns its implementation and receives collaborators at construction. Its callers depend on the contract."
 content = '''
-//! The `{{ part }}` service: local free-function helpers, private to this use case unless it is an SDK contract.
+//! The `{{ part }}` service: injected behavior for this use case.
 '''
 
 [params]
@@ -15,16 +15,16 @@ params = { part = 'greet' }
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.files.'service.rs' = '''
-//! The `greet` service: free functions that drive an implementation of the contract.
+//! The `greet` service: injected behavior for this use case.
 '''
 
 [[scenarios]]
 id = 'extra-content'
 scenario = 'A file may carry more than its template.'
 given.files.'service.rs' = '''
-//! The `greet` service: free functions that drive an implementation of the contract.
+//! The `greet` service: injected behavior for this use case.
 
-pub fn drive() {}
+pub struct GreetService<I>(I);
 '''
 
 [[scenarios]]

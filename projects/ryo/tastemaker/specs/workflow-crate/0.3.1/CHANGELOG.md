@@ -1,3 +1,7 @@
+# workflow-crate 0.3.1
+
+- Check injected inbound and application services under the shared hexagonal roles.
+
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.

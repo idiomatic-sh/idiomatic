@@ -1,5 +1,5 @@
 description = "A use case's `use_case.rs` declares only its struct, `<Name>UseCaseImpl`, `<Name>Ports`, an optional signature-only `<Name>Env` trait (no default method bodies), and their impls: any other function, type, constant, static, trait, macro or inline module in the file is a finding, and so is a function of an impl that takes no `self`, but the constructor `new`."
-why = "A use case only orchestrates its ports; rules live in the domain. A free function, a private type or a second struct beside the use case's struct is the place where a comparison or a rule hides inside the use case, out of the domain's reach and its tests (asymptote's `diff` use case held an 80-line comparison in `fn diff` and an `enum Evidence` beside it). The use case's own private helpers belong in `service.rs` beside it (`local-helpers`), its plain data in `types.rs`, and a rule in a domain concept. The `<Name>Ports` struct, the ports the use case is constructed from (`DownPorts`), is the use case's own wiring and stays beside it. Read as written: the top-level items of the file, a `struct` by its name. Its `impl` blocks of any trait pass, and so do `use` declarations and a `mod` declaration without a body. Not seen: items a macro generates."
+why = "A use case only orchestrates its ports; rules live in the domain. A free function, a private type or a second struct beside the use case's struct is the place where a comparison or a rule hides inside the use case, out of the domain's reach and its tests (asymptote's `diff` use case held an 80-line comparison in `fn diff` and an `enum Evidence` beside it). An injected service and its private helpers belong in `service.rs` beside it, its plain data in `types.rs`, and a rule in a domain concept. The `<Name>Ports` struct, the ports the use case is constructed from (`DownPorts`), is the use case's own wiring and stays beside it. Read as written: the top-level items of the file, a `struct` by its name. Its `impl` blocks of any trait pass, and so do `use` declarations and a `mod` declaration without a body. Not seen: items a macro generates."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -70,7 +70,7 @@ emit found subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "this item is not the use case's struct or one of its impls"
-help = "Move a private helper function, and an impl's function that takes no `self` (but `new`), to `service.rs` beside the use case, plain data to its `types.rs`, and a rule or a comparison to a domain concept the use case calls; `use_case.rs` holds the struct `<Name>UseCaseImpl`, its `<Name>Ports` bundle and their impls only."
+help = "Keep orchestration in methods on the use case. Put service behavior behind an injected contract, private implementation helpers in its service.rs and plain data in types.rs. A domain concept owns rules and comparisons."
 
 [given]
 include = ['src/inbound/use_cases/greet/use_case.rs']

@@ -6,8 +6,8 @@ templates = [
   { template = "acceptance-steps", file = "acceptance.rs", count = { min = 0 }, description = "Optional colocated Cucumber steps." },
   { template = "idiomatic.arch/interface@0.1.0", file = "interface.rs", count = { when = { condition = "implemented" }, then = 0, else = 1 }, params = { kind = "use-case", exposed = [] }, description = "The use case's trait `<Part>UseCase`." },
   { template = "use-case", file = "use_case.rs", params = { implements = { param = "implements" } }, description = "The use case struct and its `<Part>Env` / `<Part>Ports` collaborators." },
-  { template = "use-case-service", file = "service.rs", count = { min = 0 }, description = "Optional private free-function helpers." },
-  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "use-case" }, count = { min = 0 }, description = "Optional focused proof of private helpers." },
+  { template = "use-case-service", file = "service.rs", count = { min = 0 }, description = "Optional injected service implementing a contract." },
+  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "use-case" }, count = { min = 0 }, description = "Optional focused proof of the service." },
   { template = "use-case-test", file = "use_case_test.rs", params = { implements = { param = "implements" } }, description = "Plain #[test] behavioral proof run against fakes." },
   { template = "use-case-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Optional test support module." },
   { template = "use-case-fixture", file = "fixtures/{*fixture}", count = { min = 0 }, description = "Optional files beneath `fixtures/`." },
@@ -17,7 +17,7 @@ templates = [
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "use-case" }, description = "Use case error enum." },
 ]
 rules = [
-  { rule = "local-helpers", include = ["service.rs", "fixtures/contract.rs"], description = "Private free helpers need no independent service object." },
+  { rule = "local-helpers", include = ["service.rs", "fixtures/contract.rs"], description = "Keep local helpers private and data in its own role." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs"], description = "Proofs execute a real subject." },
   { rule = "implemented-shape", include = ["*.rs"], description = "An implemented use case declares no interface, types or errors of its own." },
   { rule = "idiomatic.arch/kind-suffix@0.2.0", include = ["interface.rs"], params = { kind = "use-case", exposed = [] }, description = "Declares `<Dir>UseCase`." },

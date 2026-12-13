@@ -1,0 +1,18 @@
+description = "The contract of this application operation."
+why = "When the operation owns the contract, callers can name it independently from the implementation."
+content = '''
+//! The application operation's contract.
+'''
+
+[given]
+file = "interface.rs"
+
+[[scenarios]]
+id = "operation-contract"
+scenario = "A local contract declares operations."
+given.files.'interface.rs' = "pub trait Short { fn apply(&self, value: u8) -> u8; }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The requested interface is absent."
+then.findings = [{ rule = "interface#count", path = "." }]

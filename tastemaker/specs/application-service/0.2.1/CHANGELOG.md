@@ -1,3 +1,7 @@
+# application-service 0.2.1
+
+- Allow an operation to declare its contract in interface.rs or implement an existing contract.
+
 # application-service 0.2.0
 
 - Plain `#[test]` functions (drops `CASES`/`Word` test-table rules).

@@ -1,5 +1,5 @@
-description = "Local use-case helpers are free functions visible at most to their own use case."
-why = "Extracting private coordination does not require a new domain concept or injectable application service. A helper shares the use case dependencies and behavioral proof. Only SDK-facing contract helpers have a public implementation contract; its existing fixtures/contract.rs identifies that case."
+description = "A use-case service can declare its implementation, constructor parts and environment. Keep unrelated data and public helpers out of the module."
+why = "A concrete service implements a contract selected by the caller. Plain data belongs in types.rs. The product can independently require service objects and restrict their operations to trait methods."
 query = '''
 
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -8,7 +8,9 @@ let declarations = select * from tree-nodes where glob_any(kind, "{struct,enum,u
 let declaration-parents = select l."id" as "id", l."kind" as "kind", r."parent" as "parent", l."file" as "file", l."span" as "span" from declarations as l join "syntax-child" as r on l."id" = r."child";
 let modules = select * from tree-nodes where glob_any(kind, "{source-file,item-list}");
 let module-declarations = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from declaration-parents as l join modules as r on l."parent" = r."id";
-let declaration-children = select r."child" as "child", l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from module-declarations as l join "syntax-child" as r on l."id" = r."parent";
+let owned = select id from "defines" where (kind = "struct" and glob_any(name, "{?*Service,?*Parts}")) or (kind = "trait" and glob_any(name, "?*Env"));
+let helpers-only = antijoin(left=module-declarations, right=owned, left-on=["id"], right-on=["id"]);
+let declaration-children = select r."child" as "child", l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from helpers-only as l join "syntax-child" as r on l."id" = r."parent";
 let visibilities = select * from tree-nodes where kind = "visibility";
 let visible = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."child" as "visibility" from declaration-children as l join visibilities as r on l."child" = r."id";
 let restrictions = select * from tree-nodes where kind = "visibility-inner";
@@ -25,7 +27,7 @@ let local-keywords = select * from tree-tokens where glob_any(kind, "{self-kw,su
 let local-visibilities = select l."visibility" as "visibility" from name-tokens as l join local-keywords as r on l."token" = r."id";
 let escaping = antijoin(left=visible, right=local-visibilities, left-on=["visibility"], right-on=["visibility"]);
 let escaped-rows = project(from=escaping, columns=["file", "span"]);
-let objects = select * from tree-nodes where glob_any(kind, "{struct,enum,union,trait,impl}");
+let objects = select * from helpers-only where glob_any(kind, "{struct,enum,union,trait}");
 let object-rows = project(from=objects, columns=["file", "span"]);
 let candidates = union(left=escaped-rows, right=object-rows);
 let helpers = capture(from=candidates, path="file", pattern="{*dir}/service.rs", captures=["dir"]);
@@ -35,8 +37,8 @@ emit local-only subject "file" key("span");
 '''
 [diagnostic]
 primary = "span"
-message = "a private use-case helper escapes its use case or declares a service object"
-help = "Use private or pub(super) free functions; keep injected dependencies on the use case. Extract a cohesive application operation only when it earns its own responsibility."
+message = "a use-case service exposes an unrelated helper or defines unrelated data"
+help = "Move plain data to types.rs. Implement behavior on a *Service through its contract and keep helpers private."
 [given]
 include = ['src/inbound/use_cases/run/service.rs']
 files.'src/inbound/use_cases/run/service.rs' = 'pub fn prepare(value: u32) -> u32 { value + 1 }'
@@ -66,3 +68,30 @@ id = 'contract-helpers'
 scenario = "Helpers beside a contract use case's test support are not reported."
 given.include = ['src/inbound/use_cases/run/**']
 given.files.'src/inbound/use_cases/run/fixtures/contract.rs' = 'pub const CASES: &[u32] = &[1];'
+
+[[scenarios]]
+id = "injected-service"
+scenario = "The service can own an environment and constructor parts, with a private helper behind its trait implementation."
+given.files.'src/inbound/use_cases/run/service.rs' = '''
+pub trait RunEnv: Send + Sync { type Instruments: Instruments; }
+pub struct RunParts<E: RunEnv> { pub kit: E::Instruments }
+pub struct RunService<E: RunEnv> { kit: E::Instruments }
+impl<E: RunEnv> RunService<E> {
+    pub fn new(parts: RunParts<E>) -> Self { Self { kit: parts.kit } }
+}
+impl<E: RunEnv> Run for RunService<E> {
+    fn run(&self, value: u32) -> u32 { prepare(value) }
+}
+fn prepare(value: u32) -> u32 { value + 1 }
+'''
+
+[[scenarios]]
+id = "unrelated-data"
+scenario = "A service implementation does not give plain data a place in the module."
+given.files.'src/inbound/use_cases/run/service.rs' = '''
+pub struct RunService<I>(I);
+impl<I: Instruments> RunService<I> { pub fn new(kit: I) -> Self { Self(kit) } }
+impl<I: Instruments> Run for RunService<I> { fn run(&self) {} }
+struct Value(u32);
+'''
+then.findings = [{ path = "src/inbound/use_cases/run/service.rs", line = 4 }]

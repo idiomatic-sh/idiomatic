@@ -1,3 +1,7 @@
+# use-case 0.2.1
+
+- Admit an injected service and its environment beside a use case. Keep unowned data and exposed helpers out of service modules.
+
 # use-case 0.2.0
 
 - Plain `#[test]` functions (drops `CASES`/`Word` test-table rules and `src/cases.rs` dependency).
