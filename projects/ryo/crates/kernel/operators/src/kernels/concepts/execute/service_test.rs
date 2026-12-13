@@ -17,7 +17,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
-        ryo_operators::SelectExecutionService::new(Off),
+        crate::SelectExecutionService::new(Off),
         Off,
     );
     let prepared_step = kernels

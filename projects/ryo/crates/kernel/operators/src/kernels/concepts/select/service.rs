@@ -6,7 +6,9 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding as _;
+use crate::operator_catalog::concepts::seed_binding::interface::{
+    SeedBinding as _, SeedColumns as _,
+};
 use crate::operator_catalog::concepts::select_execution::types::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -115,13 +117,13 @@ where
 {
     use ryo_table::{TableFill as _, TableWrite as _};
     let mut fields = projection
-        .terms
+        .terms()
         .iter()
         .filter_map(PredicateFacts::projected_column)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
-    let keys = driver.column(projection.key);
-    let residuals = projection.residual.map(|column| driver.column(column));
+    let keys = driver.column(projection.key());
+    let residuals = projection.residual().map(|column| driver.column(column));
     let walked = (|| {
         for number in driver.rows().row_numbers()? {
             let origin = keys.at(number);

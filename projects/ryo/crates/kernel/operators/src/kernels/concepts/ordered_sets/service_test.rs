@@ -13,7 +13,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
             crate::KernelsService<
                 crate::CompareService<Off>,
                 Off,
-                ryo_operators::SelectExecutionService<Off>,
+                crate::SelectExecutionService<Off>,
             >,
             crate::StopsService<Off>,
             Off,

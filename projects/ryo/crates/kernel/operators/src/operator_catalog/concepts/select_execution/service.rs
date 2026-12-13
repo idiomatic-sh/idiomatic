@@ -17,7 +17,7 @@ use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, 
 use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
 use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts;
 use crate::operator_catalog::concepts::projection_shape::interface::ProjectionShape;
-use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding;
+use crate::operator_catalog::concepts::seed_binding::interface::{SeedBinding, SeedColumns};
 use crate::operator_catalog::concepts::symbol_constraints::interface::SymbolConstraints;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
@@ -761,7 +761,21 @@ where
     Ok(Some(current.as_slice()))
 }
 
+impl SeedColumns for SeedProjection<'_> {
+    fn key(&self) -> ColumnNumber {
+        self.key
+    }
+    fn residual(&self) -> Option<ColumnNumber> {
+        self.residual
+    }
+    fn terms(&self) -> &[Scalar] {
+        self.terms
+    }
+}
+
 impl SeedBinding for Selection {
+    type Projection<'a> = SeedProjection<'a>;
+
     /// A seed lookup can supply this select directly when the only predicate is a join to
     /// the unpartitioned closure's origin and every requested output is a column.
     fn seed_projection(&self, arguments: &SelectArguments) -> Option<SeedProjection<'_>> {

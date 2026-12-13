@@ -21,7 +21,7 @@ fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
         crate::KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), kit),
             crate::CompareService::new(crate::FunctionItems::all(), kit),
-            ryo_operators::SelectExecutionService::new(kit),
+            crate::SelectExecutionService::new(kit),
             kit,
         ),
         kit,

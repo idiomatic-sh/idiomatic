@@ -5,7 +5,9 @@ use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{Count, KeyReach, RowHit, RowNumber, TableRead};
 
-/// Plan once per binding and open a scanner for the worker's current input tables.
+/// Bind the general candidate plan and open its scanner for the worker's current inputs.
+/// A specialized pair join or a native bucket can supply rows independently.
+/// Their eligibility checks inspect the original predicate, even for a full-scan plan.
 pub(crate) trait SelectExecution {
     /// Cursor state that borrows only the current tables.
     type Scan<'a, S>: CandidateRows

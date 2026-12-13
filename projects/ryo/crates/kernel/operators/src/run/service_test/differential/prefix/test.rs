@@ -833,11 +833,7 @@ fn prepare_differential_case(
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
     prep: &PrepareService<
-        crate::KernelsService<
-            crate::CompareService<Off>,
-            Off,
-            ryo_operators::SelectExecutionService<Off>,
-        >,
+        crate::KernelsService<crate::CompareService<Off>, Off, crate::SelectExecutionService<Off>>,
         Off,
     >,
     coverage: &mut OracleCoverage,
@@ -948,11 +944,7 @@ fn run_differential_case(
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
     prep: &PrepareService<
-        crate::KernelsService<
-            crate::CompareService<Off>,
-            Off,
-            ryo_operators::SelectExecutionService<Off>,
-        >,
+        crate::KernelsService<crate::CompareService<Off>, Off, crate::SelectExecutionService<Off>>,
         Off,
     >,
     coverage: &mut OracleCoverage,

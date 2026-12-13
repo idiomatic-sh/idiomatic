@@ -454,6 +454,7 @@ impl<
     ) -> Self
     where
         C: ScalarBindings<Selection = Fns>,
+        Self: KernelPrepare,
     {
         let items = compare.selected_functions().clone();
         Self {

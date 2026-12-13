@@ -77,7 +77,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
-        ryo_operators::SelectExecutionService::new(Off),
+        crate::SelectExecutionService::new(Off),
         Off,
     );
     let call = OperatorCall::Select(args.clone());
@@ -230,11 +230,17 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     assert_eq!(pair_direction(&probed), Some(PairDirection::Forward));
 }
 
-/// A deliberately conservative planner whose input reader reports a failure.
+/// Both variants use the full predicate even when an index would be available.
 #[derive(Clone)]
-struct UnavailableScan;
+enum FullScan {
+    Available(
+        crate::SelectExecutionService<Off>,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ),
+    Unavailable,
+}
 
-impl super::interface::SelectExecution for UnavailableScan {
+impl super::interface::SelectExecution for FullScan {
     type Scan<'a, S>
         = super::types::CandidateScan<'a, S>
     where
@@ -267,17 +273,18 @@ impl super::interface::SelectExecution for UnavailableScan {
         assert!(matches!(candidates, Candidates::All));
         assert!(matches!(probe, ProbeMark::Unmarked));
         assert_eq!(inputs.len(), 1);
-        assert_eq!(reaches[0], ryo_table::KeyReach::EveryPiece);
-        assert!(!matches!(
-            phase,
-            crate::kernels::concepts::band::schema::PairPhase::CrossFile
-        ));
-        Err(crate::OperatorFault::NotRun)
+        match self {
+            Self::Unavailable => Err(crate::OperatorFault::NotRun),
+            Self::Available(scanner, count) => {
+                let _prior = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                scanner.open_candidates(candidates, probe, inputs, reaches, phase)
+            }
+        }
     }
 }
 
-#[test]
-fn kernel_uses_the_configured_plan_and_propagates_its_scan_failure() {
+fn run_substitute(policy: FullScan) -> Result<Vec<Vec<u64>>, crate::OperatorFault> {
+    use crate::run::interface::WorkerResults as _;
     use crate::{PlanConstant, PlanNumber, Prepare as _, Run as _};
     let shape = Shape::from(vec![ShapeColumn {
         name: "key".to_owned().into(),
@@ -332,7 +339,7 @@ fn kernel_uses_the_configured_plan_and_propagates_its_scan_failure() {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
-        UnavailableScan,
+        policy,
         Off,
     );
     let mut logical = crate::logical_program();
@@ -354,14 +361,125 @@ fn kernel_uses_the_configured_plan_and_propagates_its_scan_failure() {
         crate::StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
+    runner.run(
+        &plan,
+        node,
+        &mut work.worker,
+        &mut work.input,
+        &mut work.context,
+    )?;
+    let crate::NodeTable::Materialized(table) = work.worker.table(node) else {
+        panic!("matching row expected")
+    };
+    Ok(table.rows_as_words())
+}
+
+#[test]
+fn kernel_uses_the_configured_plan_and_propagates_its_scan_failure() {
     assert!(matches!(
-        runner.run(
-            &plan,
-            node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context
-        ),
+        run_substitute(FullScan::Unavailable),
         Err(crate::OperatorFault::NotRun)
     ));
+}
+
+#[test]
+fn configured_full_scan_rechecks_the_predicate_before_emitting_rows() {
+    let calls = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let rows = run_substitute(FullScan::Available(
+        crate::SelectExecutionService::new(Off),
+        std::sync::Arc::clone(&calls),
+    ))
+    .expect("full scan");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(rows, [vec![7]]);
+}
+
+#[test]
+fn cross_file_pair_scan_uses_the_partner_reach_in_both_directions() {
+    use super::types::{CandidateScan, PairDirection};
+    use crate::kernels::concepts::band::schema::PairPhase;
+    use ryo_table::KeyReach::{EveryPiece, FilePieces};
+    let scanner = crate::SelectExecutionService::new(Off);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let keys: Vec<_> = (0..10_u64).map(|i| [i]).collect();
+    let table = TestTable::from_rows(
+        &shape,
+        &keys.iter().map(<[u64; 1]>::as_slice).collect::<Vec<_>>(),
+    );
+    let inputs = [table.reader(), table.reader()];
+    let plan = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    for (partner, direction, reaches) in [
+        (1_usize, PairDirection::Forward, [EveryPiece, FilePieces]),
+        (0, PairDirection::Reversed, [FilePieces, EveryPiece]),
+    ] {
+        let probe = ProbeMark::Probed(partner.into());
+        let mut scan = scanner
+            .open_candidates(&plan, &probe, &inputs, reaches, PairPhase::CrossFile)
+            .expect("piece-aware pair");
+        assert!(
+            matches!(&scan,CandidateScan::MatchingPair{direction:actual,..} if *actual==direction)
+        );
+        for ordinal in 0..10_u32 {
+            assert_eq!(
+                scan.next_candidate(RowHit::Hit).expect("candidate"),
+                Some([ordinal.into(), ordinal.into()].as_slice())
+            );
+        }
+        assert_eq!(scan.next_candidate(RowHit::Hit).expect("end"), None);
+        let ordinary = scanner
+            .open_candidates(
+                &plan,
+                &probe,
+                &inputs,
+                [EveryPiece; 2],
+                PairPhase::CrossFile,
+            )
+            .expect("ordinary pair");
+        assert!(matches!(ordinary, CandidateScan::Pair { .. }));
+    }
+}
+
+#[test]
+fn tiny_translated_pair_uses_linear_scan_only_across_files() {
+    use super::types::CandidateScan;
+    use crate::kernels::concepts::band::schema::PairPhase;
+    let scanner = crate::SelectExecutionService::new(Off);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let left = TestTable::from_rows(&shape, &[&[3]]);
+    let right = TestTable::from_rows(&shape, &[&[5], &[3]]);
+    let inputs = [left.reader(), right.reader()];
+    let plan = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    for phase in [PairPhase::CrossFile, PairPhase::SingleFile] {
+        let mut scan = scanner
+            .open_candidates(
+                &plan,
+                &ProbeMark::Unmarked,
+                &inputs,
+                [ryo_table::KeyReach::EveryPiece; 2],
+                phase,
+            )
+            .expect("translated pair");
+        assert!(matches!(
+            (phase, &scan),
+            (PairPhase::CrossFile, CandidateScan::LinearPair { .. })
+                | (PairPhase::SingleFile, CandidateScan::Pair { .. })
+        ));
+        assert_eq!(
+            scan.next_candidate(RowHit::Miss).expect("match"),
+            Some([0.into(), 1.into()].as_slice())
+        );
+        assert_eq!(scan.next_candidate(RowHit::Hit).expect("end"), None);
+    }
 }
