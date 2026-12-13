@@ -120,7 +120,7 @@ class ConsumerTests(unittest.TestCase):
         files["draw/interface.rs"] = "pub trait Draw { fn sketch(&self); }"
         self.assertFalse(self.source_gaps("domain", files))
 
-    def test_sdk_handle_operations_in_entry_or_types(self):
+    def test_sdk_inherent_methods_cannot_replace_the_entry_contract(self):
         files = {
             "lib.rs": "pub mod factory; pub mod resources;",
             "resources.rs": "pub mod maps;",
@@ -133,7 +133,7 @@ class ConsumerTests(unittest.TestCase):
         for module in ("types", "entry"):
             path = f"resources/maps/draw/{module}.rs"
             change = {path: files[path] + "impl Pen { pub fn ink(&self) {} }"}
-            self.assertFalse(self.source_gaps("sdk", files | change))
+            self.assertTrue(self.source_gaps("sdk", files | change))
 
     def test_factory_requires_a_public_file_and_contract_results(self):
         role = "domain-adapter"
@@ -229,7 +229,7 @@ class ConsumerTests(unittest.TestCase):
                     not visibility,
                 )
 
-    def test_sdk_follows_exported_entry_functions_and_handles(self):
+    def test_sdk_rejects_free_entry_functions_and_concrete_handles(self):
         root = "pub mod factory; mod resources; pub use resources::maps as atlas;"
         files = {
             "resources.rs": "pub mod maps;",
@@ -237,12 +237,12 @@ class ConsumerTests(unittest.TestCase):
             "resources/maps/draw.rs": "pub(crate) mod entry;",
             "resources/maps/draw/entry.rs": "pub fn paint() {}",
         }
-        self.assertFalse(self.publication_gaps("sdk", root, files))
+        self.assertTrue(self.publication_gaps("sdk", root, files))
         files["resources/maps.rs"] = "mod draw; pub use draw::entry::Pen;"
         files["resources/maps/draw/entry.rs"] = (
             "pub struct Pen; impl Pen { pub fn draw(&self) {} }"
         )
-        self.assertFalse(self.publication_gaps("sdk", root, files))
+        self.assertTrue(self.publication_gaps("sdk", root, files))
         files["resources/maps/draw/entry.rs"] = (
             "pub struct Pen; impl Pen { fn draw(&self) {} }"
         )
@@ -250,14 +250,76 @@ class ConsumerTests(unittest.TestCase):
         files["resources/maps.rs"] = "mod draw;"
         self.assertTrue(self.publication_gaps("sdk", root, files))
 
+    def test_sdk_requires_a_callable_contract_on_the_public_resource(self):
+        root = "pub mod factory; mod resources; pub use resources::maps;"
+        export = (
+            "mod draw_line; pub use draw_line::interface::DrawLineEntryServicePort;"
+        )
+        interface = "resources/maps/draw_line/interface.rs"
+        files = {
+            "resources.rs": "pub mod maps;",
+            "resources/maps.rs": export,
+            "resources/maps/draw_line.rs": "mod entry; pub(crate) mod interface;",
+            "resources/maps/draw_line/entry.rs": "struct DrawLineEntry;",
+            interface: "pub trait DrawLineEntryServicePort { fn draw_line(&self); }",
+        }
+        self.assertFalse(self.publication_gaps("sdk", root, files))
+        self.assertTrue(
+            self.publication_gaps("sdk", "pub mod factory; mod resources;", files)
+        )
+        for method in ("fn draw_line();", "fn erase(&self);"):
+            with self.subTest(method=method):
+                wrong = files | {
+                    interface: "pub trait DrawLineEntryServicePort {" + method + "}"
+                }
+                self.assertTrue(self.publication_gaps("sdk", root, wrong))
+
+        # Re-exporting the right name from another resource must not satisfy maps.
+        files["resources.rs"] += "pub mod charts;"
+        files["resources/charts.rs"] = export
+        for suffix in (".rs", "/entry.rs", "/interface.rs"):
+            files["resources/charts/draw_line" + suffix] = files[
+                "resources/maps/draw_line" + suffix
+            ]
+        files["resources/maps.rs"] = (
+            "mod draw_line; pub use super::charts::DrawLineEntryServicePort;"
+        )
+        root += "pub use resources::charts;"
+        self.assertEqual(
+            self.publication_gaps("sdk", root, files),
+            ["callable resource entry for maps::draw_line"],
+        )
+
     def test_cli_needs_a_command_tree_and_runner(self):
         root = "pub mod factory; pub mod resources;"
         tree = "pub fn command() {}"
-        runner = "pub struct Shell; impl Shell { pub fn new() -> Self { Self } pub fn run(&self) {} }"
-        for code in (tree + runner, tree + "pub fn run() {}"):
-            self.assertFalse(self.publication_gaps("cli", root, {"resources.rs": code}))
-        for code in (tree, runner):
-            self.assertTrue(self.publication_gaps("cli", root, {"resources.rs": code}))
+        args = "pub struct CommandLine(pub Vec<std::ffi::OsString>);"
+        runner = (
+            "pub fn new() -> impl FnOnce(crate::resources::CommandLine) -> std::process::ExitCode "
+            "{ |_| std::process::ExitCode::SUCCESS }"
+        )
+        files = {"factory.rs": runner, "resources.rs": tree + args}
+        self.assertFalse(self.publication_gaps("cli", root, files))
+        self.assertTrue(
+            self.publication_gaps("cli", root, files | {"resources.rs": args})
+        )
+        for wrong in (
+            runner.replace("crate::resources::CommandLine", "()"),
+            runner.replace("ExitCode", "ExitStatus").replace(
+                "std::process::ExitStatus::SUCCESS", "unreachable!()"
+            ),
+            FACTORY,
+        ):
+            self.assertTrue(
+                self.publication_gaps("cli", root, files | {"factory.rs": wrong})
+            )
+        for legacy in (
+            "pub struct Shell; impl Shell { pub fn new() -> Self { Self } pub fn run(&self) {} }",
+            "pub fn run() {}",
+        ):
+            self.assertTrue(
+                self.publication_gaps("cli", root, {"resources.rs": tree + legacy})
+            )
 
     def test_external_consumer_distinguishes_private_and_forwarded_names(self):
         rows = self.root / "rows"

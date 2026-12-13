@@ -1,0 +1,114 @@
+description = "A file of the `relations` collection (the syntax_tree item): item.rs."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{%- set stem = "TypeScript" if lang == "typescript" else (lang | pascal) -%}
+//! The syntax tree in preorder, including every token.
+
+use ryo_language::walk::interface::SyntaxServicePort;
+use crate::domain::syntax::types::{{ stem }}File;
+use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+
+/// Register this provider's file view and injected reader with the dispatcher.
+pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+
+ryo_language::fills! {
+    SyntaxTreeItem<I> => SyntaxTree, file('f, {{ stem }}File<'f, I>)
+    readers(syntax: SyntaxServicePort) |file, words, rows| {
+        file.pending.push(Position::from(0_u32));
+        while let Some(at) = file.pending.pop() {
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+            rows.write(SyntaxTreeRow {
+                id: syntax.node(file.file, at),
+                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                file: file.file,
+                span: file.table.span_of(at),
+            });
+            file.pending.extend(file.table.children_of(at).iter().rev().copied());
+        }
+    }
+}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+params = { lang = "demo" }
+file = 'src/domain/relations/collections/relations/syntax_tree/item.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '''
+//! The syntax tree in preorder, including every token.
+
+use ryo_language::walk::interface::SyntaxServicePort;
+use crate::domain::syntax::types::DemoFile;
+use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+
+/// Register this provider's file view and injected reader with the dispatcher.
+pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+
+ryo_language::fills! {
+    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f, I>)
+    readers(syntax: SyntaxServicePort) |file, words, rows| {
+        file.pending.push(Position::from(0_u32));
+        while let Some(at) = file.pending.pop() {
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+            rows.write(SyntaxTreeRow {
+                id: syntax.node(file.file, at),
+                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                file: file.file,
+                span: file.table.span_of(at),
+            });
+            file.pending.extend(file.table.children_of(at).iter().rev().copied());
+        }
+    }
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '''
+//! The syntax tree in preorder, including every token.
+
+use ryo_language::walk::interface::SyntaxServicePort;
+use crate::domain::syntax::types::DemoFile;
+use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+
+/// Register this provider's file view and injected reader with the dispatcher.
+pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
+
+ryo_language::fills! {
+    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f, I>)
+    readers(syntax: SyntaxServicePort) |file, words, rows| {
+        file.pending.push(Position::from(0_u32));
+        while let Some(at) = file.pending.pop() {
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
+            rows.write(SyntaxTreeRow {
+                id: syntax.node(file.file, at),
+                kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
+                text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
+                file: file.file,
+                span: file.table.span_of(at),
+            });
+            file.pending.extend(file.table.children_of(at).iter().rev().copied());
+        }
+    }
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-relations-collections-relations-syntax-tree-item#count', path = '.' },
+]

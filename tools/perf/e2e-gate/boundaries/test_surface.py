@@ -89,7 +89,7 @@ class SurfaceTests(unittest.TestCase):
                     '"crates/providers/group"', '{ placed-by = "x" }'
                 )
             )
-            with self.assertRaisesRegex(ValueError, "path exclusion"):
+            with self.assertRaisesRegex(TypeError, "path exclusion"):
                 surface.placements(root / "crates")
         self.assertFalse(surface.admits("domain", ("x", "types"), "mod", True))
         self.assertFalse(surface.admits("cli", ("resources", "Alias"), "type", True))

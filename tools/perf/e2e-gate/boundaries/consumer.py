@@ -83,6 +83,26 @@ def factory_result(role, result):
     return result.type == "abstract_type"
 
 
+def cli_runner(result):
+    """Check the single-run CLI returned by the public constructor."""
+    if result is None or result.type != "abstract_type":
+        return False
+    signature = result.child_by_field_name("trait")
+    if signature.type != "function_type":
+        return False
+    contract = signature.child_by_field_name("trait")
+    parameters = signature.child_by_field_name("parameters")
+    output = signature.child_by_field_name("return_type")
+    inputs = [item.text.split(b"::")[-1] for item, _ in surface.items(parameters)]
+    return (
+        contract is not None
+        and contract.text.split(b"::")[-1] == b"FnOnce"
+        and inputs == [b"CommandLine"]
+        and output is not None
+        and output.text.split(b"::")[-1] == b"ExitCode"
+    )
+
+
 class Publications:
     """Join required caller roles to admitted, rustc-confirmed external names."""
 
@@ -138,7 +158,7 @@ class Publications:
         def contract(module):
             return any(has_operation(key) for key in published(module, "trait"))
 
-        # Resource aliases count for SDK entries. Construction needs the direct path.
+        # Require the externally callable path, even if a private alias exists.
         if (
             not (source / "factory.rs").is_file()
             or "factory" not in actual
@@ -184,10 +204,9 @@ class Publications:
             fns = published(("resources",), "fn")
             if ("resources", "command") not in fns:
                 yield "public command tree function"
-            if ("resources", "run") not in fns and not any(
-                {("new", False), ("run", True)} <= self.methods[key]
-                for key in published(("resources",), "type")
-            ):
+            if ("resources", "CommandLine") not in published(
+                ("resources",), "type"
+            ) or not cli_runner(self.factory_return):
                 yield "public command runner"
         elif role == "sdk":
             entries = sorted(
@@ -199,15 +218,17 @@ class Publications:
                 yield "callable SDK entry"
             for directory in entries:
                 verb = directory.relative_to(source).parts
-                entry = verb + ("entry",)
-                functions = published(entry, "fn")
-                handles = published(entry, "type") | published(
-                    verb + ("types",), "type"
-                )
-                if not functions and not any(
-                    has_operation(module + key[-1:])
-                    for key in handles
-                    for module in (entry, verb + ("types",))
+                _, resource, operation = verb
+                stem = "".join(word.capitalize() for word in operation.split("_"))
+                port = stem + "EntryServicePort"
+                owner = verb + ("interface", port)
+                # Follow the exported trait to this exact entry, even if a
+                # sibling offers an identically named operation.
+                path = f"{resource}::{port}"
+                if (
+                    path not in actual
+                    or self.origins.get(path) != (owner, "trait")
+                    or (operation, True) not in self.methods[owner]
                 ):
                     yield f"callable resource entry for {'::'.join(verb[1:])}"
 

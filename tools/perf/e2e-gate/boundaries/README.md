@@ -177,8 +177,8 @@ The probe joins source declarations to admitted imports that Rust accepted. A pr
 | Domain adapter | The factory supplies implementations of consumer contracts. |
 | Workflow | A callable trait, caller data and failures for each locally owned inbound interface. The probe does not prescribe type names. |
 | Language | The provider uses the shared constructor. The optional `settings` module stays at the crate root. |
-| SDK | A public function or a published handle with a public receiver method in `entry.rs` or `types.rs` for every discovered resource entry. |
-| CLI | A public command tree and a free runner or a public runner with construction and execution methods. |
+| SDK | Each resource exports its own `<Verb>EntryServicePort` from the entry’s `interface.rs`. The trait declares the matching receiver method. A free function, concrete handle or sibling contract cannot satisfy the check. |
+| CLI | A public command tree and a typed `CommandLine`. The factory returns `impl FnOnce(CommandLine) -> ExitCode`. |
 
 The historical import counts above exclude missing-publication diagnostics.
 

@@ -183,7 +183,7 @@ def placements(crates):
         excluded = set()
         for pattern in spec.get("exclude", []):
             if not isinstance(pattern, str):
-                raise ValueError(f"expected a path exclusion on {role} crate placement")
+                raise TypeError(f"expected a path exclusion on {role} crate placement")
             excluded.update(crates.parent.glob(re.sub(r"\{[^}]+\}", "*", pattern)))
         for include in spec["include"]:
             pattern = re.sub(r"\{[^}]+\}", "*", include)
@@ -215,8 +215,11 @@ def admits(role, key, kind, restricted=False):
         if key[0] != "resources":
             return False
         if len(key) > 4:
-            # A named facade may export an entry or its data from a private module.
-            return key[3] in {"entry", "types", "errors", "schemas"}
+            # A resource exports its contract and vocabulary, never its entry.
+            return len(key) == 5 and (
+                (key[3] == "interface" and kind in {"type", "trait"})
+                or (key[3] in {"types", "errors"} and kind == "type")
+            )
         return kind == "use" or (
             len(key) <= 3
             and kind == "mod"
