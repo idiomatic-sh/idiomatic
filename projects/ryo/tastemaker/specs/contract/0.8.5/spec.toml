@@ -58,7 +58,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -66,9 +66,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -77,11 +75,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -130,7 +127,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -141,16 +138,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }
@@ -267,7 +260,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -275,9 +268,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -286,11 +277,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -339,7 +329,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -350,16 +340,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }
@@ -479,7 +465,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -487,9 +473,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -498,11 +482,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -551,7 +534,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -562,16 +545,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }
@@ -678,7 +657,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -686,9 +665,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -697,11 +674,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -750,7 +726,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -761,16 +737,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }
@@ -997,7 +969,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1005,9 +977,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -1016,11 +986,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -1069,7 +1038,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -1080,16 +1049,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }
@@ -1202,7 +1167,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, ParsedFile, ParsedVisit,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1210,9 +1175,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, I, C, L> {
-    /// The bridge between the visited file and the engine.
-    pub(crate) connection: C,
+pub(crate) struct WalkPorts<S, I, L> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -1221,11 +1184,10 @@ pub(crate) struct WalkPorts<S, I, C, L> {
     pub(crate) instruments: I,
 }
 
-impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+impl<S, I, L> WalkUseCase for DemoWalk<WalkPorts<S, I, L>>
 where
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    C: Connection + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
 {
     type Scratch = DemoScratch;
@@ -1274,7 +1236,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.ports
             .syntax
@@ -1285,16 +1247,12 @@ where
             source: request.source,
             file: request.file,
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }

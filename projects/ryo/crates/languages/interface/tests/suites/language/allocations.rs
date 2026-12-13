@@ -6,15 +6,15 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
     Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
     DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
-    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileFacts,
-    FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, FillExtent,
-    Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD, NameText,
-    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation, RowNumber, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxAcceptance,
-    SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _,
-    TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
-    WordRequest,
+    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileId,
+    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
+    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD, NameText, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, ProjectUse, Recognition,
+    Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
+    SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _, TreeText as _,
+    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary, WordRequest,
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
@@ -100,7 +100,7 @@ impl Fillers for AllocatingLanguage {
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -111,14 +111,14 @@ impl Fillers for AllocatingLanguage {
         fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ConnectionService.filled::<FunctionFiller>(instruments, file, words, demand, rows)
         }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
             if relation == Relation::Function { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> ryo_language::FileNotes<Self> {
+        fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn notes(&self) -> ryo_language::FileNotes<Self> {
             ryo_language::FileNotes::Absent
         }
         fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -195,12 +195,11 @@ impl WalkUseCase for AllocatingLanguage {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl ParsedVisit<Self>) -> Result<(), WalkError> {
             library_parse(request.source, tree);
             let finished = ryo_tree::finished(tree);
             let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
-            let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-            visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
+            visit.visit(ParsedFile { file: request.file, path: request.path, tree: finished, source: request.source, state: &mut state });
             Ok(())
         }
     }

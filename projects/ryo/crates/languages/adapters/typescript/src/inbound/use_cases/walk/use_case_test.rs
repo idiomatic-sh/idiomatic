@@ -17,6 +17,7 @@ use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
@@ -558,7 +559,6 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
                 calls: AtomicUsize::new(0),
             },
             model: crate::domain::model::service::ModelService,
-            connection: ryo_language::ConnectionService,
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
@@ -590,7 +590,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         },
         &mut tree_writer,
         &mut scratch,
-        &mut visit,
+        &mut ryo_language::WalkFiles::new(&walk, &QuietKit).bind(&mut visit),
     )?;
     assert_eq!(walk.ports.views.calls.load(Ordering::Relaxed), 1);
     Ok(Outcome::LazyCounts {

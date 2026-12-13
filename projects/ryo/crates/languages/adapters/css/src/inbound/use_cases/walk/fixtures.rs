@@ -2,6 +2,7 @@
 
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
@@ -90,7 +91,8 @@ where
         },
         &mut builder,
         &mut scratch,
-        &mut capture,
+        &mut ryo_language::WalkFiles::new(walk, &crate::fixtures::contract::QuietKit)
+            .bind(&mut capture),
     )?;
     Ok(capture.summary.unwrap_or(FillSummary {
         answer: FactAnswer::Refused(ryo_language::AbsenceCause::NotYetRead),

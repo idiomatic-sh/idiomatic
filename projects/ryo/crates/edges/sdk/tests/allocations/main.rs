@@ -17,10 +17,10 @@ use ryo::query::{
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
+    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries,
+    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
     Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
@@ -104,7 +104,7 @@ impl Fillers for AllocDemoWalk {
         ConnectionService.filled::<AllocFunctionItem>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -121,18 +121,18 @@ impl Fillers for AllocDemoWalk {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
@@ -211,7 +211,7 @@ impl WalkUseCase for AllocDemoWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, InstrumentsOff>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -243,14 +243,12 @@ impl WalkUseCase for AllocDemoWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, InstrumentsOff>(&mut state, &InstrumentsOff);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

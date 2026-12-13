@@ -1,6 +1,6 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
 //! are Markdown, drives the syntax port into `FileTreeWriter`, and lends the walked file to the
-//! caller's `FileVisit`.
+//! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
@@ -15,10 +15,10 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::MarkdownPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
-    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
-    WalkRequest, count_from_le_bytes,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, ProjectUse, Recognition,
+    Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
@@ -229,7 +229,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut MarkdownScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
@@ -249,14 +249,12 @@ where
         }
         let mut file = self.views.open(tree, &request, scratch);
         let table = file.syntax.table;
-        let mut source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: table,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }

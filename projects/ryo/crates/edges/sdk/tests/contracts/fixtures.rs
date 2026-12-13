@@ -13,15 +13,16 @@ use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FilePackageRow, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits,
-    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
-    ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
+    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness,
+    FilePackageRow, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
+    FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild,
+    ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole,
+    ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
+    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -167,7 +168,7 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         ConnectionService.filled::<DemoFunctionItem<K>>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let syntax = if file.has_syntax_error {
             SyntaxCompleteness::Incomplete
         } else {
@@ -191,18 +192,18 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
@@ -288,7 +289,7 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, K>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = K>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -328,13 +329,12 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
             source: raw,
             has_syntax_error,
         };
-        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }
@@ -397,7 +397,7 @@ impl Fillers for BetaWalk {
         ConnectionService.filled::<BetaFunctionItem>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -416,18 +416,18 @@ impl Fillers for BetaWalk {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
@@ -506,7 +506,7 @@ impl WalkUseCase for BetaWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Off>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -538,13 +538,12 @@ impl WalkUseCase for BetaWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

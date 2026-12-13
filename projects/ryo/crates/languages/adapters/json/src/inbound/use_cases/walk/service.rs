@@ -153,7 +153,7 @@ where
         workspace_member: WorkspaceMember => NotYetRead;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let whole = if usize::from(file.syntax.table.syntax_error_count()) == 0 {
             SyntaxCompleteness::Complete
         } else {
@@ -256,22 +256,22 @@ where
         }
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
             FillCompleteness::Incomplete
         }
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 

@@ -15,16 +15,17 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FileFacts, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    FillItem, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageNaming,
-    LanguageNumber, ManifestName, ManifestText, NameText, NoteRequest, ObservedEntries,
-    ObservedEntryState, OptionalCapability, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords,
-    Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink,
-    TokenLinkRow, TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FilePath, FileProject,
+    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames,
+    Function, FunctionRow, Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName,
+    ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
+    ParsedFile, ParsedVisit, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation,
+    RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords, Symbol,
+    Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkRow,
+    TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
+use ryo_language::{FileSources as _, WalkFiles};
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::{FileId, RowWriter};
 use ryo_replay::ReplayError;
@@ -217,7 +218,7 @@ impl<I: Instruments> FillItem for TokenLinkFill<I> {
     }
 }
 
-/// Fills one pooled local fake `token-link` table via `ConnectionService`.
+/// Fills one pooled local fake `token-link` table via `WalkFiles`.
 pub(crate) fn fill_token_links(
     file: FileId,
     links: &[(u32, u32)],
@@ -226,7 +227,8 @@ pub(crate) fn fill_token_links(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
-    let mut source = ConnectionService.file_source::<ScanWalk<Off>, Off>(&mut state, &Off);
+    let sources = WalkFiles::new(&*SCAN_WALK, &Off);
+    let mut source = sources.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
@@ -236,7 +238,7 @@ pub(crate) fn fill_token_links(
         .map_err(|err| ReplayError::new(err.to_string()))
 }
 
-/// Fills one pooled local fake `function` table from `tree` and `source` via `ConnectionService`.
+/// Fills one pooled local fake `function` table from `tree` and `source` via `WalkFiles`.
 pub(crate) fn fill_functions(
     file: FileId,
     tree: Option<&FileTree<Off>>,
@@ -246,7 +248,8 @@ pub(crate) fn fill_functions(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
-    let mut source = ConnectionService.file_source::<ScanWalk<Off>, Off>(&mut state, &Off);
+    let sources = WalkFiles::new(&*SCAN_WALK, &Off);
+    let mut source = sources.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
         ColumnNumber::from(1),
@@ -272,6 +275,9 @@ pub(crate) fn fill_functions(
 /// Corpus-backed [`WalkUseCase`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
 pub(crate) struct ScanWalk<I>(pub Arc<HashMap<u32, FixtureFile>>, pub I);
+/// Shared walk for fills over already parsed fixture state.
+static SCAN_WALK: std::sync::LazyLock<ScanWalk<Off>> =
+    std::sync::LazyLock::new(|| ScanWalk(Arc::default(), Off));
 impl<I: Instruments> Fillers for ScanWalk<I> {
     type Instruments = I;
     type File<'f> = WalkFile<'f, I>;
@@ -295,7 +301,7 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
     ) -> Fill {
         ConnectionService.filled::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
     }
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -308,16 +314,16 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
     }
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -376,7 +382,7 @@ impl<I: Instruments> WalkUseCase for ScanWalk<I> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         (): &mut (),
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let Some(rec) = self.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
@@ -385,11 +391,10 @@ impl<I: Instruments> WalkUseCase for ScanWalk<I> {
         let finished = tree_write::service::finished(tree);
         let raw_bytes: &[u8] = request.source.into();
         let mut state = WalkFile(request.file, &rec.links, Some(finished), raw_bytes);
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.1);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
             file: request.file,
             path: request.path,
         });

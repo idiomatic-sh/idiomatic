@@ -18,7 +18,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Expansions, FileFacts, FileRelation, FileVisit, OptionalCapability, ProjectUse, Recognition,
+    Expansions, FileRelation, OptionalCapability, ParsedFile, ParsedVisit, ProjectUse, Recognition,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 use ryo_table::Count;
@@ -85,8 +85,8 @@ macro_rules! walk_no_fillers_except_token_link {
 pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     pub(crate) files: HashMap<u32, FixtureFile>,
-    /// Measuring kit forwarded into `ConnectionService::file_source`.
-    pub(crate) instruments: I,
+    /// Instrumentation type of the worker reading these files.
+    pub(crate) worker: core::marker::PhantomData<I>,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
@@ -106,7 +106,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -121,18 +121,18 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             let mut owned = core::mem::take(out);
             let mut vec = Vec::from(owned);
@@ -333,7 +333,7 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         scratch.enter()?;
         let Some(record) = self.files.get(&u32::from(request.file)) else {
@@ -346,11 +346,10 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
             links: &record.links,
             note_bytes: record.path.as_bytes(),
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
             file: request.file,
             path: request.path,
         });

@@ -1,3 +1,7 @@
+# 0.5.16
+
+Generate one shared walk builder without an adapter-local file source.
+
 # 0.5.15
 
 Scaffold both use cases through common builders for linking and registration.

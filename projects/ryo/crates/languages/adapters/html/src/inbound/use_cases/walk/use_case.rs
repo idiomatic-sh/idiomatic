@@ -1,6 +1,6 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
 //! are HTML, drives the syntax port into the `FileTreeWriter`, and lends the walked file to the
-//! caller's `FileVisit`.
+//! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
@@ -15,10 +15,9 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
-    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
-    WalkRequest,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, ProjectUse, Recognition,
+    Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -194,7 +193,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut HtmlScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let bytes = <&[u8]>::from(request.source);
         {
@@ -211,14 +210,12 @@ where
         }
         let mut file = self.views.open(tree, &request, scratch);
         let finished_tree = file.tree;
-        let mut source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished_tree,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }

@@ -16,10 +16,9 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
-    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
-    WalkRequest,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, ProjectUse, Recognition,
+    Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -234,7 +233,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut TomlScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
@@ -256,14 +255,12 @@ where
         {
             let mut file = self.views.open(tree, &request, scratch);
             let finished_tree = file.syntax.table;
-            let mut source =
-                ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-            visit.visit(FileFacts {
+            visit.visit(ParsedFile {
                 tree: finished_tree,
                 source: request.source,
                 file: request.file,
                 path: request.path,
-                facts: &mut source,
+                state: &mut file,
             });
         }
         // Release the document after the final fill, before the reader trims oversized buffers.

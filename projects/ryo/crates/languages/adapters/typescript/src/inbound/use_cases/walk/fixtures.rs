@@ -55,7 +55,6 @@ pub(crate) fn fake_walk()
             language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             model: crate::domain::model::service::ModelService,
-            connection: ryo_language::ConnectionService,
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,
             notes: WalkNotes {

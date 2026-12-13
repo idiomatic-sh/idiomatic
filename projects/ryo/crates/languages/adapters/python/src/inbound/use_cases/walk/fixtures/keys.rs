@@ -182,8 +182,8 @@ use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
-    Connection as _, ConnectionService, FileId, FrozenDictionary, Missing, NameText, PartialRows,
-    SyntaxCompleteness,
+    FileId, FileSources as _, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness,
+    WalkFiles,
 };
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
@@ -194,8 +194,8 @@ fn class_fill(
     words: &mut Dictionary<QuietKit>,
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
-    let answer = ConnectionService
-        .file_source::<PythonWalk<QuietKit>, _>(file, &QuietKit)
+    let answer = WalkFiles::new(&PythonWalk { ports: QuietKit }, &QuietKit)
+        .file_source(file)
         .fill(relation, demand, words, &mut sink);
     (answer, sink)
 }

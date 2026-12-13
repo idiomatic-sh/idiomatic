@@ -1,7 +1,7 @@
 //! Per-file `WalkUseCase` contract implemented by every language crate.
 
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
@@ -70,6 +70,6 @@ pub trait WalkUseCase: Fillers {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, Self::Instruments>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError>;
 }

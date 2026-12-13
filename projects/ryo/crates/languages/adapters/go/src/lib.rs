@@ -116,7 +116,6 @@ type ProviderWalk<I, S, N, F> = GoWalk<
         domain::modfile::service::ModfileService<I>,
         domain::file_view::types::FileViews<I>,
         FactNotesService<I, domain::go_names::service::GoNamesService>,
-        ryo_language::ConnectionService,
     >,
 >;
 
@@ -134,7 +133,6 @@ where
 {
     GoWalk {
         ports: WalkPorts {
-            connection: ryo_language::ConnectionService,
             fields: build_fields(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),

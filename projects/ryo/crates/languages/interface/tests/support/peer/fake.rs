@@ -3,12 +3,12 @@
 use crate::recorder::PointLog;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
-    AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Expansions,
-    FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TextCarriage, TreeWrite as _,
-    UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
+    FileRelation, FileTreeWriter, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
+    NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit,
+    ProjectUse, ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    SyntaxCompleteness, TextCarriage, TreeWrite as _, UnknownName, UnknownReason, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use std::path::Path;
@@ -32,7 +32,7 @@ fn second_reasons() -> &'static [UnknownName] {
 }
 
 /// Second language double with its own vocabulary, shared `.cache` skip, and distinct fixed words.
-pub(crate) struct SecondWalk(pub(crate) PointLog);
+pub(crate) struct SecondWalk;
 
 impl Fillers for SecondWalk {
     type Instruments = PointLog;
@@ -41,7 +41,7 @@ impl Fillers for SecondWalk {
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(&(): &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, &(): &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -50,16 +50,16 @@ impl Fillers for SecondWalk {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(&(): &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, &(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -119,19 +119,18 @@ impl WalkUseCase for SecondWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, PointLog>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
         tree.leave_node(Offset::from(0_u32));
         let finished = ryo_tree::tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts = ConnectionService.file_source::<Self, PointLog>(&mut state, &self.0);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

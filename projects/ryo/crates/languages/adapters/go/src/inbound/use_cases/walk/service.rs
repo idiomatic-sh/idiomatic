@@ -321,7 +321,7 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
 
     each_absent!(absent);
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         file_completeness(file)
     }
 
@@ -329,18 +329,18 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
         go_coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         file_fills_are_complete(file)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -353,7 +353,7 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, C> Fillers for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, C>>
+impl<S, N, I, F, L, M, V, A> Fillers for GoWalk<WalkPorts<S, N, I, F, L, M, V, A>>
 where
     S: Send + Sync + 'static,
     F: Send + Sync + 'static,
@@ -361,7 +361,6 @@ where
     M: Send + Sync + 'static,
     V: Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,
-    C: Send + Sync + 'static,
     N: NotesPort + 'static,
     I: ryo_language::Instruments,
 {
@@ -398,7 +397,7 @@ where
 
     each_absent!(absent);
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         file_completeness(&file.file)
     }
 
@@ -406,11 +405,11 @@ where
         go_coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         file_fills_are_complete(&file.file)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -418,7 +417,7 @@ where
     }
 
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             if file.file.file_kind != GoFileKind::Module {
                 let note = file.notes.facts.noted(&file.file.tree);

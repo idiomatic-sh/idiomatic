@@ -208,7 +208,6 @@ fn build_walk<I>(
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::ExtractNote,
         impl domain::model::interface::Model,
-        impl ryo_language::Connection,
     >,
 >
 where
@@ -222,7 +221,6 @@ where
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             model: domain::model::service::ModelService,
-            connection: ryo_language::ConnectionService,
             syntax: oxc_parser(
                 instruments.clone(),
                 domain::fields::service::FieldsService,

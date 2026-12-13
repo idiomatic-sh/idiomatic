@@ -1,7 +1,7 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
 //! are Rust, streams the syntax port directly into the `FileTreeWriter`, classifies written field
 //! roles when requested, lazily hydrates `Elements` on first semantic fill, and lends the walked
-//! file to the caller's `FileVisit`.
+//! file to the caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
 
@@ -28,12 +28,12 @@ use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Builders as _, BuildersService, Count, CountName, Elements, EmbeddedMapping, EmbeddedText,
-    ExpansionId, ExpansionMarks as _, Expansions, FieldRequest, FileFacts, FileRelation, FileTree,
-    FileTreeWriter, FileVisit, Flag, Instruments, KindBits, MeasurementCount, NO_FIELD, NameText,
-    Offset, OptionalCapability, ParseConfigurationIdentity, PointName, Position, ProjectUse,
-    PropertyId, PropertyText, Recognition, Relation, ReportText, SkippedDirectory, SourcePath,
-    SourceWords, SymbolTable as _, SymbolTableService, Symbols, TableBuilder, TreeRead as _,
-    TreeText as _, TreeWrite as _, UnknownName, WalkError, WalkRequest,
+    ExpansionId, ExpansionMarks as _, Expansions, FieldRequest, FileRelation, FileTree,
+    FileTreeWriter, Flag, Instruments, KindBits, MeasurementCount, NO_FIELD, NameText, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, Position,
+    ProjectUse, PropertyId, PropertyText, Recognition, Relation, ReportText, SkippedDirectory,
+    SourcePath, SourceWords, SymbolTable as _, SymbolTableService, Symbols, TableBuilder,
+    TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError, WalkRequest,
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
@@ -238,7 +238,7 @@ impl<I: Instruments> Output for DirectSink<'_, '_, I> {
     }
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
 where
     I: Instruments,
     B: ryo_language::Builders,
@@ -305,8 +305,8 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>, I, H>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
@@ -392,7 +392,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
 where
     I: Instruments,
 {
@@ -404,8 +404,6 @@ where
     pub(crate) roles: R,
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
-    /// Exposes facts to the visitor.
-    pub(crate) connection: C,
     /// Clears the per-file read indexes.
     pub(crate) model: D,
     /// Reads named mentions from macro token trees.
@@ -424,14 +422,13 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> WalkUseCase
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkUseCase
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
     V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
-    C: ryo_language::Connection + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
@@ -573,7 +570,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut RustScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         scratch.token_bits.clear();
@@ -641,16 +638,12 @@ where
                 model: &mut scratch.model,
             },
         };
-        let mut source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished_tree,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut source,
+            state: &mut file,
         });
         Ok(())
     }

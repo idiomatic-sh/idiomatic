@@ -1,5 +1,5 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files are TypeScript,
-//! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
+//! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::ExtractNote;
@@ -21,8 +21,8 @@ use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    ByteSlice, Connection, Count, CountName, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, MeasurementCount, OptionalCapability, ParseConfigurationIdentity,
+    ByteSlice, Count, CountName, Expansions, FileRelation, FileTreeWriter, Instruments,
+    MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit,
     PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
     UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
@@ -76,15 +76,13 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, C> {
+pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
     pub(crate) views: V,
     /// Prepares the per-file indexes before the visitor receives the file.
     pub(crate) model: M,
-    /// Lends a fact source over the prepared views.
-    pub(crate) connection: C,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
@@ -173,7 +171,7 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L, V, F, M, C> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, C>>
+impl<S, E, N, I, L, V, F, M> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M>>
 where
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
@@ -182,7 +180,6 @@ where
     V: OpenFile<I> + Send + Sync + 'static,
     F: ExtractNote + Send + Sync + 'static,
     M: Model + Send + Sync + 'static,
-    C: Connection + Send + Sync + 'static,
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Scratch>;
@@ -321,7 +318,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let stretches = {
             let mark = self
@@ -397,16 +394,12 @@ where
                 syntax: &self.ports.syntax,
                 notes: &self.ports.notes,
             };
-            let mut source = self
-                .ports
-                .connection
-                .file_source::<Self, I>(&mut file, &self.ports.instruments);
-            visit.visit(FileFacts {
+            visit.visit(ParsedFile {
                 tree: table,
                 source: request.source,
                 file: request.file,
                 path: request.path,
-                facts: &mut source,
+                state: &mut file,
             });
         }
         Ok(())

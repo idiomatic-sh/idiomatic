@@ -16,8 +16,8 @@ use super::types::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisit;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
@@ -27,8 +27,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
-use crate::connection::service::ConnectionService;
+use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
     RenderSupport, WalkRequest,
@@ -72,7 +71,7 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: file.syntax,
             lexical: SyntaxCompleteness::Complete,
@@ -83,18 +82,18 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         file.fills
     }
 
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
     where
         Sink: crate::TableFill + ?Sized,
     {
         crate::NamedFills::Unsupported
     }
 
-    fn notes() -> crate::FileNotes<Self> {
+    fn notes(&self) -> crate::FileNotes<Self> {
         crate::FileNotes::Absent
     }
 
@@ -163,7 +162,7 @@ impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         if self.fail_walk {
             return Err(WalkError::Library);
@@ -190,13 +189,12 @@ impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
             syntax: self.syntax,
             fills: self.fills,
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished_tree,
             source: request.source,
             path: request.path,
             file: request.file,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

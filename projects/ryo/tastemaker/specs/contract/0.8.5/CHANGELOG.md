@@ -1,3 +1,7 @@
+# contract 0.8.5
+
+Lend the parse through the worker-bound visitor. The reader supplies the walk and recording kit for lazy fills.
+
 # contract 0.8.4
 
 Emit a walk that borrows the completed syntax tree for the visitor, an instrumented project reader with explicit per-file support, and tests of the current provider entry points.

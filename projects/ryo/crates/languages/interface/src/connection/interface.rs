@@ -14,19 +14,27 @@ use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, TableFill};
 use ryo_tree::{FileTree, KindBits};
 
-/// Helper operations called by language crates and macro expansions.
-pub trait Connection {
-    /// Wraps a language's per-file state and instruments into the lent `FactSource`.
-    fn file_source<'a, 'f, W, I>(
-        &self,
+/// Fact sources bound to a single worker's walk and instrumentation.
+pub trait FileSources<W: Fillers> {
+    /// Exposes lazy facts over a borrowed parse.
+    fn file_source<'a, 'f>(
+        &'a self,
         file: &'a mut W::File<'f>,
-        instruments: &'a I,
-    ) -> impl FactSource<Instruments = I> + 'a
+    ) -> impl FactSource<Instruments = W::Instruments> + 'a
     where
-        W: Fillers<Instruments = I>,
-        I: Instruments,
         'f: 'a;
 
+    /// Binds the consumer for this visit without transferring ownership of the parse.
+    fn bind<'v>(
+        &'v self,
+        consumer: &'v mut impl super::concepts::file_visit::interface::FileVisit<
+            Instruments = W::Instruments,
+        >,
+    ) -> impl super::concepts::file_visit::interface::ParsedVisit<W> + 'v;
+}
+
+/// Helper operations called by language crates and macro expansions.
+pub trait Connection {
     /// Returns the `TextId` of a language's fixed word (its place after the empty text).
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId;
 
@@ -156,7 +164,7 @@ pub trait Fillers: Send + Sync + 'static {
     ryo_relations::each_relation!(filler_methods);
 
     /// Reports whether the language read the file's syntax and lexical stream completely.
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness;
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness;
 
     /// Answers whether this configured walk fills `relation`, never does, or defers elsewhere.
     fn coverage(&self, relation: Relation) -> Coverage;
@@ -166,15 +174,15 @@ pub trait Fillers: Send + Sync + 'static {
     /// Language adapters MUST keep this check O(1) and non-filling (derived from syntax/parse
     /// completeness and already-known file state). Per-relation partiality is reported lazily via
     /// `rows.partial(...)` / `FactAnswer::Partial` when that specific relation is actually filled.
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness;
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness;
 
     /// Chooses the named-relation capability once for this walk type.
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized;
 
     /// Declares which file inputs this walk uses to append project notes.
-    fn notes() -> FileNotes<Self>;
+    fn notes(&self) -> FileNotes<Self>;
 
     /// Reports whether tokens of `kind` carry their source text.
     fn spells(&self, kind: KindBits) -> TextCarriage;

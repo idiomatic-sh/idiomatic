@@ -1,6 +1,7 @@
 //! Walking a source with the language's walk, for unit tests: element counts, declared key columns,
 //! seeded fixed-name dictionaries, and generic `FileVisit` runners.
 
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
@@ -146,7 +147,7 @@ where
         },
         &mut builder,
         scratch,
-        visit,
+        &mut ryo_language::WalkFiles::new(walk, &crate::fixtures::contract::QuietKit).bind(visit),
     )
 }
 

@@ -1,6 +1,6 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
 //! are Go, has the syntax port walk a file into the file tree writer (a module's `go.mod` is read by
-//! the language itself), classifies written field roles, and lends the file to `FileVisit`.
+//! the language itself), classifies written field roles, and lends the file to `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
@@ -21,9 +21,9 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, ProjectUse, Recognition,
+    Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -39,12 +39,10 @@ pub(crate) struct WalkNotes<N, A> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A, C>
+pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A>
 where
     I: Instruments,
 {
-    /// Lend the completed file to the visitor.
-    pub(crate) connection: C,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: F,
     /// Native file recognition, bound at provider construction.
@@ -97,7 +95,7 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, C> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, C>>
+impl<S, N, I, F, L, M, V, A> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A>>
 where
     S: SyntaxPort + 'static,
     F: FieldClassification + Send + Sync + 'static,
@@ -105,7 +103,6 @@ where
     M: Modfile + Send + Sync + 'static,
     V: OpenFile<I> + Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,
-    C: Connection + Send + Sync + 'static,
     N: NotesPort + 'static,
     I: Instruments,
 {
@@ -160,7 +157,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let file_kind = self.ports.language.file_of(request.path);
         {
@@ -192,16 +189,12 @@ where
             file: view,
             notes: &self.ports.notes,
         };
-        let mut fact_source = self
-            .ports
-            .connection
-            .file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: built,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut fact_source,
+            state: &mut file,
         });
         Ok(())
     }

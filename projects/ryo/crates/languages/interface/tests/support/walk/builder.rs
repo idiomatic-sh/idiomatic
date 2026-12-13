@@ -182,7 +182,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         );
         let walk = BatchWalk {
             files: std::collections::HashMap::from([(0_u32, file)]),
-            instruments: kit.clone(),
+            worker: core::marker::PhantomData,
         };
         let linked = ryo_language::link!(
             "bench-lang",
@@ -277,7 +277,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
                 (1_u32, fixture_file(&large)?),
                 (2_u32, fixture_file(&tiny)?),
             ]),
-            instruments: kit.clone(),
+            worker: core::marker::PhantomData,
         };
         let linked = ryo_language::link!(
             "bench-lang",

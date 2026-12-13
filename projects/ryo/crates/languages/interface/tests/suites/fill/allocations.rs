@@ -7,14 +7,14 @@ use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing,
-    NO_FIELD, NameText, NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation,
-    ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
-    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordRequest,
+    FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
+    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing, NO_FIELD, NameText,
+    NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, ProjectUse, Recognition,
+    Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
+    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
@@ -136,7 +136,7 @@ impl Fillers for PooledFillWalk {
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_pooled);
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -150,16 +150,16 @@ impl Fillers for PooledFillWalk {
         fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ConnectionService.filled_keyed::<PooledTokenLinkItem>(instruments, file, words, demand, rows)
         }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
             if matches!(relation, Relation::Function | Relation::TokenLink) { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
             if file.extra_partials.is_some() { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes() -> ryo_language::FileNotes<Self> {
+        fn notes(&self) -> ryo_language::FileNotes<Self> {
             ryo_language::FileNotes::Absent
         }
         fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -189,7 +189,7 @@ impl WalkUseCase for PooledFillWalk {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl ParsedVisit<Self>) -> Result<(), WalkError> {
             let end = Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
             tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
             for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
@@ -203,8 +203,7 @@ impl WalkUseCase for PooledFillWalk {
                 _ => None,
             };
             let mut state = PooledFillState { tree: finished, file: request.file, extra_partials };
-            let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-            visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
+            visit.visit(ParsedFile { file: request.file, path: request.path, tree: finished, source: request.source, state: &mut state });
             Ok(())
         }
     }

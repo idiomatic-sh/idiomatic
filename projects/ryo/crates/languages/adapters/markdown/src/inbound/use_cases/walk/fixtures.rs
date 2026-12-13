@@ -4,6 +4,7 @@ use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FieldRequest, FileFacts, FileId,
@@ -95,7 +96,13 @@ where
         demand,
         summary: None,
     };
-    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    walk.walk(
+        request,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::WalkFiles::new(walk, &crate::fixtures::contract::QuietKit)
+            .bind(&mut visitor),
+    )?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

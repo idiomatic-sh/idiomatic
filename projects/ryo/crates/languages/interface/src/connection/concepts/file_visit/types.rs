@@ -1,4 +1,4 @@
-//! Lent `FileFacts` payload passed from `WalkUseCase::walk` to `FileVisit::visit`.
+//! Per-file data lent during a walk, before and after binding the fact source.
 
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::interface::FactSource;
@@ -6,7 +6,30 @@ use core::fmt;
 use ryo_relations::FileId;
 use ryo_tree::FileTree;
 
-/// One walked file lent by `WalkUseCase::walk` to `FileVisit::visit`.
+/// A provider lends only its parse and file data while the parse is alive.
+pub struct ParsedFile<'a, 'f: 'a, W: crate::connection::interface::Fillers + ?Sized> {
+    /// Finished file tree written by the walk.
+    pub tree: &'a FileTree<W::Instruments>,
+    /// Original source bytes.
+    pub source: ByteSlice<'a>,
+    /// Identifier in this run.
+    pub file: FileId,
+    /// Repository-relative path.
+    pub path: SourcePath<'a>,
+    /// Language-owned state available for lazy fills.
+    pub state: &'a mut W::File<'f>,
+}
+
+impl<W: crate::connection::interface::Fillers + ?Sized> fmt::Debug for ParsedFile<'_, '_, W> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ParsedFile))
+            .field(stringify!(file), &self.file)
+            .field(stringify!(path), &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A file with a fact source bound to its reader's walk and instruments.
 // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
 pub struct FileFacts<'f, I, F = dyn FactSource<Instruments = I> + 'f>
 where

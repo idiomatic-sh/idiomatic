@@ -19,11 +19,11 @@ use instrumentation::{
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
-    LanguageName, ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
+    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    GivenProjectInventory, Intern as _, KindBits, LanguageBuild, LanguageName, ManifestName,
+    NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole, ProjectEngine,
     ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
     Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
     SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
@@ -1100,8 +1100,8 @@ fn check_worker_pool_over() -> RunVerdict {
 /// whitespace-delimited token.
 #[derive(Clone, Copy, Default)]
 struct MiniWalk<K> {
-    /// Measurement kit shared with the runner and worker dictionaries.
-    kit: K,
+    /// Worker instrumentation type for the fixture.
+    worker: core::marker::PhantomData<K>,
 }
 
 /// Per-file state lent to `MiniWalk`'s fillers.
@@ -1169,7 +1169,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         ConnectionService.filled::<MiniFunctionItem<K>>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -1186,18 +1186,18 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|_, out| {
             *out = Bytes::default();
         })
@@ -1276,7 +1276,7 @@ impl<K: Instruments> WalkUseCase for MiniWalk<K> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, K>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = K>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -1308,13 +1308,12 @@ impl<K: Instruments> WalkUseCase for MiniWalk<K> {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }
@@ -1362,7 +1361,7 @@ macro_rules! impl_named_stub_walk {
             type File<'f> = ();
             type Renderer = ryo_language::NoSyntaxRenderer;
             ryo_language::each_relation!(ryo_language::no_fillers);
-            fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+            fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
                 FileCompleteness {
                     syntax: SyntaxCompleteness::Complete,
                     lexical: SyntaxCompleteness::Complete,
@@ -1371,16 +1370,16 @@ macro_rules! impl_named_stub_walk {
             fn coverage(&self, _relation: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+            fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+            fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
             where
                 Sink: ryo_language::TableFill + ?Sized,
             {
                 ryo_language::NamedFills::Unsupported
             }
-            fn notes() -> ryo_language::FileNotes<Self> {
+            fn notes(&self) -> ryo_language::FileNotes<Self> {
                 ryo_language::FileNotes::FromFile(|_, out| {
                     *out = Bytes::default();
                 })
@@ -1432,7 +1431,7 @@ macro_rules! impl_named_stub_walk {
                 _request: WalkRequest<'_>,
                 _tree: &mut FileTreeWriter<'_, InstrumentsOff>,
                 _scratch: &mut Self::Scratch,
-                _visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
+                _visit: &mut impl ParsedVisit<Self>,
             ) -> Result<(), WalkError> {
                 Ok(())
             }
@@ -1510,7 +1509,7 @@ where
         .register_provider(|worker, dictionaries, registrar| {
             let numbered = NumberedWalk::new(
                 MiniWalk {
-                    kit: worker.clone(),
+                    worker: core::marker::PhantomData::<K>,
                 },
                 dictionaries,
                 worker,

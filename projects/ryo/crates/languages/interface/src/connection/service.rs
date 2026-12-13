@@ -1,11 +1,15 @@
 //! `ConnectionService`, `FileSource`, and `link!`.
 
+use super::concepts::file_visit::{
+    interface::{FileVisit, ParsedVisit},
+    types::{FileFacts, ParsedFile},
+};
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills,
+    Connection, FactSource, FileNotes, FileSources, FillItem, Fillers, KeyedFillItem, NamedFills,
     NoSyntaxRenderer, SyntaxRenderer,
 };
 use super::types::{
@@ -45,19 +49,6 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
 }
 
 impl Connection for ConnectionService {
-    fn file_source<'a, 'f, W, I>(
-        &self,
-        file: &'a mut W::File<'f>,
-        instruments: &'a I,
-    ) -> impl FactSource<Instruments = I> + 'a
-    where
-        W: Fillers<Instruments = I>,
-        I: Instruments,
-        'f: 'a,
-    {
-        FileSource::<W, I> { file, instruments }
-    }
-
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId {
         let place = u32::from(word);
         debug_assert!(
@@ -135,12 +126,79 @@ impl Connection for ConnectionService {
     }
 }
 
-/// Concrete `FactSource` lent by `Connection::file_source`.
+/// Worker-scoped binding for a provider and its recording kit.
+#[derive(Debug)]
+pub struct WalkFiles<'w, W: Fillers> {
+    /// Walk selected by the composition root.
+    walk: &'w W,
+    /// Recording kit shared with the reader.
+    instruments: &'w W::Instruments,
+}
+
+impl<'w, W: Fillers> WalkFiles<'w, W> {
+    /// Binds the reader's dependencies once, before any files are visited.
+    pub const fn new(walk: &'w W, instruments: &'w W::Instruments) -> Self {
+        Self { walk, instruments }
+    }
+}
+
+impl<W: Fillers> FileSources<W> for WalkFiles<'_, W> {
+    fn file_source<'a, 'f>(
+        &'a self,
+        file: &'a mut W::File<'f>,
+    ) -> impl FactSource<Instruments = W::Instruments> + 'a
+    where
+        'f: 'a,
+    {
+        FileSource::<W, _> {
+            walk: self.walk,
+            file,
+            instruments: self.instruments,
+        }
+    }
+
+    fn bind<'v>(
+        &'v self,
+        consumer: &'v mut impl FileVisit<Instruments = W::Instruments>,
+    ) -> impl ParsedVisit<W> + 'v {
+        BoundVisit {
+            sources: self,
+            consumer,
+        }
+    }
+}
+
+/// Short-lived output borrow for a single call to the provider.
+struct BoundVisit<'v, 'w, W: Fillers, V> {
+    /// Worker-scoped sources.
+    sources: &'v WalkFiles<'w, W>,
+    /// Recipient of the bound file.
+    consumer: &'v mut V,
+}
+
+impl<W: Fillers, V: FileVisit<Instruments = W::Instruments>> ParsedVisit<W>
+    for BoundVisit<'_, '_, W, V>
+{
+    fn visit(&mut self, parsed: ParsedFile<'_, '_, W>) {
+        let mut facts = self.sources.file_source(parsed.state);
+        self.consumer.visit(FileFacts {
+            tree: parsed.tree,
+            source: parsed.source,
+            file: parsed.file,
+            path: parsed.path,
+            facts: &mut facts,
+        });
+    }
+}
+
+/// Concrete `FactSource` lent by `FileSources::file_source`.
 struct FileSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
 {
+    /// Walk that owns the provider's fill behavior.
+    walk: &'a W,
     /// Language's per-file state lent for the visit.
     file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
@@ -226,7 +284,7 @@ macro_rules! file_source_answers {
         {
             type Instruments = I;
             fn completeness(&self) -> FileCompleteness {
-                W::completeness(self.file)
+                self.walk.completeness(self.file)
             }
 
             fn fill(
@@ -257,7 +315,7 @@ macro_rules! file_source_answers {
             }
 
             fn fills_are_complete(&self) -> FillCompleteness {
-                W::fills_are_complete(self.file)
+                self.walk.fills_are_complete(self.file)
             }
 
             fn named(
@@ -268,7 +326,7 @@ macro_rules! file_source_answers {
                 let point = PointName::from(LanguagePoint::Named);
                 let start = self.instruments.enter(point);
                 let expected = request.relations.len();
-                let raw_replies = match W::named() {
+                let raw_replies = match self.walk.named() {
                     NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
                     NamedFills::Provider(fill) => fill(self.file, request, out),
                 };
@@ -289,7 +347,7 @@ macro_rules! file_source_answers {
             }
 
             fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
-                match W::notes() {
+                match self.walk.notes() {
                     FileNotes::Absent => {}
                     FileNotes::FromFile(write) => write(self.file, out),
                     FileNotes::FromSource(write) => write(self.file, tree, bytes, out),

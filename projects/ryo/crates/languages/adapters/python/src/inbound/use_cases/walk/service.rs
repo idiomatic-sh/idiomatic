@@ -490,7 +490,7 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         raw_format_segment: RawFormatSegment => NotYetRead;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.syntax.completeness)
     }
 
@@ -498,11 +498,11 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         coverage_without_ports(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file.syntax.completeness, file.target)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -529,7 +529,7 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -702,7 +702,7 @@ where
         Fill::Written(FillExtent::Whole)
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.ast.completeness)
     }
 
@@ -710,11 +710,11 @@ where
         coverage_of(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file.ast.completeness, file.target)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -751,7 +751,7 @@ where
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromSource(|file, tree, bytes, out| {
             let notes = file.notes;
             with_python_file(file, |target| {

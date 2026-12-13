@@ -5,11 +5,11 @@ use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
     Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileFacts, FileId,
-    FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
-    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId, FilePath,
+    FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow, Intern as _, KindBits,
+    Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries, ObservedEntryState, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
     ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow,
     TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _,
@@ -88,24 +88,18 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 /// Primary local fixture language walk supporting `Function`, keyed `TokenLink`, `SyntaxError`, and `fixture_tag`.
 #[derive(Clone)]
 pub(crate) struct FixtureWalk {
-    /// Measuring kit forwarded into `ConnectionService::file_source`.
-    instruments: PointLog,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
 
 impl FixtureWalk {
-    /// Creates a healthy `FixtureWalk` instrumented with `instruments`.
-    pub(crate) const fn new(instruments: PointLog) -> Self {
-        Self {
-            instruments,
-            force_error: None,
-        }
+    /// Creates a healthy `FixtureWalk`.
+    pub(crate) const fn new() -> Self {
+        Self { force_error: None }
     }
     /// Creates a `FixtureWalk` that refuses every file with `error`.
-    pub(crate) const fn refusing(instruments: PointLog, error: WalkError) -> Self {
+    pub(crate) const fn refusing(error: WalkError) -> Self {
         Self {
-            instruments,
             force_error: Some(error),
         }
     }
@@ -234,7 +228,7 @@ impl Fillers for FixtureWalk {
             ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
@@ -242,10 +236,10 @@ impl Fillers for FixtureWalk {
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes() -> ryo_language::FileNotes<Self> {
+        fn notes(&self) -> ryo_language::FileNotes<Self> {
             ryo_language::FileNotes::FromFile(|file, out| {
             let mut buf = Vec::from(core::mem::take(out));
             buf.extend_from_slice(b"fixture:");
@@ -264,7 +258,7 @@ impl Fillers for FixtureWalk {
             }
         }
     }
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -325,7 +319,7 @@ impl WalkUseCase for FixtureWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, PointLog>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         if let Some(error) = self.force_error {
             return Err(error);
@@ -361,14 +355,12 @@ impl WalkUseCase for FixtureWalk {
             path: request.path,
             mark_partial: raw.contains(&b'?'),
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, PointLog>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

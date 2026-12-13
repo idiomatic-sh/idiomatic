@@ -8,11 +8,10 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
-    FileRelation, FileTreeWriter, FileVisit, ManifestName, ManifestReader, NodeId, Offset,
-    OptionalCapability, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
-    Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath,
-    SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError,
-    WalkRequest, absent,
+    FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
+    ParsedVisit, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse, Recognition,
+    Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath, SourceWords,
+    Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest, absent,
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_language::{FileTreeFactory, FileTrees as _};
@@ -48,7 +47,7 @@ pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
     ManifestName::literal(b"Cargo.toml"),
 ];
 
-/// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
+/// Per-file state lent to `FileSources::file_source` during connection benchmarks.
 pub(crate) struct ConnFileState {
     /// Numeric file identifier.
     pub(crate) file: FileId,
@@ -161,7 +160,7 @@ impl<I: instrumentation::Instruments> WalkUseCase for ConnWalk<I> {
         _request: WalkRequest<'_>,
         _tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        _visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         Ok(())
     }
@@ -535,7 +534,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
         tree,
         walk: crate::numbered_fake::BatchWalk {
             files: std::collections::HashMap::new(),
-            instruments: kit.clone(),
+            worker:core::marker::PhantomData,
         },
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),

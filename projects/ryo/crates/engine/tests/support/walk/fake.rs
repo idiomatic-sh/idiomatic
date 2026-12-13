@@ -5,11 +5,11 @@ use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
-    LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
+    FileProject, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
+    FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection,
+    ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState,
+    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
@@ -129,7 +129,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
         ConnectionService.filled::<DemoFunctionItem<I>>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let syntax = if file.path == "src/syntax_err.ext" {
             SyntaxCompleteness::Incomplete
         } else {
@@ -151,7 +151,7 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
         }
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         if file.path == "src/partial_fill.ext" {
             FillCompleteness::Incomplete
         } else {
@@ -159,14 +159,14 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
         }
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|_, out| {
             *out = Bytes::from(b"demo-notes".to_vec());
         })
@@ -234,7 +234,7 @@ impl<I: Instruments> WalkUseCase for DemoWalk<I> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -270,13 +270,12 @@ impl<I: Instruments> WalkUseCase for DemoWalk<I> {
             source: raw,
             path: request.path.as_ref(),
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.0);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

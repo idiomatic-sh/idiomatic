@@ -7,6 +7,7 @@ use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use ryo_language::FileSources as _;
 
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -483,7 +484,7 @@ where
         },
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut numbering,
+        &mut ryo_language::WalkFiles::new(walk, &QuietKit).bind(&mut numbering),
     )?;
     Ok(match numbering.0 {
         Some(lent) if lent == number => String::new(),
@@ -512,7 +513,7 @@ where
         request,
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut numbering,
+        &mut ryo_language::WalkFiles::new(walk, &QuietKit).bind(&mut numbering),
     )?;
     let connection = match crate::linked(QuietKit) {
         Ok(connection) => connection,

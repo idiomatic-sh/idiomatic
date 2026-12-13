@@ -49,6 +49,8 @@ where
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
     pub(super) walk: &'a NumberedWalk<W, I, D>,
+    /// Binds each parse to the reader's chosen walk and kit.
+    pub(super) files: crate::connection::service::WalkFiles<'a, W>,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: W::Scratch,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
@@ -72,7 +74,7 @@ where
     }
 }
 
-/// Bridges `FileVisit::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
+/// Bridges the worker-bound `FileVisit::visit` to `NumberedConsumer::consume`.
 pub(super) struct Lend<'a, W, I, D, C>
 where
     W: WalkUseCase<Instruments = I>,

@@ -1,3 +1,7 @@
+# 0.3.5
+
+Apply the reader-bound walk contract to each language crate.
+
 # 0.3.4
 
 Require common walk and project builders for both language entry points.

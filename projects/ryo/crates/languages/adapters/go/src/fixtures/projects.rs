@@ -4,6 +4,7 @@
 
 use crate::domain::links::types::Linked;
 use crate::fixtures::contracts::{project, walk};
+use ryo_language::FileSources as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
@@ -223,7 +224,14 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    match walker.walk(request, &mut tree, &mut scratch, &mut capture) {
+    let result = walker.walk(
+        request,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::WalkFiles::new(&walker, &crate::fixtures::contract::QuietKit)
+            .bind(&mut capture),
+    );
+    match result {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),
     }

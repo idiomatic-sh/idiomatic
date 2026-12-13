@@ -661,7 +661,7 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
         source_location: with_direct,
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.table)
     }
 
@@ -669,18 +669,18 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
         coverage_of(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file.table)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -696,7 +696,7 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
     }
 }
 
-impl<S, E, N, I, L, V, F, M, C> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, C>>
+impl<S, E, N, I, L, V, F, M> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M>>
 where
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
@@ -705,7 +705,6 @@ where
     V: Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::ExtractNote + Send + Sync + 'static,
     M: Send + Sync + 'static,
-    C: Send + Sync + 'static,
     I: Instruments,
 {
     type Instruments = I;
@@ -725,7 +724,7 @@ where
         source_location: TypeScriptWalkFile::with_source_location,
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.table)
     }
 
@@ -733,18 +732,18 @@ where
         coverage_of(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file.table)
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             let notes = file.notes;
             with_syntax_only(file, |view| {

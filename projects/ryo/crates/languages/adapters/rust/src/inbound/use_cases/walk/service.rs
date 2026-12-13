@@ -74,14 +74,13 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> Fillers
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A> Fillers
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
     V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
-    C: ryo_language::Connection + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
@@ -94,7 +93,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>, I, H>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
     where
         Self: 'f;
 
@@ -184,7 +183,7 @@ where
         workspace_member: WorkspaceMember => NotYetRead;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let whole = if usize::from(file.tree.syntax_error_count()) == 0 {
             SyntaxCompleteness::Complete
         } else {
@@ -286,15 +285,15 @@ where
         }
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
             FillCompleteness::Incomplete
         }
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -321,7 +320,7 @@ where
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             file.ensure_elements();
             let notes = &file.ports.notes;

@@ -5,7 +5,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
-    FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
+    FileTreeWriter, ParsedVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
     OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,  ProjectError,
     ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
     SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
@@ -35,7 +35,7 @@ impl Fillers for WordsWalk {
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -46,18 +46,18 @@ impl Fillers for WordsWalk {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -116,7 +116,7 @@ impl WalkUseCase for WordsWalk {
         _: WalkRequest<'_>,
         _: &mut FileTreeWriter<'_, Off>,
         _: &mut Self::Scratch,
-        _: &mut impl FileVisit<Instruments=Self::Instruments>,
+        _: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }

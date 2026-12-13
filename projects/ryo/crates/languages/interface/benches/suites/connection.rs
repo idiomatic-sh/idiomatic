@@ -14,6 +14,7 @@ use ryo_language::{
     link,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
+use ryo_language::{FileSources as _, WalkFiles};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{StoredRead as _, Tables as _};
@@ -66,7 +67,7 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         )
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -81,11 +82,11 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
@@ -119,7 +120,7 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         })
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -140,7 +141,7 @@ use crate::connection_fake::{
 pub(crate) struct ConnectionPrepared<I> {
     /// Decoded corpus fixture.
     fixture: LanguageFixture,
-    /// Measuring kit injected into `ConnectionService::file_source`, `link!`, and `linked`.
+    /// Measuring kit injected into `FileSources::file_source`, `link!`, and `linked`.
     kit: I,
 }
 
@@ -330,7 +331,8 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, I>(&mut state, kit);
+        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), kit);
+        let mut source = sources.file_source(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -506,7 +508,7 @@ where
     (linked_count, declarations_match)
 }
 
-/// Divan growth workload timing `ConnectionService::file_source` `fill` + `named` over `count` rows
+/// Divan growth workload timing `FileSources::file_source` `fill` + `named` over `count` rows
 /// backed by local pooled mock tables.
 pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     let mut store = open_worker(Off);
@@ -528,7 +530,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, Off>(&mut state, &Off);
+        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), &Off);
+        let mut source = sources.file_source(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let _ans = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -580,7 +583,8 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let mut source = ConnectionService.file_source::<ConnWalk<_>, _>(file, kit);
+        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), kit);
+        let mut source = sources.file_source(file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
         (answer, store.filled(sink))
     }

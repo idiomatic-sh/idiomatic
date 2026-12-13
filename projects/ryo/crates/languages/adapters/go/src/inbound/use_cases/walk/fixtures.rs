@@ -2,6 +2,7 @@
 
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
@@ -87,7 +88,13 @@ where
         source: ByteSlice::from(source.0),
         fields: FieldRequest::Wanted,
     };
-    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    walk.walk(
+        request,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::WalkFiles::new(walk, &crate::fixtures::contract::QuietKit)
+            .bind(&mut visitor),
+    )?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

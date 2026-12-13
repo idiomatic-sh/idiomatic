@@ -8,6 +8,7 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
@@ -37,7 +38,6 @@ pub(crate) fn declining_walk() -> impl WalkUseCase {
             expansion_marks: selected.expansion_marks,
             roles: selected.roles,
             files: selected.files,
-            connection: selected.connection,
             model: selected.model,
             fields: selected.fields,
             mentions: selected.mentions,
@@ -95,7 +95,6 @@ where
             expansion_marks: selected.expansion_marks,
             roles: selected.roles,
             files: selected.files,
-            connection: selected.connection,
             model: selected.model,
             fields: selected.fields,
             mentions: selected.mentions,
@@ -174,6 +173,8 @@ impl<I: Instruments> FileVisit for DemandVisitor<I> {
 pub(crate) struct FillProbe<'a, W, I> {
     /// Walk under test.
     walk: &'a W,
+    /// Recorder shared by the fixture and fact source.
+    kit: I,
     /// Tree storage for the worker.
     tree: ryo_language::FileTree<I>,
     /// Words for the fill.
@@ -185,6 +186,7 @@ impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
     pub(crate) fn new(walk: &'a W, kit: I) -> Self {
         Self {
             walk,
+            kit: kit.clone(),
             tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
             words: ryo_language::Dictionaries::layer(
                 &ryo_language::DictionaryFactory::new(kit),
@@ -216,8 +218,12 @@ impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
             source: ByteSlice::from(source.0),
             fields: FieldRequest::Wanted,
         };
-        self.walk
-            .walk(request, &mut tree, &mut scratch, &mut visitor)?;
+        self.walk.walk(
+            request,
+            &mut tree,
+            &mut scratch,
+            &mut ryo_language::WalkFiles::new(self.walk, &self.kit).bind(&mut visitor),
+        )?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

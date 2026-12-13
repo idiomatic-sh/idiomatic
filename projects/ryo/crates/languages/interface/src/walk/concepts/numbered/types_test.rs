@@ -3,7 +3,7 @@
 use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
@@ -30,7 +30,7 @@ impl Fillers for StubWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn completeness(_file: &()) -> FileCompleteness {
+    fn completeness(&self, _file: &()) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -39,16 +39,16 @@ impl Fillers for StubWalk {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(_file: &()) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
     where
         Sink: crate::TableFill + ?Sized,
     {
         crate::NamedFills::Unsupported
     }
-    fn notes() -> crate::FileNotes<Self> {
+    fn notes(&self) -> crate::FileNotes<Self> {
         crate::FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -94,7 +94,7 @@ impl WalkUseCase for StubWalk {
         _: WalkRequest<'_>,
         _: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut (),
-        _: &mut impl FileVisit<Instruments = Self::Instruments>,
+        _: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }

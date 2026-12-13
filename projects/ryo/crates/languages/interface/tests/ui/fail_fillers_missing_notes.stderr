@@ -4,4 +4,4 @@ error[E0046]: not all trait items implemented, missing: `notes`
 10 | impl Fillers for MissingNotes {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `notes` in implementation
    |
-   = help: implement the missing item: `fn notes() -> FileNotes<Self> { todo!() }`
+   = help: implement the missing item: `fn notes(&self) -> FileNotes<Self> { todo!() }`

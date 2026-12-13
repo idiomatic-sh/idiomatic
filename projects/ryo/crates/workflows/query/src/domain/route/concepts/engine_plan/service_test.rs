@@ -18,16 +18,17 @@ use ryo_engine::{
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
-    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
+    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function,
+    FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
     LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD,
     NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
-    Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
-    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole, ProjectAnswer,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
+    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage,
+    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -301,7 +302,7 @@ impl Fillers for ExtWalk {
         ConnectionService.filled::<ExtFunctionItem>(instruments, file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -320,18 +321,18 @@ impl Fillers for ExtWalk {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
     where
         Sink: ryo_language::TableFill + ?Sized,
     {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes() -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
 
@@ -408,7 +409,7 @@ impl WalkUseCase for ExtWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Off>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -442,13 +443,12 @@ impl WalkUseCase for ExtWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             file: request.file,
             path: request.path,
             tree: finished,
             source: request.source,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }

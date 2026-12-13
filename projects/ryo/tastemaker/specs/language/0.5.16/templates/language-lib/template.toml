@@ -15,7 +15,6 @@ fn build_walk<I>(instruments: I) -> crate::domain::file_view::types::{{ walk_str
     crate::inbound::use_cases::walk::use_case::WalkPorts<
         impl crate::outbound::syntax::interface::SyntaxPort<I>,
         I,
-        impl ryo_language::Connection + Send + Sync + 'static,
         impl domain::language::interface::Language + Send + Sync + 'static,
     >,
 >
@@ -29,7 +28,6 @@ where
     {{ walk_struct }} {
         ports: WalkPorts {
             syntax: {{ library }}(instruments.clone()),
-            connection: ryo_language::ConnectionService,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             instruments,
         },

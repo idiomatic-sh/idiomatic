@@ -35,11 +35,11 @@ use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
-    MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity, PointName,
-    Position, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
+    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FixedNames,
+    IdentifierTest, Instruments, MeasurementCount, NameText, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, Position, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
+    WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -405,7 +405,7 @@ where
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut PythonWalkScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let mut elements_written = 0_u64;
         let syntax_mark = self
@@ -462,14 +462,12 @@ where
                     format_syntax: &self.ports.format_syntax,
                     literal_expression: &self.ports.literal_expression,
                 };
-                let mut source = ConnectionService
-                    .file_source::<Self, I>(&mut walk_file, &self.ports.instruments);
-                visit.visit(FileFacts {
+                visit.visit(ParsedFile {
                     tree: finalized,
                     source: request.source,
                     file: request.file,
                     path: request.path,
-                    facts: &mut source,
+                    state: &mut walk_file,
                 });
             }
         };

@@ -7,8 +7,8 @@ use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisit;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
@@ -43,7 +43,7 @@ macro_rules! stub_walk {
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
-            fn completeness(_: &()) -> FileCompleteness {
+            fn completeness(&self, _: &()) -> FileCompleteness {
                 FileCompleteness {
                     syntax: SyntaxCompleteness::Complete,
                     lexical: SyntaxCompleteness::Complete,
@@ -52,16 +52,16 @@ macro_rules! stub_walk {
             fn coverage(&self, _: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_: &()) -> FillCompleteness {
+            fn fills_are_complete(&self, _: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> crate::NamedFills<Self, Sink>
+            fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
             where
                 Sink: crate::TableFill + ?Sized,
             {
                 crate::NamedFills::Unsupported
             }
-            fn notes() -> crate::FileNotes<Self> {
+            fn notes(&self) -> crate::FileNotes<Self> {
                 crate::FileNotes::Absent
             }
             fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -120,7 +120,7 @@ macro_rules! stub_walk {
                 _: WalkRequest<'_>,
                 _: &mut FileTreeWriter<'_, Off>,
                 _: &mut (),
-                _: &mut impl FileVisit<Instruments = Self::Instruments>,
+                _: &mut impl ParsedVisit<Self>,
             ) -> Result<(), WalkError> {
                 $outcome
             }
@@ -280,7 +280,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     assert_eq!(
         visited,
         Err(WalkError::Unsupported),
-        "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
+        "walk returning Ok(()) without invoking ParsedVisit::visit fails with Unsupported"
     );
 }
 
@@ -303,7 +303,6 @@ impl WalkScratch for TrackingScratch {
 use instrumentation::recording::Recorder;
 struct GatedWalk {
     reads_words: bool,
-    instruments: Recorder,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
@@ -313,7 +312,7 @@ impl Fillers for GatedWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn completeness((): &()) -> FileCompleteness {
+    fn completeness(&self, (): &()) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -326,16 +325,20 @@ impl Fillers for GatedWalk {
             Coverage::Absent(AbsenceCause::NotYetRead)
         }
     }
-    fn fills_are_complete((): &()) -> FillCompleteness {
-        FillCompleteness::Complete
+    fn fills_are_complete(&self, (): &()) -> FillCompleteness {
+        if self.reads_words {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
     }
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
     where
         Sink: crate::TableFill + ?Sized,
     {
         crate::NamedFills::Unsupported
     }
-    fn notes() -> crate::FileNotes<Self> {
+    fn notes(&self) -> crate::FileNotes<Self> {
         crate::FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -404,7 +407,7 @@ impl WalkUseCase for GatedWalk {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, Recorder>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         self.observed_resets_before_walk
             .store(scratch.resets, Ordering::SeqCst);
@@ -418,14 +421,12 @@ impl WalkUseCase for GatedWalk {
         tree.leave_node(Offset::from(1_u32));
         let finished = tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts =
-            ConnectionService.file_source::<Self, Recorder>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
             source: request.source,
             path: request.path,
             file: request.file,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }
@@ -452,7 +453,6 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         NumberedWalk::new(
             GatedWalk {
                 reads_words,
-                instruments: kit.clone(),
                 observed_resets_before_walk: Arc::default(),
                 observed_buf_cap_before_walk: Arc::default(),
             },
@@ -494,6 +494,14 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         reader
             .visit(visit, &mut tree, &mut Symbols::default(), &mut |file, _| {
                 visited = true;
+                assert_eq!(
+                    file.facts.fills_are_complete(),
+                    if carries {
+                        FillCompleteness::Complete
+                    } else {
+                        FillCompleteness::Incomplete
+                    }
+                );
                 assert_eq!(file.words.len(), 1);
                 assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
                 let fixed = file.fact_words.intern(TextBytes::from(expected.as_slice()));
@@ -515,7 +523,6 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let walk = NumberedWalk::new(
         GatedWalk {
             reads_words: false,
-            instruments: kit.clone(),
             observed_resets_before_walk: Arc::clone(&resets_seen),
             observed_buf_cap_before_walk: Arc::clone(&cap_seen),
         },

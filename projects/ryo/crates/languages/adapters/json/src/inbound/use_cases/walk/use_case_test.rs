@@ -14,6 +14,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -191,7 +192,12 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    instance.walk(
+        request,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::WalkFiles::new(instance, &QuietKit).bind(&mut visitor),
+    )?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -368,7 +374,12 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             fields: FieldRequest::Wanted,
         };
         let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
-        walk.walk(request, &mut writer, &mut scratch, &mut visits)?;
+        walk.walk(
+            request,
+            &mut writer,
+            &mut scratch,
+            &mut ryo_language::WalkFiles::new(&walk, &visits.clone()).bind(&mut visits),
+        )?;
     }
     Ok("one pass per file")
 }

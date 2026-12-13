@@ -28,6 +28,7 @@ use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
 };
+use crate::connection::{interface::FileSources as _, service::WalkFiles};
 use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -106,6 +107,7 @@ where
         instruments.leave(open_start, &[]);
         TypedWalkReader {
             walk: self,
+            files: WalkFiles::new(&self.walk, &self.instruments),
             scratch: W::Scratch::default(),
             words: Vec::new(),
             fact_words,
@@ -316,7 +318,12 @@ where
                 visits: Count::from(0_usize),
             };
             let walk = &self.walk.walk;
-            let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
+            let outcome = walk.walk(
+                request,
+                &mut writer,
+                &mut self.scratch,
+                &mut self.files.bind(&mut lend),
+            );
             (outcome, lend.elements, lend.visits)
         };
 

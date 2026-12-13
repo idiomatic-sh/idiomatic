@@ -17,6 +17,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -191,7 +192,12 @@ where
         unknown,
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    instance.walk(
+        request,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::WalkFiles::new(instance, &QuietKit).bind(&mut visitor),
+    )?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {

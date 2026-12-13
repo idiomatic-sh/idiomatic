@@ -7,8 +7,8 @@ use super::interface::WalkUseCase;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisit;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CountingWalk<I> {
     parses: Arc<AtomicUsize>,
-    instruments: I,
+    worker: core::marker::PhantomData<I>,
 }
 
 struct CountingState<'f, I> {
@@ -92,7 +92,7 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
             Demand::Key { .. } => FillExtent::Whole,
         })
     }
-    fn named<Sink>() -> crate::NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
     where
         Sink: crate::TableFill + ?Sized,
     {
@@ -100,7 +100,7 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
     }
 
     compact_methods! {
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
@@ -108,8 +108,8 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::FileNotes<Self> {
+        fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn notes(&self) -> crate::FileNotes<Self> {
             crate::FileNotes::FromFile(|_, out| {
             out.as_mut_vec().extend_from_slice(b"note");
         })
@@ -148,7 +148,7 @@ impl<I: Instruments> WalkUseCase for CountingWalk<I> {
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut (),
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+        visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let _prev = self.parses.fetch_add(1_usize, Ordering::SeqCst);
         let len =
@@ -162,13 +162,12 @@ impl<I: Instruments> WalkUseCase for CountingWalk<I> {
             tree: finished,
             file: request.file,
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
             source: request.source,
             file: request.file,
             path: request.path,
-            facts: &mut facts,
+            state: &mut state,
         });
         Ok(())
     }
@@ -251,7 +250,7 @@ fn visit_parses_once_per_file() {
     let walk = NumberedWalk::new(
         CountingWalk {
             parses: Arc::clone(&parses),
-            instruments: Off,
+            worker: core::marker::PhantomData,
         },
         DictionaryFactory::new(Off),
         Off,
@@ -345,7 +344,7 @@ fn word_request_controls_token_word_population() {
     let Ok(walk) = NumberedWalk::new(
         CountingWalk {
             parses,
-            instruments: Off,
+            worker: core::marker::PhantomData,
         },
         DictionaryFactory::new(Off),
         Off,
@@ -400,7 +399,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), worker:core::marker::PhantomData },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -415,7 +414,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), worker:core::marker::PhantomData },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -582,7 +581,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
+        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),worker:core::marker::PhantomData},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),
