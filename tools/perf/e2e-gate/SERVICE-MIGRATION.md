@@ -73,6 +73,10 @@ The table omits checks that reported zero findings across all crates. The column
 - `application-service` and `use-case` now allow injected owners with a service contract independently of fixture layout. `nu-hex` selects these revisions for Ryo workflows.
 - `language` accepts the named service and its implementations in the five specialized concepts. Its syntax scaffold takes a recorder and records all four operations. Empty and test-only services still fail the shared checks.
 
+## Reading the baseline
+
+The migration targets dependency inversion (DIP) and dependency injection (DI). Callers depend on behavior contracts. The CLI or SDK composition root chooses, configures and injects replaceable implementations. The checks below describe the historical scan. A zero in this inventory does not prove consumers can swap every collaborator through the root.
+
 ## What the checks establish
 
 - The six crate specs share `injected-components`. It discovers service modules at every nesting depth. Each crate family has a scenario that fails on an exposed function in a new nested module.

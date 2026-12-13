@@ -9,7 +9,7 @@ Green linters and `tm check == 0` aren't enough.
 
 ## 2-stage gate
 
-1. **Self-review as you go:** Check your own diff against `interface-ownership`, `enforce-with-tools`, `tm check`, and `e2e-gate` for DI leaks, workarounds, and missing proofs.
+1. **Self-review as you go:** Check your own diff against `interface-ownership`, `enforce-with-tools`, `tm check`, and `e2e-gate` for dependency inversion (DIP) and dependency injection (DI). Can the composition root swap an implementation without editing a consumer? Check for workarounds and missing proofs.
 2. **Dual-harness review (required for CI, perf waves, and every release):** Run two independent read-only reviews with no shared author context:
    - **Driving harness:** fresh-context adversarial subagent.
    - **Another available CLI harness:** e.g. `claude -p "<prompt>" --allowedTools "Read,Grep,Glob,Bash(git:*)" < /dev/null`, `codex`, or `agy`.

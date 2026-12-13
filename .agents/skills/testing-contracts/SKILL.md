@@ -9,6 +9,7 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 |---|---|
 | Unit | Reduce each defect to a case at its owner. Verify it fails before the fix and passes afterward. |
 | Shared contract | Write one checker over the production trait or item role. Run it on every implementation with independent expected values. Use a test-only trait if fixtures need different construction or observation. Test each adapter’s unique effects locally. |
+| Wiring | Prove dependency inversion (DIP) by switching implementations at the test composition root. Verify dependency injection (DI) reaches nested components on the production path. |
 | Replay | Inject the recorder at the composition root. Select each executable component independently. Check its output or external effect, production entry and expected child calls. Replays may share inputs. |
 | Integration | Exercise public workflows end to end. Use compile-fail cases for type restrictions and the pinned native tool for benchmark parity. |
 | Performance | Check allocation and operation counts, then compare CPU, wall time and peak memory on matched workloads. Confirm component gains end to end. |

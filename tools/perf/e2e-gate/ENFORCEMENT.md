@@ -2,6 +2,10 @@
 
 This is the enforcement review for the open stack through #759. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
+## Review the dependency direction
+
+Apply the [interface ownership skill](../../../.agents/skills/interface-ownership/SKILL.md) at every component boundary. Dependency inversion (DIP) means the consumer knows the contract and the adapter implements it. Dependency injection (DI) means the composition root supplies a configured implementation. An injected concrete adapter still couples the consumer to that choice. Check that the same consumer can run with another implementation selected at the edge. Verify the production selection reaches its children separately.
+
 ## What changed and what runs again
 
 | Change | What we gained | What rejects a future regression |
