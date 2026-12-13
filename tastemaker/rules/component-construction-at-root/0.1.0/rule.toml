@@ -54,8 +54,8 @@ message = "concrete collaborator `{leaf}` selected outside composition"
 help = "Inject this collaborator at construction or use a worker factory supplied by the composition root."
 [given]
 include = ["src/**/*.rs"]
-exclude = ["**/composition.rs","**/factory.rs","**/main.rs","**/src/bin/*.rs","**/fixtures/**","**/*_test.rs"]
-params = { concrete = ["?*Service","?*Adapter","?*UseCaseImpl"], constructors = ["new","default","from_parts"] }
+exclude = ["**/composition.rs", "**/factory.rs", "**/main.rs", "**/src/bin/*.rs", "**/fixtures/**", "**/*_test.rs"]
+params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"], constructors = ["new", "default", "from_parts"] }
 
 [[scenarios]]
 id = "direct-and-imported"
@@ -71,11 +71,11 @@ fn wire() {
 }
 """
 then.findings = [
- { path = "src/query/service.rs", line = 3 },
- { path = "src/query/service.rs", line = 4 },
- { path = "src/query/service.rs", line = 5 },
- { path = "src/query/service.rs", line = 6 },
- { path = "src/query/service.rs", line = 7 },
+  { path = "src/query/service.rs", line = 3 },
+  { path = "src/query/service.rs", line = 4 },
+  { path = "src/query/service.rs", line = 5 },
+  { path = "src/query/service.rs", line = 6 },
+  { path = "src/query/service.rs", line = 7 },
 ]
 
 [[scenarios]]
@@ -89,9 +89,9 @@ fn open() {
 }
 """
 then.findings = [
- { path = "src/query/service.rs", line = 2 },
- { path = "src/query/service.rs", line = 3 },
- { path = "src/query/service.rs", line = 4 },
+  { path = "src/query/service.rs", line = 2 },
+  { path = "src/query/service.rs", line = 3 },
+  { path = "src/query/service.rs", line = 4 },
 ]
 
 [[scenarios]]

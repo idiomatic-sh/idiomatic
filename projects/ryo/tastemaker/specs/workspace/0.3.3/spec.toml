@@ -15,13 +15,15 @@ rules = [
   { alias = "inherited-provider-kit", rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.1", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/composition.rs", "crates/**/src/**/connections.rs"], exclude = ["crates/edges/**", "**/fixtures/**", "**/*_test/**"], params = { concrete-implementers = ["idiomatic_instrumentation::Off", "instrumentation::Off"] }, description = "Nested builders inherit the process kit even when they create local workers." },
   { alias = "implementation-operations", rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["crates/**/src/**/use_case.rs", "crates/**/src/**/adapter.rs", "crates/**/src/**/collections/**/item.rs"], exclude = ["crates/**/src/**/fixtures/**", "crates/kernel/relations/src/catalog/collections/relations/*/item.rs", "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs"], description = "A trait implementation on a role must not sit beside an exposed free-function or inherent bypass." },
   { rule = "idiomatic.arch/executable-implements-role@0.1.0", include = [
-    "crates/**/src/**/adapter.rs", "crates/**/src/**/use_case.rs", "crates/**/src/**/collections/**/item.rs",
+    "crates/**/src/**/adapter.rs",
+    "crates/**/src/**/use_case.rs",
+    "crates/**/src/**/collections/**/item.rs",
     "crates/**/collections/operators/interface.rs",
-    "crates/**/collections/vocabularies/interface.rs"
+    "crates/**/collections/vocabularies/interface.rs",
   ], exclude = [
     "crates/**/src/**/fixtures/**",
     "crates/kernel/relations/src/catalog/collections/relations/*/item.rs",
-    "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs"
+    "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs",
   ], params = { contracts = [
     { kind = "use_case", role = "walk", owner = "<Package><Part>", trait = "WalkUseCase", generator = "" },
     { kind = "use_case", role = "project", owner = "ProjectContract", trait = "ProjectUseCase", generator = "" },
@@ -33,7 +35,7 @@ rules = [
     { kind = "item", role = "vocabularies", owner = "<Part>", trait = "Term", generator = "vocabulary_ordinals" },
     { kind = "item", role = "functions", owner = "<DeclaredItem>", trait = "FunctionsItem", generator = "" },
     { kind = "item", role = "operators", owner = "<Part>", trait = "OperatorsItem", generator = "item" },
-    { kind = "adapter", role = "render", owner = "<Part><Role>", trait = "Render", generator = "" }
+    { kind = "adapter", role = "render", owner = "<Part><Role>", trait = "Render", generator = "" },
   ] }, description = "Executable collection items, use cases and adapters implement the trait for the owner selected by their directory." },
   { alias = "engine-and-store-service-instruments", rule = "idiomatic.ryo/service-takes-instruments@0.1.3", include = ["crates/engine/src/*/service.rs", "crates/kernel/table/adapters/store/src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Engine and store services receive instruments through their constructors." },
   { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["crates/**/tests/fixtures/**/case.toml"], description = "Require a pinned expected artifact and named comparisons for each replay operation in its own capture." },
