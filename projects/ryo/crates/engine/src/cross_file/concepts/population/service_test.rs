@@ -1,7 +1,7 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
+use super::factory::ProjectPopulationFactory;
 use super::interface::{BuildPopulation as _, PopulationFactory as _};
-use super::service::ProjectPopulationFactory;
 use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
@@ -107,7 +107,7 @@ impl FileProject for EmptyObs {
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let factory = Arc::new(Store::default());
-    let svc = ProjectPopulationFactory.create(super::types::PopulationInputs {
+    let svc = ProjectPopulationFactory.create(super::types::PopulationParts {
         language: Arc::new(EmptyLang),
         stores: Arc::clone(&factory),
         catalog: Arc::new(CatalogService),
@@ -696,7 +696,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         PerFileNamespaceAndWholeAnalyzedProject,
     );
     let factory = Arc::new(Store::default());
-    let svc = ProjectPopulationFactory.create(super::types::PopulationInputs {
+    let svc = ProjectPopulationFactory.create(super::types::PopulationParts {
         language: Arc::new(SingleConnLang(vec![conn])),
         stores: factory,
         catalog: Arc::new(CatalogService),

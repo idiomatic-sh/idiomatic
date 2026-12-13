@@ -17,6 +17,9 @@ use ryo_engine::{
     ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
     UnboundedBudget,
 };
+use ryo_engine::{
+    BuildPopulation as _, PopulationFactory as _, PopulationParts, ProjectPopulationFactory,
+};
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
@@ -38,6 +41,7 @@ use ryo_tree::LocateService;
 use std::hint::black_box;
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Worker store type used by cross-file benchmarks.
 type BenchStore = Store;
@@ -134,7 +138,7 @@ impl<I> CrossFileEnv for BenchCrossFileEnv<I>
 where
     I: Instruments + Clone,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ProjectPopulationFactory;
     type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
@@ -246,6 +250,56 @@ fn verify_join<const REQUESTS: usize>(
     Ok(())
 }
 
+/// Check the selected builder against the captured reach before timing the coordinator.
+fn check_population(
+    programs: &Programs,
+    inventory: &[FilePath],
+    memberships: Vec<(u32, u32)>,
+    whole: u64,
+) -> Result<(), ReplayError> {
+    let builder = ProjectPopulationFactory.create(PopulationParts {
+        language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
+        stores: Arc::new(Store::default()),
+        catalog: Arc::new(CatalogService),
+        description: DescriptionService,
+        symbols: Arc::new(SymbolTableService),
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
+        instruments: Off,
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+    });
+    if builder.supports_in_visit(inventory, &[ryo_relations::Relation::WorkspaceMember])
+        != ryo_tree::Presence::Absent
+    {
+        return Err(ReplayError::new(
+            "the corpus port has no per-file language connections",
+        ));
+    }
+    let rule = RuleOrdinal::from(2);
+    let population = builder.build_project_population(
+        programs,
+        &[rule],
+        &ProjectInputs {
+            root: &RootPath::from("/repo".to_owned()),
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory,
+            scope: &UNDECLARED_SCOPE,
+            given_inventory: &GivenProjectInventory::default(),
+            observe: &BenchMissing,
+        },
+    );
+    if u64::from(population.per_file(rule) == ProjectReach::WholeProject) != whole {
+        return Err(ReplayError::new(
+            "project builder disagrees with the captured reach",
+        ));
+    }
+    Ok(())
+}
+
 /// Real worker handovers prepared before timing population, receipt and evaluation.
 pub(crate) struct CrossFilePrepared<I>(
     CrossFileService<BenchCrossFileEnv<I>>,
@@ -273,7 +327,7 @@ where
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
-        populations: ryo_engine::ProjectPopulationFactory,
+        populations: ProjectPopulationFactory,
         dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         language: BenchLanguagePort(memberships, PhantomData),
@@ -424,13 +478,15 @@ where
         check_ops(capture, <Self as ReplayCase<I>>::OPERATION, 2)?;
         let exp = fixture.expected;
         let rows = joined_rows(&fixture)?;
+        let prepared = build_cross_file_state(
+            &fixture.present_word,
+            fixture.files,
+            fixture.memberships.clone(),
+            kit,
+        )?;
+        check_population(&prepared.1, &prepared.4, fixture.memberships, exp[15])?;
         Ok(Preparation {
-            prepared: build_cross_file_state(
-                &fixture.present_word,
-                fixture.files,
-                fixture.memberships,
-                kit,
-            )?,
+            prepared,
             expected: ProjectionAnswers {
                 counts: if REQUESTS == 1 {
                     [

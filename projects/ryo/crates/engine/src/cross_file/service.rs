@@ -12,7 +12,7 @@ use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::interface::{BuildPopulation, PopulationFactory};
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
-    PopulationInputs, ProjectPopulation, ProjectPopulationSlot,
+    PopulationParts, ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::{
     ProjectCollectService, check_observation_freshness,
@@ -46,7 +46,7 @@ use std::sync::Arc;
 pub trait CrossFileEnv: Send + Sync {
     /// Creates the per-file project population builder from shared collaborators.
     type Populations: PopulationFactory<
-            PopulationInputsFor<Self>,
+            PopulationPartsFor<Self>,
             Builder: BuildPopulation<
                 Instruments = Self::Instruments,
                 Population = PopulationFor<Self>,
@@ -145,7 +145,7 @@ type PopulationFor<E> = ProjectPopulation<
 >;
 
 /// Shared project population inputs for this environment.
-type PopulationInputsFor<E> = PopulationInputs<
+type PopulationPartsFor<E> = PopulationParts<
     <E as CrossFileEnv>::Language,
     <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Catalog,
@@ -191,7 +191,7 @@ where
     /// Opens worker handovers and replaces the shared coordinator dictionary.
     dictionaries: E::Dictionaries,
     /// Pre-scan per-file project population sub-service.
-    population: <E::Populations as PopulationFactory<PopulationInputsFor<E>>>::Builder,
+    population: <E::Populations as PopulationFactory<PopulationPartsFor<E>>>::Builder,
     /// Closed project population collection and caching sub-service.
     project_collect: EnvProjectCollectService<E>,
     /// Work-group planning and framing sub-service.
@@ -378,7 +378,7 @@ where
         let operators = Arc::new(parts.operators);
         let symbols = Arc::new(parts.symbols);
         let carry = CarryService::new(parts.instruments.clone(), parts.dictionaries.clone());
-        let population = parts.populations.create(PopulationInputs {
+        let population = parts.populations.create(PopulationParts {
             language: Arc::clone(&language),
             stores: Arc::clone(&stores),
             catalog: Arc::clone(&catalog),

@@ -348,7 +348,7 @@ where
 
 /// Collaborators shared between project population and cross-file collection.
 #[derive(Debug)]
-pub struct PopulationInputs<L, F, Cat, Desc, Sym, I, P, D> {
+pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
     /// Language provider for project facts.
     pub language: Arc<L>,
     /// Worker table factory.

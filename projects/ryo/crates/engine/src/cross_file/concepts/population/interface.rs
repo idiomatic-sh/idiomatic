@@ -9,12 +9,12 @@ use ryo_relations::Relation;
 use ryo_tree::Presence;
 
 /// Bind the per-file project population builder to the coordinator's collaborators.
-pub trait PopulationFactory<Inputs> {
+pub trait PopulationFactory<SharedParts> {
     /// Builder retained by the coordinator across runs.
     type Builder: BuildPopulation;
 
     /// Bind the shared language, tables and projection services once.
-    fn create(self, inputs: Inputs) -> Self::Builder;
+    fn create(self, inputs: SharedParts) -> Self::Builder;
 }
 
 /// Plan and populate the project relations required by a run.
