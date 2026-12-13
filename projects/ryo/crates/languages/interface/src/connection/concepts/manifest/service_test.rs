@@ -21,9 +21,9 @@ fn support_constructs_reads_and_absent() {
 
 #[test]
 fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
-    use super::interface::ManifestDemand as _;
     use super::service::ManifestDemandService;
     use super::types::WantedMatch;
+    use crate::connection::concepts::manifest_demand::interface::ManifestDemand as _;
     use crate::connection::types::Coverage;
     let demand = ManifestDemandService::new(instrumentation::Off);
     let absent = Coverage::Absent(AbsenceCause::NoManifests);

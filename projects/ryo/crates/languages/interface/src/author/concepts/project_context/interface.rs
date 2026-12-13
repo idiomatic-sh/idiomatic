@@ -13,9 +13,3 @@ pub trait ProjectContext {
     /// Looks up the unique observed state of `path`, returning `Unknown` for duplicates or absent paths.
     fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState;
 }
-
-/// Canonicalize the linked languages' requested paths before host observation.
-pub trait CandidateInventory: Send + Sync {
-    /// Sort and deduplicate the collected paths.
-    fn normalize(&self, entries: &mut crate::author::types::ProjectEntries);
-}

@@ -1,7 +1,7 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 
-use super::interface::{ColumnFill as _, FillRunner};
-use super::service::FillerWriterService;
+use super::service::ColumnFillService;
+use crate::connection::concepts::column_fill::interface::{ColumnFill as _, FillRunner};
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
@@ -178,7 +178,7 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = FillerWriterService::new(probe.clone())
+    let finished = ColumnFillService::new(probe.clone())
         .run::<SyntaxError, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
@@ -218,7 +218,7 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = FillerWriterService::new(probe.clone())
+    let reverse = ColumnFillService::new(probe.clone())
         .run::<SyntaxError, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
@@ -245,7 +245,7 @@ fn absent_fill_leaves_table_fill_untouched() {
     let mut sink = store.write_filled(&prepared);
 
     let result =
-        FillerWriterService::new(probe.clone()).run::<SyntaxError, 7>(&mut sink, FillCase::Absent);
+        ColumnFillService::new(probe.clone()).run::<SyntaxError, 7>(&mut sink, FillCase::Absent);
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -267,7 +267,7 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = FillerWriterService::new(probe.clone())
+    let result = ColumnFillService::new(probe.clone())
         .run::<SyntaxError, 7>(&mut sink, FillCase::RepeatedPartials);
 
     assert_eq!(

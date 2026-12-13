@@ -422,7 +422,9 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
 
 struct SelectedInventory;
 
-impl crate::author::concepts::project_context::interface::CandidateInventory for SelectedInventory {
+impl crate::author::concepts::candidate_inventory::interface::CandidateInventory
+    for SelectedInventory
+{
     fn normalize(&self, entries: &mut ProjectEntries) {
         assert_eq!(entries.0, [file_path("requested.cfg")]);
         entries.0 = vec![file_path("selected.cfg")];
@@ -431,7 +433,7 @@ impl crate::author::concepts::project_context::interface::CandidateInventory for
 
 struct MarkedDelivery;
 
-impl crate::connection::concepts::project_rows::interface::ProjectDelivery for MarkedDelivery {
+impl crate::connection::concepts::project_delivery::interface::ProjectDelivery for MarkedDelivery {
     fn deliver(&self, mut rows: ProjectFileRows, out: &mut (impl RowWriter + ?Sized)) {
         use crate::connection::concepts::project_rows::interface::ProjectRows as _;
         Rows::<WorkspaceMemberRow>::partial(
@@ -456,7 +458,7 @@ fn configured_port_uses_its_inventory_and_delivery_for_the_registered_project() 
         ok_mode(Vec::new(), Vec::new(), true),
     );
     let kit = Recorder::default();
-    let port = super::service::LanguagePortService::new(
+    let port = super::service::BoundLanguagePortService::new(
         Languages(vec![connection]),
         crate::author::concepts::project_context::service::ProjectContextService,
         SelectedInventory,

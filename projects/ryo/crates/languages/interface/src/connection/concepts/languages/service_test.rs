@@ -1,6 +1,6 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
 
-use super::interface::{LanguageSelection as _, LinkedVocabularies as _};
+use super::interface::LinkedVocabularies as _;
 use super::service::LanguagesService;
 use super::types::Languages;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -10,6 +10,7 @@ use crate::author::types::{
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::language_port::interface::LanguagePort as _;
+use crate::connection::concepts::language_selection::interface::LanguageSelection as _;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;

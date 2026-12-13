@@ -1,7 +1,9 @@
 //! Author-library domain concepts and private helper concepts.
 
 pub mod builders;
+pub mod candidate_inventory;
 pub mod decoded;
+pub(crate) mod diagnostic_log;
 pub mod diagnostics;
 pub mod element_reads;
 pub mod expansion_marks;

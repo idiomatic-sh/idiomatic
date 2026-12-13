@@ -1,7 +1,7 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
-use super::interface::{ColumnFill, FillRunner};
 use super::types::{FillResult, FillerWriter};
+use crate::connection::concepts::column_fill::interface::{ColumnFill, FillRunner};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
@@ -12,12 +12,12 @@ use ryo_table::{CellWord, TableFill};
 
 /// Column-buffered relation fills on the worker bound at registration.
 #[derive(Debug, Clone)]
-pub struct FillerWriterService<I> {
+pub struct ColumnFillService<I> {
     /// Worker kit shared with the enclosing file source.
     instruments: I,
 }
 
-impl<I: Instruments> FillerWriterService<I> {
+impl<I: Instruments> ColumnFillService<I> {
     /// Keep the recorder on the worker across file visits and table sinks.
     #[must_use = "use the column writer for catalog relation fills"]
     pub const fn new(instruments: I) -> Self {
@@ -25,7 +25,7 @@ impl<I: Instruments> FillerWriterService<I> {
     }
 }
 
-impl<I: Instruments> ColumnFill for FillerWriterService<I> {
+impl<I: Instruments> ColumnFill for ColumnFillService<I> {
     fn run<R, const WIDTH: usize>(
         &self,
         out: &mut (impl TableFill + ?Sized),

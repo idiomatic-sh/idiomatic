@@ -1,7 +1,7 @@
-//! Crate-internal constructors and accessors for `Support`.
+//! Manifest support verdicts and request demand selection.
 
-use super::interface::ManifestDemand;
 use super::types::{Support, SupportAnswer, WantedMatch};
+use crate::connection::concepts::manifest_demand::interface::ManifestDemand;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
 use instrumentation::{Instruments, PointName};
@@ -14,7 +14,7 @@ impl<T> Support<T> {
         Self(SupportAnswer::Reads(value))
     }
 
-    /// Constructs an absent verdict inside the crate.
+    /// Constructs an absent verdict for an unsupported relation.
     #[inline]
     #[must_use = "return the absence verdict to the manifest dispatcher"]
     pub const fn absent(cause: AbsenceCause) -> Self {
@@ -46,13 +46,16 @@ impl<I: Instruments> ManifestDemandService<I> {
 
 impl<I: Instruments> ManifestDemand for ManifestDemandService<I> {
     fn select(&self, mut requested: impl Iterator<Item = Coverage>) -> WantedMatch {
-        self.instruments
-            .measure_leaf(PointName::from(LanguagePoint::ManifestDemand), || {
-                if requested.any(|coverage| coverage == Coverage::Answers) {
-                    WantedMatch::Matched
-                } else {
-                    WantedMatch::Unmatched
-                }
-            })
+        // Pulling the iterator invokes the provider's coverage checks.
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::ManifestDemand));
+        let answer = if requested.any(|coverage| coverage == Coverage::Answers) {
+            WantedMatch::Matched
+        } else {
+            WantedMatch::Unmatched
+        };
+        self.instruments.leave(start, &[]);
+        answer
     }
 }

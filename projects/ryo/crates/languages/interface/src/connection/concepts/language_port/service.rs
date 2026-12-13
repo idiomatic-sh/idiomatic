@@ -6,10 +6,8 @@ use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::interface::{CandidateInventory, ProjectContext};
-use crate::author::concepts::project_context::service::{
-    CandidateInventoryService, ProjectContextService,
-};
+use crate::author::concepts::candidate_inventory::interface::CandidateInventory;
+use crate::author::concepts::project_context::interface::ProjectContext;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -17,14 +15,11 @@ use crate::author::types::{
 use crate::connection::concepts::language_connection::interface::Connected as _;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::interface::LinkedVocabularies;
-use crate::connection::concepts::languages::service::LanguagesService;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::connection::concepts::project_rows::interface::ProjectDelivery;
-use crate::connection::concepts::project_rows::service::ProjectRowsService;
+use crate::connection::concepts::project_delivery::interface::ProjectDelivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
-use crate::connection::concepts::vocabulary::service::VocabularyService;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -44,13 +39,7 @@ impl LanguageNumber {
 
 /// Concrete `LanguagePort` service over linked languages and an instruments kit.
 #[derive(Debug)]
-pub struct LanguagePortService<
-    I,
-    C = ProjectContextService,
-    A = CandidateInventoryService<I>,
-    D = ProjectRowsService<I>,
-    V = LanguagesService<I, VocabularyService<I>>,
-> {
+pub struct BoundLanguagePortService<I, C, A, D, V> {
     /// Ordered linked languages.
     languages: Languages<I>,
     /// Resolve observation receipts and validate their order.
@@ -65,7 +54,7 @@ pub struct LanguagePortService<
     instruments: I,
 }
 
-impl<I, C, A, D, V> LanguagePortService<I, C, A, D, V>
+impl<I, C, A, D, V> BoundLanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
     C: ProjectContext + Send + Sync,
@@ -228,7 +217,7 @@ fn language_wants_project(
     }
 }
 
-impl<I, C, A, D, V> LanguagePort for LanguagePortService<I, C, A, D, V>
+impl<I, C, A, D, V> LanguagePort for BoundLanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
     C: ProjectContext + Send + Sync,

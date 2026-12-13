@@ -1,7 +1,8 @@
 //! Unit tests for `ProjectFileRows`.
 
-use super::interface::{ProjectDelivery as _, ProjectRows as _};
+use super::interface::ProjectRows as _;
 use super::types::ProjectFileRows;
+use crate::connection::concepts::project_delivery::interface::ProjectDelivery as _;
 use ryo_relations::source_dependency::SourceDependencyRow;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{FileId, Missing, Relation, ReportText, RowKind, Rows};
@@ -135,7 +136,7 @@ fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() 
         workspace: FileId::from(4),
         package: FileId::from(9),
     });
-    let delivery = super::service::ProjectRowsService::new(probe.clone());
+    let delivery = super::service::ProjectDeliveryService::new(probe.clone());
     delivery.deliver(rows, &mut recorded);
     delivery.deliver(ProjectFileRows::new(), &mut recorded);
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);

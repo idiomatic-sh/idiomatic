@@ -1,6 +1,5 @@
 //! Unit tests for `ProjectContextService` sorted lookup, duplicates, and missing states.
 
-use super::interface::CandidateInventory as _;
 use super::interface::ProjectContext as _;
 use super::service::ProjectContextService;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
@@ -63,19 +62,4 @@ fn sorted_lookup_preserves_unique_states_and_returns_unknown_for_duplicates_or_a
         ObservedEntryState::Unknown,
         "unobserved path answers Unknown"
     );
-}
-
-#[test]
-fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
-    let path = |text: &str| FilePath::from(text.to_owned());
-    let mut candidates = crate::author::types::ProjectEntries(vec![
-        path("b/x"),
-        path("a/x"),
-        path("b/x"),
-        path("a/X"),
-    ]);
-    let before = candidates.0.as_ptr();
-    super::service::CandidateInventoryService::new(instrumentation::Off).normalize(&mut candidates);
-    assert_eq!(candidates.0, [path("a/X"), path("a/x"), path("b/x")]);
-    assert_eq!(before, candidates.0.as_ptr());
 }

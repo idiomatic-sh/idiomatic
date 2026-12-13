@@ -1,9 +1,10 @@
 //! Recognition, skipped paths and ordered vocabulary export for linked languages.
 
-use super::interface::{LanguageSelection, LinkedVocabularies};
+use super::interface::LinkedVocabularies;
 use super::types::Languages;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::language_connection::interface::Connected as _;
+use crate::connection::concepts::language_selection::interface::LanguageSelection;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::vocabulary::interface::VocabularyExport;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;

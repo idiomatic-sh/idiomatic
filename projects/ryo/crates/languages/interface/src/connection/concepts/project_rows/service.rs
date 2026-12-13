@@ -1,8 +1,9 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
 
-use super::interface::{ProjectDelivery, ProjectRows};
+use super::interface::ProjectRows;
 use super::types::{ProjectEntry, ProjectFileRows, ProjectRow};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::project_delivery::interface::ProjectDelivery;
 use crate::connection::types::FillerSentence;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{FileId, Missing, Relation, ReportText, RowWriter, Rows};
@@ -86,12 +87,12 @@ ryo_relations::each_relation!(project_rows_impls);
 
 /// Destination for a project batch after the linked languages agree on its receipt.
 #[derive(Clone, Debug)]
-pub struct ProjectRowsService<I> {
+pub struct ProjectDeliveryService<I> {
     /// Worker kit selected at the language port boundary.
     instruments: I,
 }
 
-impl<I: Instruments> ProjectRowsService<I> {
+impl<I: Instruments> ProjectDeliveryService<I> {
     /// Bind the observer once across all project requests.
     #[must_use = "retain the delivery service for validated project batches"]
     pub const fn new(instruments: I) -> Self {
@@ -99,7 +100,7 @@ impl<I: Instruments> ProjectRowsService<I> {
     }
 }
 
-impl<I: Instruments> ProjectDelivery for ProjectRowsService<I> {
+impl<I: Instruments> ProjectDelivery for ProjectDeliveryService<I> {
     fn deliver(&self, mut rows: ProjectFileRows, out: &mut (impl RowWriter + ?Sized)) {
         if rows.entries.is_empty() {
             return;
