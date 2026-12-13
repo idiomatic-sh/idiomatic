@@ -1,3 +1,7 @@
+# 0.3.1
+
+Select language 0.5.13 and exercise the shared injection rules on specialized vocabulary and syntax services.
+
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.

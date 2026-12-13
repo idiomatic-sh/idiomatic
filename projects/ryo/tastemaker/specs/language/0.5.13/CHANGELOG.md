@@ -1,3 +1,7 @@
+# 0.5.13
+
+Allow the named service and its implementations in specialized concepts. Delegate the requirement for concrete operations to the crate's injected-components checks.
+
 # 0.5.12
 
 Declare whether the project appends paths before resolution in each provider example.

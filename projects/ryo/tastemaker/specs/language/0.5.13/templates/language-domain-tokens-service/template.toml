@@ -1,7 +1,7 @@
-description = "The service.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: its service: free functions named by verb over the types, with no IO and no ports."
+description = "The service.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: the service implements its operations on an injected owner."
 why = "Vocabulary declarations live in types and constants. A service exists only for operations over those declarations. The service shape and replay rules apply whenever it exists."
 content = '''
-//! The `tokens` service: free functions named by verb over the token kinds, with no IO and no ports.
+//! The `tokens` service implements operations over the vocabulary.
 '''
 
 [given]
@@ -11,7 +11,7 @@ file = 'src/domain/tokens/service.rs'
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.files.'src/domain/tokens/service.rs' = '''
-//! The `tokens` service: free functions named by verb over the token kinds, with no IO and no ports.
+//! The `tokens` service implements operations over the vocabulary.
 
 '''
 
@@ -19,9 +19,16 @@ given.files.'src/domain/tokens/service.rs' = '''
 id = 'extra-content'
 scenario = 'A file may carry more than its template.'
 given.files.'src/domain/tokens/service.rs' = '''
-//! The `tokens` service: free functions named by verb over the token kinds, with no IO and no ports.
+//! The `tokens` service implements operations over the vocabulary.
 
-pub(crate) fn classify() {}
+use super::interface::Tokens;
+pub(crate) struct TokensService<I>(I);
+impl<I: ryo_language::Instruments> TokensService<I> {
+    pub(crate) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: ryo_language::Instruments> Tokens for TokensService<I> {
+    fn classify(&self, kind: u8) -> bool { kind == 0 }
+}
 '''
 
 [[scenarios]]

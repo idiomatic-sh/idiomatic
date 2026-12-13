@@ -42,7 +42,7 @@ templates = [
   { template = "language-domain-language", file = "src/domain/language.rs", params = { lang = { param = "lang" } }, description = "The module file of the `language` concept: which files are the language's: it declares the files beside it." },
   { template = "language-domain-nodes", file = "src/domain/nodes.rs", params = { lang = { param = "lang" } }, description = "The module file of the `nodes` concept: the nodes of the language's trees, named as its standard names them: it declares the files beside it." },
   { template = "language-domain-nodes-constants", file = "src/domain/nodes/constants.rs", params = { lang = { param = "lang" } }, description = "The constants.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: the text and numbers its code uses, so no literal sits in code." },
-  { template = "language-domain-nodes-service", file = "src/domain/nodes/service.rs", count = { min = 0, max = 1 }, description = "The service.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: its service: free functions named by verb over the types, with no IO and no ports." },
+  { template = "language-domain-nodes-service", file = "src/domain/nodes/service.rs", count = { min = 0, max = 1 }, description = "The service.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: the service implements its operations on an injected owner." },
   { template = "language-domain-nodes-vocabulary-test", file = "src/domain/nodes/vocabulary_test.rs", params = { lang = { param = "lang" } }, description = "Every provider proves its nodes vocabulary and any operations over it." },
   { template = "language-domain-nodes-types", file = "src/domain/nodes/types.rs", params = { lang = { param = "lang" } }, description = "The types.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: its plain data: the types of the concept, with public fields and derives." },
   { template = "language-domain-relations", file = "src/domain/relations.rs", params = { lang = { param = "lang" } }, description = "The module file of the `relations` concept: one reader for each relation the language reads: it declares the files beside it." },
@@ -55,12 +55,13 @@ templates = [
   { template = "language-domain-relations-collections-relations-syntax-tree-item-test", file = "src/domain/relations/collections/relations/syntax_tree/item_test.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): item_test.rs." },
   { template = "language-domain-syntax", file = "src/domain/syntax.rs", params = { lang = { param = "lang" } }, description = "The module file of the `syntax` concept: the kind of an element of a tree, its number and its name: it declares the files beside it." },
   { template = "language-domain-syntax-constants", file = "src/domain/syntax/constants.rs", description = "The constants.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the text and numbers its code uses, so no literal sits in code." },
-  { template = "language-domain-syntax-service", file = "src/domain/syntax/service.rs", description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: its service: free functions named by verb over the types, with no IO and no ports." },
+  { template = "language-domain-syntax-interface", file = "src/domain/syntax/interface.rs", count = { min = 0, max = 1 }, description = "The local syntax trait when the provider defines one." },
+  { template = "language-domain-syntax-service", file = "src/domain/syntax/service.rs", description = "The service.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the service implements its operations on an injected owner." },
   { template = "language-domain-syntax-service-test", file = "src/domain/syntax/service_test.rs", description = "The service_test.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: the proof of its service, in the one test shape." },
   { template = "language-domain-syntax-types", file = "src/domain/syntax/types.rs", params = { lang = { param = "lang" } }, description = "The types.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: its plain data: the types of the concept, with public fields and derives." },
   { template = "language-domain-tokens", file = "src/domain/tokens.rs", params = { lang = { param = "lang" } }, description = "The module file of the `tokens` concept: the tokens of the language's trees, named as its standard names them: it declares the files beside it." },
   { template = "language-domain-tokens-constants", file = "src/domain/tokens/constants.rs", params = { lang = { param = "lang" } }, description = "The constants.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: the text and numbers its code uses, so no literal sits in code." },
-  { template = "language-domain-tokens-service", file = "src/domain/tokens/service.rs", count = { min = 0, max = 1 }, description = "The service.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: its service: free functions named by verb over the types, with no IO and no ports." },
+  { template = "language-domain-tokens-service", file = "src/domain/tokens/service.rs", count = { min = 0, max = 1 }, description = "The service.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: the service implements its operations on an injected owner." },
   { template = "language-domain-tokens-vocabulary-test", file = "src/domain/tokens/vocabulary_test.rs", params = { lang = { param = "lang" } }, description = "Every provider proves its tokens vocabulary and any operations over it." },
   { template = "language-domain-tokens-types", file = "src/domain/tokens/types.rs", params = { lang = { param = "lang" } }, description = "The types.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: its plain data: the types of the concept, with public fields and derives." },
   { template = "language-fixtures", file = "src/fixtures.rs", description = "The root of the typed fixtures of the language: the module that gathers how its kinds are shown and the rows each relation fixture gives, and `expected`, which the conformance test reads." },
@@ -113,9 +114,8 @@ rules = [
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/*.rs", "src/inbound/*.rs", "src/inbound/use_cases/*.rs", "src/inbound/use_cases/*.rs", "src/domain/*.rs", "src/outbound/*.rs"], exclude = ["**/*_test.rs", "src/fixtures.rs"], description = "Nothing in the core's namespace files but its tests and its fixtures reads a `fixtures` module." },
   { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["src/*.rs", "src/inbound/*.rs", "src/inbound/use_cases/*.rs", "src/inbound/use_cases/*.rs", "src/domain/*.rs", "src/outbound/*.rs"], description = "No namespace file of the core is only comments and imports, and no type in it is an empty placeholder." },
   { rule = "recognition-owner", include = ["src/domain/language/service.rs"], description = "A constructed LanguageService handles recognition with the path as its only input." },
-  { rule = "service-has-fn", include = ["src/domain/extras/service.rs", "src/domain/nodes/service.rs", "src/domain/relations/service.rs", "src/domain/syntax/service.rs", "src/domain/tokens/service.rs"], description = "A service declares at least one free function: a concept that declares none has no service.rs. (Held over the language's five fixed concept parts; other domain concepts follow `idiomatic.arch/concept@0.2.4`.)" },
   { rule = "fns-only-in-service", include = ["src/domain/extras/types.rs", "src/domain/extras/errors.rs", "src/domain/nodes/types.rs", "src/domain/nodes/errors.rs", "src/domain/nodes.rs", "src/domain/nodes/constants.rs", "src/domain/relations/types.rs", "src/domain/relations/errors.rs", "src/domain/syntax/types.rs", "src/domain/syntax/errors.rs", "src/domain/tokens/types.rs", "src/domain/tokens/errors.rs", "src/domain/tokens.rs", "src/domain/tokens/constants.rs"], description = "A concept declares its functions in service.rs, so one that declares a function has a service and its test. (Held over the language's five fixed concept parts; other domain concepts follow `idiomatic.arch/concept@0.2.4`.)" },
-  { rule = "service-shape", include = ["src/domain/extras/service.rs", "src/domain/nodes/service.rs", "src/domain/relations/service.rs", "src/domain/syntax/service.rs", "src/domain/tokens/service.rs"], description = "A concept's service is free functions only: no struct, enum, union, trait or impl. (Held over the language's five fixed concept parts; other domain concepts follow `idiomatic.arch/concept@0.2.4`.)" },
+  { rule = "service-shape", include = ["src/domain/extras/service.rs", "src/domain/nodes/service.rs", "src/domain/relations/service.rs", "src/domain/syntax/service.rs", "src/domain/tokens/service.rs"], description = "Only the named service and its implementations belong beside private helpers." },
   { rule = "idiomatic.arch/constants-once@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], description = "A string constant is declared in one file of the language: the same name holding the same string in two of its files is one concept written twice. (Held over each language's own source.)" },
   { rule = "idiomatic.arch/no-serde-in-domain@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Serde is used only in an outbound adapter's schemas: a language's domain and ports encode nothing." },
   { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["src/domain/*/types.rs"], description = "A part's types.rs is its data and its trait impls: no `impl Type { }` block. (Held over the language's concept parts.)" },
@@ -865,6 +865,7 @@ files.'demo/src/domain/syntax.rs' = '''
 
 
 pub(crate) mod constants;
+pub(crate) mod interface;
 
 pub(crate) mod service;
 pub(crate) mod types;
@@ -881,10 +882,34 @@ files.'demo/src/domain/syntax/constants.rs' = '''
 pub const UNREAD_TEXT: &str =
     "text the parser could not read as any token: `syntax_error` reads what the library said of it";
 '''
+files.'demo/src/domain/syntax/interface.rs' = '''
+//! Operations over the language's syntax tree.
+
+use super::types::{Kind, Leaf};
+use ryo_language::{self, Tree};
+
+/// The syntax operations used by this provider.
+pub(crate) trait Syntax {
+    /// The element's kind.
+    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind;
+
+    /// Whether the element is a token.
+    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf;
+
+    /// The element's kind as an interned name.
+    fn kind_symbol(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        at: ryo_language::Position,
+    ) -> ryo_language::Symbol;
+
+    /// The text of a token.
+    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol;
+}
+'''
 files.'demo/src/domain/syntax/service.rs' = '''
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
-//! ports. It maps a kind to the number the element table holds and back, says its name, and reads the kind of an element of a file's
-//! syntax tree: a position is an element of the table; its kind is the language's own.
+//! The syntax service reads kinds and text from the language's syntax tree.
 
 use ryo_language::{self, Tree};
 
@@ -896,45 +921,98 @@ use crate::domain::tokens::types::Token;
 ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 
-/// The kind of the element at `at`.
-#[must_use]
-pub fn kind(tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
-    kind_of(ryo_language::kind_at(tree.elements, at))
+use super::interface::Syntax;
+
+/// Reads the kinds and text of syntax elements.
+pub(crate) struct SyntaxService<I, E, S> {
+    instruments: I,
+    elements: E,
+    table: S,
 }
 
-
-
-/// Whether the element at `at` is a token, a leaf, and not a node.
-#[must_use]
-pub fn is_token(tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
-    if tree.elements.flags[at].0 & ryo_language::TOKEN.0 == 0 {
-        Leaf::Node
-    } else {
-        Leaf::Token
+impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable>
+    SyntaxService<I, E, S>
+{
+    /// Use the worker kit and collaborators selected by the provider.
+    pub(crate) fn new(instruments: I, elements: E, table: S) -> Self {
+        Self {
+            instruments,
+            elements,
+            table,
+        }
     }
 }
 
+impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable> Syntax
+    for SyntaxService<I, E, S>
+{
+    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )),
+            || kind_of(self.elements.kind_at(tree.elements, at)),
+        )
+    }
 
+    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.is_token)
+            )),
+            || {
+                if self.elements.flags_at(tree.elements, at).0 & ryo_language::TOKEN.0 == 0 {
+                    Leaf::Node
+                } else {
+                    Leaf::Token
+                }
+            },
+        )
+    }
 
-/// The name of the kind of the element at `at`, as the `kind` column of the tree holds it.
-pub fn kind_symbol(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> ryo_language::Symbol {
-    let element = kind(tree, at);
-    ryo_language::vocabulary_symbol(symbols, tree.source, kind_bits(element), kind_name(element))
-}
+    fn kind_symbol(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        at: ryo_language::Position,
+    ) -> ryo_language::Symbol {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind_symbol)
+            )),
+            || {
+                let element = self.kind(tree, at);
+                self.table.vocabulary_symbol(
+                    symbols,
+                    tree.source,
+                    kind_bits(element),
+                    kind_name(element),
+                )
+            },
+        )
+    }
 
-
-
-/// The text of the token at `at`; no text for a node.
-#[must_use]
-pub fn token_text(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
-    if is_token(tree, at) == Leaf::Token {
-        ryo_language::text_at(tree.elements, at)
-    } else {
-        ryo_language::NO_SYMBOL
+    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )),
+            || {
+                if self.is_token(tree, at) == Leaf::Token {
+                    self.elements.text_at(tree.elements, at)
+                } else {
+                    ryo_language::NO_SYMBOL
+                }
+            },
+        )
     }
 }
 '''
@@ -11007,9 +11085,7 @@ pub enum SyntaxError {
 }
 '''
 given.files.'demo/src/domain/syntax/service.rs' = '''
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
-//! ports. It maps a kind to the number the element table holds and back, says its name, and reads the kind of an element of a file's
-//! syntax tree: a position is an element of the table; its kind is the language's own.
+//! The syntax service reads kinds and text from the language's syntax tree.
 
 use ryo_language::{self, Tree};
 
@@ -11021,53 +11097,104 @@ use crate::domain::tokens::types::Token;
 ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 
-/// The kind of the element at `at`.
-#[must_use]
-pub fn kind(tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
-    kind_of(ryo_language::kind_at(tree.elements, at))
+use super::interface::Syntax;
+
+/// Reads the kinds and text of syntax elements.
+pub(crate) struct SyntaxService<I, E, S> {
+    instruments: I,
+    elements: E,
+    table: S,
 }
 
-
-
-/// Whether the element at `at` is a token, a leaf, and not a node.
-#[must_use]
-pub fn is_token(tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
-    if tree.elements.flags[at].0 & ryo_language::TOKEN.0 == 0 {
-        Leaf::Node
-    } else {
-        Leaf::Token
+impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable>
+    SyntaxService<I, E, S>
+{
+    /// Use the worker kit and collaborators selected by the provider.
+    pub(crate) fn new(instruments: I, elements: E, table: S) -> Self {
+        Self {
+            instruments,
+            elements,
+            table,
+        }
     }
 }
 
+impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable> Syntax
+    for SyntaxService<I, E, S>
+{
+    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind)
+            )),
+            || kind_of(self.elements.kind_at(tree.elements, at)),
+        )
+    }
 
+    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.is_token)
+            )),
+            || {
+                if self.elements.flags_at(tree.elements, at).0 & ryo_language::TOKEN.0 == 0 {
+                    Leaf::Node
+                } else {
+                    Leaf::Token
+                }
+            },
+        )
+    }
 
-/// The name of the kind of the element at `at`, as the `kind` column of the tree holds it.
-pub fn kind_symbol(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> ryo_language::Symbol {
-    let element = kind(tree, at);
-    ryo_language::vocabulary_symbol(symbols, tree.source, kind_bits(element), kind_name(element))
-}
+    fn kind_symbol(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        at: ryo_language::Position,
+    ) -> ryo_language::Symbol {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.kind_symbol)
+            )),
+            || {
+                let element = self.kind(tree, at);
+                self.table.vocabulary_symbol(
+                    symbols,
+                    tree.source,
+                    kind_bits(element),
+                    kind_name(element),
+                )
+            },
+        )
+    }
 
-
-
-/// The text of the token at `at`; no text for a node.
-#[must_use]
-pub fn token_text(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
-    if is_token(tree, at) == Leaf::Token {
-        ryo_language::text_at(tree.elements, at)
-    } else {
-        ryo_language::NO_SYMBOL
+    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxService.token_text)
+            )),
+            || {
+                if self.is_token(tree, at) == Leaf::Token {
+                    self.elements.text_at(tree.elements, at)
+                } else {
+                    ryo_language::NO_SYMBOL
+                }
+            },
+        )
     }
 }
-
-
 
 /// The failure of the reading this concept depends on, as its own error.
 #[must_use]
-pub fn read_failure(error: ReadError) -> SyntaxError {
+fn read_failure(error: ReadError) -> SyntaxError {
     SyntaxError::Read(error)
 }
 '''
@@ -20972,8 +21099,18 @@ then.findings = [
 [[scenarios]]
 id = 'executable-vocabulary'
 scenario = 'A vocabulary that implements an operation places it in a service.'
-given.files.'demo/src/domain/nodes/service.rs' = 'pub(crate) fn is_root(kind: u8) -> bool { kind == 0 }'
-then.only = ['idiomatic.ryo/language/service-has-fn', 'idiomatic.ryo/language/service-shape']
+given.files.'demo/src/domain/nodes/interface.rs' = 'pub(crate) trait Nodes { fn classify(&self, kind: u8) -> bool; }'
+given.files.'demo/src/domain/nodes/service.rs' = '''
+use super::interface::Nodes;
+pub(crate) struct NodesService<I>(I);
+impl<I: ryo_language::Instruments> NodesService<I> {
+    pub(crate) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: ryo_language::Instruments> Nodes for NodesService<I> {
+    fn classify(&self, kind: u8) -> bool { kind == 0 }
+}
+'''
+then.only = ['idiomatic.ryo/language/service-shape']
 then.findings = []
 
 [[scenarios]]

@@ -5,6 +5,7 @@ content = '''
 
 {% if scaffold | default(false) %}
 pub(crate) mod constants;
+pub(crate) mod interface;
 {% endif %}
 pub(crate) mod service;
 pub(crate) mod types;
