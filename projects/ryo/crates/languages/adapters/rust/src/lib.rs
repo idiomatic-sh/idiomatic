@@ -14,8 +14,7 @@ use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
-use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
-use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
@@ -88,6 +87,33 @@ where
     )
 }
 
+/// Per-project module traversal and link resolution selected for Rust.
+type CargoLinker<I> = LinkMerger<
+    I,
+    domain::module_tree::types::TreeBuilder<I, PathsService>,
+    domain::fact_notes::service::FactNotesService<I>,
+    PathsService,
+    domain::dependencies::service::DependenciesService,
+    PackageIndexService,
+    domain::module_tree::service::ModuleTreeService,
+>;
+
+/// Share the project worker's measuring kit across module traversal and link resolution.
+fn link_merger<I>(kit: I) -> CargoLinker<I>
+where
+    I: Instruments,
+{
+    LinkMerger::new(
+        PathsService,
+        domain::dependencies::service::DependenciesService,
+        PackageIndexService,
+        domain::module_tree::service::ModuleTreeService,
+        domain::module_tree::types::TreeBuilder::new(PathsService, kit.clone()),
+        domain::fact_notes::service::FactNotesService::new(kit.clone()),
+        kit,
+    )
+}
+
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
 struct RustProjectPorts<M, P, S, C, N, I> {
@@ -108,7 +134,7 @@ struct RustProjectPorts<M, P, S, C, N, I> {
     /// Project receipt construction.
     context: ProjectContextService,
     /// Serial project link merger.
-    merger: LinkMerger<I>,
+    merger: CargoLinker<I>,
     /// Cargo manifest parser.
     manifest: M,
     /// Workspace glob matcher.
@@ -140,7 +166,7 @@ where
     type Indexer = PackageIndexBuilder<I>;
     type Selector = ProjectSelector<I>;
     type PackageReader = CargoReader<I>;
-    type Merger = LinkMerger<I>;
+    type Merger = CargoLinker<I>;
     type Kit = I;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -249,11 +275,7 @@ where
         platforms: ConditionsService,
         context: ProjectContextService,
         package_reader: package_reader(instruments.clone()),
-        merger: LinksService.merger(
-            instruments.clone(),
-            domain::module_tree::service::ModuleTreeService.builder(instruments.clone()),
-            domain::fact_notes::service::FactNotesService::new(instruments.clone()),
-        ),
+        merger: link_merger(instruments.clone()),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),
         scheduler: job_scheduler(instruments.clone()),

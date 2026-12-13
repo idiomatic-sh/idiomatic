@@ -245,9 +245,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .map(|each| (each.directory, each.trees))
             .collect();
         let examined = self.spread(request.files, &|place, file| {
-            self.env
-                .links()
-                .examine(run, &owners, &trees, &externs, place, file)
+            merger.examine(run, &owners, &trees, &externs, place, file)
         });
         let gaps = self.env.links().gaps_in(&trees);
         drop(trees);

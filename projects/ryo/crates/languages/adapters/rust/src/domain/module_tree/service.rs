@@ -1,15 +1,14 @@
-//! The `module_tree` service: free functions named by verb that draw the module tree of a crate from the facts of its files and
-//! resolve the paths a file writes against it, with no IO and no ports.
+//! Draw each crate’s module tree and resolve written paths against it.
 
 use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
+use super::types::TreeBuilder;
 use super::types::{
     Body, Exposure, ModDeclaration, ModuleFacts, ModulePath, ModuleSegment, ModuleText, ModuleTree,
     Placing, SourceCount, TestGate, Unfollowed,
 };
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::Paths;
 
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
@@ -79,66 +78,6 @@ fn exported<'w>(tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleS
     written.get(..reachable).unwrap_or(written)
 }
 
-/// What a file declares, as the module it declares and where that module's own children and `#[path]` are relative to, given
-/// the module the file is and the directory its children resolve under.
-fn placed(
-    declared: &ModDeclaration,
-    file: &RepoPath,
-    module: &[ModuleSegment],
-    base: &RepoPath,
-) -> Placing {
-    let (mut base, mut path_base) = (Some(base.clone()), Some(PathsService.directory_of(file)));
-    let mut child = module.to_vec();
-    for step in &declared.around {
-        let inline = match &step.path {
-            Section::Present(explicit) => path_base
-                .as_ref()
-                .and_then(|dir| PathsService.lexical_join(dir, &Relative(explicit.0.clone()))),
-            Section::Absent => base
-                .as_ref()
-                .and_then(|dir| PathsService.lexical_join(dir, &Relative(step.name.0.clone()))),
-        };
-        base.clone_from(&inline);
-        path_base = inline;
-        child.push(step.name.clone());
-    }
-    child.push(declared.name.clone());
-    Placing {
-        module: ModulePath(child),
-        base,
-        path_base,
-    }
-}
-
-/// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
-fn tree<'f>(
-    files: &BTreeSet<RepoPath>,
-    package: &RepoPath,
-    root: &RepoPath,
-    facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-) -> ModuleTree {
-    let mut drawn = ModuleTree {
-        package: package.clone(),
-        modules: BTreeMap::new(),
-        files: BTreeMap::new(),
-        gaps: Vec::new(),
-        tests: BTreeSet::new(),
-        unexported: BTreeSet::new(),
-    };
-    declare(&mut drawn, ModulePath::default(), root);
-    let mut active = vec![root.clone()];
-    visit(
-        files,
-        &mut drawn,
-        &mut active,
-        root,
-        &[],
-        &PathsService.directory_of(root),
-        facts_of,
-    );
-    drawn
-}
-
 /// Declares the module `module` in `file`.
 fn declare(tree: &mut ModuleTree, module: ModulePath, file: &RepoPath) {
     tree.files
@@ -146,102 +85,6 @@ fn declare(tree: &mut ModuleTree, module: ModulePath, file: &RepoPath) {
         .or_default()
         .push(module.clone());
     tree.modules.entry(module).or_default().push(file.clone());
-}
-
-/// Follows every module `file` declares as module `module`, its children resolving under `base`. `active` is the chain of files
-/// being visited: a file declaring itself, directly or through `#[path]`, is a cycle; a file placed twice under different modules is not.
-fn visit<'f>(
-    files: &BTreeSet<RepoPath>,
-    tree: &mut ModuleTree,
-    active: &mut Vec<RepoPath>,
-    file: &RepoPath,
-    module: &[ModuleSegment],
-    base: &RepoPath,
-    facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-) {
-    let Some(facts) = facts_of(file) else { return };
-    for declared in &facts.declared {
-        let Placing {
-            module: child,
-            base: child_base,
-            path_base,
-        } = placed(declared, file, module, base);
-        if declared.gate == TestGate::Test {
-            tree.tests.extend([child.clone()]);
-        }
-        if declared.reach == Exposure::Crate {
-            tree.unexported.extend([child.clone()]);
-        }
-        if declared.body == Body::Inline {
-            tree.modules.entry(child).or_default().push(file.clone());
-            continue;
-        }
-        let candidates: Vec<RepoPath> = match &declared.path {
-            Section::Present(explicit) => path_base
-                .as_ref()
-                .and_then(|dir| PathsService.lexical_join(dir, &Relative(explicit.0.clone())))
-                .into_iter()
-                .collect(),
-            Section::Absent => {
-                let sibling = Relative(format!("{}{SOURCE}", declared.name).into());
-                let owner = Relative(format!("{}/{DIRECTORY_OWNER}", declared.name).into());
-                child_base
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|dir| {
-                        [
-                            PathsService.lexical_join(dir, &sibling),
-                            PathsService.lexical_join(dir, &owner),
-                        ]
-                    })
-                    .flatten()
-                    .collect()
-            }
-        };
-        let present: Vec<RepoPath> = candidates
-            .into_iter()
-            .filter(|candidate| files.contains(candidate))
-            .collect();
-        // A module with no file, or with two, is not followed.
-        let [target] = present.as_slice() else {
-            tree.gaps.push(Unfollowed::Files {
-                file: file.clone(),
-                module: module_text(&child),
-                count: if present.is_empty() {
-                    SourceCount::None
-                } else {
-                    SourceCount::Two
-                },
-            });
-            continue;
-        };
-        declare(tree, child.clone(), target);
-        if active.contains(target) {
-            tree.gaps.push(Unfollowed::Loading {
-                file: file.clone(),
-                module: module_text(&child),
-                target: target.clone(),
-            });
-            continue;
-        }
-        // A file loaded through `#[path]` or `mod.rs` owns its directory; `x.rs` owns `x/`.
-        let next_base = if matches!(declared.path, Section::Present(_))
-            || PathsService.owns_directory(target) == Ownership::Owns
-        {
-            PathsService.directory_of(target)
-        } else {
-            PathsService
-                .lexical_join(
-                    &PathsService.directory_of(target),
-                    &Relative(PathsService.stem(target).0),
-                )
-                .unwrap_or_else(|| PathsService.directory_of(target))
-        };
-        let depth = active.len();
-        active.push(target.clone());
-        visit(files, tree, active, target, &child, &next_base, facts_of);
-        active.truncate(depth);
-    }
 }
 
 /// A module path as it is read in a finding: its segments joined with `::`.
@@ -273,16 +116,173 @@ impl super::interface::ModuleTree for ModuleTreeService {
     fn exported<'w>(&self, tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
         exported(tree, written)
     }
+}
 
-    type Builder<I: ryo_language::Instruments> = super::types::TreeBuilder<I>;
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::TreeBuilder { instruments }
+impl<I: ryo_language::Instruments, P: Paths> TreeBuilder<I, P> {
+    /// Bind the project worker's path conventions and instrumentation.
+    pub(crate) const fn new(paths: P, instruments: I) -> Self {
+        Self { paths, instruments }
+    }
+
+    /// What a file declares, as the module it declares and where that module's own children and `#[path]` are relative to, given
+    /// the module the file is and the directory its children resolve under.
+    fn placed(
+        &self,
+        declared: &ModDeclaration,
+        file: &RepoPath,
+        module: &[ModuleSegment],
+        base: &RepoPath,
+    ) -> Placing {
+        let (mut base, mut path_base) = (Some(base.clone()), Some(self.paths.directory_of(file)));
+        let mut child = module.to_vec();
+        for step in &declared.around {
+            let inline = match &step.path {
+                Section::Present(explicit) => path_base
+                    .as_ref()
+                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(explicit.0.clone()))),
+                Section::Absent => base
+                    .as_ref()
+                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(step.name.0.clone()))),
+            };
+            base.clone_from(&inline);
+            path_base = inline;
+            child.push(step.name.clone());
+        }
+        child.push(declared.name.clone());
+        Placing {
+            module: ModulePath(child),
+            base,
+            path_base,
+        }
+    }
+
+    /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
+    fn draw<'f>(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        package: &RepoPath,
+        root: &RepoPath,
+        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
+    ) -> ModuleTree {
+        let mut drawn = ModuleTree {
+            package: package.clone(),
+            modules: BTreeMap::new(),
+            files: BTreeMap::new(),
+            gaps: Vec::new(),
+            tests: BTreeSet::new(),
+            unexported: BTreeSet::new(),
+        };
+        declare(&mut drawn, ModulePath::default(), root);
+        let mut active = vec![root.clone()];
+        self.visit(
+            files,
+            &mut drawn,
+            &mut active,
+            root,
+            (&[], &self.paths.directory_of(root)),
+            facts_of,
+        );
+        drawn
+    }
+
+    /// Follows every module `file` declares as module `module`, its children resolving under `base`. `active` is the chain of files
+    /// being visited: a file declaring itself, directly or through `#[path]`, is a cycle; a file placed twice under different modules is not.
+    fn visit<'f>(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        tree: &mut ModuleTree,
+        active: &mut Vec<RepoPath>,
+        file: &RepoPath,
+        (module, base): (&[ModuleSegment], &RepoPath),
+        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
+    ) {
+        let Some(facts) = facts_of(file) else { return };
+        for declared in &facts.declared {
+            let Placing {
+                module: child,
+                base: child_base,
+                path_base,
+            } = self.placed(declared, file, module, base);
+            if declared.gate == TestGate::Test {
+                tree.tests.extend([child.clone()]);
+            }
+            if declared.reach == Exposure::Crate {
+                tree.unexported.extend([child.clone()]);
+            }
+            if declared.body == Body::Inline {
+                tree.modules.entry(child).or_default().push(file.clone());
+                continue;
+            }
+            let candidates: Vec<RepoPath> = match &declared.path {
+                Section::Present(explicit) => path_base
+                    .as_ref()
+                    .and_then(|dir| self.paths.lexical_join(dir, &Relative(explicit.0.clone())))
+                    .into_iter()
+                    .collect(),
+                Section::Absent => {
+                    let sibling = Relative(format!("{}{SOURCE}", declared.name).into());
+                    let owner = Relative(format!("{}/{DIRECTORY_OWNER}", declared.name).into());
+                    child_base
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|dir| {
+                            [
+                                self.paths.lexical_join(dir, &sibling),
+                                self.paths.lexical_join(dir, &owner),
+                            ]
+                        })
+                        .flatten()
+                        .collect()
+                }
+            };
+            let present: Vec<RepoPath> = candidates
+                .into_iter()
+                .filter(|candidate| files.contains(candidate))
+                .collect();
+            // A module with no file, or with two, is not followed.
+            let [target] = present.as_slice() else {
+                tree.gaps.push(Unfollowed::Files {
+                    file: file.clone(),
+                    module: module_text(&child),
+                    count: if present.is_empty() {
+                        SourceCount::None
+                    } else {
+                        SourceCount::Two
+                    },
+                });
+                continue;
+            };
+            declare(tree, child.clone(), target);
+            if active.contains(target) {
+                tree.gaps.push(Unfollowed::Loading {
+                    file: file.clone(),
+                    module: module_text(&child),
+                    target: target.clone(),
+                });
+                continue;
+            }
+            // A file loaded through `#[path]` or `mod.rs` owns its directory; `x.rs` owns `x/`.
+            let next_base = if matches!(declared.path, Section::Present(_))
+                || self.paths.owns_directory(target) == Ownership::Owns
+            {
+                self.paths.directory_of(target)
+            } else {
+                self.paths
+                    .lexical_join(
+                        &self.paths.directory_of(target),
+                        &Relative(self.paths.stem(target).0),
+                    )
+                    .unwrap_or_else(|| self.paths.directory_of(target))
+            };
+            let depth = active.len();
+            active.push(target.clone());
+            self.visit(files, tree, active, target, (&child, &next_base), facts_of);
+            active.truncate(depth);
+        }
     }
 }
-impl<I: ryo_language::Instruments> super::interface::BuildTree for super::types::TreeBuilder<I> {
+
+impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for TreeBuilder<I, P> {
     fn tree<'f>(
         &self,
         files: &BTreeSet<RepoPath>,
@@ -297,7 +297,7 @@ impl<I: ryo_language::Instruments> super::interface::BuildTree for super::types:
                 stringify!(::),
                 stringify!(TreeBuilder.tree)
             )));
-        let answer = tree(files, package, root, facts_of);
+        let answer = self.draw(files, package, root, facts_of);
         self.instruments.leave(mark, &[]);
         answer
     }

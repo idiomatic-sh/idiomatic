@@ -2,16 +2,14 @@
 //! the paths each file writes are resolved against the trees, with no IO and no ports. How the work spreads over the machine is the use
 //! case's: each function here works on one package, one file or one note.
 
-use crate::domain::dependencies::interface::{Batch as _, Dependencies as _};
-use crate::domain::dependencies::service::DependenciesService;
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::module_tree::interface::{BuildTree as _, ModuleTree as _};
-use crate::domain::module_tree::service::ModuleTreeService;
-use crate::domain::package_index::interface::PackageIndex as _;
+use crate::domain::dependencies::interface::{Batch as _, Dependencies};
+use crate::domain::fact_notes::interface::FactNotes;
+use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
+use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::service::PackageIndexService;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
-use crate::domain::paths::interface::Paths as _;
+use crate::domain::paths::interface::Paths;
 use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,39 +146,6 @@ fn role_of(tree: &ModuleTree) -> TargetRole {
     }
 }
 
-/// The files a path written in a crate root of `role` names in the library of another package of the repository its package
-/// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
-/// name, and the rest is resolved from the library's crate root.
-fn resolve_extern<'a>(
-    externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
-    role: TargetRole,
-    trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
-    written: &[ModuleSegment],
-) -> Option<&'a [RepoPath]> {
-    let (first, rest) = written.split_first()?;
-    // Cargo hands normal dependencies to every target but the build script, dev-dependencies to tests, benches and examples
-    // besides, and build-dependencies to the build script alone.
-    let library = externs?.get(first)?.iter().find(|each| {
-        matches!(
-            (role, each.kind),
-            (
-                TargetRole::Ordinary | TargetRole::Test,
-                ryo_language::DependencyKind::Normal
-            ) | (TargetRole::Test, ryo_language::DependencyKind::Dev)
-                | (TargetRole::Build, ryo_language::DependencyKind::Build)
-        )
-    })?;
-    let tree = trees.get(&library.directory)?.iter().find(|tree| {
-        tree.modules
-            .get(&ModulePath::default())
-            .is_some_and(|roots| roots.contains(&library.root))
-    })?;
-    let mut from_root = Vec::with_capacity(written.len());
-    from_root.push(ModuleSegment(CRATE.into()));
-    from_root.extend(ModuleTreeService.exported(tree, rest).iter().cloned());
-    ModuleTreeService.resolve(tree, &[], &from_root)
-}
-
 /// Indexed `use` bindings of one file keyed by `BindingKey` so resolving a written path through
 /// local `use` aliases avoids scanning every written path in the file.
 type UseBindings<'w> = BTreeMap<BindingKey<'w>, Vec<&'w WrittenPathRef>>;
@@ -253,110 +218,6 @@ fn declared_in(note: &Note<'_>) -> Vec<ModuleSegment> {
         .collect()
 }
 
-/// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
-/// each source file, by its place. A path resolves in the file's own crate first, then in the library of a package of the repository
-/// its package depends on (`externs`).
-#[must_use = "discarding the returned value drops computed data"]
-fn examine(
-    run: LinkRun<'_>,
-    packages: &Index,
-    trees: &BTreeMap<RepoPath, Vec<ModuleTree>>,
-    externs: &Externs,
-    place: ListIndex,
-    file: &FilePath,
-) -> Examination {
-    let nothing = Examination::default();
-    let file = RepoPath(file.as_ref().into());
-    if !file.ends_with(SOURCE) || !run.kept.contains(&file) {
-        return nothing;
-    }
-    let Some(own) = PackageIndexService.package_of(packages, &file) else {
-        return nothing;
-    };
-    let memberships: Vec<(&ModuleTree, &ModulePath)> = trees
-        .get(own)
-        .into_iter()
-        .flatten()
-        .flat_map(|each| {
-            each.files
-                .get(&file)
-                .into_iter()
-                .flatten()
-                .map(move |module| (each, module))
-        })
-        .collect();
-    // A file no crate root reaches is known not to be analyzed: it has no row, and no doubt.
-    if memberships.is_empty() {
-        return nothing;
-    }
-    let Some(known) = run
-        .facts
-        .get(place.0)
-        .and_then(Option::as_ref)
-        .filter(|known| known.clean == Cleanliness::Clean)
-    else {
-        return nothing;
-    };
-    let bindings = use_bindings(known);
-    let mut edges: BTreeSet<UnplacedLink<'_>> = BTreeSet::new();
-    for (each, module) in memberships {
-        let target_role = role_of(each);
-        for written in &known.written {
-            let mut current = module.0.clone();
-            current.extend(written.enclosing.iter().cloned());
-            // A module under `#[cfg(test)]`, or inside one, is built for the unit tests, with the dev-dependencies.
-            let gated = (0..=current.len()).any(|length| {
-                current
-                    .get(..length)
-                    .is_some_and(|prefix| each.tests.contains(prefix))
-            });
-            let role = if target_role == TargetRole::Ordinary && gated {
-                TargetRole::Test
-            } else {
-                target_role
-            };
-            let segments = through_uses(&bindings, written);
-            let Some(targets) = ModuleTreeService
-                .resolve(each, &current, &segments)
-                .or_else(|| resolve_extern(externs.by_package.get(own), role, trees, &segments))
-            else {
-                continue;
-            };
-            for target in targets.iter().filter(|target| *target != &file) {
-                edges.extend([UnplacedLink {
-                    target,
-                    start: written.start,
-                    end: written.end,
-                    written: &written.text,
-                }]);
-            }
-        }
-    }
-    let dependencies = edges
-        .into_iter()
-        .filter_map(
-            |UnplacedLink {
-                 target,
-                 start,
-                 end,
-                 written,
-             }| {
-                place_of(run.files, target).map(|target| SourceDependencyLink {
-                    source: place,
-                    target,
-                    start,
-                    end,
-                    written: written.clone(),
-                })
-            },
-        )
-        .collect();
-    Examination {
-        dependencies,
-        analyzed: vec![place],
-    }
-}
-
 /// The file a gap is about, among the `files` of the run, or none of them when the file that declares the module is not listed.
 #[must_use = "discarding the returned value drops computed data"]
 fn gap_file(files: &[FilePath], gap: &Unfollowed) -> ryo_language::FileId {
@@ -376,24 +237,6 @@ fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
 pub(crate) struct LinksService;
 
 impl super::interface::Links for LinksService {
-    type Merger<I: ryo_language::Instruments> = LinkMerger<I>;
-
-    fn merger<I>(
-        &self,
-        instruments: I,
-        trees: crate::domain::module_tree::types::TreeBuilder<I>,
-        notes: crate::domain::fact_notes::service::FactNotesService<I>,
-    ) -> Self::Merger<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        LinkMerger {
-            trees,
-            notes,
-            instruments,
-        }
-    }
-
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
         file_id(place)
     }
@@ -419,6 +262,89 @@ impl super::interface::Links for LinksService {
         declared_in(note)
     }
 
+    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
+        linked_in(input)
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    T: BuildTree,
+    N: FactNotes,
+    P: Paths,
+    D: Dependencies,
+    X: PackageIndex,
+    M: ResolveModules,
+> LinkMerger<I, T, N, P, D, X, M>
+{
+    /// Assemble one link worker with the project’s readers and resolver.
+    pub(crate) const fn new(
+        paths: P,
+        dependencies: D,
+        index: X,
+        modules: M,
+        trees: T,
+        notes: N,
+        instruments: I,
+    ) -> Self {
+        Self {
+            paths,
+            dependencies,
+            index,
+            modules,
+            trees,
+            notes,
+            instruments,
+        }
+    }
+
+    /// The files a path written in a crate root of `role` names in the library of another package of the repository its package
+    /// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
+    /// name, and the rest is resolved from the library's crate root.
+    fn resolve_extern<'a>(
+        &self,
+        externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
+        role: TargetRole,
+        trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
+        written: &[ModuleSegment],
+    ) -> Option<&'a [RepoPath]> {
+        let (first, rest) = written.split_first()?;
+        // Cargo hands normal dependencies to every target but the build script, dev-dependencies to tests, benches and examples
+        // besides, and build-dependencies to the build script alone.
+        let library = externs?.get(first)?.iter().find(|each| {
+            matches!(
+                (role, each.kind),
+                (
+                    TargetRole::Ordinary | TargetRole::Test,
+                    ryo_language::DependencyKind::Normal
+                ) | (TargetRole::Test, ryo_language::DependencyKind::Dev)
+                    | (TargetRole::Build, ryo_language::DependencyKind::Build)
+            )
+        })?;
+        let tree = trees.get(&library.directory)?.iter().find(|tree| {
+            tree.modules
+                .get(&ModulePath::default())
+                .is_some_and(|roots| roots.contains(&library.root))
+        })?;
+        let mut from_root = Vec::with_capacity(written.len());
+        from_root.push(ModuleSegment(CRATE.into()));
+        from_root.extend(self.modules.exported(tree, rest).iter().cloned());
+        self.modules.resolve(tree, &[], &from_root)
+    }
+}
+impl<
+    I: ryo_language::Instruments,
+    T: BuildTree,
+    N: FactNotes,
+    P: Paths,
+    D: Dependencies,
+    X: PackageIndex,
+    M: ResolveModules,
+> super::interface::MergeLinks for LinkMerger<I, T, N, P, D, X, M>
+{
+    /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
+    /// each source file, by its place. A path resolves in the file's own crate first, then in the library of a package of the repository
+    /// its package depends on (`externs`).
     fn examine(
         &self,
         run: LinkRun<'_>,
@@ -428,29 +354,111 @@ impl super::interface::Links for LinksService {
         place: ListIndex,
         file: &FilePath,
     ) -> Examination {
-        examine(run, packages, trees, externs, place, file)
+        let nothing = Examination::default();
+        let file = RepoPath(file.as_ref().into());
+        if !file.ends_with(SOURCE) || !run.kept.contains(&file) {
+            return nothing;
+        }
+        let Some(own) = self.index.package_of(packages, &file) else {
+            return nothing;
+        };
+        let memberships: Vec<(&ModuleTree, &ModulePath)> = trees
+            .get(own)
+            .into_iter()
+            .flatten()
+            .flat_map(|each| {
+                each.files
+                    .get(&file)
+                    .into_iter()
+                    .flatten()
+                    .map(move |module| (each, module))
+            })
+            .collect();
+        // A file no crate root reaches is known not to be analyzed: it has no row, and no doubt.
+        if memberships.is_empty() {
+            return nothing;
+        }
+        let Some(known) = run
+            .facts
+            .get(place.0)
+            .and_then(Option::as_ref)
+            .filter(|known| known.clean == Cleanliness::Clean)
+        else {
+            return nothing;
+        };
+        let bindings = use_bindings(known);
+        let mut edges: BTreeSet<UnplacedLink<'_>> = BTreeSet::new();
+        for (each, module) in memberships {
+            let target_role = role_of(each);
+            for written in &known.written {
+                let mut current = module.0.clone();
+                current.extend(written.enclosing.iter().cloned());
+                // A module under `#[cfg(test)]`, or inside one, is built for the unit tests, with the dev-dependencies.
+                let gated = (0..=current.len()).any(|length| {
+                    current
+                        .get(..length)
+                        .is_some_and(|prefix| each.tests.contains(prefix))
+                });
+                let role = if target_role == TargetRole::Ordinary && gated {
+                    TargetRole::Test
+                } else {
+                    target_role
+                };
+                let segments = through_uses(&bindings, written);
+                let Some(targets) = self.modules.resolve(each, &current, &segments).or_else(|| {
+                    self.resolve_extern(externs.by_package.get(own), role, trees, &segments)
+                }) else {
+                    continue;
+                };
+                for target in targets.iter().filter(|target| *target != &file) {
+                    edges.extend([UnplacedLink {
+                        target,
+                        start: written.start,
+                        end: written.end,
+                        written: &written.text,
+                    }]);
+                }
+            }
+        }
+        let dependencies = edges
+            .into_iter()
+            .filter_map(
+                |UnplacedLink {
+                     target,
+                     start,
+                     end,
+                     written,
+                 }| {
+                    place_of(run.files, target).map(|target| SourceDependencyLink {
+                        source: place,
+                        target,
+                        start,
+                        end,
+                        written: written.clone(),
+                    })
+                },
+            )
+            .collect();
+        Examination {
+            dependencies,
+            analyzed: vec![place],
+        }
     }
 
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
-        linked_in(input)
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::MergeLinks for LinkMerger<I> {
     fn externs_in(&self, packages: &Packages) -> Externs {
         let mut externs = Externs::default();
-        DependenciesService.batch(&self.instruments).visit_externs(
+        self.dependencies.batch(&self.instruments).visit_externs(
             &packages.dependencies,
             &packages.libraries,
             |dependency, target, library, name| {
                 externs
                     .by_package
-                    .entry(PathsService.directory_of(&dependency.source))
+                    .entry(self.paths.directory_of(&dependency.source))
                     .or_default()
                     .entry(ModuleSegment(name.0))
                     .or_default()
                     .push(ExternCrate {
-                        directory: PathsService.directory_of(target),
+                        directory: self.paths.directory_of(target),
                         root: library.root.clone(),
                         kind: dependency.kind,
                     });

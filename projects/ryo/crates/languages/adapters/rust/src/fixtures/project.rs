@@ -3,8 +3,7 @@
 use crate::domain::conditions::service::ConditionsService;
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
-use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::links::service::LinksService;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
@@ -58,7 +57,7 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Project receipt construction.
     context: ProjectContextService,
     /// Serial project link merger.
-    merger: LinkMerger<QuietKit>,
+    merger: crate::CargoLinker<QuietKit>,
     /// Manifest parser adapter.
     pub(crate) manifest: M,
     /// In-memory files served by `RepositoryFake`.
@@ -90,7 +89,7 @@ where
     type Indexer = PackageIndexBuilder<QuietKit>;
     type Selector = ProjectSelector<QuietKit>;
     type PackageReader = crate::CargoReader<QuietKit>;
-    type Merger = LinkMerger<QuietKit>;
+    type Merger = crate::CargoLinker<QuietKit>;
     type Kit = QuietKit;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -426,11 +425,7 @@ pub(crate) fn use_case(
         platforms: ConditionsService,
         context: ProjectContextService,
         package_reader: crate::package_reader(QuietKit),
-        merger: LinksService.merger(
-            QuietKit,
-            crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
-            FactNotesService::new(QuietKit),
-        ),
+        merger: crate::link_merger(QuietKit),
         manifest: toml(QuietKit),
         files,
         matching: globset(QuietKit),

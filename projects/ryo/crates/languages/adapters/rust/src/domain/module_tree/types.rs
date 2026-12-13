@@ -245,7 +245,9 @@ pub(crate) enum Cleanliness {
 
 /// One linked builder reused for every crate root in the project.
 #[derive(Debug)]
-pub(crate) struct TreeBuilder<I> {
+pub(crate) struct TreeBuilder<I, P> {
+    /// Path semantics selected for Cargo and Rust module resolution.
+    pub(crate) paths: P,
     /// Kit selected by the composition root.
     pub(crate) instruments: I,
 }
