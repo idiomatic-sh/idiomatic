@@ -1,4 +1,4 @@
-//! The types of the `file_view` concept: the language as the engine's walk names it, reusable scratch buffers, and the view of one walked file the fillers read.
+//! The types of the `file_view` concept: reusable scratch buffers and the view of one walked file.
 
 use ryo_language::{ByteSlice, FileId, FileTree, Offset};
 

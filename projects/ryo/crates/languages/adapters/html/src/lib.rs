@@ -19,7 +19,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::HtmlVocabularyService;
 use crate::inbound::use_cases::walk::use_case::HtmlWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::{lexical_writer, swc_html_parser};
+use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
@@ -54,7 +54,7 @@ impl<V: FileView, W: WalkedValues, D: ryo_language::DiagnosticRows> ReadFile
 }
 
 /// DOM operations selected for file completion and relation reads.
-type ProviderView<I> = FileViewService<ryo_language::CellsService, I, SyntaxService<I>>;
+type ProviderView<I, G> = FileViewService<ryo_language::CellsService, I, G>;
 
 /// The HTML worker with its selected parser and file readers.
 type ProviderWalk<S, I, V, A = SyntaxService<I>> = HtmlWalk<
@@ -81,7 +81,6 @@ where
 {
     swc_html_parser(
         instruments.clone(),
-        lexical_writer(instruments.clone()),
         grammar,
         BasesService::new(
             TargetResolutionService::owned(instruments.clone()),
@@ -93,12 +92,14 @@ where
 }
 
 /// Build the concrete HTML walk with the selected parser and kit.
-fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort, I, ProviderView<I>>
+fn build_walk<I>(
+    instruments: I,
+) -> ProviderWalk<impl SyntaxPort, I, ProviderView<I, SyntaxService<I>>>
 where
     I: Instruments,
 {
     let grammar = SyntaxService::new(instruments.clone());
-    let view = FileViewService::new(
+    let view = ProviderView::new(
         ryo_language::CellsService,
         instruments.clone(),
         grammar.clone(),

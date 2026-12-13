@@ -4,8 +4,9 @@
 use super::{
     constants::{HTML_WHITESPACE, NOT_UTF8, SMALL_ATTR_LIMIT},
     types::{PropertyValue, RecordedToken, Recording, SourceLength},
-    writer::service::{Numbered, Output, WriteLexical},
+    writer::service::WriteLexical,
 };
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::{
     bases::{
         interface::Bases,
@@ -25,6 +26,7 @@ use ryo_language::{
     ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
     WrittenTarget,
 };
+use ryo_language::{PropertyId, TreeWrite as _};
 use std::collections::HashSet;
 use swc_atoms::Atom;
 use swc_common::{BytePos, Span, input::StringInput};
@@ -39,15 +41,15 @@ use swc_html_parser::{
 #[derive(Debug)]
 pub(crate) struct SyntaxSwcHtmlParserAdapter<I, B, T, W, A> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    instruments: I,
     /// Emits recorded source tokens.
-    pub(crate) writer: W,
+    writer: W,
     /// Encodes DOM properties and recognizes URL attributes.
-    pub(crate) grammar: A,
+    grammar: A,
     /// Determines the document base before URL resolution.
-    pub(crate) bases: B,
+    bases: B,
     /// Reads the parser input as UTF-8.
-    pub(crate) source: T,
+    source: T,
 }
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
@@ -114,8 +116,71 @@ fn end(span: Span) -> Offset {
     Offset::from(span.hi.0.saturating_sub(1_u32))
 }
 
+/// The numbered file tree writer of the walk use case.
+struct Numbered<'b, 't, I, G> {
+    /// Destination of each parser event.
+    tree: &'b mut FileTreeWriter<'t, I>,
+    /// Role assignment from the selected grammar.
+    grammar: &'b G,
+}
+
+impl<I: ryo_language::Instruments, G: Properties> Numbered<'_, '_, I, G> {
+    /// Encode the role determined by the node's kind.
+    fn field(&self, kind: Kind) -> ryo_language::FieldCode {
+        self.grammar.field_bits(self.grammar.field_of_kind(kind))
+    }
+
+    /// Open a source-backed node.
+    fn enter(&mut self, kind: Kind, start: Offset) {
+        self.tree
+            .enter_node(kind_bits(kind), self.field(kind), start);
+    }
+
+    /// Open a parser-implied node without a span.
+    fn imply(&mut self, kind: Kind) {
+        self.tree
+            .enter_unlocated_node(kind_bits(kind), self.field(kind));
+    }
+
+    /// Write the decoded value of one scalar property.
+    fn leaf(&mut self, kind: Kind, value: NameText<'_>) {
+        // A token of its own: the decoded text is its word, and it has no place in the file's bytes.
+        self.tree.decoded_token(
+            kind_bits(kind),
+            self.field(kind),
+            NO_SPAN.start,
+            NO_SPAN.end,
+            value,
+        );
+    }
+
+    /// Store a scalar property on the current node.
+    fn property(&mut self, id: PropertyId, value: NameText<'_>) {
+        self.tree.node_property(id, value);
+    }
+
+    /// Close the innermost node.
+    fn leave(&mut self, end: Offset) {
+        self.tree.leave_node(end);
+    }
+
+    /// Write a source token or gap.
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset) {
+        self.tree
+            .token(kind_bits(kind), self.field(kind), start, end);
+    }
+
+    /// Record a parser diagnostic on this tree.
+    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+        self.tree.diagnose(start, end, message);
+    }
+}
+
 /// Opens a node of `kind` at `span`, or one the parser implied, with no bytes of its own, when the span is the library's dummy.
-fn enter(out: &mut impl Output, kind: Node, span: Span) {
+fn enter<G>(out: &mut Numbered<'_, '_, impl ryo_language::Instruments, G>, kind: Node, span: Span)
+where
+    G: Properties,
+{
     if span.is_dummy() {
         out.imply(Kind::Node(kind));
     } else {
@@ -147,11 +212,26 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
 impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attributes + Properties>
     SyntaxSwcHtmlParserAdapter<I, B, T, W, A>
 {
+    /// Bind the parser to the provider's DOM grammar, readers and measuring kit.
+    pub(crate) const fn new(instruments: I, writer: W, grammar: A, bases: B, source: T) -> Self {
+        Self {
+            instruments,
+            writer,
+            grammar,
+            bases,
+            source,
+        }
+    }
+
     /// The typed fields readers use come directly from SWC. Each property is also a node of its
     /// own under the node, with no bytes of its own, whose value is the property's: the structure a rule reads the name or the value
     /// of an element or an attribute by. A property the DOM leaves empty has none, except a value, which an attribute, a text and a
     /// comment always have.
-    fn properties(&self, out: &mut impl Output, values: &[PropertyValue<'_>]) {
+    fn properties(
+        &self,
+        out: &mut Numbered<'_, '_, impl ryo_language::Instruments, A>,
+        values: &[PropertyValue<'_>],
+    ) {
         for PropertyValue { key, value } in values {
             out.property(self.grammar.property_id(*key), *value);
         }
@@ -166,7 +246,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
     /// Emits one deduplicated attribute node and its scalar properties.
     fn emit_attribute(
         &self,
-        out: &mut impl Output,
+        out: &mut Numbered<'_, '_, impl ryo_language::Instruments, A>,
         namespace: NameText<'_>,
         tag_name: NameText<'_>,
         attribute: &Attribute,
@@ -229,7 +309,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
     /// resolved against `at`, its children and its template contents.
     fn element(
         &self,
-        out: &mut impl Output,
+        out: &mut Numbered<'_, '_, impl ryo_language::Instruments, A>,
         value: &Element,
         at: &Targeting<'_>,
         url_scratch: &mut UrlBuffer,
@@ -286,7 +366,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
     /// Writes a child of an element or of the document, in the file at `at`: an element, a doctype, a text or a comment.
     fn child(
         &self,
-        out: &mut impl Output,
+        out: &mut Numbered<'_, '_, impl ryo_language::Instruments, A>,
         value: &Child,
         at: &Targeting<'_>,
         url_scratch: &mut UrlBuffer,
@@ -342,7 +422,12 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
 
     /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
     /// tokens its tokenizer delivered.
-    fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
+    fn reading(
+        &self,
+        out: &mut Numbered<'_, '_, impl ryo_language::Instruments, A>,
+        text: SyntaxSource<'_>,
+        at: SourcePath<'_>,
+    ) {
         let source = <&str>::from(self.source.readable_text(ByteSlice::from(text.0)).0);
         let readable = source.len();
         let lexer = Lexer::new(StringInput::new(
@@ -402,7 +487,9 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
             );
         }
         self.writer
-            .lexical(out, &tokens, offset(SourceLength(readable)));
+            .lexical(&tokens, offset(SourceLength(readable)), |kind, from, to| {
+                out.token(kind, from, to);
+            });
         if readable < text.0.len() {
             out.token(
                 Kind::Extra(Extra::Error),
@@ -439,7 +526,14 @@ impl<
                 stringify!(::),
                 stringify!(SyntaxSwcHtmlParserAdapter.read)
             )));
-        self.reading(&mut Numbered(builder, &self.grammar), text, at);
+        self.reading(
+            &mut Numbered {
+                tree: builder,
+                grammar: &self.grammar,
+            },
+            text,
+            at,
+        );
         self.instruments.leave(mark, &[]);
         Ok(())
     }

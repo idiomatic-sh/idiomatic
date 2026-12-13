@@ -334,12 +334,26 @@ struct CustomLinks {
     grammar: crate::SyntaxService<QuietKit>,
 }
 
+/// Use a distinct field order in both the tree and published vocabulary.
+fn swap_name_and_namespace(field: Field) -> Field {
+    match field {
+        Field::Name => Field::Namespace,
+        Field::Namespace => Field::Name,
+        Field::None
+        | Field::Attribute
+        | Field::Prefix
+        | Field::Value
+        | Field::PublicId
+        | Field::SystemId
+        | Field::DocumentMode => field,
+    }
+}
 impl crate::domain::syntax::interface::Syntax for CustomLinks {
     fn names(&self) -> ryo_language::WalkKinds {
         self.grammar.names()
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        self.grammar.fields()
+        self.grammar.fields().map(swap_name_and_namespace)
     }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Value {
@@ -358,16 +372,33 @@ impl crate::domain::syntax::interface::Syntax for CustomLinks {
 
 impl crate::domain::syntax::interface::Properties for CustomLinks {
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(field)
+        self.grammar.field_bits(swap_name_and_namespace(field))
     }
     fn property_id(&self, property: Property) -> ryo_language::PropertyId {
-        self.grammar.property_id(property)
+        // Swap the two DOM names to catch a writer or a reader using the default IDs.
+        self.grammar.property_id(match property {
+            Property::Name => Property::Namespace,
+            Property::Namespace => Property::Name,
+            Property::Prefix
+            | Property::Value
+            | Property::PublicId
+            | Property::SystemId
+            | Property::DocumentMode => property,
+        })
     }
     fn property_node(&self, property: Property) -> crate::domain::nodes::types::Node {
-        self.grammar.property_node(property)
+        if property == Property::Name {
+            crate::domain::nodes::types::Node::Prefix
+        } else {
+            self.grammar.property_node(property)
+        }
     }
     fn field_of_kind(&self, kind: Kind) -> Field {
-        self.grammar.field_of_kind(kind)
+        if kind == Kind::Node(crate::domain::nodes::types::Node::Prefix) {
+            Field::Name
+        } else {
+            self.grammar.field_of_kind(kind)
+        }
     }
 }
 impl crate::domain::syntax::interface::Attributes for CustomLinks {
@@ -390,16 +421,12 @@ impl crate::domain::syntax::interface::Attributes for CustomLinks {
 #[test]
 fn selected_attributes_control_both_dom_targets_and_reference_rows() {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let view = RecordingView {
-        inner: crate::ProviderView::new(
-            ryo_language::CellsService,
-            QuietKit,
-            crate::SyntaxService::new(QuietKit),
-        ),
-        seen: std::sync::Arc::clone(&seen),
-    };
     let grammar = CustomLinks {
         grammar: crate::SyntaxService::new(QuietKit),
+    };
+    let view = RecordingView {
+        inner: crate::ProviderView::new(ryo_language::CellsService, QuietKit, grammar.clone()),
+        seen: std::sync::Arc::clone(&seen),
     };
     let walk = crate::walk_with(
         QuietKit,
@@ -426,4 +453,38 @@ fn selected_attributes_control_both_dom_targets_and_reference_rows() {
         seen.lock().expect("recorded words").as_slice(),
         ["docs/chosen"]
     );
+}
+
+#[test]
+fn selected_dom_encoding_controls_keys_nodes_and_roles() {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::service::kind_of;
+    use ryo_language::{PropertyText, TreeRead as _, TreeText as _};
+    let parser = crate::build_syntax(
+        QuietKit,
+        CustomLinks {
+            grammar: crate::SyntaxService::new(QuietKit),
+        },
+    );
+    crate::outbound::syntax::fixtures::contract::with_tree(&parser, "<p>x</p>", |tree| {
+        let count = u32::try_from(usize::from(tree.element_count())).expect("small DOM");
+        let element = (0..count)
+            .map(Position::from)
+            .find(|&at| tree.property_of(at, 2_u16.into()) == PropertyText::Recorded("p".into()))
+            .expect("custom property ID for the tag name");
+        let fields = tree
+            .children_of(element)
+            .iter()
+            .filter_map(|&at| {
+                let kind = kind_of(tree.kind_of(at));
+                (kind == Kind::Node(Node::Prefix)).then(|| u16::from(tree.field_of(at)))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            fields,
+            [3],
+            "name projected as a prefix leaf in the swapped name role"
+        );
+    })
+    .expect("parse custom properties");
 }

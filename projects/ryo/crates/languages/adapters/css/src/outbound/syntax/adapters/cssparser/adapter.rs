@@ -10,9 +10,19 @@ use ryo_language::{FileTreeWriter, SourcePath, SyntaxAcceptance, TreeWrite as _}
 #[derive(Debug)]
 pub(crate) struct SyntaxCssparserAdapter<I, W> {
     /// Measures the entire parse operation.
-    pub(crate) instruments: I,
+    instruments: I,
     /// Writes the stylesheet with the selected file, target and source readers.
-    pub(crate) writer: W,
+    writer: W,
+}
+
+impl<I: ryo_language::Instruments, W: WriteSheet<I>> SyntaxCssparserAdapter<I, W> {
+    /// Bind the selected stylesheet writer and kit.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
+        }
+    }
 }
 
 impl<I: ryo_language::Instruments, W: WriteSheet<I> + Send + Sync> SyntaxPort<I>

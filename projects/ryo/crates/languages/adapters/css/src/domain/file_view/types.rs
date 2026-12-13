@@ -1,4 +1,4 @@
-//! The types of the `file_view` concept: the CSS language walk wrapper, per-file syntax view,
+//! The types of the `file_view` concept: per-file syntax view,
 //! decoded token side-table, and reusable scratch buffers kept across files.
 
 use crate::domain::nodes::types::Node;

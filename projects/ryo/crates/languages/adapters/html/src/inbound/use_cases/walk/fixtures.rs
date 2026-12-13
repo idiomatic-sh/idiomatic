@@ -63,27 +63,26 @@ impl SyntaxPort for FailingSyntax {
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> crate::ProviderWalk<FailingSyntax, I, crate::ProviderView<I>>
+) -> crate::ProviderWalk<FailingSyntax, I, crate::ProviderView<I, crate::SyntaxService<I>>>
 where
     I: Instruments,
 {
+    let grammar = crate::SyntaxService::new(instruments.clone());
     let view = crate::ProviderView::new(
         ryo_language::CellsService,
         instruments.clone(),
-        crate::SyntaxService::new(instruments.clone()),
+        grammar.clone(),
     );
-    crate::walk_with(
-        instruments.clone(),
-        FailingSyntax,
-        view,
-        crate::domain::syntax::service::SyntaxService::new(instruments),
-    )
+    crate::walk_with(instruments, FailingSyntax, view, grammar)
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "returns a walk wired with FailingSyntax"]
-pub(crate) fn failing_walk()
--> crate::ProviderWalk<FailingSyntax, QuietKit, crate::ProviderView<QuietKit>> {
+pub(crate) fn failing_walk() -> crate::ProviderWalk<
+    FailingSyntax,
+    QuietKit,
+    crate::ProviderView<QuietKit, crate::SyntaxService<QuietKit>>,
+> {
     failing_walk_with(QuietKit)
 }
 

@@ -19,7 +19,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::CssVocabularyService;
 use crate::inbound::use_cases::walk::use_case::CssWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::{cssparser, sheet_writer};
+use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
@@ -126,10 +126,7 @@ where
         ports: WalkPorts {
             vocabulary: CssVocabularyService::new(instruments.clone(), grammar.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: cssparser(
-                instruments.clone(),
-                sheet_writer(instruments.clone(), view.clone(), targets, source, grammar),
-            ),
+            syntax: cssparser(instruments.clone(), view.clone(), targets, source, grammar),
             opener: view,
         },
         instruments,

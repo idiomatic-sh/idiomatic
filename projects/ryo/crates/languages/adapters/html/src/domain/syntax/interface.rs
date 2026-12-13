@@ -1,10 +1,8 @@
 //! Grammar readers used by the walk and parser.
 
-use super::types::Reference;
-use super::types::{Field, Kind, Property};
+use super::types::{Field, Kind, Property, Reference};
 use crate::domain::nodes::types::Node;
-use ryo_language::NameText;
-use ryo_language::{FieldCode, PropertyId};
+use ryo_language::{FieldCode, NameText, PropertyId};
 
 /// Grammar vocabulary and coverage for a linked worker.
 pub(crate) trait Syntax {

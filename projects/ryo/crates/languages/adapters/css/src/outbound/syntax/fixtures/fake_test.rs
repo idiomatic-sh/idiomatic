@@ -9,5 +9,8 @@ fn succeeds() {
         ryo_language::CellsService,
         crate::fixtures::contract::QuietKit,
     );
-    check(&SyntaxFake(view));
+    check(&SyntaxFake(
+        view,
+        crate::SyntaxService::new(crate::fixtures::contract::QuietKit),
+    ));
 }

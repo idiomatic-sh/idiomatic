@@ -21,6 +21,8 @@ enum Given {
     Empty,
     /// Single character yields both native text node and lexical characters token.
     Text,
+    /// Use the selected lexical writer for the recorded characters.
+    Lexical,
     /// Negative control: mutating an independent parse5 reference tree must be rejected.
     ChangedReference,
     /// Every pinned document in `tests/fixtures/standard/parse5.json` matches the independent oracle.
@@ -36,6 +38,12 @@ type Failure = String;
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("selected_lexical_writer_replaces_character_token"),
+        word: Word::Succeeds,
+        input: || Given::Lexical,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("every_pinned_document_including_invalid_html_matches_parse5"),
         word: Word::Succeeds,
@@ -65,6 +73,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `swc_html_parser` adapter scenario.
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
+        Given::Lexical => (selected_last_token()?, "comment-token"),
         Given::Empty => {
             let shown = elements_of(&syntax(), "")
                 .map_err(|err| format!("walk failed: {err:?}"))?
@@ -250,4 +259,51 @@ fn every_reference() -> Result<String, String> {
         ));
     }
     Ok(format!("{} trees", documents.len()))
+}
+
+/// Surface the recorded characters as a comment to identify the selected lexical projection.
+struct CommentWriter;
+impl super::writer::service::WriteLexical for CommentWriter {
+    fn lexical(
+        &self,
+        tokens: &[super::types::RecordedToken],
+        length: ryo_language::Offset,
+        mut emit: impl FnMut(
+            crate::domain::syntax::types::Kind,
+            ryo_language::Offset,
+            ryo_language::Offset,
+        ),
+    ) {
+        use crate::domain::tokens::types::Token;
+        let [token] = tokens else {
+            panic!("expected one merged character token")
+        };
+        assert_eq!(token.kind, Token::Characters);
+        assert_eq!(token.to, length);
+        emit(
+            crate::domain::syntax::types::Kind::Token(Token::Comment),
+            token.from,
+            token.to,
+        );
+    }
+}
+
+/// Select the alternate lexical writer at the parser adapter boundary.
+fn selected_last_token() -> Result<String, String> {
+    use crate::fixtures::contract::QuietKit;
+    let parser = super::adapter::SyntaxSwcHtmlParserAdapter::new(
+        QuietKit,
+        CommentWriter,
+        crate::SyntaxService::new(QuietKit),
+        crate::BasesService::new(
+            crate::TargetResolutionService::owned(QuietKit),
+            ryo_language::TargetsService,
+            QuietKit,
+        ),
+        ryo_language::SourceTextService::owned(QuietKit),
+    );
+    let elements = elements_of(&parser, "abc").map_err(|err| format!("walk failed: {err:?}"))?;
+    let (token, text) = elements.last().expect("lexical leaf");
+    assert_eq!(text, "abc");
+    Ok(<&str>::from(kind_name(*token)).to_owned())
 }

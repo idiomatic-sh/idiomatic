@@ -7,16 +7,21 @@ use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{
+    interface::Declarations,
+    types::{Field, Kind},
+};
 use ryo_language::{
     FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
 };
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a stylesheet holding one comment, whose text is the
 /// whole file.
-pub(crate) struct SyntaxFake<V>(pub(crate) V);
+pub(crate) struct SyntaxFake<V, G>(pub(crate) V, pub(crate) G);
 
-impl<I: ryo_language::Instruments, V: FileView + Send + Sync> SyntaxPort<I> for SyntaxFake<V> {
+impl<I: ryo_language::Instruments, V: FileView + Send + Sync, G: Declarations + Send + Sync>
+    SyntaxPort<I> for SyntaxFake<V, G>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -26,7 +31,7 @@ impl<I: ryo_language::Instruments, V: FileView + Send + Sync> SyntaxPort<I> for 
     ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = ryo_language::FieldCode::from(0_u16);
+        let none = self.1.field_bits(Field::None);
         let comment = NameText::from(std::str::from_utf8(text.0).unwrap_or_default());
         builder.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, start);
         builder.decoded_token(

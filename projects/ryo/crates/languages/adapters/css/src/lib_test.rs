@@ -259,7 +259,7 @@ impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
         self.grammar.names()
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        self.grammar.fields()
+        [Field::None, Field::Value, Field::Name, Field::Important].into_iter()
     }
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         if field == Field::Value {
@@ -278,7 +278,11 @@ impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
 
 impl Declarations for RecordingDeclarations {
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(field)
+        self.grammar.field_bits(match field {
+            Field::Name => Field::Value,
+            Field::Value => Field::Name,
+            Field::None | Field::Important => field,
+        })
     }
     fn is_important_pair(
         &self,
@@ -310,6 +314,7 @@ impl Declarations for RecordingDeclarations {
 
 #[test]
 fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
+    use ryo_language::TreeRead as _;
     let fields = Arc::new(Mutex::new(Vec::new()));
     let closers = Arc::new(Mutex::new(Vec::new()));
     let walk = crate::walk_with(
@@ -324,7 +329,7 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
     );
     let names = walk.vocabulary();
     assert_eq!(
-        names.fields.0.get(2).copied(),
+        names.fields.0.get(1).copied(),
         Some("selected-value".into())
     );
     assert_eq!(names.fixed.0.len(), 0);
@@ -352,5 +357,24 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
             .lock()
             .expect("recorded token pairs")
             .contains(&Token::RightParenthesis)
+    );
+    crate::outbound::syntax::fixtures::contract::with_table(
+        &walk.ports.syntax,
+        "a{color:red}",
+        |tree| {
+            let roles = (0..u32::try_from(usize::from(tree.element_count()))
+                .expect("small stylesheet"))
+                .map(ryo_language::Position::from)
+                .filter_map(|at| {
+                    let code = u16::from(tree.field_of(at));
+                    (code != 0).then(|| (u32::from(tree.span_of(at).start), code))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                roles,
+                [(2, 2), (8, 1)],
+                "selected name and value codes in the tree"
+            );
+        },
     );
 }

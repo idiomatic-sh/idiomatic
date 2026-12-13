@@ -9,7 +9,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{
+    interface::Declarations as _,
+    types::{Field, Kind},
+};
 use crate::fixtures::reading::reading;
 use ryo_language::{
     ByteSlice, Count, FileId, FrozenDictionary, Lookup as _, NameText, Offset, Position, TextId,
@@ -62,7 +65,8 @@ fn subject(scenario: Input) -> Value {
             ));
             let mut decodings = Decodings::default();
             let mut sink = writer(&mut tree, Count::from(64_usize));
-            let none = ryo_language::FieldCode::from(0_u16);
+            let none = crate::SyntaxService::new(crate::fixtures::contract::QuietKit)
+                .field_bits(Field::None);
             sink.enter_node(
                 kind_bits(Kind::Node(Node::Stylesheet)),
                 none,

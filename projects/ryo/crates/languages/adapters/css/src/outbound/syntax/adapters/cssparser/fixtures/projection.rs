@@ -3,7 +3,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Declarations as _;
+use crate::domain::syntax::interface::{Declarations, WalkNames as _};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -169,7 +169,8 @@ pub(in super::super) fn skip_charset(
 }
 
 /// Projects one node of our `FileTree` into the standard's `Shape` representation.
-pub(in super::super) fn project(
+fn project(
+    grammar: &impl Declarations,
     elements: &FileTree<crate::fixtures::contract::QuietKit>,
     text: &str,
     at: Position,
@@ -194,10 +195,7 @@ pub(in super::super) fn project(
     let of = |position: &Position| kind_of(elements.kind_of(*position));
     let closer = match (node, kids.first().map(of)) {
         (Node::Function, _) => Some(Token::RightParenthesis),
-        (Node::SimpleBlock, Some(Kind::Token(opener))) => {
-            crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit)
-                .mirror(opener)
-        }
+        (Node::SimpleBlock, Some(Kind::Token(opener))) => grammar.mirror(opener),
         (Node::Stylesheet | Node::QualifiedRule | Node::AtRule | Node::Declaration, _)
         | (Node::SimpleBlock, None | Some(Kind::Node(_) | Kind::Extra(_))) => None,
     };
@@ -256,7 +254,7 @@ pub(in super::super) fn project(
     }
     let mut children = Vec::new();
     for each in kids {
-        project(elements, text, each, &mut children);
+        project(grammar, elements, text, each, &mut children);
     }
     if important {
         children.push(shape("important", Vec::new()));
@@ -271,7 +269,8 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     ));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    crate::fixtures::contracts::walk().ports.syntax.read(
+    let walk = crate::fixtures::contracts::walk();
+    walk.ports.syntax.read(
         SyntaxSource(text.as_bytes()),
         SourcePath::from("a.css"),
         &mut scratch,
@@ -279,6 +278,7 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     );
     let mut out = Vec::new();
     project(
+        walk.ports.vocabulary.grammar(),
         finished(&mut builder),
         text,
         Position::from(0_u32),

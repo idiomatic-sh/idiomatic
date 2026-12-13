@@ -5,8 +5,11 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real syntax adapter.
 #[must_use = "returns the HTML walk use case wired with the real SWC adapter"]
-pub(crate) fn walk() -> crate::ProviderWalk<impl SyntaxPort, QuietKit, crate::ProviderView<QuietKit>>
-{
+pub(crate) fn walk() -> crate::ProviderWalk<
+    impl SyntaxPort,
+    QuietKit,
+    crate::ProviderView<QuietKit, crate::SyntaxService<QuietKit>>,
+> {
     crate::build_walk(QuietKit)
 }
 

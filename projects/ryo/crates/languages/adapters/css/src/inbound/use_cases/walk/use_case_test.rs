@@ -78,7 +78,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Given::KindCount => {
             let count = usize::from(
                 <crate::ProviderWalk<
-                    SyntaxFake<crate::ProviderView<QuietKit>>,
+                    SyntaxFake<crate::ProviderView<QuietKit>, crate::SyntaxService<QuietKit>>,
                     QuietKit,
                     crate::ProviderView<QuietKit>,
                 > as WalkUseCase>::KIND_COUNT,

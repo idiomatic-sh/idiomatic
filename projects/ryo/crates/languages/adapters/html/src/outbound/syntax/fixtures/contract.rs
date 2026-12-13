@@ -56,7 +56,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 }
 
 /// Walks `text` with `adapter` into a fresh `FileTree` and passes the finished tree to `look`.
-fn with_tree<T>(
+pub(crate) fn with_tree<T>(
     adapter: &impl SyntaxPort,
     text: &str,
     look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,

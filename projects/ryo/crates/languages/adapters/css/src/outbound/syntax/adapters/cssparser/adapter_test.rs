@@ -253,9 +253,11 @@ fn succeeds() {
 }
 
 /// A writer that diagnoses otherwise valid input to distinguish the injected writer.
-struct DiagnosingSheet;
+struct DiagnosingSheet<G>(G);
 
-impl super::writer::service::WriteSheet<crate::fixtures::contract::QuietKit> for DiagnosingSheet {
+impl<G: crate::domain::syntax::interface::Declarations>
+    super::writer::service::WriteSheet<crate::fixtures::contract::QuietKit> for DiagnosingSheet<G>
+{
     fn sheet_into(
         &self,
         builder: &mut ryo_language::FileTreeWriter<'_, crate::fixtures::contract::QuietKit>,
@@ -273,7 +275,7 @@ impl super::writer::service::WriteSheet<crate::fixtures::contract::QuietKit> for
         let end = Offset::from(4_u32);
         builder.enter_node(
             kind_bits(Kind::Node(Node::Stylesheet)),
-            ryo_language::FieldCode::from(0_u16),
+            self.0.field_bits(crate::domain::syntax::types::Field::None),
             start,
         );
         builder.diagnose(start, end, "selected writer".into());
@@ -286,10 +288,12 @@ impl super::writer::service::WriteSheet<crate::fixtures::contract::QuietKit> for
 fn rejected_diagnostics() -> usize {
     use super::adapter::SyntaxCssparserAdapter;
     use ryo_language::{SyntaxAcceptance, TreeText as _};
-    let adapter = SyntaxCssparserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-        writer: DiagnosingSheet,
-    };
+    let adapter = SyntaxCssparserAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        DiagnosingSheet(crate::SyntaxService::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+    );
     crate::outbound::syntax::fixtures::contract::with_table(&adapter, "a {}", |tree| {
         assert_eq!(tree.acceptance_of(), SyntaxAcceptance::Rejected);
         usize::from(tree.syntax_error_count())
