@@ -25,12 +25,13 @@ use std::sync::LazyLock;
 
 struct StubReader;
 impl NumberedReader for StubReader {
+    type Instruments = Off;
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
-        _: &mut FileTree,
+        _: &mut FileTree<Self::Instruments>,
         _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -38,6 +39,7 @@ impl NumberedReader for StubReader {
 
 struct DeclaringWalk(&'static [FileRelation]);
 impl WalkEngine for DeclaringWalk {
+    type Instruments = Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -56,7 +58,7 @@ impl WalkEngine for DeclaringWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         self.0
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
         Box::new(StubReader)
     }
     fn projections(&self) -> &'static [Relation] {
@@ -132,7 +134,7 @@ impl ProjectEngine for StubProject {
 pub(super) fn connection_declaring(
     name: &str,
     declarations: &'static [FileRelation],
-) -> LanguageConnection {
+) -> LanguageConnection<Off> {
     LanguageConnection::new(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from(String::from("0.1.0")),

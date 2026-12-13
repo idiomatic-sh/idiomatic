@@ -161,12 +161,13 @@ pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
 struct CorpusReader;
 
 impl NumberedReader for CorpusReader {
+    type Instruments = Off;
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
+        _tree: &mut FileTree<Self::Instruments>,
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -179,6 +180,7 @@ struct CorpusWalk {
 }
 
 impl WalkEngine for CorpusWalk {
+    type Instruments = Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -203,7 +205,7 @@ impl WalkEngine for CorpusWalk {
         self.declarations
     }
 
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
         Box::new(CorpusReader)
     }
 
@@ -351,7 +353,7 @@ pub(crate) struct CorpusLanguage {
     /// Linked syntax kind vocabulary for the corpus.
     kinds: KindVocabularies,
     /// Linked language connections exposing corpus-declared named relations.
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<Off>>,
 }
 
 impl CorpusLanguage {
@@ -374,11 +376,12 @@ impl CorpusLanguage {
 }
 
 impl LanguagePort for CorpusLanguage {
+    type Instruments = Off;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &self.connections
     }
 

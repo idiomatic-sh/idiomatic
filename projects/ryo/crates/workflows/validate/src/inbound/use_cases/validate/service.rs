@@ -44,10 +44,13 @@ impl<L: LanguagePort, I: Instruments> ValidationLanguages for ValidationLanguage
 }
 
 /// Merges explicit named relation schemas before linked language declarations, keeping first match per name.
-fn merge_named_declarations(
+fn merge_named_declarations<I>(
     explicit: Vec<NamedRelationSchema>,
-    connections: &[LanguageConnection],
-) -> Vec<NamedRelationSchema> {
+    connections: &[LanguageConnection<I>],
+) -> Vec<NamedRelationSchema>
+where
+    I: Instruments,
+{
     let mut named: Vec<NamedRelationSchema> = Vec::with_capacity(explicit.len());
     for schema in explicit {
         if !named.iter().any(|existing| existing.name == schema.name) {

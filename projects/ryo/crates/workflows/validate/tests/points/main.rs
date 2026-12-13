@@ -141,11 +141,12 @@ impl LowerEnv for PointLowerEnv {
 struct PointLanguage(KindVocabularies);
 
 impl LanguagePort for PointLanguage {
+    type Instruments = InnerOff;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
 
