@@ -1,3 +1,7 @@
+# contract 0.8.4
+
+Emit a walk that borrows the completed syntax tree for the visitor, an instrumented project reader with explicit per-file support, and tests of the current provider entry points.
+
 # contract 0.8.3
 
 Generate an explicit project entry source in place of an empty collection method.
