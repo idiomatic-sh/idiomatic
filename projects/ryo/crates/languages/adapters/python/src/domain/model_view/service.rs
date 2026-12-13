@@ -47,7 +47,7 @@ impl<
     D: BuildDefinitions,
     R: BuildResolution,
     S: ModelSchedule,
-    F: ModelFlow<Index = crate::domain::model_flow::types::FlowModel>,
+    F: ModelFlow,
     N: ModelNames,
     A: ModelDefinitions,
 > BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>

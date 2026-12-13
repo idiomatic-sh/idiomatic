@@ -380,7 +380,6 @@ impl<
     R: ModelReaching,
 > ModelFlow for ModelFlowService<I, L, D, C, F, R>
 {
-    type Index = FlowModel;
     fn list_reads(&self, model: &mut FlowModel) {
         model.reads_by_name.clear();
         model
