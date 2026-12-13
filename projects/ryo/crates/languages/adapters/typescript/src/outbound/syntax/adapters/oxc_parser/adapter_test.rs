@@ -603,7 +603,54 @@ fn check_invalid_tail() -> String {
     }
 }
 
-use crate::fixtures::contract::{Event, RootTrace};
+/// Both sides of each span are required to distinguish nested calls from adjacent ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Enter(&'static str),
+    Leave(&'static str),
+}
+
+#[derive(Clone, Default)]
+struct RootTrace(Arc<Mutex<Vec<Event>>>);
+
+impl RootTrace {
+    fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    fn check(&self, expected: &[Event]) -> Result<(), String> {
+        let mut actual = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if actual.as_slice() != expected {
+            return Err(format!("expected {expected:?}, got {actual:?}"));
+        }
+        actual.clear();
+        Ok(())
+    }
+}
+
+impl Instruments for RootTrace {
+    type Start = &'static str;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let full = <&str>::from(point);
+        let name = full.rsplit_once("::").map_or(full, |(_, name)| name);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Event::Enter(name));
+        name
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Event::Leave(start));
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
 
 /// Exercise the adapter selected by the provider, with no test-specific reader substitution.
 fn check_root_prefix() -> Result<(), String> {
