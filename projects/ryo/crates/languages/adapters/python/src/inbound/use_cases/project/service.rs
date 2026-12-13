@@ -74,8 +74,11 @@ pub(crate) trait ManifestReading: Send + Sync {
 
 /// Combines adapter readings under the configured package merging policy.
 pub(crate) struct ManifestReadingService<R, G, I> {
+    /// Factories for the selected manifest formats.
     readers: R,
+    /// Policy for combining package declarations by directory.
     merging: G,
+    /// Provider measurements for manifest reads.
     instruments: I,
 }
 
