@@ -53,7 +53,29 @@ fn stated_unfilled() -> Vec<Unfilled> {
 pub(crate) fn quiet_readers() -> impl crate::domain::relations::interface::RelationReaders {
     crate::relation_readers(
         contract::QuietKit,
-        crate::name_facts(contract::QuietKit),
+        name_facts(contract::QuietKit),
         crate::domain::syntax_reading::service::SyntaxReadingService,
+        crate::domain::file_view::service::FileViewService::new(
+            contract::QuietKit,
+            ryo_language::CellsService,
+        ),
+    )
+}
+
+/// Name facts using the fixture’s worker and standard file encoding.
+pub(crate) fn name_facts<I>(
+    instruments: I,
+) -> impl crate::domain::name_facts::interface::NameFacts + Clone
+where
+    I: ryo_language::Instruments,
+{
+    crate::domain::name_facts::service::NameFactsService::new(
+        crate::domain::syntax_reading::service::SyntaxReadingService,
+        crate::domain::file_view::service::FileViewService::new(
+            instruments.clone(),
+            ryo_language::CellsService,
+        ),
+        ryo_language::TermsService,
+        instruments,
     )
 }

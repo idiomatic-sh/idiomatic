@@ -1,6 +1,7 @@
 //! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
 //! decoded payload (a number's value, a string's parts), never from reading the source spelling again; only the exactness of a
 //! float compares the digits written with the value.
+//! Writer point names stay stable for replay across changes to service ownership.
 
 use super::interface::{LiteralFacts, LiteralValues, PrimitiveProperties};
 

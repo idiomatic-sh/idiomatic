@@ -5,13 +5,16 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
 /// Helper reads over a walked `TypeScriptFile`.
-pub(crate) trait FileView {
+pub(crate) trait FileView: OpenFile<Self::Kit> {
     /// Recorder used for opening the tree and writing diagnostics.
     type Kit: ryo_language::Instruments;
-    /// Opens a tree on this worker.
-    type Opener: OpenFile<Self::Kit>;
+    /// Identity encoding shared by nodes, parser errors and semantic diagnostics.
+    type Encoding: ryo_language::Cells;
+    /// The selected encoding for all file readers.
+    fn encoding(&self) -> &Self::Encoding;
+
     /// Combines the parser's diagnostics with the worker's semantic diagnostics.
-    type Diagnostics<D: ryo_language::DiagnosticRows>: WriteDiagnostics;
+    type Diagnostics<D: ryo_language::DiagnosticRows>: WriteDiagnostics<Kit = Self::Kit, Encoding = Self::Encoding, Parser = D>;
 
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
@@ -57,6 +60,15 @@ pub(crate) trait OpenFile<I: ryo_language::Instruments> {
 
 /// Whole-file syntax error projection.
 pub(crate) trait WriteDiagnostics {
+    /// Worker recorder.
+    type Kit: ryo_language::Instruments;
+    /// Node identity encoding.
+    type Encoding: ryo_language::Cells;
+    /// Shared parser diagnostics.
+    type Parser: ryo_language::DiagnosticRows;
+    /// Bind the selected collaborators once for this worker.
+    fn new(instruments: Self::Kit, cells: Self::Encoding, diagnostics: Self::Parser) -> Self;
+
     /// Emit the file's syntax error rows in their original order.
     fn syntax_error_rows(
         &self,

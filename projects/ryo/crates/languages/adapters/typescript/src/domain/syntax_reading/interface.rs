@@ -13,7 +13,7 @@ use ryo_language::{
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReading {
     /// Numeric literals projected with the selected file and decoding operations.
-    type Numbers<I: ryo_language::Instruments, V: FileView, D: Decoded>: WriteNumbers;
+    type Numbers<I: ryo_language::Instruments, V: FileView, D: Decoded>: WriteNumbers<Kit = I, Views = V, Decoder = D>;
 
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w, K>(
@@ -174,6 +174,15 @@ pub(crate) trait SyntaxReading {
 
 /// Whole-file numeric literal projection.
 pub(crate) trait WriteNumbers {
+    /// Worker recorder.
+    type Kit: ryo_language::Instruments;
+    /// Node identities and literal spellings.
+    type Views: FileView;
+    /// Numeric digit comparisons.
+    type Decoder: Decoded;
+    /// Bind the selected collaborators once for this worker.
+    fn new(instruments: Self::Kit, views: Self::Views, decoded: Self::Decoder) -> Self;
+
     /// Whether the written digits survive the parser's numeric conversion.
     fn exactness_of(
         &self,

@@ -20,8 +20,7 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
-use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{AbsenceCause, FileId, Relation, Rows};
+use ryo_relations::{AbsenceCause, Relation};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::TableFill;
 use ryo_tree::FileTree;
@@ -54,16 +53,6 @@ impl Connection for ConnectionService {
             names.0.len(),
         );
         TextId::from(place.saturating_add(1_u32))
-    }
-
-    fn syntax_error_rows(
-        &self,
-        tree: &FileTree<impl Instruments>,
-        file: FileId,
-        words: &mut Dictionary<impl Instruments>,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    ) {
-        crate::author::concepts::diagnostics::service::write_rows(tree, file, words, rows);
     }
 }
 

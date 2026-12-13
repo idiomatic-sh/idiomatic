@@ -1,7 +1,6 @@
 //! Unit tests for the `expression_types` service.
 
 use super::interface::ExpressionTypes as _;
-use super::service::ExpressionTypesService;
 use super::types::{BasicType, Resolution};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
@@ -73,8 +72,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs union or binary type inference through `ExpressionTypesService`.
 fn subject(ask: Input) -> Value {
     match ask {
-        Ask::Union(left, right) => ExpressionTypesService.union(left, right),
-        Ask::Binary(op, left, right) => ExpressionTypesService.binary(op, &left, &right),
+        Ask::Union(left, right) => {
+            crate::type_rows(crate::fixtures::contract::QuietKit).union(left, right)
+        }
+        Ask::Binary(op, left, right) => {
+            crate::type_rows(crate::fixtures::contract::QuietKit).binary(op, &left, &right)
+        }
     }
 }
 

@@ -1,7 +1,6 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
 
 use super::interface::NameFacts as _;
-use super::service::NameFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
@@ -48,13 +47,20 @@ fn subject(source: Input) -> &'static str {
     with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
         for Numbered { id, node } in NodeService.typed_nodes(file) {
-            if let Some(found) = NameFactsService.imported(file, id, &mut names) {
+            if let Some(found) = crate::name_facts(crate::fixtures::contract::QuietKit)
+                .imported(file, id, &mut names)
+            {
                 let binding = found.binding.map_or("*", |name| <&str>::from(name));
                 shown.push(format!("{binding}={}", <&str>::from(found.target)));
             }
-            if let Some(found) = NameFactsService.decoration(file, id, &mut names) {
+            if let Some(found) = crate::name_facts(crate::fixtures::contract::QuietKit)
+                .decoration(file, id, &mut names)
+            {
                 let target = found.target.map_or("?", |name| <&str>::from(name));
-                let ordinal = i64::from(NameFactsService.decorator_ordinal(file, id));
+                let ordinal = i64::from(
+                    crate::name_facts(crate::fixtures::contract::QuietKit)
+                        .decorator_ordinal(file, id),
+                );
                 shown.push(format!(
                     "@{ordinal} {target}({})",
                     <&str>::from(found.arguments)
@@ -62,7 +68,9 @@ fn subject(source: Input) -> &'static str {
             }
             if let AnyNodeRef::StmtClassDef(class) = node {
                 for expression in class.arguments.iter().flat_map(|arguments| &arguments.args) {
-                    match NameFactsService.base(expression, &mut names) {
+                    match crate::name_facts(crate::fixtures::contract::QuietKit)
+                        .base(expression, &mut names)
+                    {
                         Some(reason) => shown.push(format!("base {reason:?}")),
                         None => shown.push(format!("base {}", names.0)),
                     }
@@ -76,13 +84,15 @@ fn subject(source: Input) -> &'static str {
                     };
                     shown.push(format!(
                         "passes {}",
-                        NameFactsService
+                        crate::name_facts(crate::fixtures::contract::QuietKit)
                             .passed(expression)
                             .map_or("-", |name| <&str>::from(name))
                     ));
                 }
             }
-            if let Some(place) = NameFactsService.parameter_place(file, id) {
+            if let Some(place) =
+                crate::name_facts(crate::fixtures::contract::QuietKit).parameter_place(file, id)
+            {
                 shown.push(format!("{} #{}", place.word.0, i64::from(place.ordinal)));
             }
         }

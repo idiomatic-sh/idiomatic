@@ -1,32 +1,41 @@
 //! Pure membership against the selected language release, not the host interpreter.
+//! Writer point names stay stable for replay across changes to service ownership.
 
 use super::constants;
 use super::interface::StandardLibrary;
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// The `standard_library` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StandardLibraryService;
-
-impl StandardLibrary for StandardLibraryService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StandardImportWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StandardImportWriter { instruments }
+#[derive(Debug)]
+pub(crate) struct StandardLibraryService<I, N, F> {
+    /// Typed syntax projections.
+    nodes: N,
+    /// Import paths from parser payloads.
+    facts: F,
+    /// Recording kit selected at the provider root.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments, N, F> StandardLibraryService<I, N, F> {
+    /// Bind the worker and its projections at link time.
+    pub(crate) const fn new(nodes: N, facts: F, instruments: I) -> Self {
+        Self {
+            nodes,
+            facts,
+            instruments,
+        }
     }
-
+}
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    F: crate::domain::name_facts::interface::NameFacts,
+> StandardLibrary for StandardLibraryService<I, N, F>
+{
     fn contains(
         &self,
         target: TargetVersion,
@@ -56,8 +65,11 @@ impl StandardLibrary for StandardLibraryService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteStandardLibrary
-    for super::types::StandardImportWriter<'_, I>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    F: crate::domain::name_facts::interface::NameFacts,
+> super::interface::WriteStandardLibrary for StandardLibraryService<I, N, F>
 {
     fn standard_library_import_rows(
         &self,
@@ -76,14 +88,14 @@ impl<I: ryo_language::Instruments> super::interface::WriteStandardLibrary
                 stringify!(::),
                 stringify!(StandardImportWriter.standard_library_import_rows)
             )));
-        for Numbered { id, .. } in NodeService.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
-            let Some(found) = NameFactsService.imported(syntax, id, names) else {
+        for Numbered { id, .. } in self.nodes.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
+            let Some(found) = self.facts.imported(syntax, id, names) else {
                 continue;
             };
-            match StandardLibraryService.contains(target, ModulePath(<&str>::from(found.target))) {
+            match self.contains(target, ModulePath(<&str>::from(found.target))) {
                 StandardLibraryMembership::Standard => rows.write(Row {
-                    occurrence: NodeService.node_cell(syntax, id),
-                    target: NodeService.word(words, found.target),
+                    occurrence: self.nodes.node_cell(syntax, id),
+                    target: self.nodes.word(words, found.target),
                     file: syntax.file,
                 }),
                 StandardLibraryMembership::Other => {}

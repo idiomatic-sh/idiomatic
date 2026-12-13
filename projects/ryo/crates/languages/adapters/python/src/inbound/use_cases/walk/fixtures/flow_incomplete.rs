@@ -1,7 +1,6 @@
-//! Proof that `fills_are_complete_of` is flow-independent and every flow-dependent catalog
+//! Proof that `fills_are_complete` is flow-independent and every flow-dependent catalog
 //! relation reports `FactAnswer::Partial` when `FlowState::Incomplete`.
 
-use super::super::service::fills_are_complete_of;
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_view::types::PartState;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -82,8 +81,8 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         assert_ne!(file.model.flow.reads_by_node.len(), 0_usize);
         file.model.flow.state = FlowState::Incomplete;
 
-        if fills_are_complete_of(file.ast.completeness, file.target) != FillCompleteness::Complete {
-            issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
+        if ryo_language::Fillers::fills_are_complete(&walk, file) != FillCompleteness::Complete {
+            issues.push("fills_are_complete must be strictly flow-independent".to_owned());
         }
         let mut fact_source = sources.file_source(file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {

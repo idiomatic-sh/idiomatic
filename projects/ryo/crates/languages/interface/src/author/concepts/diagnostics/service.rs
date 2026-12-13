@@ -8,9 +8,7 @@ use super::interface::DiagnosticRows;
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{
-    Cells as _, CellsService, FileId, ReportText, Rows, Symbol, syntax_error::SyntaxErrorRow,
-};
+use ryo_relations::{Cells, FileId, ReportText, Rows, Symbol, syntax_error::SyntaxErrorRow};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
 use ryo_table::ByteSpan;
 use ryo_table::{Count, NameText, Offset};
@@ -157,20 +155,22 @@ pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
 
 /// Writes diagnostic batches with the observing kit selected by the worker's root.
 #[derive(Clone, Debug)]
-pub struct DiagnosticRowsService<I> {
+pub struct DiagnosticRowsService<C, I> {
+    /// Encodes diagnostic identities with the provider’s selected cell policy.
+    cells: C,
     /// Observes this worker's nonempty batches.
     instruments: I,
 }
 
-impl<I: Instruments> DiagnosticRowsService<I> {
+impl<C: Cells, I: Instruments> DiagnosticRowsService<C, I> {
     /// Retain the worker recorder across file visits.
     #[must_use = "use the bound service to write diagnostic rows"]
-    pub const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub const fn new(cells: C, instruments: I) -> Self {
+        Self { cells, instruments }
     }
 }
 
-impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<I> {
+impl<C: Cells, I: Instruments> DiagnosticRows for DiagnosticRowsService<C, I> {
     fn write_diagnostics(
         &self,
         tree: &FileTree<impl Instruments>,
@@ -185,7 +185,36 @@ impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::DiagnosticRows));
-        write_rows(tree, file, words, rows);
+        for (number, diagnostic) in tree.diagnostics().enumerate() {
+            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
+            rows.write(SyntaxErrorRow {
+                id: self.cells.diagnostic_id(file, ordinal),
+                message: intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
+                ),
+                phase: intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
+                ),
+                impact: intern_symbol(
+                    words,
+                    TextBytes::from(
+                        <&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes(),
+                    ),
+                ),
+                code: intern_symbol(
+                    words,
+                    TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
+                ),
+                file,
+                span: ByteSpan {
+                    start: diagnostic.start,
+                    end: diagnostic.end,
+                },
+            });
+        }
+
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -199,40 +228,4 @@ impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<I> {
 /// Intern one diagnostic spelling in the caller's file dictionary.
 fn intern_symbol(words: &mut Dictionary<impl Instruments>, text: TextBytes<'_>) -> Symbol {
     Symbol::from(u32::from(words.intern(text)))
-}
-
-/// Shared row projection for the connection API and the worker-bound relation filler.
-pub(crate) fn write_rows(
-    tree: &FileTree<impl Instruments>,
-    file: FileId,
-    words: &mut Dictionary<impl Instruments>,
-    rows: &mut impl Rows<SyntaxErrorRow>,
-) {
-    for (number, diagnostic) in tree.diagnostics().enumerate() {
-        let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
-        rows.write(SyntaxErrorRow {
-            id: CellsService.diagnostic_id(file, ordinal),
-            message: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
-            ),
-            phase: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
-            ),
-            impact: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes()),
-            ),
-            code: intern_symbol(
-                words,
-                TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
-            ),
-            file,
-            span: ByteSpan {
-                start: diagnostic.start,
-                end: diagnostic.end,
-            },
-        });
-    }
 }

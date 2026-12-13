@@ -14,9 +14,9 @@ use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
-    Missing, Position, ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _,
-    TreeText as _, finished, share, writer,
+    Count, DiagnosticRows as _, FileId, FileTree, FrozenDictionary, Lookup as _, Missing, Position,
+    ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _, TreeText as _, finished,
+    share, writer,
 };
 use std::path::{Path, PathBuf};
 
@@ -223,7 +223,7 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
-/// Collects `SyntaxErrorRow`s written by `ConnectionService::syntax_error_rows`.
+/// Collects `SyntaxErrorRow`s written by `DiagnosticRowsService::write_diagnostics`.
 struct Kept(Vec<SyntaxErrorRow>);
 
 impl Rows<SyntaxErrorRow> for Kept {
@@ -244,7 +244,11 @@ fn reports(text: &str, dialect: Dialect) -> String {
         &FrozenDictionary::default(),
     );
     let mut kept = Kept(Vec::new());
-    ConnectionService.syntax_error_rows(&table, FileId::from(0_u32), &mut words, &mut kept);
+    ryo_language::DiagnosticRowsService::new(
+        ryo_language::CellsService,
+        crate::fixtures::contract::QuietKit,
+    )
+    .write_diagnostics(&table, FileId::from(0_u32), &mut words, &mut kept);
     let lookup = share(&words);
     kept.0
         .iter()

@@ -282,6 +282,18 @@ const WRITTEN_DIGITS_CAPACITY: usize = 1026;
 impl<I: ryo_language::Instruments, V: FileView, D: Decoded> super::interface::WriteNumbers
     for NumericWriter<I, V, D>
 {
+    type Kit = I;
+    type Views = V;
+    type Decoder = D;
+
+    fn new(instruments: Self::Kit, views: Self::Views, decoded: Self::Decoder) -> Self {
+        Self {
+            instruments,
+            decoded,
+            views,
+        }
+    }
+
     fn exactness_of(&self, kind: NameText<'_>, value: NameText<'_>, raw: NameText<'_>) -> Flag {
         if <&str>::from(kind) != FLOAT_NUMBER {
             return Flag::Raised;

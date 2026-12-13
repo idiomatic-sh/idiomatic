@@ -3,9 +3,14 @@
 use crate::types::TypescriptPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{Files, ManifestName, PrimaryFileRole, SourcePath};
 use ryo_language::{
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
     OutcomeName, PointName, ProjectUse, WalkEngine as _,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 /// Quiet `Instruments` implementation for root entry tests.
@@ -56,7 +61,7 @@ type WorkerEvents = Vec<(&'static str, bool)>;
 
 /// Selected events observed on the worker passed to the root.
 #[derive(Clone, Default)]
-struct WorkerTrace(std::sync::Arc<std::sync::Mutex<WorkerEvents>>);
+struct WorkerTrace(Arc<std::sync::Mutex<WorkerEvents>>);
 
 impl WorkerTrace {
     fn record(&self, point: &'static str, entering: bool) {
@@ -68,6 +73,7 @@ impl WorkerTrace {
                 | "NameWriter.parameter_rows"
                 | "NameWriter.annotates_rows"
                 | "NameWriter.inherits_rows"
+                | "TracedNumbers.exactness_of"
         ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
@@ -293,5 +299,80 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
         readers
             .stretches(SourcePath::from("file.ts"), malformed)
             .is_none()
+    );
+}
+
+/// Classifier that checks the exact manifest list received from the selected reader.
+struct CheckingFiles(Arc<AtomicUsize>);
+
+impl Files for CheckingFiles {
+    fn primary_role_from_manifests(
+        &self,
+        path: SourcePath<'_>,
+        names: impl Iterator<Item = ManifestName>,
+    ) -> PrimaryFileRole {
+        let names: Vec<_> = names.map(<&str>::from).collect();
+        assert_eq!(names, ["package.json"]);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        if <&str>::from(path)
+            .rsplit('/')
+            .next()
+            .is_some_and(|base| names.contains(&base))
+        {
+            PrimaryFileRole::Configuration
+        } else {
+            PrimaryFileRole::Source
+        }
+    }
+}
+
+/// Classification is independent of the production project's broader manifest list.
+#[test]
+fn project_classifies_only_manifests_claimed_by_the_selected_reader() {
+    use crate::inbound::use_cases::project::fixtures::fake_project;
+    use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
+    use ryo_language::project::interface::ProjectUseCase as _;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let contract = fake_project(ManifestReadingFake, CheckingFiles(Arc::clone(&calls)));
+    assert_eq!(
+        contract.primary_role(SourcePath::from("web/package.json")),
+        PrimaryFileRole::Configuration
+    );
+    assert_eq!(
+        contract.primary_role(SourcePath::from("web/tsconfig.json")),
+        PrimaryFileRole::Source
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+/// A syntax substitution must also select the associated numeric writer.
+#[test]
+fn numeric_projection_uses_the_selected_syntax_reader() {
+    use crate::domain::file_view::service::FileViewService;
+    use crate::domain::relations::interface::ReadNumbers as _;
+    use crate::domain::syntax_reading::interface::WriteNumbers as _;
+    use crate::inbound::use_cases::walk::fixtures::TokenChildrenOnly;
+    use ryo_language::{Flag, NameText};
+    let trace = WorkerTrace::default();
+    let readers = crate::relation_readers(
+        trace.clone(),
+        crate::fixtures::name_facts(trace.clone()),
+        TokenChildrenOnly,
+        FileViewService::new(trace.clone(), ryo_language::CellsService),
+    );
+    assert_eq!(
+        readers.numbers().exactness_of(
+            NameText::from("float"),
+            NameText::from("1"),
+            NameText::from("1")
+        ),
+        Flag::Raised
+    );
+    assert_eq!(
+        *trace.0.lock().expect("trace lock"),
+        [
+            ("TracedNumbers.exactness_of", true),
+            ("TracedNumbers.exactness_of", false)
+        ]
     );
 }

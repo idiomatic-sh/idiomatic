@@ -21,7 +21,7 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 type ProviderFills<I> = ryo_language::FillService<
     I,
     ryo_language::CatalogService,
-    ryo_language::DiagnosticRowsService<I>,
+    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
 >;
 
 /// Builds the concrete HTML walk wired with its parser and measuring kit.
@@ -33,7 +33,10 @@ where
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(instruments.clone()),
+            ryo_language::DiagnosticRowsService::new(
+                ryo_language::CellsService,
+                instruments.clone(),
+            ),
         ),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {

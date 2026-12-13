@@ -1,4 +1,5 @@
 //! Normalize existing parser-owned payloads; never parse Python source spelling again.
+//! Writer point names stay stable for replay across changes to service ownership.
 
 use super::interface::NumericLiterals;
 use super::types::NumberFacts;

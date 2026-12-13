@@ -579,7 +579,7 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         FileId,
         Dictionary<ComponentKit>,
         DiagnosticBatch,
-        DiagnosticRowsService<ComponentKit>,
+        DiagnosticRowsService<ryo_language::CellsService, ComponentKit>,
     );
     type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary<ComponentKit>);
     type Expected = Vec<String>;
@@ -591,7 +591,7 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         let kit = kit.at_point("language.diagnostics.rows");
         let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
         let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
-        let writer = DiagnosticRowsService::new(kit);
+        let writer = DiagnosticRowsService::new(ryo_language::CellsService, kit);
         Ok(Preparation {
             prepared: (tree, id, words, DiagnosticBatch::default(), writer),
             expected,

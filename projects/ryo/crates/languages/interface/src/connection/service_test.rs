@@ -169,7 +169,8 @@ compact_methods! {
         writer.leave_node(end);
         let finished = tree_write::service::finished(&mut writer);
         let (mut words, mut kept) = (DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), KeptDiagnostics::default());
-        ConnectionService.syntax_error_rows(finished, FileId::from(3_u32), &mut words, &mut kept);
+        use crate::DiagnosticRows as _;
+        crate::DiagnosticRowsService::new(CellsService, Off).write_diagnostics(finished, FileId::from(3_u32), &mut words, &mut kept);
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
             assert_eq!(row.file, FileId::from(3_u32), "preserves file id");

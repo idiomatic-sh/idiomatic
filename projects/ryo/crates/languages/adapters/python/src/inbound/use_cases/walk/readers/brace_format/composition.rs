@@ -8,10 +8,8 @@ use super::constants::{
 use super::types::{FieldCounts, OutcomeLabels};
 use crate::domain::literal_facts::interface::LiteralValues;
 
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _, SemanticNodes as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::model_names::interface::ModelNames;
+use crate::domain::node::interface::{NodeRows, NodeWords, SemanticNodes};
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
 use crate::domain::relations::types::PythonFile;
@@ -30,7 +28,11 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
-pub(crate) struct BraceFormatReader<'p, B, T> {
+pub(crate) struct BraceFormatReader<'p, B, T, R, W> {
+    /// Syntax projections for the provider.
+    pub(crate) nodes: &'p R,
+    /// Fixed relation names.
+    pub(crate) names: &'p W,
     /// Selected string decoder.
     pub(crate) literals: &'p T,
     /// Injected brace-format parser port.
@@ -161,7 +163,8 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
     })
 }
 
-impl<B, T: LiteralValues> BraceFormatReader<'_, B, T>
+impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames>
+    BraceFormatReader<'_, B, T, R, W>
 where
     B: BraceFormatPort,
 {
@@ -175,8 +178,7 @@ where
         F: FnMut(ryo_language::Position, Option<&BraceFormatResult>, DynamicInput),
     {
         for kind in [Node::Constant, Node::JoinedStr] {
-            for Numbered { id, node } in NodeService.semantic_nodes_of_kind(file, Kind::Node(kind))
-            {
+            for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)) {
                 let value = match self.literals.format_spec_value(node, joined) {
                     Some(spec) => Some(spec),
                     None => self.literals.string_value(node, joined),
@@ -214,20 +216,20 @@ where
                 let labels = outcome(parsed, unknown);
                 let found = counts(parsed);
                 rows.write(ryo_language::BraceFormatParseRow {
-                    id: NodeService.node_cell(&syntax, id),
-                    representation: ModelNamesService.fixed_word(
+                    id: self.nodes.node_cell(&syntax, id),
+                    representation: self.names.fixed_word(
                         words,
                         memo,
                         ryo_language::NameText::from(DECODED_STRING),
                     ),
-                    outcome: ModelNamesService.fixed_word(words, memo, labels.outcome),
-                    error_category: ModelNamesService.fixed_word(words, memo, labels.error),
+                    outcome: self.names.fixed_word(words, memo, labels.outcome),
+                    error_category: self.names.fixed_word(words, memo, labels.error),
                     automatic_count: found.automatic,
                     indexed_count: found.indexed,
                     keyword_count: found.keyword,
                     nested_field_count: found.nested,
                     file: syntax.file,
-                    span: NodeService.span_at(&syntax, id),
+                    span: self.nodes.span_at(&syntax, id),
                 });
             },
         );
@@ -262,26 +264,24 @@ where
                 };
                 for field in &parsed.fields {
                     rows.write(ryo_language::BraceFormatFieldRow {
-                        id: NodeService.node_cell(&syntax, id),
+                        id: self.nodes.node_cell(&syntax, id),
                         ordinal: ryo_language::Integer::from(
                             i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                         ),
-                        context: ModelNamesService.fixed_word(
-                            words,
-                            memo,
-                            context_name(&field.context),
-                        ),
+                        context: self
+                            .names
+                            .fixed_word(words, memo, context_name(&field.context)),
                         parent_ordinal: parent_ordinal(&field.context),
-                        selector_kind: ModelNamesService.fixed_word(
+                        selector_kind: self.names.fixed_word(
                             words,
                             memo,
                             selector_kind(&field.selector),
                         ),
                         selector_index: selector_index(&field.selector),
                         index_overflow: selector_overflow(&field.selector),
-                        selector_name: NodeService.word(words, selector_name(&field.selector)),
+                        selector_name: self.nodes.word(words, selector_name(&field.selector)),
                         file: syntax.file,
-                        span: NodeService.span_at(&syntax, id),
+                        span: self.nodes.span_at(&syntax, id),
                     });
                 }
             },

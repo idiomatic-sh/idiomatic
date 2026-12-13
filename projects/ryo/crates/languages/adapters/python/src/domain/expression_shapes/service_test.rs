@@ -1,7 +1,6 @@
 //! Unit tests for the `expression_shapes` service.
 
 use super::interface::ExpressionShapes as _;
-use super::service::ExpressionShapesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::tokens::types::Token;
 
@@ -33,7 +32,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    ExpressionShapesService.significant(token)
+    crate::shape_rows(crate::fixtures::contract::QuietKit).significant(token)
 }
 
 #[test]

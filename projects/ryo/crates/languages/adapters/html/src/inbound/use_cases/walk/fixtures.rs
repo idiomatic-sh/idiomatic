@@ -75,7 +75,10 @@ where
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(instruments.clone()),
+            ryo_language::DiagnosticRowsService::new(
+                ryo_language::CellsService,
+                instruments.clone(),
+            ),
         ),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {

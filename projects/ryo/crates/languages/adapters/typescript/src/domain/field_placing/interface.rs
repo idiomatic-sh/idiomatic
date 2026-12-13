@@ -10,7 +10,7 @@ use crate::domain::syntax::types::Kind;
 /// Placement and sibling-marker helpers over `ChildFamily`.
 pub(crate) trait FieldPlacing {
     /// Operator lookup on the numbered writer’s worker.
-    type Finder<I: ryo_language::Instruments>: FindOperators;
+    type Finder<I: ryo_language::Instruments>: FindOperators<Kit = I>;
 
     /// Whether `child` is held aside (`Aside`) or ordered among siblings (`Placed`).
     fn setting(&self, child: Kind) -> Setting;
@@ -46,6 +46,11 @@ pub(crate) trait FieldPlacing {
 
 /// Search for the operator among the children of an expression.
 pub(crate) trait FindOperators {
+    /// Worker recorder.
+    type Kit: ryo_language::Instruments;
+    /// Bind the selected collaborators once for this worker.
+    fn new(instruments: Self::Kit) -> Self;
+
     /// Index of the operator token for unary/binary/assignment expressions, if any.
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex>;
 }

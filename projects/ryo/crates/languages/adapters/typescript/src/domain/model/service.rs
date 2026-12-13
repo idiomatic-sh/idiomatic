@@ -56,6 +56,12 @@ impl Model for ModelService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::IndexLines for super::types::LineIndexer<I> {
+    type Kit = I;
+
+    fn new(instruments: Self::Kit) -> Self {
+        Self { instruments }
+    }
+
     fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let mark = self
             .instruments

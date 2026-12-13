@@ -4,17 +4,17 @@ use crate::recorder::PointLog;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
-    Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId, FilePath,
-    FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness,
-    FillDispatch as _, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
-    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisit, Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation,
-    ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness,
-    SyntaxErrorRow, TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticRows as _, Dictionary,
+    ElementForm, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId,
+    FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, Fill,
+    FillCompleteness, FillDispatch as _, FillExtent, Fillers, FixedNames, FixedWord, Function,
+    FunctionRow, Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId,
+    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisit, Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition,
+    Relation, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, SyntaxErrorRow, TextBytes, TextCarriage, TokenLink, TokenLinkColumn,
+    TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReason,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -91,21 +91,25 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 pub(crate) struct FixtureWalk {
     /// Worker for the fixture relations.
     fills: ryo_language::FillService<PointLog, ryo_language::CatalogService>,
+    /// Worker-bound diagnostic projection.
+    diagnostics: ryo_language::DiagnosticRowsService<CellsService, PointLog>,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
 
 impl FixtureWalk {
     /// Creates a healthy `FixtureWalk`.
-    pub(crate) const fn new(kit: PointLog) -> Self {
+    pub(crate) fn new(kit: PointLog) -> Self {
         Self {
+            diagnostics: ryo_language::DiagnosticRowsService::new(CellsService, kit.clone()),
             fills: ryo_language::FillService::new(ryo_language::CatalogService, kit),
             force_error: None,
         }
     }
     /// Creates a `FixtureWalk` that refuses every file with `error`.
-    pub(crate) const fn refusing(kit: PointLog, error: WalkError) -> Self {
+    pub(crate) fn refusing(kit: PointLog, error: WalkError) -> Self {
         Self {
+            diagnostics: ryo_language::DiagnosticRowsService::new(CellsService, kit.clone()),
             fills: ryo_language::FillService::new(ryo_language::CatalogService, kit),
             force_error: Some(error),
         }
@@ -235,7 +239,7 @@ impl Fillers for FixtureWalk {
             self.fills.filled_keyed::<FixtureTokenLink>(file, words, demand, rows)
         }
         fn syntax_error(&self, file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-            ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
+            self.diagnostics.write_diagnostics(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {

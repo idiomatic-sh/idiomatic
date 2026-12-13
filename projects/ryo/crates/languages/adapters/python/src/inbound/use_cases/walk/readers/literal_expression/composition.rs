@@ -10,8 +10,7 @@ use crate::domain::literal_expression_parsing::types::{
 };
 use crate::domain::literal_facts::interface::LiteralFacts;
 
-use crate::domain::node::interface::{NodeWords as _, SemanticNodes as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeWords, SemanticNodes};
 use crate::domain::raw_format::interface::RawFormat as _;
 use crate::domain::raw_format::service::RawFormatService;
 use crate::domain::relations::types::PythonFile;
@@ -28,7 +27,9 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L, I, T> {
+pub(crate) struct LiteralExpressionReader<'p, L, I, T, R> {
+    /// Syntax projections for the provider.
+    nodes: &'p R,
     /// Selected literal token reader.
     literals: &'p T,
     /// Whole-file writer for the streamed parse outcomes.
@@ -37,13 +38,15 @@ pub(crate) struct LiteralExpressionReader<'p, L, I, T> {
     port: &'p L,
 }
 
-impl<'p, L, T: LiteralFacts, I: ryo_language::Instruments> LiteralExpressionReader<'p, L, I, T>
+impl<'p, R: SemanticNodes + NodeWords, L, T: LiteralFacts, I: ryo_language::Instruments>
+    LiteralExpressionReader<'p, L, I, T, R>
 where
     L: LiteralExpressionPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(literals: &'p T, port: &'p L, instruments: &'p I) -> Self {
+    pub(crate) fn new(nodes: &'p R, literals: &'p T, port: &'p L, instruments: &'p I) -> Self {
         Self {
+            nodes,
             literals,
             port,
             writer: LiteralExpressionParsingService.writer(instruments),
@@ -63,7 +66,7 @@ where
             || tokens.iter().any(|token| {
                 let spelling = match ryo_language::TreeText::decoded_of(file.table, *token) {
                     ryo_language::TokenText::Decoded(text) => text,
-                    ryo_language::TokenText::AsWritten => NodeService.written(file, *token),
+                    ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 };
                 RawFormatService
                     .body(RawFormatToken(<&str>::from(spelling)))
@@ -86,7 +89,7 @@ where
             carrier.0.push_str(<&str>::from(
                 match ryo_language::TreeText::decoded_of(file.table, *token) {
                     ryo_language::TokenText::Decoded(text) => text,
-                    ryo_language::TokenText::AsWritten => NodeService.written(file, *token),
+                    ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 },
             ));
             carrier.0.push('\n');
@@ -114,7 +117,8 @@ where
         let carrier = &mut file.buffers.text;
         let tokens = &mut file.buffers.positions;
         tokens.clear();
-        let outcomes = NodeService
+        let outcomes = self
+            .nodes
             .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
             .filter_map(|Numbered { id, node }| {
                 if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {

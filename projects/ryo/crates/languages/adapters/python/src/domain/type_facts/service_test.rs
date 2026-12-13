@@ -51,7 +51,7 @@ fn subject(source: Input) -> &'static str {
         TypeFactsService::new(
             NodeService,
             crate::literal_facts(crate::fixtures::contract::QuietKit),
-            crate::domain::expression_types::service::ExpressionTypesService,
+            crate::type_rows(crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit,
         )
         .resolutions(file, &mut types);
@@ -102,7 +102,7 @@ fn selected_primitive_policy_reaches_operands_of_a_binary_expression() {
     let reader = TypeFactsService::new(
         NodeService,
         NumbersAsText,
-        crate::domain::expression_types::service::ExpressionTypesService,
+        crate::type_rows(crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     );
     with_file("1 + 2\n", &mut |file| {

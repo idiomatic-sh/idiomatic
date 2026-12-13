@@ -358,7 +358,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn selected_syntax() -> Result<Value, Failure> {
     let source = "'use strict'; function identity(value: string) { return value; }";
     let relations = &[Relation::Directive, Relation::Parameter];
-    let names = crate::name_facts(QuietKit);
+    let names = crate::fixtures::name_facts(QuietKit);
     let (_, normal) = probe_lazy_walk(
         source,
         relations,
@@ -421,7 +421,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         Given::LazyProbe(source, relations) => probe_lazy_walk(
             source,
             relations,
-            crate::name_facts(QuietKit),
+            crate::fixtures::name_facts(QuietKit),
             SyntaxReadingService,
             NoteRequest::Unwanted,
         )
@@ -433,7 +433,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             let (_, normal) = probe_lazy_walk(
                 source,
                 relations,
-                crate::name_facts(QuietKit),
+                crate::fixtures::name_facts(QuietKit),
                 SyntaxReadingService,
                 NoteRequest::Wanted,
             )?;
@@ -671,17 +671,21 @@ impl<V: OpenFile<QuietKit>> OpenFile<QuietKit> for CountingOpener<V> {
 }
 
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
-fn probe_lazy_walk<'a>(
+fn probe_lazy_walk<'a, S>(
     source: &str,
     relations: &'a [Relation],
     names: impl crate::domain::name_facts::interface::NameFacts + Clone + Send + Sync + 'static,
-    traversal: impl crate::domain::syntax_reading::interface::SyntaxReading
-    + Clone
-    + Send
-    + Sync
-    + 'static,
+    traversal: S,
     notes: NoteRequest,
-) -> Result<(Outcome, FillListVisit<'a>), WalkError> {
+) -> Result<(Outcome, FillListVisit<'a>), WalkError>
+where
+    S: crate::domain::syntax_reading::interface::SyntaxReading + Clone + Send + Sync + 'static,
+    S::Numbers<
+        QuietKit,
+        FileViewService<QuietKit, ryo_language::CellsService>,
+        ryo_language::DecodedService,
+    >: Send + Sync,
+{
     let syntax = CountingSyntax {
         inner: oxc_parser(
             QuietKit,
@@ -709,7 +713,12 @@ fn probe_lazy_walk<'a>(
             fills: ryo_language::FillService::with_readers(
                 CatalogService,
                 QuietKit,
-                crate::relation_readers(QuietKit, names.clone(), traversal.clone()),
+                crate::relation_readers(
+                    QuietKit,
+                    names.clone(),
+                    traversal.clone(),
+                    FileViewService::new(QuietKit, ryo_language::CellsService),
+                ),
             ),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: CountingOpener {

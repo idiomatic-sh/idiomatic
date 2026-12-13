@@ -157,12 +157,23 @@ where
     Item: ryo_language::FillItem,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
+    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
+    read_relation(language, QuietKit, path, source, relation)
+}
+
+/// Fill a single relation through a linked provider using the selected instruments.
+pub(crate) fn read_relation<I: Instruments>(
+    language: &LanguageConnection<I>,
+    kit: I,
+    path: ryo_language::SourcePath<'_>,
+    source: SampleText,
+    relation: ryo_language::Relation,
+) -> Result<Reading, ryo_language::WalkError> {
     use ryo_language::Catalog as _;
     let walk = language.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut symbols = ryo_language::Symbols::default();
-    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
     let width = ryo_language::CatalogService.kinds(relation).len();
     let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
         .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))

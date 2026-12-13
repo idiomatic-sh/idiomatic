@@ -126,7 +126,7 @@ type ProviderWalk<I, S, N, F> = GoWalk<
         ryo_language::FillService<
             I,
             ryo_language::CatalogService,
-            ryo_language::DiagnosticRowsService<I>,
+            ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
         >,
     >,
 >;
@@ -148,7 +148,10 @@ where
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
-                ryo_language::DiagnosticRowsService::new(instruments.clone()),
+                ryo_language::DiagnosticRowsService::new(
+                    ryo_language::CellsService,
+                    instruments.clone(),
+                ),
             ),
             fields: build_fields(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),

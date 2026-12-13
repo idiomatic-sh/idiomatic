@@ -10,7 +10,7 @@ use ryo_language::{ByteSlice, FileTree, Instruments};
 /// Operations over lazily parsed regular-expression pattern elements.
 pub(crate) trait Patterns {
     /// Chooses which lazy passes a file needs.
-    type Carriers<T: ryo_language::Trees>: DetectCarriers;
+    type Carriers<T: ryo_language::Trees>: DetectCarriers<Source = T>;
 
     /// Project all `pattern_parse` rows of one file.
     fn pattern_parse_rows(
@@ -55,6 +55,11 @@ pub(crate) trait Patterns {
 
 /// Determines whether a file needs regex parsing or semantic resolution.
 pub(crate) trait DetectCarriers {
+    /// Reads valid source text for the constructor fallback.
+    type Source: ryo_language::Trees;
+    /// Bind the selected collaborators once for this worker.
+    fn new(trees: Self::Source) -> Self;
+
     /// Check for `RegExp` calls, including constructor calls.
     fn has_regexp_constructor(
         &self,

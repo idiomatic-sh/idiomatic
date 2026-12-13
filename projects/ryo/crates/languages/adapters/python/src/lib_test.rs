@@ -164,3 +164,82 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let diffs = crate::outbound::syntax::fixtures::library::oracle()("x = 1\n");
     assert_eq!(diffs.len(), 0_usize);
 }
+
+/// Record completed points on the recorder selected when linking the provider.
+#[derive(Clone, Default)]
+struct RecordingKit(std::sync::Arc<std::sync::Mutex<Vec<PointName>>>);
+
+impl Instruments for RecordingKit {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.0.lock().expect("points").push(start);
+    }
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+#[test]
+fn linked_fills_record_child_points_on_the_selected_recorder() {
+    use crate::fixtures::contract::{SampleText, read_relation};
+    use ryo_language::{Relation, SourcePath};
+
+    let kit = RecordingKit::default();
+    let language = crate::linked(kit.clone()).expect("linked provider");
+    for (relation, expected) in [
+        (
+            Relation::Identifier,
+            "ryo_python::domain::node::service::IdentifierWriter.identifier_rows",
+        ),
+        (
+            Relation::StringLiteral,
+            "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows",
+        ),
+        (
+            Relation::NumericLiteral,
+            "ryo_python::domain::numeric_literals::service::NumericLiteralWriter.numeric_literal_rows",
+        ),
+        (
+            Relation::Annotates,
+            "ryo_python::domain::node_categories::service::NodeCategoriesService.category",
+        ),
+        (
+            Relation::TokenLink,
+            "ryo_python::domain::token_links::service::TokenScanner.scan",
+        ),
+        (
+            Relation::ConstantKey,
+            "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table",
+        ),
+        (
+            Relation::ExpressionShape,
+            "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table",
+        ),
+        (Relation::SyntaxError, "language.diagnostics.rows"),
+    ] {
+        let source = if relation == Relation::SyntaxError {
+            "x =\n"
+        } else {
+            "x: int = 42\nname = 'abc'\nprint(x)\n"
+        };
+        kit.0.lock().expect("points").clear();
+        let result = read_relation(
+            &language,
+            kit.clone(),
+            SourcePath::from("input.py"),
+            SampleText(source),
+            relation,
+        )
+        .expect("read relation");
+        assert!(result.rows > 0, "empty {relation:?}");
+        let points = kit.0.lock().expect("points");
+        assert!(
+            points.contains(&PointName::from(expected)),
+            "{relation:?} missing {expected} in {points:?}"
+        );
+    }
+}

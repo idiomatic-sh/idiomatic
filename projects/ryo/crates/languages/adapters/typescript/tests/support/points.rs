@@ -507,7 +507,7 @@ fn check_writer_batches<const N: usize>(
             .visit(
                 request,
                 &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    log.clone(),
+                    PointLog::default(),
                 )),
                 &mut Symbols::default(),
                 &mut |file, _| {

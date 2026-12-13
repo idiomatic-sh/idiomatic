@@ -229,6 +229,12 @@ fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildI
 impl<I: ryo_language::Instruments> super::interface::FindOperators
     for super::types::OperatorFinder<I>
 {
+    type Kit = I;
+
+    fn new(instruments: Self::Kit) -> Self {
+        Self { instruments }
+    }
+
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
         let operands = if matches!(
             family.holder,

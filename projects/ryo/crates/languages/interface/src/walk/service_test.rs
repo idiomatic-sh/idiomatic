@@ -4,6 +4,7 @@ use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::WalkUseCase;
+use crate::DiagnosticRows as _;
 use crate::FillDispatch as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -21,8 +22,7 @@ use crate::connection::concepts::vocabulary::types::{
     WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
-use crate::connection::service::ConnectionService;
+use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
     Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness,
@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CountingWalk<I> {
     parses: Arc<AtomicUsize>,
-    worker: core::marker::PhantomData<I>,
+    diagnostics: crate::DiagnosticRowsService<crate::CellsService, I>,
 }
 
 struct CountingState<'f, I> {
@@ -90,7 +90,8 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) -> Fill {
-        ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
+        self.diagnostics
+            .write_diagnostics(file.tree, file.file, words, rows);
         Fill::Written(match demand {
             Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
             Demand::Key { .. } => FillExtent::Whole,
@@ -254,7 +255,7 @@ fn visit_parses_once_per_file() {
     let walk = NumberedWalk::new(
         CountingWalk {
             parses: Arc::clone(&parses),
-            worker: core::marker::PhantomData,
+            diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off),
         },
         DictionaryFactory::new(Off),
         Off,
@@ -348,7 +349,7 @@ fn word_request_controls_token_word_population() {
     let Ok(walk) = NumberedWalk::new(
         CountingWalk {
             parses,
-            worker: core::marker::PhantomData,
+            diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off),
         },
         DictionaryFactory::new(Off),
         Off,
@@ -403,7 +404,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), worker:core::marker::PhantomData },
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off) },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -418,7 +419,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), worker:core::marker::PhantomData },
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off) },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -511,7 +512,7 @@ fn diagnostic_filler_shares_the_selected_worker_with_the_nested_batch() {
     let answer = crate::FillService::with_readers(
         crate::CatalogService,
         kit.clone(),
-        DiagnosticRowsService::new(kit.clone()),
+        DiagnosticRowsService::new(crate::CellsService, kit.clone()),
     )
     .filled::<CountingDiagnostics>(&mut file, &mut words, &Demand::Exists, &mut rows);
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
@@ -531,7 +532,7 @@ fn diagnostic_filler_shares_the_selected_worker_with_the_nested_batch() {
     let mut method_rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
     MethodDiagnostics {
         instruments: method_kit.clone(),
-        diagnostics: DiagnosticRowsService::new(method_kit.clone()),
+        diagnostics: DiagnosticRowsService::new(crate::CellsService, method_kit.clone()),
     }
     .fill(&mut file, &mut words, &mut method_rows);
     assert_eq!(
@@ -589,7 +590,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),worker:core::marker::PhantomData},
+        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, kit.clone())},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),

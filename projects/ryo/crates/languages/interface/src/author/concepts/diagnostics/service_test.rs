@@ -239,7 +239,8 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     use super::interface::DiagnosticRows as _;
     use ryo_symbols::Lookup as _;
     let probe = BatchProbe::default();
-    let service = super::service::DiagnosticRowsService::new(probe.clone());
+    let service =
+        super::service::DiagnosticRowsService::new(ryo_relations::CellsService, probe.clone());
     for _ in 0_u32..2 {
         let before = probe.0.load(std::sync::atomic::Ordering::SeqCst);
         let file = ryo_relations::FileId::from(7);

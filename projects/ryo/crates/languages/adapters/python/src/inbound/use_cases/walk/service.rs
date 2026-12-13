@@ -15,7 +15,6 @@ use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
 
 use crate::domain::standard_library::interface::StandardLibrary as _;
-use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -69,6 +68,13 @@ impl<N, I: Instruments, M> PythonWalkFile<'_, N, I, M> {
             builder: self.builder,
             nodes: self.nodes,
             children: self.children,
+            names: self.names,
+            unresolved: self.unresolved,
+            lexical: self.lexical,
+            shape_rows: self.shape_rows,
+            type_rows: self.type_rows,
+            name_facts: self.name_facts,
+            standard: self.standard,
             identifiers: self.identifiers,
             numbers: self.numbers,
             literals: self.literals,
@@ -345,27 +351,6 @@ pub(super) fn completeness_of(completeness: Wholeness) -> FileCompleteness {
     }
 }
 
-/// Shared fill-completeness body without eagerly building deferred semantic parts.
-///
-/// Strictly flow-independent: checks only syntax completeness and standard-library target verification.
-/// Per-relation flow partiality (`FlowState::Incomplete`) is reported lazily via `rows.partial(...)`
-/// when a flow-dependent relation is actually filled.
-pub(super) fn fills_are_complete_of(
-    completeness: Wholeness,
-    target: crate::domain::standard_library::types::TargetVersion,
-) -> FillCompleteness {
-    let complete = completeness.syntax == SyntaxCompleteness::Complete
-        && StandardLibraryService.contains(
-            target,
-            ModulePath(crate::domain::language::constants::STDLIB_PROBE_MODULE),
-        ) != StandardLibraryMembership::UnverifiedRelease;
-    if complete {
-        FillCompleteness::Complete
-    } else {
-        FillCompleteness::Incomplete
-    }
-}
-
 /// Shared token spelling carriage rule.
 pub(super) fn spells_of(kind: KindBits) -> TextCarriage {
     use crate::domain::extras::types::Extra;
@@ -471,6 +456,8 @@ where
             BraceFormatReader {
                 port,
                 literals: target.literals,
+                nodes: target.nodes,
+                names: target.names,
             }
             .fill_parse(target, words, rows);
         });
@@ -489,6 +476,8 @@ where
             BraceFormatReader {
                 port,
                 literals: target.literals,
+                nodes: target.nodes,
+                names: target.names,
             }
             .fill_field(target, words, rows);
         });
@@ -503,6 +492,7 @@ where
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatReader::new(
+            &self.ports.nodes,
             &self.ports.literals,
             &self.ports.format_syntax,
             &self.ports.instruments,
@@ -521,6 +511,7 @@ where
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatReader::new(
+            &self.ports.nodes,
             &self.ports.literals,
             &self.ports.format_syntax,
             &self.ports.instruments,
@@ -556,6 +547,7 @@ where
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
         let reader = LiteralExpressionReader::new(
+            &self.ports.nodes,
             &self.ports.literals,
             &self.ports.literal_expression,
             &self.ports.instruments,
@@ -578,6 +570,8 @@ where
             RawFormatReader {
                 port,
                 literals: target.literals,
+                nodes: target.nodes,
+                names: target.names,
             }
             .fill_segment(target, words, demand, rows)
         })
@@ -609,7 +603,16 @@ where
     }
 
     fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(file.ast.completeness, file.target)
+        let complete = file.ast.completeness.syntax == SyntaxCompleteness::Complete
+            && file.standard.contains(
+                file.target,
+                ModulePath(crate::domain::language::constants::STDLIB_PROBE_MODULE),
+            ) != StandardLibraryMembership::UnverifiedRelease;
+        if complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
     }
 
     fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>

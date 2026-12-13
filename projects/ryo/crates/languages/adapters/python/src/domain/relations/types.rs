@@ -20,6 +20,20 @@ pub(crate) struct PythonFile<
     pub(crate) nodes: &'f <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
+    /// Fixed relation labels.
+    pub(crate) names: &'f <PythonSemantics as SemanticProvider<I>>::Names,
+    /// Unknown syntax values.
+    pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
+    /// Lexical tree navigation.
+    pub(crate) lexical: &'f <PythonSemantics as SemanticProvider<I>>::Lexical,
+    /// Project expression shapes.
+    pub(crate) shape_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
+    /// Project expression types.
+    pub(crate) type_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionTypes,
+    /// Project name facts.
+    pub(crate) name_facts: &'f <PythonSemantics as SemanticProvider<I>>::NameFacts,
+    /// Project standard library.
+    pub(crate) standard: &'f <PythonSemantics as SemanticProvider<I>>::StandardLibrary,
     /// Identifier writer.
     pub(crate) identifiers: &'f <PythonSemantics as SemanticProvider<I>>::Identifiers,
     /// Numeric literal writer.
@@ -65,6 +79,20 @@ pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M> {
     pub(crate) nodes: &'f <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
+    /// Fixed relation labels.
+    pub(crate) names: &'f <PythonSemantics as SemanticProvider<I>>::Names,
+    /// Unknown syntax values.
+    pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
+    /// Lexical tree navigation.
+    pub(crate) lexical: &'f <PythonSemantics as SemanticProvider<I>>::Lexical,
+    /// Project expression shapes.
+    pub(crate) shape_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
+    /// Project expression types.
+    pub(crate) type_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionTypes,
+    /// Project name facts.
+    pub(crate) name_facts: &'f <PythonSemantics as SemanticProvider<I>>::NameFacts,
+    /// Project standard library.
+    pub(crate) standard: &'f <PythonSemantics as SemanticProvider<I>>::StandardLibrary,
     /// Identifier writer.
     pub(crate) identifiers: &'f <PythonSemantics as SemanticProvider<I>>::Identifiers,
     /// Numeric literal writer.

@@ -6,7 +6,7 @@ use ryo_language::Offset;
 /// Resets per-file read indexes while retaining buffer capacity.
 pub(crate) trait Model {
     /// Line indexer bound to the worker recorder.
-    type Lines<I: ryo_language::Instruments>: IndexLines;
+    type Lines<I: ryo_language::Instruments>: IndexLines<Kit = I>;
 
     /// Empties every index in `indexes` for the next file.
     fn clear(&self, indexes: &mut ReadIndexes);
@@ -20,6 +20,11 @@ pub(crate) trait Model {
 
 /// Index a file for source coordinate lookups.
 pub(crate) trait IndexLines {
+    /// Worker recorder.
+    type Kit: ryo_language::Instruments;
+    /// Bind the selected collaborators once for this worker.
+    fn new(instruments: Self::Kit) -> Self;
+
     /// Replace old offsets with zero and every following line start, folding CRLF pairs.
     fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>);
 }

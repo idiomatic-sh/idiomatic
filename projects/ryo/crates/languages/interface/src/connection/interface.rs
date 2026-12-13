@@ -6,8 +6,7 @@ use super::types::{Coverage, FileCompleteness, FileRows, FillCompleteness, Named
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::Instruments;
 use ryo_operators::{RenderOutcome, RenderRequest, TextCarriage};
-use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{FileId, Relation, Rows};
+use ryo_relations::Relation;
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::TableFill;
 use ryo_tree::{FileTree, KindBits};
@@ -16,15 +15,6 @@ use ryo_tree::{FileTree, KindBits};
 pub trait Connection {
     /// Returns the `TextId` of a language's fixed word (its place after the empty text).
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId;
-
-    /// Emits `syntax-error` rows for every diagnostic recorded on `tree`.
-    fn syntax_error_rows(
-        &self,
-        tree: &FileTree<impl Instruments>,
-        file: FileId,
-        words: &mut Dictionary<impl Instruments>,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    );
 }
 
 /// Expands one `Fillers` method for every `Filled` relation of the catalog.

@@ -9,15 +9,7 @@ use ruff_python_ast::Expr;
 use ryo_language::{Integer, NameText, Position};
 
 /// The `name_facts` concept interface.
-pub(crate) trait NameFacts {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNameFacts;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait NameFacts: WriteNameFacts {
     /// Writes the dotted name a name or an attribute chain writes after what `dotted_name` holds; says whether the expression is one.
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness;
 

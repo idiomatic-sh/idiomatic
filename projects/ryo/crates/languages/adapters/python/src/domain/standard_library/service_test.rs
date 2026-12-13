@@ -1,7 +1,6 @@
 //! Release and platform controls for imported module roots.
 use super::{
     interface::StandardLibrary as _,
-    service::StandardLibraryService,
     types::{ModulePath, StandardLibraryMembership},
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -147,7 +146,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Value {
-    StandardLibraryService.contains(
+    crate::standard(crate::fixtures::contract::QuietKit).contains(
         crate::domain::standard_library::types::TargetVersion::from(input.version),
         ModulePath(input.module),
     )

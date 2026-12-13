@@ -3,7 +3,6 @@
 use super::constants::INCOMPLETE;
 use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
 use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 
 use crate::domain::relations::types::PythonFile;
 
@@ -35,8 +34,8 @@ ryo_language::fills! {
                 rows_out.write(Out {
                     id: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.id),
                     root: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.root),
-                    evaluation: ModelNamesService.fixed_word(words, memo, answer.evaluation),
-                    mode: ModelNamesService.fixed_word(words, memo, answer.mode),
+                    evaluation: file.names.fixed_word(words, memo, answer.evaluation),
+                    mode: file.names.fixed_word(words, memo, answer.mode),
                     file: number,
                 });
             });

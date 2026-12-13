@@ -112,6 +112,20 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A> {
     pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: <PythonSemantics as SemanticProvider<I>>::Children,
+    /// Fixed relation labels.
+    pub(crate) names: <PythonSemantics as SemanticProvider<I>>::Names,
+    /// Unknown syntax values.
+    pub(crate) unresolved: <PythonSemantics as SemanticProvider<I>>::Unresolved,
+    /// Lexical tree navigation.
+    pub(crate) lexical: <PythonSemantics as SemanticProvider<I>>::Lexical,
+    /// Project expression shapes.
+    pub(crate) shape_rows: <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
+    /// Project expression types.
+    pub(crate) type_rows: <PythonSemantics as SemanticProvider<I>>::ExpressionTypes,
+    /// Project name facts.
+    pub(crate) name_facts: <PythonSemantics as SemanticProvider<I>>::NameFacts,
+    /// Project standard library.
+    pub(crate) standard: <PythonSemantics as SemanticProvider<I>>::StandardLibrary,
     /// Identifier writer.
     pub(crate) identifiers: <PythonSemantics as SemanticProvider<I>>::Identifiers,
     /// Format specification projection.
@@ -464,6 +478,13 @@ where
                     indexer: &self.ports.indexer,
                     nodes: &self.ports.nodes,
                     children: &self.ports.children,
+                    names: &self.ports.names,
+                    unresolved: &self.ports.unresolved,
+                    lexical: &self.ports.lexical,
+                    shape_rows: &self.ports.shape_rows,
+                    type_rows: &self.ports.type_rows,
+                    name_facts: &self.ports.name_facts,
+                    standard: &self.ports.standard,
                     identifiers: &self.ports.identifiers,
                     numbers: &self.ports.numbers,
                     literals: &self.ports.literals,

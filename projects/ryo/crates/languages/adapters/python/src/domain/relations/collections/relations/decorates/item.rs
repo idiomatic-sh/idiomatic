@@ -3,11 +3,9 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -26,15 +24,15 @@ ryo_language::fills! {
         type Row = <ryo_language::Decorates as ryo_language::RelationsItem>::Row;
         let names = &mut file.buffers.text;
         for Numbered { id, .. } in file.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
-            let ordinal = NameFactsService.decorator_ordinal(&file.syntax, id);
-            if let Some(found) = NameFactsService.decoration(&file.syntax, id, names) {
+            let ordinal = file.name_facts.decorator_ordinal(&file.syntax, id);
+            if let Some(found) = file.name_facts.decoration(&file.syntax, id, names) {
                 rows.write(Row {
                     occurrence: file.nodes.node_cell(&file.syntax, id),
                     declaration: file.nodes.node_cell(&file.syntax, (file.syntax.table).parent_of(id)),
                     ordinal,
                     target: found
                         .target
-                        .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| file.nodes.word(words, name)),
+                        .map_or(file.unresolved.unknown(Unresolved::DynamicDecorator), |name| file.nodes.word(words, name)),
                     arguments: file.nodes.word(words, found.arguments),
                     file: file.syntax.file,
                     span: file.nodes.span_at(&file.syntax, id),

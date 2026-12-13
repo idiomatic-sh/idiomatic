@@ -54,7 +54,8 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Sync
         + 'static;
     /// Project syntax rows for relation items.
-    type Nodes: crate::domain::node::interface::NodeLookup
+    type Nodes: crate::domain::node::interface::SemanticNodes
+        + crate::domain::node::interface::NodeLookup
         + crate::domain::node::interface::NodeRows
         + crate::domain::node::interface::NodeWords
         + crate::domain::node::interface::IndexNodes
@@ -65,6 +66,32 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + 'static;
     /// Read expression children using the provider's category policy.
     type Children: crate::domain::node_categories::interface::NodeCategories + Send + Sync + 'static;
+    /// Fixed relation labels.
+    type Names: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static;
+    /// Unknown syntax values.
+    type Unresolved: crate::domain::unresolved_names::interface::UnresolvedNames
+        + Send
+        + Sync
+        + 'static;
+    /// Lexical tree navigation.
+    type Lexical: crate::domain::model_lexical::interface::ModelLexical + Send + Sync + 'static;
+    /// Project expression shapes.
+    type ExpressionShapes: crate::domain::expression_shapes::interface::ExpressionShapes
+        + Send
+        + Sync
+        + 'static;
+    /// Project expression types.
+    type ExpressionTypes: crate::domain::expression_types::interface::ExpressionTypes
+        + Send
+        + Sync
+        + 'static;
+    /// Project name facts.
+    type NameFacts: crate::domain::name_facts::interface::NameFacts + Send + Sync + 'static;
+    /// Project standard library.
+    type StandardLibrary: crate::domain::standard_library::interface::StandardLibrary
+        + Send
+        + Sync
+        + 'static;
     /// Build the typed index once per file.
     type Indexer: crate::domain::node::interface::IndexAst + Send + Sync + 'static;
     /// File identifier projection.

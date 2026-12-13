@@ -6,7 +6,6 @@ use crate::domain::model_view::types::PartState;
 use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
-use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::node::interface::NodeIdentity as _;
 use crate::domain::node::interface::NodePositions as _;
 use crate::domain::relations::types::PythonFile;
@@ -64,7 +63,7 @@ fn shaped(
 // The engine fills `expression-shape` from the walked file: every row of the file, or the row of one expression, read from the
 // class the file's shapes give it.
 ryo_language::fills! {
-    ExpressionShapeItem<I> => ryo_language::ExpressionShape, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
+    ExpressionShapeItem<I> => ryo_language::ExpressionShape, file('f, PythonFile<'f, I>) |file, words, rows| {
         if told_whole(file, rows) == ryo_language::SyntaxCompleteness::Incomplete {
             return;
         }
@@ -73,7 +72,7 @@ ryo_language::fills! {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;
         }
-        ExpressionShapesService.writer(kit).expression_shape_rows(&file.syntax, &file.buffers.shapes.classes, rows);
+        file.shape_rows.expression_shape_rows(&file.syntax, &file.buffers.shapes.classes, rows);
     }
     key(ryo_language::Column::ExpressionShape(ryo_language::ExpressionShapeColumn::Id)) |file, words, key, rows| {
         if told_whole(file, rows) == ryo_language::SyntaxCompleteness::Incomplete {
@@ -87,7 +86,7 @@ ryo_language::fills! {
         let found = file.nodes.keyed_id(file.syntax.file, key).and_then(|id| {
             let place = file.nodes.place_of_id(file.syntax.tree, id)?;
             let class = file.buffers.shapes.classes.get(usize::from(file.nodes.index_of(place))).copied().flatten()?;
-            ExpressionShapesService.shape_row(&file.syntax, id, class)
+            file.shape_rows.shape_row(&file.syntax, id, class)
         });
         if let Some(row) = found {
             rows.write(row);

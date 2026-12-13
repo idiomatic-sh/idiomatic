@@ -1,16 +1,11 @@
 //! The `expression_types` service: basic type inclusion, union, and binary operator inference.
+//! Writer point names stay stable for replay across changes to service ownership.
 
-use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::NodeIdentity as _;
-use crate::domain::node::interface::NodeRows as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::service::{category_of, kind_of};
 use ryo_language::TreeRead as _;
-
-use crate::domain::model_names::service::ModelNamesService;
 
 use super::interface::ExpressionTypes;
 use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
@@ -36,19 +31,31 @@ fn subtype(left: BasicType, right: BasicType) -> TypeInclusion {
 use crate::domain::nodes::types::Node;
 
 /// The `expression_types` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ExpressionTypesService;
-
-impl ExpressionTypes for ExpressionTypesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::ExpressionTypeWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::ExpressionTypeWriter { instruments }
+#[derive(Debug)]
+pub(crate) struct ExpressionTypesService<I, N, W> {
+    /// Typed syntax projections.
+    nodes: N,
+    /// Fixed relation names.
+    names: W,
+    /// Recording kit selected at the provider root.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments, N, W> ExpressionTypesService<I, N, W> {
+    /// Bind the worker and its projections at link time.
+    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            instruments,
+        }
     }
-
+}
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    W: crate::domain::model_names::interface::ModelNames,
+> ExpressionTypes for ExpressionTypesService<I, N, W>
+{
     fn type_rows(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -64,11 +71,11 @@ impl ExpressionTypes for ExpressionTypesService {
         let mut write = |resolution: ryo_language::NameText<'static>,
                          kind: ryo_language::NameText<'static>| {
             rows.write(ryo_language::ExpressionTypeRow {
-                id: NodeService.node_cell(file, id),
-                resolution: ModelNamesService.fixed_word(words, memo, resolution),
-                type_: ModelNamesService.fixed_word(words, memo, kind),
+                id: self.nodes.node_cell(file, id),
+                resolution: self.names.fixed_word(words, memo, resolution),
+                type_: self.names.fixed_word(words, memo, kind),
                 file: file.file,
-                span: NodeService.span_at(file, id),
+                span: self.nodes.span_at(file, id),
             });
         };
         let name = crate::domain::expression_types::constants::name;
@@ -226,8 +233,11 @@ impl ExpressionTypes for ExpressionTypesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteExpressionTypes
-    for super::types::ExpressionTypeWriter<'_, I>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    W: crate::domain::model_names::interface::ModelNames,
+> super::interface::WriteExpressionTypes for ExpressionTypesService<I, N, W>
 {
     fn expression_type_rows(
         &self,
@@ -246,8 +256,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteExpressionTypes
             )));
         for (place, found) in types.iter().enumerate() {
             let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-            let id = NodeService.table_id(syntax.tree.segments, place);
-            ExpressionTypesService.type_rows(syntax, words, memo, id, found, rows);
+            let id = self.nodes.table_id(syntax.tree.segments, place);
+            self.type_rows(syntax, words, memo, id, found, rows);
         }
 
         self.instruments.leave(mark, &[]);

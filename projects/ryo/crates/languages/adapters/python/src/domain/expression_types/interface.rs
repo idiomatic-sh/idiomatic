@@ -7,15 +7,7 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 
 /// The `expression_types` concept interface.
-pub(crate) trait ExpressionTypes {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteExpressionTypes;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait ExpressionTypes: WriteExpressionTypes {
     /// Writes the rows of the node `id`, whose basic type is `found`: one for each type it may be; none for a node that is no
     /// expression.
     fn type_rows(

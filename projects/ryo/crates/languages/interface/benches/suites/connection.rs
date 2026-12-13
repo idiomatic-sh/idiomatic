@@ -6,8 +6,8 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, CatalogService, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
-    Connection as _, ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote,
-    FilePath, FileRows, FillDispatch as _, FillService, FixedNames, FixedWord,
+    Connection as _, ConnectionService, Demand, DiagnosticRows as _, FactAnswer, FactSource as _,
+    FileId, FileNote, FilePath, FileRows, FillDispatch as _, FillService, FixedNames, FixedWord,
     GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _, LanguagePortService,
     Languages, ManifestFile, ManifestReading, ManifestText, NameText, NamedRequest,
     ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation,
@@ -154,7 +154,7 @@ pub(crate) struct ConnectionObserved {
     keyed_rows: u64,
     /// Total named-relation rows filled into the local pooled table mock.
     named_rows: u64,
-    /// Total `syntax-error` rows emitted by `ConnectionService::syntax_error_rows`.
+    /// Total `syntax-error` rows emitted by `DiagnosticRowsService::write_diagnostics`.
     syntax_errors: u64,
     /// Total `RenderOutcome::Rendered` replies observed.
     rendered: u64,
@@ -318,11 +318,12 @@ where
     let mut named_words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
     let mut symbols = Symbols::default();
     let mut diag_counter = SyntaxErrorCounter::default();
+    let diagnostics = ryo_language::DiagnosticRowsService::new(CellsService, kit.clone());
 
     for (idx, file) in fixture.files.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
         let tree = build_diagnostic_tree(kit, &file.events, fixture.vocab_kinds);
-        ConnectionService.syntax_error_rows(&tree, file_id, &mut words, &mut diag_counter);
+        diagnostics.write_diagnostics(&tree, file_id, &mut words, &mut diag_counter);
 
         let mut state = ConnFileState {
             file: file_id,

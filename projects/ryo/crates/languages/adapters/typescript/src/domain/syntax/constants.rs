@@ -33,11 +33,11 @@ pub(crate) const SHAPES_INCOMPLETE: &str = "expression shapes require a complete
 /// The prefix a legacy octal literal (`017`) is written with, as the shared reader takes it.
 pub(crate) const LEGACY_OCTAL_PREFIX: [u8; 2] = *b"0o";
 
-/// Default diagnostic phase spelling matching `ConnectionService::syntax_error_rows`.
+/// Default diagnostic phase spelling matching `DiagnosticRowsService::write_diagnostics`.
 pub(crate) const DIAGNOSTIC_PHASE_PARSE: &[u8] = b"parse";
-/// Default diagnostic impact spelling matching `ConnectionService::syntax_error_rows`.
+/// Default diagnostic impact spelling matching `DiagnosticRowsService::write_diagnostics`.
 pub(crate) const DIAGNOSTIC_IMPACT_INCOMPLETE: &[u8] = b"incomplete";
-/// Default diagnostic code spelling matching `ConnectionService::syntax_error_rows`.
+/// Default diagnostic code spelling matching `DiagnosticRowsService::write_diagnostics`.
 pub(crate) const DIAGNOSTIC_CODE_UNSPECIFIED: &[u8] = b"unspecified";
 
 /// Grammar kinds without a specialized semantic row remain visible through `syntax_tree`.

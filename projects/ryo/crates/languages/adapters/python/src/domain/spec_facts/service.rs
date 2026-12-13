@@ -24,7 +24,7 @@ pub(crate) struct SpecFactsService<I, N> {
 }
 
 impl<I: ryo_language::Instruments, N> SpecFactsService<I, N> {
-    /// Bind the worker kit without copying it into any field record.
+    /// Keep the provider kit for interpolation ownership scans.
     pub(crate) const fn new(nodes: N, instruments: I) -> Self {
         Self { nodes, instruments }
     }

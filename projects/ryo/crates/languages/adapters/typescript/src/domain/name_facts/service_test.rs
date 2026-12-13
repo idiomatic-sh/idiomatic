@@ -31,7 +31,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(raw: Input) -> Value {
     <&str>::from(
-        crate::name_facts(crate::fixtures::contract::QuietKit).comment_content(NameText::from(raw)),
+        crate::fixtures::name_facts(crate::fixtures::contract::QuietKit)
+            .comment_content(NameText::from(raw)),
     )
 }
 

@@ -128,10 +128,10 @@ impl From<Node> for Category {
     }
 }
 
-/// The classifier shared by all child reads of one relation.
+/// The classifier shared by expression-child reads across relations.
 #[derive(Debug)]
 pub(crate) struct NodeCategoriesService<I> {
-    /// The requesting worker.
+    /// The kit selected by the provider.
     instruments: I,
 }
 impl<I: ryo_language::Instruments> NodeCategoriesService<I> {

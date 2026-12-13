@@ -5,11 +5,9 @@
 use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::{NodePositions as _, NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::model_view::types::ModelPart;
 
@@ -33,13 +31,13 @@ ryo_language::fills! {
         let owned = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
         for Numbered { id, .. } in file.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Alias)) {
-            if let Some(found) = NameFactsService.imported(&file.syntax, id, names) {
+            if let Some(found) = file.name_facts.imported(&file.syntax, id, names) {
                 rows.write(Row {
                     occurrence: file.nodes.node_cell(&file.syntax, id),
                     owner: file.nodes.node_cell(&file.syntax, owned.get(usize::from(file.nodes.index_of(id))).copied().unwrap_or(ryo_language::Position::from(0))),
                     binding: found
                         .binding
-                        .map_or(UnresolvedNamesService.unknown(Unresolved::WildcardImport), |name| file.nodes.word(words, name)),
+                        .map_or(file.unresolved.unknown(Unresolved::WildcardImport), |name| file.nodes.word(words, name)),
                     target: file.nodes.word(words, found.target),
                     file: file.syntax.file,
                     span: file.nodes.span_at(&file.syntax, id),

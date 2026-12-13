@@ -24,19 +24,25 @@ use crate::domain::catalogs::{
     types::{CatalogResolver, RequirementReader},
 };
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::field_placing::interface::FindOperators as _;
 use crate::domain::field_placing::{interface::FieldPlacing, service::FieldPlacingService};
+use crate::domain::fields::interface::OrderedFieldNames as _;
 use crate::domain::fields::{interface::Fields, service::FieldsService};
-use crate::domain::file_view::interface::FileView;
+use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
+use crate::domain::model::interface::IndexLines as _;
 use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::domain::packages::{interface::Packages, service::PackagesService};
+use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
+use crate::domain::patterns::service::PatternsService;
 use crate::domain::relations::interface::RelationReaders;
 use crate::domain::syntax::types::Stretch;
 use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -197,10 +203,7 @@ where
     let placing = FieldPlacingService;
     let holding =
         domain::field_holding::service::FieldHoldingService::new(instruments.clone(), placing);
-    let finder: <FieldPlacingService as FieldPlacing>::Finder<I> =
-        domain::field_placing::types::OperatorFinder {
-            instruments: instruments.clone(),
-        };
+    let finder = <FieldPlacingService as FieldPlacing>::Finder::<I>::new(instruments.clone());
     domain::numbered_fields::service::NumberedFieldsService::new(
         instruments,
         placing,
@@ -209,27 +212,22 @@ where
     )
 }
 
-/// Bind the name reader shared by project notes and relation filling.
-fn name_facts<I>(instruments: I) -> impl domain::name_facts::interface::NameFacts + Clone
-where
-    I: Instruments,
-{
-    domain::name_facts::service::NameFactsService::new(
-        SyntaxReadingService,
-        FileViewService::new(instruments.clone(), ryo_language::CellsService),
-        ryo_language::TermsService,
-        instruments,
-    )
-}
-
 /// Compose the relation readers once for the lifetime of the linked walk.
-fn relation_readers<I, N, S>(instruments: I, names: N, syntax: S) -> impl RelationReaders
+fn relation_readers<I, N, S, V>(
+    instruments: I,
+    names: N,
+    syntax: S,
+    views: V,
+) -> impl RelationReaders
 where
     I: Instruments,
     N: domain::name_facts::interface::NameFacts + Clone + Send + Sync,
     S: SyntaxReading + Clone + Send + Sync,
+    V: FileView<Kit = I> + Clone + Send + Sync,
+    V::Encoding: Clone + Send + Sync,
+    S::Numbers<I, V, ryo_language::DecodedService>: Send + Sync,
+    V::Diagnostics<ryo_language::DiagnosticRowsService<V::Encoding, I>>: Send + Sync,
 {
-    let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
     let readers = domain::file_view::types::SyntaxReaders {
         names: names.clone(),
         syntax: syntax.clone(),
@@ -242,21 +240,17 @@ where
         syntax.clone(),
         scopes.clone(),
     );
-    let numbers: <SyntaxReadingService as SyntaxReading>::Numbers<I, _, _> =
-        domain::syntax_reading::types::NumericWriter {
-            instruments: instruments.clone(),
-            views: views.clone(),
-            decoded: ryo_language::DecodedService,
-        };
-    let diagnostics: <FileViewService<I, ryo_language::CellsService> as FileView>::Diagnostics<_> =
-        domain::file_view::types::DiagnosticWriter {
-            instruments: instruments.clone(),
-            cells: ryo_language::CellsService,
-            diagnostics: ryo_language::DiagnosticRowsService::new(instruments.clone()),
-        };
-    let lines: <ModelService as Model>::Lines<I> = domain::model::types::LineIndexer {
-        instruments: instruments.clone(),
-    };
+    let numbers = S::Numbers::<I, V, ryo_language::DecodedService>::new(
+        instruments.clone(),
+        views.clone(),
+        ryo_language::DecodedService,
+    );
+    let diagnostics = V::Diagnostics::<ryo_language::DiagnosticRowsService<V::Encoding, I>>::new(
+        instruments.clone(),
+        views.encoding().clone(),
+        ryo_language::DiagnosticRowsService::new(views.encoding().clone(), instruments.clone()),
+    );
+    let lines = <ModelService as Model>::Lines::<I>::new(instruments.clone());
     domain::relations::interface::RelationParts {
         decorations: domain::decorations::service::DecorationsService::new(
             instruments.clone(),
@@ -267,11 +261,7 @@ where
             readers.clone(),
             scopes.clone(),
         ),
-        patterns: domain::patterns::service::PatternsService::new(
-            instruments.clone(),
-            syntax.clone(),
-            views.clone(),
-        ),
+        patterns: PatternsService::new(instruments.clone(), syntax.clone(), views.clone()),
         prologues: domain::prologues::service::ProloguesService::new(
             instruments.clone(),
             readers.clone(),
@@ -335,30 +325,36 @@ where
     // The provider root selects independent readers, both recording on the linked kit.
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
-    let names = name_facts(instruments.clone());
-    let carriers: <domain::patterns::service::PatternsService<
+    let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
+    let names = domain::name_facts::service::NameFactsService::new(
+        SyntaxReadingService,
+        views.clone(),
+        ryo_language::TermsService,
+        instruments.clone(),
+    );
+    let carriers = <PatternsService<
         I,
         SyntaxReadingService,
         FileViewService<I, ryo_language::CellsService>,
-    > as domain::patterns::interface::Patterns>::Carriers<_> =
-        domain::patterns::types::CarrierReader {
-            trees: ryo_language::TreesService,
-        };
-    let fields: <FieldsService as Fields>::Vocabulary<I> = domain::fields::types::OrderedFields {
-        instruments: instruments.clone(),
-        fields: FieldsService,
-    };
-    let views: <FileViewService<I, ryo_language::CellsService> as FileView>::Opener =
-        FileViewService::new(instruments.clone(), ryo_language::CellsService);
+    > as Patterns>::Carriers::<ryo_language::TreesService>::new(
+        ryo_language::TreesService
+    );
+    let fields =
+        <FieldsService as Fields>::Vocabulary::<I>::new(instruments.clone(), FieldsService);
     TypeScriptWalk {
         ports: WalkPorts {
             carriers,
-            views,
+            views: views.clone(),
             fields,
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
-                relation_readers(instruments.clone(), names.clone(), SyntaxReadingService),
+                relation_readers(
+                    instruments.clone(),
+                    names.clone(),
+                    SyntaxReadingService,
+                    views,
+                ),
             ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             model: ModelService,

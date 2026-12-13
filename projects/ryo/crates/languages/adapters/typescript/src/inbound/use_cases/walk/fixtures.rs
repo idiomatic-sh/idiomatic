@@ -8,7 +8,7 @@ use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::Stretch;
 use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::interface::{SyntaxReading, WriteNumbers};
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::{NameMark, WordSink};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -71,8 +71,9 @@ pub(crate) fn fake_walk()
                 WalkQuietInstruments,
                 crate::relation_readers(
                     WalkQuietInstruments,
-                    crate::name_facts(WalkQuietInstruments),
+                    crate::fixtures::name_facts(WalkQuietInstruments),
                     SyntaxReadingService,
+                    FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
                 ),
             ),
             language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
@@ -83,7 +84,7 @@ pub(crate) fn fake_walk()
             notes: WalkNotes {
                 facts: FactNotesService::new(
                     WalkQuietInstruments,
-                    crate::name_facts(WalkQuietInstruments),
+                    crate::fixtures::name_facts(WalkQuietInstruments),
                     SyntaxReadingService,
                 ),
                 codec: NotesFake,
@@ -102,7 +103,7 @@ impl SyntaxReading for TokenChildrenOnly {
         I: Instruments,
         V: crate::domain::file_view::interface::FileView,
         D: ryo_language::Decoded,
-    > = <SyntaxReadingService as SyntaxReading>::Numbers<I, V, D>;
+    > = TracedNumbers<I, V, D>;
 
     fn word_sink<'w, K>(
         &self,
@@ -247,5 +248,55 @@ impl SyntaxReading for TokenChildrenOnly {
 
     fn end_name(&self, words: &mut WordSink<'_, impl Instruments>, from: NameMark) -> Symbol {
         SyntaxReadingService.end_name(words, from)
+    }
+}
+
+/// Records exactness checks made through the substituted syntax reader.
+pub(crate) struct TracedNumbers<I, V, D> {
+    /// Selected recording worker.
+    instruments: I,
+    /// Standard numeric projection for the rest of the contract.
+    inner: crate::domain::syntax_reading::types::NumericWriter<I, V, D>,
+}
+
+impl<I: Instruments, V: crate::domain::file_view::interface::FileView, D: ryo_language::Decoded>
+    WriteNumbers for TracedNumbers<I, V, D>
+{
+    type Kit = I;
+    type Views = V;
+    type Decoder = D;
+
+    fn new(instruments: I, views: V, decoded: D) -> Self {
+        Self {
+            inner: crate::domain::syntax_reading::types::NumericWriter::new(
+                instruments.clone(),
+                views,
+                decoded,
+            ),
+            instruments,
+        }
+    }
+
+    fn exactness_of(
+        &self,
+        kind: NameText<'_>,
+        value: NameText<'_>,
+        raw: NameText<'_>,
+    ) -> ryo_language::Flag {
+        let start = self
+            .instruments
+            .enter(PointName::from("TracedNumbers.exactness_of"));
+        let exact = self.inner.exactness_of(kind, value, raw);
+        self.instruments.leave(start, &[]);
+        exact
+    }
+
+    fn numeric_literal_rows(
+        &self,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut Dictionary<impl Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+    ) {
+        self.inner.numeric_literal_rows(file, words, rows);
     }
 }

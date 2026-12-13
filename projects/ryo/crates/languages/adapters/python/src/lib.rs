@@ -226,7 +226,7 @@ where
         bindings,
         names,
         domain::node::service::NodeService,
-        ryo_language::DiagnosticRowsService::new(instruments.clone()),
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
         instruments,
     )
 }
@@ -263,7 +263,7 @@ where
             instruments: instruments.clone(),
         },
         domain::labels::service::LabelsService,
-        domain::expression_shapes::service::ExpressionShapesService,
+        shape_rows(instruments.clone()),
         instruments,
     )
 }
@@ -350,6 +350,52 @@ where
     )
 }
 
+/// Bind expression shapes to the provider kit.
+fn shape_rows<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::ExpressionShapes
+where
+    I: Instruments,
+{
+    domain::expression_shapes::service::ExpressionShapesService::new(
+        domain::node::service::NodeService,
+        instruments,
+    )
+}
+
+/// Bind expression types to the provider kit.
+fn type_rows<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::ExpressionTypes
+where
+    I: Instruments,
+{
+    domain::expression_types::service::ExpressionTypesService::new(
+        domain::node::service::NodeService,
+        ModelNamesService,
+        instruments,
+    )
+}
+
+/// Bind name facts to the provider kit.
+fn name_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::NameFacts
+where
+    I: Instruments,
+{
+    domain::name_facts::service::NameFactsService::new(
+        domain::node::service::NodeService,
+        instruments,
+    )
+}
+
+/// Bind standard library to the provider kit.
+fn standard<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::StandardLibrary
+where
+    I: Instruments,
+{
+    domain::standard_library::service::StandardLibraryService::new(
+        domain::node::service::NodeService,
+        name_facts(instruments.clone()),
+        instruments,
+    )
+}
+
 /// Concrete worker graph selected for Python at the provider root.
 type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
     WalkPorts<
@@ -397,6 +443,13 @@ where
             children: domain::node_categories::service::NodeCategoriesService::new(
                 instruments.clone(),
             ),
+            names: ModelNamesService,
+            unresolved: domain::unresolved_names::service::UnresolvedNamesService,
+            lexical: ModelLexicalService,
+            shape_rows: shape_rows(instruments.clone()),
+            type_rows: type_rows(instruments.clone()),
+            name_facts: name_facts(instruments.clone()),
+            standard: standard(instruments.clone()),
             indexer: domain::node::service::NodeService,
             identifiers: domain::node::types::IdentifierWriter {
                 nodes: domain::node::service::NodeService,
@@ -421,7 +474,7 @@ where
             types: domain::type_facts::service::TypeFactsService::new(
                 domain::node::service::NodeService,
                 literal_facts(instruments.clone()),
-                domain::expression_types::service::ExpressionTypesService,
+                type_rows(instruments.clone()),
                 instruments.clone(),
             ),
             layout: layout_facts(instruments.clone()),
@@ -580,7 +633,7 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
         domain::model::service::ModelService,
         <domain::model::service::ModelService as domain::model::interface::Model>::Preparer<I>,
         domain::labels::service::LabelsService,
-        domain::expression_shapes::service::ExpressionShapesService,
+        Self::ExpressionShapes,
     >;
     type KeyFacts = domain::key_facts::service::KeyFactsService<
         I,
@@ -594,7 +647,7 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
         I,
         domain::node::service::NodeService,
         Self::LiteralFacts,
-        domain::expression_types::service::ExpressionTypesService,
+        Self::ExpressionTypes,
     >;
     type TerminalFacts = domain::terminal_facts::service::TerminalFactsService<
         I,
@@ -604,6 +657,25 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     >;
     type Nodes = domain::node::service::NodeService;
     type Children = domain::node_categories::service::NodeCategoriesService<I>;
+    type Names = ModelNamesService;
+    type Unresolved = domain::unresolved_names::service::UnresolvedNamesService;
+    type Lexical = ModelLexicalService;
+    type ExpressionShapes = domain::expression_shapes::service::ExpressionShapesService<
+        I,
+        domain::node::service::NodeService,
+    >;
+    type ExpressionTypes = domain::expression_types::service::ExpressionTypesService<
+        I,
+        domain::node::service::NodeService,
+        ModelNamesService,
+    >;
+    type NameFacts =
+        domain::name_facts::service::NameFactsService<I, domain::node::service::NodeService>;
+    type StandardLibrary = domain::standard_library::service::StandardLibraryService<
+        I,
+        domain::node::service::NodeService,
+        Self::NameFacts,
+    >;
     type Indexer = domain::node::service::NodeService;
     type Identifiers =
         <domain::node::service::NodeService as domain::node::interface::Node>::Writer<I>;

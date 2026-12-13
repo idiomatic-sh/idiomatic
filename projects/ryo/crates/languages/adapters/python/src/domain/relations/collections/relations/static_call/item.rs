@@ -4,12 +4,10 @@
 use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::NodeLookup as _;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::nodes::types::Node;
@@ -44,10 +42,10 @@ ryo_language::fills! {
                 continue;
             };
             names.0.clear();
-            let target = if NameFactsService.dotted(&call.func, names) == Dottedness::Dotted {
+            let target = if file.name_facts.dotted(&call.func, names) == Dottedness::Dotted {
                 file.nodes.word(words, ryo_language::NameText::from(names.0.as_ref()))
             } else {
-                UnresolvedNamesService.unknown(Unresolved::DynamicCallee)
+                file.unresolved.unknown(Unresolved::DynamicCallee)
             };
             rows.write(Row {
                 occurrence: file.nodes.node_cell(&file.syntax, id),

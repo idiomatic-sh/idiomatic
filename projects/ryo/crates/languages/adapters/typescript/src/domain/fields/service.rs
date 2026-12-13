@@ -126,6 +126,16 @@ impl Fields for FieldsService {
 impl<I: ryo_language::Instruments, F: Fields> super::interface::OrderedFieldNames
     for super::types::OrderedFields<I, F>
 {
+    type Kit = I;
+    type Grammar = F;
+
+    fn new(instruments: Self::Kit, fields: Self::Grammar) -> Self {
+        Self {
+            instruments,
+            fields,
+        }
+    }
+
     fn names(&self) -> ryo_language::FieldNames {
         let start = self
             .instruments

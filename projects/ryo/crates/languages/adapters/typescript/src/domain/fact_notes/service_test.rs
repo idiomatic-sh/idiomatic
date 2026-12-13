@@ -109,7 +109,7 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
     {
         let reader = FactNotesService::new(
             QuietKit,
-            crate::name_facts(QuietKit),
+            crate::fixtures::name_facts(QuietKit),
             crate::domain::syntax_reading::service::SyntaxReadingService,
         );
         let syntax = oxc_parser(

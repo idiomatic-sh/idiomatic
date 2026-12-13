@@ -3,14 +3,11 @@
 //! `metaclass=` is no base.
 
 use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::NodeLookup as _;
 use crate::domain::node::interface::{IndexNodes as _, NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::node::types::Numbered;
 
@@ -35,8 +32,8 @@ fn base_row(
 ) -> Option<ryo_language::InheritsRow> {
     let at = file.nodes.id_of(expression)?;
     let name = &mut file.buffers.text;
-    let target = match NameFactsService.base(expression, name) {
-        Some(reason) => UnresolvedNamesService.unknown(reason),
+    let target = match file.name_facts.base(expression, name) {
+        Some(reason) => file.unresolved.unknown(reason),
         None => file
             .nodes
             .word(words, ryo_language::NameText::from(name.0.as_ref())),
@@ -60,8 +57,8 @@ fn bases_above<'f>(
     >,
     at: ryo_language::Position,
 ) -> Option<Numbered<'f>> {
-    let arguments = ModelLexicalService.parent_of(file.syntax.tree, at);
-    let class = ModelLexicalService.parent_of(file.syntax.tree, arguments);
+    let arguments = file.lexical.parent_of(file.syntax.tree, at);
+    let class = file.lexical.parent_of(file.syntax.tree, arguments);
     let node = file.nodes.node_at(&file.syntax, class)?;
     let held = matches!(
         file.nodes.node_at(&file.syntax, arguments)?,

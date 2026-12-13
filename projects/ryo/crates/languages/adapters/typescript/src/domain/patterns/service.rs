@@ -221,6 +221,12 @@ fn decoded_token_text<'a>(
 
 impl<T: Trees> DetectCarriers for CarrierReader<T> {
     /// Checks whether `tree` contains any `RegExp(...)` or `new RegExp(...)` call expression.
+    type Source = T;
+
+    fn new(trees: Self::Source) -> Self {
+        Self { trees }
+    }
+
     fn has_regexp_constructor(
         &self,
         tree: &FileTree<impl Instruments>,

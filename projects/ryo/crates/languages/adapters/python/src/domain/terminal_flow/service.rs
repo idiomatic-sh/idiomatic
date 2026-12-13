@@ -11,7 +11,7 @@ pub(crate) struct TerminalFlowService<I> {
 }
 
 impl<I: ryo_language::Instruments> TerminalFlowService<I> {
-    /// Use the worker that requested this function's outcome.
+    /// Bind statement folds to the provider kit.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

@@ -31,8 +31,12 @@ impl<I: ryo_language::Instruments, C: Cells> FileViewService<I, C> {
 
 impl<I: ryo_language::Instruments, C: Cells> FileView for FileViewService<I, C> {
     type Kit = I;
-    type Opener = Self;
+    type Encoding = C;
     type Diagnostics<D: DiagnosticRows> = DiagnosticWriter<I, C, D>;
+
+    fn encoding(&self) -> &Self::Encoding {
+        &self.cells
+    }
 
     fn of_kinds<'f>(
         &self,
@@ -97,6 +101,18 @@ impl<I: ryo_language::Instruments, C: Cells> OpenFile<I> for FileViewService<I, 
 impl<I: ryo_language::Instruments, C: Cells, D: DiagnosticRows> super::interface::WriteDiagnostics
     for DiagnosticWriter<I, C, D>
 {
+    type Kit = I;
+    type Encoding = C;
+    type Parser = D;
+
+    fn new(instruments: Self::Kit, cells: Self::Encoding, diagnostics: Self::Parser) -> Self {
+        Self {
+            instruments,
+            cells,
+            diagnostics,
+        }
+    }
+
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

@@ -344,7 +344,7 @@ use ryo_language::{
 };
 use ryo_table::{Shape, ShapeColumn};
 use ryo_tree::tree_write;
-/// Sink counting `SyntaxErrorRow` emissions from `ConnectionService::syntax_error_rows`.
+/// Sink counting `SyntaxErrorRow` emissions from `DiagnosticRowsService::write_diagnostics`.
 #[derive(Default)]
 pub(crate) struct SyntaxErrorCounter {
     /// Total diagnostic rows written.

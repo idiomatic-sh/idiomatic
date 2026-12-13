@@ -2,9 +2,7 @@
 //! the markers `/` and `*` are no parameters.
 
 use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
@@ -27,7 +25,7 @@ ryo_language::fills! {
             let AnyNodeRef::Parameter(parameter) = node else {
                 continue;
             };
-            let Some(place) = NameFactsService.parameter_place(&file.syntax, id) else {
+            let Some(place) = file.name_facts.parameter_place(&file.syntax, id) else {
                 continue;
             };
             if parameter.name.id.is_empty() {
@@ -36,7 +34,7 @@ ryo_language::fills! {
             rows.write(Row {
                 id: file.nodes.node_cell(&file.syntax, id),
                 kind: place.kind,
-                refinement: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(place.word.0)),
+                refinement: file.names.fixed_word(words, memo, ryo_language::NameText::from(place.word.0)),
                 name: file.nodes.word(words, ryo_language::NameText::from(parameter.name.id.as_str())),
                 ordinal: place.ordinal,
                 owner: file.nodes.node_cell(&file.syntax, place.callable),
