@@ -49,3 +49,26 @@ fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
         "unused relation stays unread"
     );
 }
+
+#[test]
+fn manifest_demand_spans_provider_coverage_and_closes_on_early_match() {
+    use super::service::ManifestDemandService;
+    use super::types::WantedMatch;
+    use crate::connection::concepts::manifest_demand::interface::ManifestDemand as _;
+    use crate::connection::types::Coverage;
+    use instrumentation::recording::{Recorder, RecordingError};
+    let kit = Recorder::default();
+    let demand = ManifestDemandService::new(kit.clone());
+    let checks = [Coverage::Answers, Coverage::Elsewhere]
+        .into_iter()
+        .inspect(|_| {
+            assert_eq!(kit.snapshot(), Err(RecordingError::OpenSpans));
+        });
+    assert_eq!(demand.select(checks), WantedMatch::Matched);
+    let snapshot = kit.snapshot().expect("demand closed");
+    let worker = &snapshot.threads[&std::thread::current().id()];
+    assert_eq!(
+        worker.points["language.project.manifest_demand"].calls,
+        1_u64
+    );
+}

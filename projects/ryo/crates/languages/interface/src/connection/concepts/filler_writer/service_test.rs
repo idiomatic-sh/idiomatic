@@ -178,8 +178,8 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = ColumnFillService::new(probe.clone())
-        .run::<SyntaxError, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
+    let worker = ColumnFillService::new(probe.clone());
+    let finished = worker.run::<SyntaxError, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
     assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
@@ -218,8 +218,7 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = ColumnFillService::new(probe.clone())
-        .run::<SyntaxError, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
+    let reverse = worker.run::<SyntaxError, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
         2,
