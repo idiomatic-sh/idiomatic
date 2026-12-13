@@ -201,10 +201,10 @@ fn projections() {
             ..*file
         };
         let id = reader.node_cell(&numbered, position);
-        assert_eq!(u64::from(id), (1_u64 << 32_u32) | 12_u64);
+        assert_eq!(u64::from(id), 0x0000_0001_0000_000c_u64);
         let native = crate::python_nodes(&crate::fixtures::contract::QuietKit);
         let standard = native.node_cell(&numbered, position);
-        assert_eq!(u64::from(standard), (12_u64 << 32_u32) | 1_u64);
+        assert_eq!(u64::from(standard), 0x0000_000c_0000_0001_u64);
         assert_eq!(
             reader.keyed_id(numbered.file, CellWord::from(u64::from(standard))),
             None
