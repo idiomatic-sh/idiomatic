@@ -35,7 +35,6 @@ rules = [
     "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs",
   ], params = { contracts = [
     { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillItem", generator = "ryo_language::fills" },
-    { kind = "item", role = "relations", owner = "<Part>Item", trait = "RustFill", generator = "" },
     { kind = "item", role = "manifests", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
     { kind = "item", role = "links", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
     { kind = "item", role = "operators", owner = "<Part>Item", trait = "OperatorsItem", generator = "" },
@@ -576,3 +575,11 @@ given.files.'crates/languages/adapters/demo/src/outbound/syntax/factory.rs' = 'p
 given.files.'crates/engine/src/outbound/reader/factory.rs' = 'pub fn local() { ReaderLocalAdapter::open(); }'
 then.only = ["idiomatic.arch/construction-root-placement"]
 then.findings = [{ rule = "idiomatic.arch/construction-root-placement", path = "crates/engine/src/outbound/reader/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "provider-relation-contract"
+scenario = "A private provider marker cannot stand in for the common relation contract. Another provider that invokes the common generator passes."
+given.files."crates/languages/adapters/first/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; ryo_language::fills!(CallsItem);"
+given.files."crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; impl RustFill for CallsItem {}"
+then.only = ["idiomatic.arch/executable-implements-role"]
+then.findings = [{ rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" }]

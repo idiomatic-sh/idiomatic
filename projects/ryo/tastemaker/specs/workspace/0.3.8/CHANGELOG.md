@@ -1,3 +1,7 @@
+# workspace 0.3.8
+
+Require the same external relation item contract for every language. A provider-local trait alone cannot satisfy it.
+
 # workspace 0.3.7
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.

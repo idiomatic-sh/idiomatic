@@ -1,3 +1,7 @@
+# language-crate 0.4.2
+
+Check provider items against their actual external traits. Bind link readers to ManifestItem and distinguish reader and fill generators.
+
 # language-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.

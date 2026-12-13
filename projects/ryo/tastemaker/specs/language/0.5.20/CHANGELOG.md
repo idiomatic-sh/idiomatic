@@ -1,3 +1,7 @@
+# language 0.5.20
+
+Scaffold link items with the manifest reader contract used by the workspace.
+
 # language 0.5.19
 
 Generate provider factories from the adapter instances of each port. Keep specialized implementation, module and test templates with their existing owner.
