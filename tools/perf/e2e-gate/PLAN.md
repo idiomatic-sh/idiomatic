@@ -14,23 +14,49 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`ae997b32f`](https://github.com/idiomatic-sh/idiomatic/commit/ae997b32f) has **2,988 findings across 22 crates**. Compared with `738e9bafc`, 268 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`288ea13b4`](https://github.com/idiomatic-sh/idiomatic/commit/288ea13b4) has **2,699 findings across 22 crates**. Compared with `ae997b32f`, 289 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 188 | 262 | 1,711 |
-| component-construction-at-root | 50 | 1,191 | 644 |
-| concrete-service-implementation | 13 | 24 | 230 |
-| no-collaborator-params | 6 | 167 | 58 |
-| service-constructor-kit | 5 | 63 | 111 |
-| no-operation-dependency-params | 6 | 132 | 59 |
-| role-construction-at-root | 0 | 80 | 106 |
+| service-operations-on-traits | 215 | 477 | 1,496 |
+| component-construction-at-root | 14 | 1,205 | 630 |
+| concrete-service-implementation | 16 | 40 | 214 |
+| no-collaborator-params | 0 | 167 | 58 |
+| service-constructor-kit | 8 | 71 | 103 |
+| no-operation-dependency-params | 0 | 132 | 59 |
+| role-construction-at-root | 35 | 115 | 71 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
-| no-unwrap-or-default | 0 | 0 | 9 |
+| no-unwrap-or-default | 1 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
 
-### Operator selection, Python projections, expansion and query codecs
+### Screen analysis, worker lifetimes, ordered operations and storage
+
+| Scope | Before | Remaining | Removed |
+|---|---:|---:|---:|
+| engine | 453 | 405 | 48 |
+| kernel/operators | 517 | 444 | 73 |
+| kernel/table/adapters/store | 189 | 21 | 168 |
+
+- Screening uses the selected exact analysis through the same public contract as the production implementation. Tests check metadata dispatch and the distinction between indexed and unindexed facts.
+- CLI and SDK composition select a worker factory for scan and cross-file use. The factory opens a table store on the owning thread. Worker data retains its store for the request. A focused test checks that publishing an empty table returns its allocation to the store and that replacing an owned result releases its handle.
+- A separate Divan workload checks two requests with fixed expected symbols, rank and answer location before measuring repeated requests. This checks method coverage and reuse. It adds no saved repository capture.
+- An intermediate scan found a cycle between catalog items and their kernel owner. Moving the concrete implementations to the kernel removed the reverse dependency. A width mismatch in ordered keys now has a focused test.
+- [PR #800](https://github.com/idiomatic-sh/idiomatic/pull/800) is a separate published step on #799. Its full local scan cleared 47 findings with zero additions, leaving 4,747. Its 2,485 library tests and 1,777 captures with wrong-answer controls passed. Claude Opus passed its cumulative code review at `88eb4c96c`.
+- Local verification passed formatting, strict workspace Clippy, 2,509 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1784 replay captures with wrong-answer controls. Library totals include the language unit tests.
+- Remote checks at 2026-12-13 09:25 UTC on 66 linked PR heads show 33 successful, 31 failed and 2 other. A pushed integration branch is separate from a reviewed PR and its CI verdict.
+
+**Language contracts.** All nine adapters implement one `WalkUseCase` and one `ProjectUseCase`. The file walk owns file visits and lazy fills. The project reader handles project information and manifests. Python's direct link and registration paths use the same two builders and pass through the selected instruments. The Ryo contract, language and language-crate spec descriptions now agree with the existing rules. All three scoped Tastemaker validations passed. A comparison of 126 TOML definitions found no changes to behavior after excluding documentation and version pins.
+
+**What failed during integration.** A live scan read an incomplete edit and returned unknown results. It was excluded from the totals. The next scan caught cycles, mixed interfaces and missing method coverage. Review also caught a blanket factory implementation. Later checks exposed the overly broad public store aliases. The final table compares the verified tree directly with the previous baseline. The first new publication test expected a zero-row allocation to disappear. It now checks that the pool reuses the allocation and that a replacement drops a previous owned result.
+
+**Worker boundaries.** A store retains the pool budget guard privately until it drops. Both edge test targets compile against the actual store selected through `ScanEnv`. They fail if worker-local stores, tables, readers, writers, fillers, shapes, validated fills, distinct keys or borrowed pieces become sendable. Packed output and sealed answers must remain transferable. A recording test checks exactly one `operators.worker.open` event on the creating thread.
+
+**Review and rollout.** Opus caught the blanket worker factory, an incomplete public screen contract and thread checks that could fail for the wrong reason. The integration changes address those findings. The worker builders in CLI and SDK remain separate and require continued parity checks. The worker checkpoint is ahead of the PR stack and still needs issue-level publication, cumulative review and remote CI. Timings and memory targets remain unverified. Continue workspace cleanup before profiling.
+
+**Open store review at this checkpoint.** The pool contract accepts concrete buffer data. Opus flagged the need to prove that an implementation outside the store crate can fill and drain those buffers. A direct distinct-key reuse test and the public pool contract follow-up still need verification. No production speedup is claimed from the new checks.
+
+### Operator selection, Python projections, expansion and query codecs at ae997b32f
 
 | Scope | Before | Remaining | Removed |
 |---|---:|---:|---:|
