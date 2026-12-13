@@ -435,7 +435,7 @@ where
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
-    F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
+    F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
     S: SyntaxPort + 'static,

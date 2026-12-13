@@ -6,6 +6,7 @@ use super::constants::{
     BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INNER_BLOCK_DOC, INNER_LINE_DOC, LINE_OPEN,
     OUTER_BLOCK_DOC, OUTER_LINE_DOC, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX, SPACE,
 };
+use super::interface::Syntax;
 use super::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -18,10 +19,42 @@ use ryo_language::{
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
 
+impl<E: ryo_language::ElementReads> Syntax for E {
+    fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
+        kind_of(self.kind_at(tree.elements, at))
+    }
+    fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
+        if u16::from(self.flags_at(tree.elements, at)) & u16::from(TOKEN) == 0 {
+            Leaf::Node
+        } else {
+            Leaf::Token
+        }
+    }
+    fn child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Option<Position> {
+        self.children(tree.elements, at)
+            .find(|each| self.kind(tree, *each) == wanted)
+    }
+    fn ancestors<'a>(
+        &'a self,
+        tree: &'a Tree<'a>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        let mut next = at;
+        std::iter::from_fn(move || {
+            let parent = self.parent_at(tree.elements, next);
+            if parent == next {
+                return None;
+            }
+            next = parent;
+            Some(next)
+        })
+    }
+}
+
 /// The kind of the element at `at`.
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn kind(tree: &Tree<'_>, at: Position) -> Kind {
-    kind_of(ElementReadsService.kind_at(tree.elements, at))
+    ElementReadsService.kind(tree, at)
 }
 
 /// Where the element at `at` starts.
@@ -39,11 +72,7 @@ pub(crate) fn end(tree: &Tree<'_>, at: Position) -> Offset {
 /// Whether the element at `at` is a token, a leaf, and not a node.
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn is_token(tree: &Tree<'_>, at: Position) -> Leaf {
-    if u16::from(ElementReadsService.flags_at(tree.elements, at)) & u16::from(TOKEN) == 0 {
-        Leaf::Node
-    } else {
-        Leaf::Token
-    }
+    ElementReadsService.is_token(tree, at)
 }
 
 /// The text of the token at `at`, as the name it was interned as.
@@ -131,9 +160,7 @@ pub(crate) fn is_root(tree: &Tree<'_>, at: Position) -> Rootness {
 /// The first child of the element at `of` that is of `wanted` kind.
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn child(tree: &Tree<'_>, of: Position, wanted: Kind) -> Option<Position> {
-    ElementReadsService
-        .children(tree.elements, of)
-        .find(|each| kind(tree, *each) == wanted)
+    ElementReadsService.child(tree, of, wanted)
 }
 
 /// The first child of the element at `of` that is a node.

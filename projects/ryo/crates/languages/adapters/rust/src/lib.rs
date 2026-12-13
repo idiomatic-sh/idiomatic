@@ -11,7 +11,6 @@ pub use types::RustPoint;
 
 use crate::domain::conditions::service::ConditionsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
-use crate::domain::fact_extraction::interface::ExtractNote as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::interface::MergeLinks as _;
@@ -83,7 +82,7 @@ type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
     ryo_language::ShapesService,
 >;
 /// Note readers for one worker.
-type RustExtractor<I> = <domain::fact_extraction::service::FactExtractionService as domain::fact_extraction::interface::FactExtraction>::Extractor<
+type RustExtractor<I> = domain::fact_extraction::service::FactExtractionService<
     I,
     ryo_language::ElementReadsService,
     ryo_language::DecodedService,

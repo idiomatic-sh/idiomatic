@@ -1,6 +1,6 @@
 //! Unit tests for the `fact_extraction` domain service.
 
-use super::interface::ExtractNote as _;
+use super::interface::FactExtraction as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, FileId, Tree};

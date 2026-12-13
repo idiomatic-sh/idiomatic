@@ -5,8 +5,8 @@ use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes;
-use crate::domain::syntax::service::{kind, kind_bits, parent};
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{interface::Syntax as _, service::kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFill, Value};
 
@@ -72,7 +72,11 @@ impl<I: ryo_language::Instruments, V: FileView, E: ElementReads, C: Cells, S: Sc
             if self.elements.kind_at(tree.elements, at) != ident_kind {
                 continue;
             }
-            if kind(tree, parent(tree, at)) != Kind::Node(Node::TokenTree) {
+            if self
+                .elements
+                .kind(tree, self.elements.parent_at(tree.elements, at))
+                != Kind::Node(Node::TokenTree)
+            {
                 continue;
             }
             let occurrence = self.cells.node_id(tree.file, at);

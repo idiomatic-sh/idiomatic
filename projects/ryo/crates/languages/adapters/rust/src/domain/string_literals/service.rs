@@ -1,8 +1,7 @@
 //! Write decoded strings with their owners and import roles.
 
 use super::interface::StringLiterals;
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
+use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
@@ -73,7 +72,7 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
                     start: start(&tree, at),
                     end: end(&tree, at),
                 },
-                import: FactExtractionService.specifier(&tree, at),
+                import: specifier(&tree, at),
             });
         }
         self.instruments.leave(start_point, &[]);
@@ -93,5 +92,19 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             || (holder == Kind::Node(Node::TokenTree)
                 && is_inside(tree, at, Kind::Node(Node::Attr)) == Containment::Inside);
         read.then_some(at)
+    }
+}
+
+/// Whether the string supplies the source file of a module in a path attribute.
+fn specifier(tree: &Tree<'_>, at: Position) -> ryo_language::Flag {
+    let meta = parent(tree, at);
+    let loads = kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
+        && child(tree, meta, Kind::Node(Node::Path)).is_some_and(|path| {
+            <&str>::from(tree.source.row_text(start(tree, path), end(tree, path))) == PATH_ATTRIBUTE
+        });
+    if loads {
+        ryo_language::Flag::Raised
+    } else {
+        ryo_language::Flag::Lowered
     }
 }
