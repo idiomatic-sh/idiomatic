@@ -346,7 +346,8 @@ impl<I: Instruments> ReplayCrossFile<I> {
         let items = ryo_operators::OperatorItems::all();
         let functions = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(functions.clone(), kit.clone());
-        let kernels = KernelsService::new(items.clone(), functions.clone(), compare, kit.clone());
+        let operators = OperatorCatalogService::new(items, kit.clone());
+        let kernels = KernelsService::new(&operators, compare, kit.clone());
         let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
             language: ryo_language::LanguagePortService::new(
@@ -356,7 +357,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(items, kit.clone()),
+            operators,
             populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
             run: RunService::new(kernels, stops, kit),
@@ -504,13 +505,14 @@ fn admit_replay_rules(
 ) {
     let items = ryo_operators::OperatorItems::all();
     let functions = ryo_operators::FunctionItems::all();
-    let operators = OperatorCatalogService::new(items.clone(), InnerOff);
+    let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions.clone(), InnerOff);
+    let kernels = KernelsService::new(&operators, compare.clone(), InnerOff);
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
         expand: ryo_plan::ExpansionService::new(CatalogService, operators, InnerOff),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), InnerOff),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, InnerOff),
         typing: ryo_plan::TypingService::new(
             CatalogService,
             DescriptionService,
@@ -521,7 +523,7 @@ fn admit_replay_rules(
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
     });
-    let kernels = KernelsService::new(items, functions, compare, InnerOff);
+
     let prepare = PrepareService::new(kernels, InnerOff);
     for planned in &plan.rules {
         let worker = [WorkerRule {

@@ -26,8 +26,8 @@ pub fn expression(expression: &SharedExpression) -> &PlanExpression {
 use super::collections::functions::{
     self,
     interface::{
-        FunctionKind, FunctionOperation, FunctionsItem as _, ScalarFunction, ScalarSelection,
-        WriteText,
+        FunctionKind, FunctionOperation, FunctionsItem as _, PredicateMode, ScalarFunction,
+        ScalarSelection, WriteText,
     },
 };
 use super::collections::functions::{
@@ -64,6 +64,13 @@ macro_rules! scalar_items {
                         operation: self.$module.operation(),
                         point: functions::$module::item::$item::POINT,
                     },)+
+                }
+            }
+        }
+        impl From<Function> for PredicateMode {
+            fn from(function: Function) -> Self {
+                match function {
+                    $(Function::$name => functions::$module::item::$item::MODE,)+
                 }
             }
         }
@@ -131,7 +138,9 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
         let item = self.items.select(function);
         // GlobAny accepts a list. Binding, stopping and row evaluation must agree
         // on that calling convention even when both callbacks yield predicates.
-        if function == Function::GlobAny && item.name != Function::GlobAny {
+        if PredicateMode::from(function) == PredicateMode::Patterns
+            && PredicateMode::from(item.name) != PredicateMode::Patterns
+        {
             return Err(OperatorFault::WrongBinding);
         }
         match (FunctionKind::from(function), &item.operation) {
@@ -270,7 +279,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                         let [left, right] = values[..] else {
                             return Err(OperatorFault::WrongBinding);
                         };
-                        if item.name == Function::FloatTextGreaterOrEqual
+                        if PredicateMode::from(item.name) == PredicateMode::TextOnly
                             && spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
@@ -401,7 +410,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                         let [left, right] = values[..] else {
                             return Err(OperatorFault::WrongBinding);
                         };
-                        if item.name == Function::FloatTextGreaterOrEqual
+                        if PredicateMode::from(item.name) == PredicateMode::TextOnly
                             && spelling_id(right).is_none()
                         {
                             return Ok(ScalarCell::from(false));
@@ -452,6 +461,11 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
 pub struct CompareService<I, Fns = FunctionItems> {
     /// Root-selected scalar bindings and instrumentation.
     functions: ScalarFunctions<I, Fns>,
+}
+impl<I, Fns> functions::interface::ScalarBindings for CompareService<I, Fns> {
+    fn selected_functions(&self) -> &Fns {
+        &self.functions.items
+    }
 }
 impl<I, Fns> functions::interface::ScalarFamily for CompareService<I, Fns> {
     type Selection = Fns;

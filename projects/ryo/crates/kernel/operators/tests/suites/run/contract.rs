@@ -390,7 +390,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
     let functions = ops::FunctionItems::all();
     let compare = ops::CompareService::new(functions.clone(), Off);
-    let kernels = ops::KernelsService::new(ReplacementOperators, functions, compare, Off);
+    let kernels = ops::KernelsService::new(&catalog, compare, Off);
     let swapped = builder::kernels(Off).with(ops::OperatorName::Rows, kernels.clone());
     let prepare = ops::PrepareService::new(swapped, Off);
     let mut logical = ops::logical_program();
@@ -457,13 +457,18 @@ where
 
 #[test]
 fn selected_scalar_implementation_changes_the_predicate_result() {
-    let compare = ops::CompareService::new(replacement(), Off);
+    let recorder = Recorder::default();
+    let compare = ops::CompareService::new(replacement(), recorder.clone());
     let predicate = compare
         .bind(ops::Function::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
     assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
     assert_eq!(evaluate(b"za"), ops::PredicateOutcome::Fails);
+    let snapshot = recorder.snapshot().expect("balanced binder spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.compare.bind.ends_with"].calls, 1);
+    assert!(!points.contains_key("operators.compare.bind.starts_with"));
 }
 
 #[derive(Clone)]
@@ -672,7 +677,11 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(ops::FunctionItems::all());
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare = ops::CompareService::new(items.clone(), Off);
-    let kernels = ops::KernelsService::new(ops::OperatorItems::all(), items.clone(), compare, Off);
+    let kernels = ops::KernelsService::new(
+        &ops::OperatorCatalogService::new(ops::OperatorItems::all(), Off),
+        compare,
+        Off,
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
@@ -719,6 +728,8 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         lower("never"),
         items.clone(),
     );
+    // An invalid predicate cannot prove the file empty. The stop screen must
+    // defer to evaluation, which reports the original binding error.
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
@@ -735,6 +746,10 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         requests.load(Ordering::Relaxed) > before,
         "stop policy must consult the configured glob selector"
     );
+    assert!(matches!(
+        builder::execute(&mut file),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
     assert!(matches!(
         compare.bind(ops::Function::GlobAny, b"never".as_slice().into()),
         Err(ops::OperatorFault::WrongBinding)

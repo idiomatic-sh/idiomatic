@@ -684,6 +684,14 @@ pub(crate) trait RenderSyntaxKernel {
     ) -> Result<(), OperatorFault>;
 }
 
+/// Supply the bindings chosen for schema lookup to the kernel using that catalog.
+pub trait OperatorSelection {
+    /// The catalog's configured collection.
+    type Items;
+    /// Borrow the selected operators without performing an observed lookup.
+    fn selected_operators(&self) -> &Self::Items;
+}
+
 /// Closed collection shared by catalog lookup, logical binding and kernel preparation.
 /// Clones supplied to a catalog and kernel must preserve configured behavior. Authored
 /// operator names and observation identities remain those of the query vocabulary.

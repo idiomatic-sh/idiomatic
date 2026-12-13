@@ -523,13 +523,8 @@ where
     let operator_items = ryo_operators::OperatorItems::all();
     let function_items = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(function_items.clone(), kit.clone());
-    let operators = OperatorCatalogService::new(operator_items.clone(), kit.clone());
-    let kernels = KernelsService::new(
-        operator_items,
-        function_items.clone(),
-        compare.clone(),
-        kit.clone(),
-    );
+    let operators = OperatorCatalogService::new(operator_items, kit.clone());
+    let kernels = KernelsService::new(&operators, compare.clone(), kit.clone());
     let run = RunService::new(
         kernels.clone(),
         StopsService::new(function_items, kit.clone()),

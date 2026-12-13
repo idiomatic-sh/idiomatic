@@ -78,8 +78,7 @@ where
 {
     let prepare = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
@@ -99,8 +98,7 @@ pub(crate) fn build_run_service()
 -> RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off> {
     RunService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),

@@ -525,8 +525,7 @@ fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
         real_lower(),
         PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
@@ -719,8 +718,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         real_lower(),
         PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),

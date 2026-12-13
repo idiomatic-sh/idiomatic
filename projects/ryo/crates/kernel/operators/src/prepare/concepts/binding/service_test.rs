@@ -34,8 +34,7 @@ fn binds_logical_projection_graph() {
     );
     emit(&mut logical, 0.into(), n, 0.into());
     let kernels = KernelsService::new(
-        crate::OperatorItems::all(),
-        crate::FunctionItems::all(),
+        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
         Off,
     );

@@ -81,8 +81,7 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     });
     let prepare_load = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare.clone(),
             Off,
         ),
@@ -90,8 +89,7 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     );
     let prepare_bind = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare,
             Off,
         ),

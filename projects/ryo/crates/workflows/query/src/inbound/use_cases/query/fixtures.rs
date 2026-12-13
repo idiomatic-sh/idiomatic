@@ -268,8 +268,7 @@ impl FakeCrossFile {
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(
-                    ryo_operators::OperatorItems::all(),
-                    ryo_operators::FunctionItems::all(),
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                     rec.clone(),
                 ),
@@ -629,8 +628,7 @@ impl LoadPort for CountingKernelLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),

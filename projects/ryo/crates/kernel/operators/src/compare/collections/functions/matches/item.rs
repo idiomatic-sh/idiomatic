@@ -20,6 +20,8 @@ use crate::compare::types::{BoundComparison, BoundPredicate};
 #[derive(Clone, Debug)]
 pub(crate) struct MatchesItem;
 impl FunctionsItem for MatchesItem {
+    const MODE: super::super::interface::PredicateMode =
+        super::super::interface::PredicateMode::Pattern;
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;
     scalar_operation!(Predicate(|right| {
         bind(crate::compare::types::ScalarText(&String::from_utf8_lossy(

@@ -271,8 +271,7 @@ impl AllocCrossFile {
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(
-                    ryo_operators::OperatorItems::all(),
-                    ryo_operators::FunctionItems::all(),
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
                     CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
                     AllocOff,
                 ),
@@ -404,8 +403,7 @@ impl Load for AllocProgramsLoad {
         let lower = build_alloc_lower();
         let prepare = PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
                 AllocOff,
             ),

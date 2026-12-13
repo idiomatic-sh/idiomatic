@@ -383,8 +383,7 @@ impl PointsCrossFile {
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(
-                    ryo_operators::OperatorItems::all(),
-                    ryo_operators::FunctionItems::all(),
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                     rec.clone(),
                 ),
@@ -558,8 +557,7 @@ fn admit_planned_rules(
     });
     let prepare = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
@@ -905,8 +903,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
         symbols: SymbolTableService,
         run: RunService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
                 kit.clone(),
             ),

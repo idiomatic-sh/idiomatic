@@ -328,8 +328,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
         run: RunService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),

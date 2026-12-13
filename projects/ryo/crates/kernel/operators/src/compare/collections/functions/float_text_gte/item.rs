@@ -17,6 +17,8 @@ use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
 #[derive(Clone, Debug)]
 pub(crate) struct FloatTextGreaterOrEqualItem;
 impl FunctionsItem for FloatTextGreaterOrEqualItem {
+    const MODE: super::super::interface::PredicateMode =
+        super::super::interface::PredicateMode::TextOnly;
     const NAME: crate::compare::types::Function =
         crate::compare::types::Function::FloatTextGreaterOrEqual;
     scalar_operation!(Predicate(|right| {

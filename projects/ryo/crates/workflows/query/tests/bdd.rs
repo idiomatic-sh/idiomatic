@@ -318,8 +318,7 @@ impl BddCrossFile {
         let rec = self.0.clone();
         let run = RunService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
@@ -622,8 +621,7 @@ impl LoadPort for BddLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),

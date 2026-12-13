@@ -304,8 +304,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
         }),
         PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),

@@ -64,8 +64,7 @@ fn build_spread_kernels() -> KernelsService<CompareService<InnerOff>, InnerOff> 
     let functions = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(functions.clone(), InnerOff);
     KernelsService::new(
-        ryo_operators::OperatorItems::all(),
-        functions,
+        &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         compare,
         InnerOff,
     )

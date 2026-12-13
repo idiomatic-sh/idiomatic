@@ -19,10 +19,25 @@ pub(crate) enum FunctionOperation<Owner> {
     MakeText(WriteText<Owner>),
 }
 
+/// The input and caching rules of the implementation selected for a predicate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PredicateMode {
+    /// Ordinary binary comparison or a non-predicate.
+    Direct,
+    /// Reject a non-text right operand before binding.
+    TextOnly,
+    /// Cache a pattern for each dynamic right-hand text.
+    Pattern,
+    /// Accept several glob alternatives and cache dynamic patterns.
+    Patterns,
+}
+
 /// Each query function supplies its own registration and implementation.
 pub(crate) trait FunctionsItem {
     /// Typed identifier supplied by the lowered query.
     const NAME: Function;
+    /// Additional calling convention beyond the static predicate or text result kind.
+    const MODE: PredicateMode = PredicateMode::Direct;
     /// Whether a call produces a flag or text, available without constructing a service.
     const KIND: FunctionKind;
     /// Instantiate the operation for the root's selected instrumentation type.
@@ -96,9 +111,10 @@ pub struct ScalarFunction<Owner> {
 ///
 /// Outside implementations can select existing operations through [`crate::FunctionItems`].
 /// The callback representation stays private. The composition root supplies clones of one
-/// configured selection to the binder, kernels and stop policy. Cloning must preserve its
+/// configured selection to the binder and stop policy. The kernels inherit the binder’s mapping. Cloning must preserve its
 /// mapping for the worker lifetime, including any shared dependencies. Query spelling,
-/// identity and result kind are fixed by the protocol. Selecting an incompatible callback
+/// identity and result kind are fixed by the protocol. Instrumentation names the implementation
+/// that actually ran, even when its name differs from the query spelling. Selecting an incompatible callback
 /// fails binding.
 pub trait ScalarSelection<Owner> {
     /// Borrow the selected item to obtain its registered operation.
@@ -121,6 +137,12 @@ pub trait ScalarSelection<Owner> {
 pub trait ScalarFamily {
     /// The selection type determined by the composition root.
     type Selection;
+}
+
+/// A comparison binder supplies its configured scalar mapping to the row evaluator.
+pub trait ScalarBindings: ScalarFamily {
+    /// Borrow the policy used when binding predicates.
+    fn selected_functions(&self) -> &Self::Selection;
 }
 
 /// Compile predicates during kernel preparation without exposing a public comparator.

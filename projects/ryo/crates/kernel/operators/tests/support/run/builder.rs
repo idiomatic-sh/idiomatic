@@ -14,8 +14,10 @@ where
     I: Instruments,
 {
     ops::kernels::service::KernelsService::new(
-        ryo_operators::OperatorItems::all(),
-        ryo_operators::FunctionItems::all(),
+        &ryo_operators::OperatorCatalogService::new(
+            ryo_operators::OperatorItems::all(),
+            kit.clone(),
+        ),
         ops::compare::service::CompareService::new(
             ryo_operators::FunctionItems::all(),
             kit.clone(),
@@ -325,8 +327,7 @@ where
     };
     let compare = ops::CompareService::new(items.clone(), kit.clone());
     let kernels = ops::KernelsService::new(
-        ops::OperatorItems::all(),
-        items.clone(),
+        &ops::OperatorCatalogService::new(ops::OperatorItems::all(), kit.clone()),
         compare,
         kit.clone(),
     );
