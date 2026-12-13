@@ -1,4 +1,4 @@
-//! The generated Go kind tables, shared by tree writers and readers.
+//! The Go vocabulary service and the kind tables shared by tree writers and readers.
 
 use super::interface::{ReadSyntax, Syntax};
 use super::types::Kind;

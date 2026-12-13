@@ -1,6 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{KIND_COUNT, kind_bits, kind_name, kind_of, kinds};
+use super::interface::Syntax as _;
+use super::service::{KIND_COUNT, SyntaxService, kind_bits, kind_name, kind_of, kinds};
 use super::types::{Kind, Rootness, SiblingOrder};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -34,6 +35,10 @@ enum Question {
     Standard,
     /// Writes a minimal tree through `GoTreeWriter` and checks `kind`, `is_root`, and `before`.
     WrittenTree,
+    /// Check both completeness flags after the parser reports a diagnostic.
+    DiagnosedTree,
+    /// Which tokens, nodes and extras retain the source text.
+    Carriage,
 }
 
 /// What a row asks.
@@ -108,7 +113,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("tree_writer_and_navigation_read_root_and_sibling_order"),
         word: Word::Succeeds,
         input: || Question::WrittenTree,
-        expect: Expect::Value("true"),
+        expect: Expect::Value("true Complete Complete"),
+    },
+    Case {
+        name: CaseName("one_parser_diagnostic_marks_syntax_and_lexical_coverage_incomplete"),
+        word: Word::Succeeds,
+        input: || Question::DiagnosedTree,
+        expect: Expect::Value("true Incomplete Incomplete"),
+    },
+    Case {
+        name: CaseName("only_tokens_and_six_named_extras_carry_source_text"),
+        word: Word::Succeeds,
+        input: || Question::Carriage,
+        expect: Expect::Value(
+            "tokens=true nodes=false extras=whitespace,error,mod-word,mod-l-paren,mod-r-paren,mod-comment",
+        ),
     },
 ];
 
@@ -153,7 +172,20 @@ fn subject(question: Input) -> Value {
             .all(|expected| names.contains(expected))
             .to_string()
         }
-        Question::WrittenTree => {
+        Question::Carriage => {
+            let syntax = SyntaxService::new(crate::fixtures::contract::QuietKit);
+            let carries =
+                |kind: Kind| syntax.spells(kind_bits(kind)) == ryo_language::TextCarriage::Carries;
+            let tokens = kinds().filter(|k| matches!(k, Kind::Token(_))).all(carries);
+            let nodes = kinds().filter(|k| matches!(k, Kind::Node(_))).any(carries);
+            let extras = kinds()
+                .filter(|k| matches!(k, Kind::Extra(_)) && carries(*k))
+                .map(|k| <&str>::from(kind_name(k)))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("tokens={tokens} nodes={nodes} extras={extras}")
+        }
+        Question::WrittenTree | Question::DiagnosedTree => {
             let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
                 crate::fixtures::contract::QuietKit,
             ));
@@ -175,6 +207,13 @@ fn subject(question: Input) -> Value {
                 Offset::from(8_u32),
                 Offset::from(9_u32),
             );
+            if matches!(question, Question::DiagnosedTree) {
+                builder.diagnose(
+                    Offset::from(8_u32),
+                    Offset::from(9_u32),
+                    "unexpected token".into(),
+                );
+            }
             builder.leave_node(Offset::from(9_u32));
             let built = finished(&mut builder);
             let tree = WalkedTree {
@@ -188,7 +227,9 @@ fn subject(question: Input) -> Value {
             let ok = tree.kind(root) == Kind::Node(Node::File)
                 && tree.is_root(root) == Rootness::Root
                 && tree.before(first, second) == SiblingOrder::Before;
-            ok.to_string()
+            let coverage =
+                SyntaxService::new(crate::fixtures::contract::QuietKit).completeness(tree);
+            format!("{ok} {:?} {:?}", coverage.syntax, coverage.lexical)
         }
     };
     Box::leak(answer.into_boxed_str())
