@@ -48,7 +48,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || Scenario::VersionsOfAFile,
         expect: Expect::Refusal(|actual| {
-            if matches!(actual, PackagesError::Read { path, .. } if path.ends_with("rules/f")) {
+            if matches!(actual, PackagesError::Read { path, .. } if std::path::Path::new(path).ends_with("rules/f"))
+            {
                 crate::cases::Selection::Matches
             } else {
                 crate::cases::Selection::Differs
