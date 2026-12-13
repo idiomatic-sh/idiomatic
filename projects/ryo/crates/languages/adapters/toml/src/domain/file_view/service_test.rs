@@ -4,7 +4,8 @@ use super::interface::FileView as _;
 use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::view;
@@ -54,12 +55,12 @@ fn subject(scenario: Input) -> Value {
             let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
                 kind_bits(Kind::Node(Node::Toml)),
-                field_bits(Field::None),
+                crate::fixtures::contracts::grammar().field_bits(Field::None),
                 Offset::from(0_u32),
             );
             writer.token(
                 kind_bits(Kind::Token(Token::BasicString)),
-                field_bits(Field::None),
+                crate::fixtures::contracts::grammar().field_bits(Field::None),
                 Offset::from(0_u32),
                 Offset::from(6_u32),
             );

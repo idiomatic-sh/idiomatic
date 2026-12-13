@@ -363,14 +363,17 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         reader: view(),
         calls: std::sync::Arc::clone(&decoded),
     };
-    let syntax = crate::outbound::syntax::factory::toml_parser(
-        QuietKit,
-        recorder,
-        ryo_language::SourceTextService::owned(QuietKit),
-    );
+    let syntax = crate::build_parser(QuietKit, recorder, crate::fixtures::contracts::grammar());
     let diagnostics =
         ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit);
-    let instance = crate::compose_walk(QuietKit, view(), documents, syntax, diagnostics);
+    let instance = crate::compose_walk(
+        QuietKit,
+        view(),
+        documents,
+        syntax,
+        diagnostics,
+        crate::fixtures::contracts::grammar(),
+    );
     let summary = FillProbe::new(&instance, QuietKit).fill(
         SourcePath::from("sample.toml"),
         SyntaxSource(b"alpha = 'one'\nbeta = 'two'\n"),

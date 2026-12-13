@@ -30,13 +30,14 @@ pub(crate) const fn view() -> FileViewService<QuietKit, ryo_language::CellsServi
     FileViewService::new(QuietKit, ryo_language::CellsService)
 }
 
+/// The same grammar used to build the fixture trees.
+pub(crate) const fn grammar() -> crate::domain::syntax::service::SyntaxService<QuietKit> {
+    crate::domain::syntax::service::SyntaxService::new(QuietKit)
+}
+
 /// Bind the production parser to the same fixture kit as the file reader.
 pub(crate) fn parser() -> impl crate::outbound::syntax::interface::SyntaxPort<QuietKit> {
-    crate::outbound::syntax::factory::toml_parser(
-        QuietKit,
-        view(),
-        ryo_language::SourceTextService::owned(QuietKit),
-    )
+    crate::build_parser(QuietKit, view(), grammar())
 }
 
 /// Count calls through a selected reader while preserving its production behavior.

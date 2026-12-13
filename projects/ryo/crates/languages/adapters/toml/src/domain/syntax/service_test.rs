@@ -1,8 +1,7 @@
 //! The `syntax` service's cases.
 
-use super::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds, value_kind,
-};
+use super::interface::{Syntax as _, Values as _, Vocabulary as _};
+use super::service::{SyntaxService, kind_bits, kind_name, kind_of, kinds};
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -80,6 +79,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates one `syntax` service question.
 fn subject(question: Input) -> Value {
+    let grammar = SyntaxService::new(crate::fixtures::contract::QuietKit);
     match question {
         Question::Every => {
             let round = kinds().all(|kind| {
@@ -95,18 +95,19 @@ fn subject(question: Input) -> Value {
                 .to_string(),
         ),
         Question::Roles => Cow::Owned(
-            fields()
+            grammar
+                .fields()
                 .map(|field| {
                     format!(
                         "{}:{}",
-                        u16::from(field_bits(field)),
-                        <&str>::from(field_name(field))
+                        u16::from(grammar.field_bits(field)),
+                        <&str>::from(grammar.field_name(field))
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(" "),
         ),
-        Question::Value(kind) => Cow::Owned(format!("{:?}", value_kind(kind))),
+        Question::Value(kind) => Cow::Owned(format!("{:?}", grammar.value_kind(kind))),
     }
 }
 

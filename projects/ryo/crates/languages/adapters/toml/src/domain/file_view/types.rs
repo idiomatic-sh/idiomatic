@@ -6,17 +6,6 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
-/// TOML walk with the ports and relation dispatcher selected during registration.
-#[derive(Debug)]
-pub(crate) struct TomlWalk<P, I, D> {
-    /// Dispatch for the relation items of this worker.
-    pub(crate) fills: D,
-    /// The provider's measuring kit.
-    pub(crate) instruments: I,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// A walked file's syntax: its file tree in place, and its text.
 #[derive(Debug)]
 pub(crate) struct TomlSyntax<'f, I> {

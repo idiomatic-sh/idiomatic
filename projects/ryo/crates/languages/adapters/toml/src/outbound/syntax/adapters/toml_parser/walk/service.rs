@@ -2,19 +2,100 @@
 //! with its role under the construct open.
 
 use super::super::constants::NOT_UTF8;
-use super::super::types::{ParsedEvents, TomlPasses};
-use super::super::writer::service::{TreeSink, offset};
+use super::super::schemas::offset;
+use super::super::types::ParsedEvents;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{DecodedSlice, Decodings};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{interface::Syntax, service::kind_bits};
 use ryo_language::{Count, NameText, SyntaxAcceptance};
 use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
 
+/// A tree the writer writes the parser's events into. Every byte before its end is in one token: the text no event spans is
+/// written as text the parser could not read before the next event.
+pub(crate) trait TreeSink {
+    /// Where the last token written ends.
+    fn end(&self) -> Offset;
+    /// Opens a node of `kind` at `at`, after the gap before it, or where the last token ends when the event starts before it.
+    fn enter(&mut self, kind: Kind, at: Offset);
+    /// Closes the innermost node open where the last token ends.
+    fn leave(&mut self);
+    /// Writes a token of `kind` from `start` to `end`, after the gap before it.
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset);
+    /// Writes the text no event spans up to `length`, and closes the document.
+    fn finish(&mut self, length: Offset);
+    /// Writes a token as `token` does, with the text its library decoded from it.
+    fn decoded(&mut self, kind: Kind, start: Offset, end: Offset, text: DecodedSlice<'_>);
+
+    /// Attach diagnostics after the event pass is complete.
+    fn publish(self, parsed: ParsedEvents, bytes: Count);
+}
+
+/// Open a numbered tree for one document.
+pub(crate) trait Walk<I: ryo_language::Instruments> {
+    /// Open the document node and reset the numbering stack.
+    fn open<'d>(
+        &'d self,
+        builder: &mut FileTreeWriter<'_, I>,
+        decodings: &'d mut Decodings,
+        open: &mut Vec<Kind>,
+    ) -> impl TreeSink;
+}
+
+/// Provider dependencies shared by numbered trees.
+#[derive(Debug)]
+pub(crate) struct WalkService<I, R, S> {
+    /// Measures publication of diagnostics.
+    instruments: I,
+    /// Retains decoded tokens.
+    recorder: R,
+    /// Assigns fields to the numbered tree.
+    syntax: S,
+}
+impl<I: ryo_language::Instruments, R, S> WalkService<I, R, S> {
+    /// Bind the provider's kit, recorder and grammar.
+    pub(crate) const fn new(instruments: I, recorder: R, syntax: S) -> Self {
+        Self {
+            instruments,
+            recorder,
+            syntax,
+        }
+    }
+}
+impl<I: ryo_language::Instruments, R: FileView, S: Syntax> Walk<I> for WalkService<I, R, S> {
+    fn open<'d>(
+        &'d self,
+        builder: &mut FileTreeWriter<'_, I>,
+        decodings: &'d mut Decodings,
+        open: &mut Vec<Kind>,
+    ) -> impl TreeSink {
+        builder.enter_node(
+            kind_bits(Kind::Node(Node::Toml)),
+            self.syntax.field_bits(Field::None),
+            Offset::from(0_u32),
+        );
+        open.clear();
+        open.push(Kind::Node(Node::Toml));
+        TomlTokenWriter {
+            recorder: &self.recorder,
+            syntax: &self.syntax,
+            instruments: &self.instruments,
+            builder,
+            decodings,
+            open,
+            end: Offset::from(0_u32),
+        }
+    }
+}
+
 /// The tree written into the writer of a file's tree, and where its last token ends.
-pub(in super::super) struct TomlTokenWriter<'b, 'w, 'd, 'o, I, R> {
+struct TomlTokenWriter<'b, 'w, 'd, 'o, I, R, S> {
+    /// Provider instruments for this tree.
+    instruments: &'d I,
+    /// Role assignment for this tree.
+    syntax: &'d S,
     /// Where decoded token text is retained.
     recorder: &'d R,
     /// What the tree is written through.
@@ -27,29 +108,14 @@ pub(in super::super) struct TomlTokenWriter<'b, 'w, 'd, 'o, I, R> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> TomlTokenWriter<'b, 'w, 'd, 'o, I, R> {
-    /// A tree written through `builder`, whose document node is open.
-    pub(in super::super) fn new(
-        recorder: &'d R,
-        builder: &'b mut FileTreeWriter<'w, I>,
-        decodings: &'d mut Decodings,
-        open: &'o mut Vec<Kind>,
-    ) -> Self {
-        open.clear();
-        open.push(Kind::Node(Node::Toml));
-        Self {
-            recorder,
-            decodings,
-            builder,
-            end: Offset::from(0_u32),
-            open,
-        }
-    }
-
+impl<I: ryo_language::Instruments, R, S: Syntax> TomlTokenWriter<'_, '_, '_, '_, I, R, S> {
     /// The role `kind` has under the construct open.
     fn field(&self, kind: Kind) -> FieldCode {
         let parent = self.open.last().copied();
-        field_bits(parent.map_or(Field::None, |parent_kind| field_between(parent_kind, kind)))
+        self.syntax
+            .field_bits(parent.map_or(Field::None, |parent_kind| {
+                self.syntax.field_between(parent_kind, kind)
+            }))
     }
 
     /// Writes the text no event spans before `to` as text the parser could not read.
@@ -63,7 +129,9 @@ impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> TomlTokenWriter<'b, 'w, 'd
     }
 }
 
-impl<I: ryo_language::Instruments, R: FileView> TreeSink for TomlTokenWriter<'_, '_, '_, '_, I, R> {
+impl<I: ryo_language::Instruments, R: FileView, S: Syntax> TreeSink
+    for TomlTokenWriter<'_, '_, '_, '_, I, R, S>
+{
     fn end(&self) -> Offset {
         self.end
     }
@@ -105,28 +173,8 @@ impl<I: ryo_language::Instruments, R: FileView> TreeSink for TomlTokenWriter<'_,
         self.recorder.record(self.decodings, start, end, text);
         self.end = end;
     }
-}
 
-/// Finalize the numbered tree with file diagnostics.
-pub(in super::super) trait PublishDiagnostics {
-    /// Publish the parser's diagnostics and acceptance on the completed numbered tree.
-    fn publish(
-        &self,
-        parsed: ParsedEvents<
-            TomlTokenWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
-        >,
-        bytes: Count,
-    );
-}
-
-impl<I: ryo_language::Instruments, U> PublishDiagnostics for TomlPasses<I, U> {
-    fn publish(
-        &self,
-        parsed: ParsedEvents<
-            TomlTokenWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
-        >,
-        bytes: Count,
-    ) {
+    fn publish(self, parsed: ParsedEvents, bytes: Count) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -134,13 +182,9 @@ impl<I: ryo_language::Instruments, U> PublishDiagnostics for TomlPasses<I, U> {
                 stringify!(::),
                 stringify!(TomlPasses.publish)
             )));
-        let ParsedEvents {
-            tree,
-            readable,
-            reports,
-        } = parsed;
+        let ParsedEvents { readable, reports } = parsed;
         let length = offset(bytes);
-        let tree_writer = tree.builder;
+        let tree_writer = self.builder;
         let accepted = reports.is_empty() && usize::from(readable) == usize::from(bytes);
         if usize::from(readable) < usize::from(bytes) {
             tree_writer.diagnose(offset(readable), length, NameText::from(NOT_UTF8));

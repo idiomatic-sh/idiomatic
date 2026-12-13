@@ -8,8 +8,8 @@ use crate::domain::model::constants::{DECIMAL, RADIX_PREFIXES};
 use crate::domain::model::types::Readability;
 use crate::domain::model::types::Stringness;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Values;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::service::value_kind;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Dictionary, Flag, Integer, NO_SYMBOL, NameText, Position, Symbol, ValueKind};
@@ -19,21 +19,29 @@ use ryo_language::{
 
 /// File value writers bound at provider construction.
 #[derive(Debug)]
-pub(crate) struct WalkedValuesService<I, V> {
+pub(crate) struct WalkedValuesService<I, V, G> {
     /// Kit shared with the enclosing relation.
     instruments: I,
+    /// Classifies the values in a numbered document.
+    grammar: G,
     /// Syntax and decoded token access.
     view: V,
 }
 
-impl<I: ryo_language::Instruments, V: FileView> WalkedValuesService<I, V> {
+impl<I: ryo_language::Instruments, V: FileView, G: Values> WalkedValuesService<I, V, G> {
     /// Bind the worker kit and view for all batches.
-    pub(crate) const fn new(instruments: I, view: V) -> Self {
-        Self { instruments, view }
+    pub(crate) const fn new(instruments: I, grammar: G, view: V) -> Self {
+        Self {
+            instruments,
+            grammar,
+            view,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesService<I, V> {
+impl<I: ryo_language::Instruments, V: FileView, G: Values> WalkedValues
+    for WalkedValuesService<I, V, G>
+{
     fn entry_rows(
         &self,
         document: ModelledFile<'_, impl ryo_language::Instruments>,
@@ -182,9 +190,11 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         words: &mut Dictionary<impl ryo_language::Instruments>,
         at: Option<Position>,
     ) -> Symbol {
-        at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String))
-            .and_then(|each| self.decoded_name(syntax, words, each))
-            .unwrap_or(NO_SYMBOL)
+        at.filter(|each| {
+            self.grammar.value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::String)
+        })
+        .and_then(|each| self.decoded_name(syntax, words, each))
+        .unwrap_or(NO_SYMBOL)
     }
 
     fn boolean(
@@ -193,7 +203,9 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         at: Option<Position>,
     ) -> Flag {
         let raised = at
-            .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean))
+            .filter(|each| {
+                self.grammar.value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Boolean)
+            })
             .and_then(|each| self.view.decoded(syntax, each))
             // a decoded value that does not read as the kind its node says is no value, which the column holds as its default
             .is_some_and(|slice| slice.0.parse::<bool>() == Ok(true));
@@ -206,7 +218,9 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         at: Option<Position>,
     ) -> Integer {
         let parsed = at
-            .filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
+            .filter(|each| {
+                self.grammar.value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+            })
             .and_then(|each| self.view.decoded(syntax, each))
             .map(|slice| slice.0.parse::<i64>());
         match parsed {
@@ -222,7 +236,7 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol {
-        at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(wanted))
+        at.filter(|each| self.grammar.value_kind(self.view.kind(syntax, *each)) == Some(wanted))
             .and_then(|each| self.decoded_name(syntax, words, each))
             .unwrap_or(NO_SYMBOL)
     }
@@ -233,14 +247,16 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         at: Option<Position>,
     ) -> Integer {
         Integer::from(
-            at.filter(|each| value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer))
-                .map_or(0_i64, |each| {
-                    let text = self.view.written(syntax, each).0;
-                    RADIX_PREFIXES
-                        .iter()
-                        .find(|(prefix, _)| text.starts_with(prefix))
-                        .map_or(DECIMAL, |(_, base)| *base)
-                }),
+            at.filter(|each| {
+                self.grammar.value_kind(self.view.kind(syntax, *each)) == Some(ValueKind::Integer)
+            })
+            .map_or(0_i64, |each| {
+                let text = self.view.written(syntax, each).0;
+                RADIX_PREFIXES
+                    .iter()
+                    .find(|(prefix, _)| text.starts_with(prefix))
+                    .map_or(DECIMAL, |(_, base)| *base)
+            }),
         )
     }
 
@@ -250,7 +266,7 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedValues for WalkedValuesSer
         at: Position,
     ) -> Stringness {
         if self.view.kind(syntax, self.view.parent(syntax, at)) != Kind::Node(Node::Key)
-            && value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
+            && self.grammar.value_kind(self.view.kind(syntax, at)) == Some(ValueKind::String)
         {
             Stringness::Value
         } else {

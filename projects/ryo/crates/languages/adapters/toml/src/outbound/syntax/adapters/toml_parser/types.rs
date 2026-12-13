@@ -53,7 +53,7 @@ pub(super) enum Opened {
 
 /// What the library said is wrong at one place of a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ParseReport {
+pub(crate) struct ParseReport {
     /// What it said.
     pub message: ReportMessage,
     /// Where it starts, in bytes.
@@ -64,7 +64,7 @@ pub(super) struct ParseReport {
 
 /// What the library said.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReportMessage(pub String);
+pub(crate) struct ReportMessage(pub String);
 
 /// The part of a file's bytes that is UTF-8 text, which the library reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,20 +81,9 @@ pub(super) struct Decoding {
 
 /// What reading the events of a document into a tree leaves besides the tree.
 #[derive(Debug)]
-pub(super) struct ParsedEvents<T> {
-    /// The tree, written whole.
-    pub tree: T,
+pub(crate) struct ParsedEvents {
     /// How many bytes of the text are UTF-8, which the library reads.
     pub readable: Count,
     /// What the library said is wrong with the document.
     pub reports: Vec<ParseReport>,
-}
-
-/// Whole-file TOML passes sharing the kit selected at provider construction.
-#[derive(Debug)]
-pub(crate) struct TomlPasses<I, T> {
-    /// Source text reader bound at provider construction.
-    pub(crate) source: T,
-    /// Injected measuring kit.
-    pub(crate) instruments: I,
 }

@@ -4,7 +4,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
-use crate::domain::file_view::types::{TomlScratch, TomlWalk};
+use crate::domain::file_view::types::TomlScratch;
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::interface::Language;
 use crate::domain::model::interface::Model;
@@ -22,9 +22,28 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// Walk over the provider's linked readers.
+#[derive(Debug)]
+pub(crate) struct TomlWalk<I, P> {
+    /// The provider's measuring kit.
+    pub(super) instruments: I,
+    /// All selected collaborators.
+    pub(super) ports: P,
+}
+impl<I: Instruments, P> TomlWalk<I, P> {
+    /// Bind the provider dependencies for every visit.
+    pub(crate) const fn new(instruments: I, ports: P) -> Self {
+        Self { instruments, ports }
+    }
+}
+
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, L, V, M> {
+pub(crate) struct WalkPorts<S, L, V, M, D, K> {
+    /// Relation dispatcher.
+    pub(crate) fills: D,
+    /// Vocabulary for this walk.
+    pub(crate) vocabulary: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// File completion.
@@ -96,7 +115,7 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, L, V, M, I, D> WalkUseCase for TomlWalk<WalkPorts<S, L, V, M>, I, D>
+impl<S, L, V, M, I, D, K> WalkUseCase for TomlWalk<I, WalkPorts<S, L, V, M, D, K>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

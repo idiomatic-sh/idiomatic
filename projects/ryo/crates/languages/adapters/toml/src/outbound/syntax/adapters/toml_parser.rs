@@ -4,8 +4,8 @@ pub(crate) mod adapter;
 mod constants;
 mod schemas;
 pub(crate) mod types;
-mod walk;
-mod writer;
+pub(crate) mod walk;
+pub(crate) mod writer;
 
 #[cfg(test)]
 mod adapter_test;

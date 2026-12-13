@@ -68,7 +68,14 @@ where
         crate::domain::documents::service::DocumentsService::new(instruments.clone(), view.clone());
     let diagnostics =
         ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone());
-    crate::compose_walk(instruments, view, documents, FailingSyntax, diagnostics)
+    crate::compose_walk(
+        instruments.clone(),
+        view,
+        documents,
+        FailingSyntax,
+        diagnostics,
+        crate::domain::syntax::service::SyntaxService::new(instruments),
+    )
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.

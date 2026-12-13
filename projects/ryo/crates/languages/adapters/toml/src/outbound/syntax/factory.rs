@@ -3,24 +3,16 @@
 //! only by an edge.
 
 use super::adapters::toml_parser::adapter::SyntaxTomlParserAdapter;
-use super::adapters::toml_parser::types::TomlPasses;
+use super::adapters::toml_parser::writer::service::ParseEvents;
 use super::interface::SyntaxPort;
 
-/// The `toml_parser` syntax adapter: the parser of the `toml` crate.
-#[must_use = "constructs the toml_parser syntax adapter"]
+/// The TOML parser with its event pass selected by the provider.
 pub(crate) fn toml_parser<I>(
     instruments: I,
-    recorder: impl crate::domain::file_view::interface::FileView + Send + Sync + 'static,
-    source: impl ryo_language::Trees + Send + Sync + 'static,
+    writer: impl ParseEvents<I> + Send + Sync + 'static,
 ) -> impl SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
-    SyntaxTomlParserAdapter {
-        recorder,
-        passes: TomlPasses {
-            source,
-            instruments,
-        },
-    }
+    SyntaxTomlParserAdapter::new(instruments, writer)
 }

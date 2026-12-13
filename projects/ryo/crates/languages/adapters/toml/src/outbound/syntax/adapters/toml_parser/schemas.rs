@@ -114,3 +114,8 @@ pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseR
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
+
+/// The offset of a byte index of the text.
+pub(super) fn offset(index: Count) -> ryo_language::Offset {
+    ryo_language::Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+}

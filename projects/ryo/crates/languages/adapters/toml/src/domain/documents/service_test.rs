@@ -4,6 +4,7 @@ use super::interface::Documents as _;
 use super::service::DocumentsService;
 use super::types::Keyness;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
@@ -82,17 +83,14 @@ fn document_blocks() -> Value {
     use super::types::Header;
     use crate::domain::file_view::types::{Decodings, TomlSyntax};
     use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::{
-        service::{field_bits, kind_bits},
-        types::Field,
-    };
+    use crate::domain::syntax::{service::kind_bits, types::Field};
     use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
     let mut file = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let mut writer = ryo_language::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
-    let empty = field_bits(Field::None);
+    let empty = crate::fixtures::contracts::grammar().field_bits(Field::None);
     writer.enter_node(kind_bits(Kind::Node(Node::Toml)), empty, zero);
     writer.enter_node(kind_bits(Kind::Node(Node::Keyval)), empty, zero);
     writer.leave_node(zero);

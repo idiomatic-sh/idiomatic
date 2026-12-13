@@ -2,14 +2,14 @@
 //! (its `fills!` item), or that it is not in the language, with the cause; and the names TOML states for the whole run: its kinds
 //! and its fields. TOML's fillers write no fixed name.
 
-use crate::domain::file_view::types::{TomlFile, TomlWalk};
+use super::use_case::{TomlWalk, WalkPorts};
+use crate::domain::file_view::types::TomlFile;
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, entry::item::EntryItem, mapping::item::MappingItem,
     sequence_element::item::SequenceElementItem, source_location::item::SourceLocationItem,
     string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::interface::{Vocabulary, WalkNames};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
@@ -17,6 +17,45 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
+
+/// Assemble the ordered grammar names for the TOML walk.
+#[derive(Debug)]
+pub(crate) struct TomlVocabularyService<I, G> {
+    /// Instrument the complete vocabulary request.
+    instruments: I,
+    /// Grammar selected for the walk.
+    grammar: G,
+}
+impl<I: ryo_language::Instruments, G> TomlVocabularyService<I, G> {
+    /// Bind the grammar and the measuring kit.
+    pub(crate) const fn new(instruments: I, grammar: G) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
+    }
+}
+impl<I: ryo_language::Instruments, G: Vocabulary> WalkNames for TomlVocabularyService<I, G> {
+    type Grammar = G;
+    fn grammar(&self) -> &G {
+        &self.grammar
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.grammar.names(),
+                fields: FieldNames(
+                    self.grammar
+                        .fields()
+                        .map(|field| self.grammar.field_name(field))
+                        .collect(),
+                ),
+                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            },
+        )
+    }
+}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
@@ -51,7 +90,7 @@ macro_rules! written {
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                let answer = self.fills.filled::<$item>(file, words, demand, rows);
+                let answer = self.ports.fills.filled::<$item>(file, words, demand, rows);
                 instruments.leave(start, &[]);
                 answer
             }
@@ -76,10 +115,14 @@ macro_rules! absent {
     };
 }
 
-impl<P, I, D> Fillers for TomlWalk<P, I, D>
+impl<S, L, V, M, I, D, K> Fillers for TomlWalk<I, WalkPorts<S, L, V, M, D, K>>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
-    P: Send + Sync + 'static,
+    S: Send + Sync + 'static,
+    L: Send + Sync + 'static,
+    V: Send + Sync + 'static,
+    M: Send + Sync + 'static,
+    K: WalkNames + Send + Sync + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;
@@ -292,18 +335,9 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        if matches!(kind_of(kind), Kind::Token(_) | Kind::Extra(_)) {
-            TextCarriage::Carries
-        } else {
-            TextCarriage::Omitted
-        }
+        self.ports.vocabulary.grammar().spells(kind)
     }
-
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

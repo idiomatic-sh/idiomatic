@@ -10,7 +10,8 @@ use crate::domain::file_view::{
 };
 use crate::domain::model::types::{Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::view;
@@ -62,35 +63,35 @@ fn subject((text, token, end, decodings): Input) -> Value {
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
-        field_bits(Field::None),
+        crate::fixtures::contracts::grammar().field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.enter_node(
         kind_bits(Kind::Node(Node::Keyval)),
-        field_bits(Field::None),
+        crate::fixtures::contracts::grammar().field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.enter_node(
         kind_bits(Kind::Node(Node::Key)),
-        field_bits(Field::Key),
+        crate::fixtures::contracts::grammar().field_bits(Field::Key),
         Offset::from(0_u32),
     );
     writer.token(
         kind_bits(Kind::Token(Token::UnquotedKey)),
-        field_bits(Field::SimpleKey),
+        crate::fixtures::contracts::grammar().field_bits(Field::SimpleKey),
         Offset::from(0_u32),
         Offset::from(1_u32),
     );
     writer.leave_node(Offset::from(1_u32));
     writer.token(
         kind_bits(Kind::Token(Token::KeyvalSep)),
-        field_bits(Field::None),
+        crate::fixtures::contracts::grammar().field_bits(Field::None),
         Offset::from(2_u32),
         Offset::from(3_u32),
     );
     writer.token(
         kind_bits(Kind::Token(token)),
-        field_bits(Field::Val),
+        crate::fixtures::contracts::grammar().field_bits(Field::Val),
         Offset::from(4_u32),
         Offset::from(end),
     );
@@ -119,6 +120,7 @@ fn subject((text, token, end, decodings): Input) -> Value {
     let slots = crate::domain::key_slots::service::KeySlotsService::new(kit);
     let reader = WalkedDocumentsService::new(
         kit,
+        crate::fixtures::contracts::grammar(),
         view(),
         documents,
         slots.clone(),

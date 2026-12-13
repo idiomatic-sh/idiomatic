@@ -10,16 +10,23 @@ mod types;
 use crate::domain::documents::{interface::Documents, service::DocumentsService};
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TomlWalk;
 use crate::domain::key_slots::service::KeySlotsService;
 use crate::domain::model::service::ModelService;
 use crate::domain::relations::interface::ReadFile;
+use crate::domain::syntax::{
+    interface::{Syntax, Values, Vocabulary},
+    service::SyntaxService,
+};
 use crate::domain::walked_documents::{
     interface::WalkedDocuments, service::WalkedDocumentsService,
 };
 use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::{service::TomlVocabularyService, use_case::TomlWalk};
+use crate::outbound::syntax::adapters::toml_parser::{
+    walk::service::WalkService, writer::service::WriterService,
+};
 use crate::outbound::syntax::factory::toml_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::DiagnosticRows;
@@ -62,18 +69,24 @@ type ProviderView<I> = FileViewService<I, ryo_language::CellsService>;
 /// Shared model storage policy.
 type ProviderModel<I> = ModelService<I, KeySlotsService<I>>;
 /// Walk assembled at the TOML provider root.
-type ProviderWalk<I, S, V, D, E> = TomlWalk<
-    WalkPorts<S, domain::language::service::LanguageService<I>, V, ProviderModel<I>>,
+type ProviderWalk<I, S, V, D, E, G> = TomlWalk<
     I,
-    ryo_language::FillService<
-        I,
-        ryo_language::CatalogService,
-        FileReaders<
-            V,
-            WalkedDocumentsService<I, V, D, KeySlotsService<I>, ProviderModel<I>>,
-            WalkedValuesService<I, V>,
-            E,
+    WalkPorts<
+        S,
+        domain::language::service::LanguageService<I>,
+        V,
+        ProviderModel<I>,
+        ryo_language::FillService<
+            I,
+            ryo_language::CatalogService,
+            FileReaders<
+                V,
+                WalkedDocumentsService<I, V, D, KeySlotsService<I>, ProviderModel<I>, G>,
+                WalkedValuesService<I, V, G>,
+                E,
+            >,
         >,
+        TomlVocabularyService<I, G>,
     >,
 >;
 /// Concrete document traversal and diagnostic projection for both entry points.
@@ -83,6 +96,7 @@ type BoundWalk<I, S> = ProviderWalk<
     ProviderView<I>,
     DocumentsService<I, ProviderView<I>>,
     ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+    SyntaxService<I>,
 >;
 
 /// Select the TOML parser and readers for both linking and registration.
@@ -94,28 +108,44 @@ where
     let view = FileViewService::new(instruments.clone(), cells);
     let diagnostics = ryo_language::DiagnosticRowsService::new(cells, instruments.clone());
     let documents = DocumentsService::new(instruments.clone(), view.clone());
-    let syntax = toml_parser(
+    let grammar = SyntaxService::new(instruments.clone());
+    let syntax = build_parser(instruments.clone(), view.clone(), grammar.clone());
+    compose_walk(instruments, view, documents, syntax, diagnostics, grammar)
+}
+
+/// Bind both parser passes to the same grammar and kit as the file readers.
+fn build_parser<I>(
+    instruments: I,
+    recorder: impl FileView + Send + Sync + 'static,
+    grammar: impl Syntax + Send + Sync + 'static,
+) -> impl SyntaxPort<I>
+where
+    I: Instruments,
+{
+    let walk = WalkService::new(instruments.clone(), recorder, grammar);
+    let source = ryo_language::SourceTextService::owned(instruments.clone());
+    toml_parser(
         instruments.clone(),
-        view.clone(),
-        ryo_language::SourceTextService::owned(instruments.clone()),
-    );
-    compose_walk(instruments, view, documents, syntax, diagnostics)
+        WriterService::new(instruments, source, walk),
+    )
 }
 
 /// Bind the selected readers and parser to one provider. The parser and documents
 /// use the same view as the relations, and diagnostics use its cell encoder.
-fn compose_walk<I, V, D, S, E>(
+fn compose_walk<I, V, D, S, E, G>(
     instruments: I,
     view: V,
     documents: D,
     syntax: S,
     diagnostics: E,
-) -> ProviderWalk<I, S, V, D, E>
+    grammar: G,
+) -> ProviderWalk<I, S, V, D, E, G>
 where
     I: Instruments,
     V: FileView<Instruments = I> + Clone + Send + Sync + 'static,
     D: Documents + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
+    G: Values + Vocabulary + Clone + Send + Sync + 'static,
     E: DiagnosticRows + Send + Sync + 'static,
 {
     let slots = KeySlotsService::new(instruments.clone());
@@ -124,28 +154,30 @@ where
         view: view.clone(),
         documents: WalkedDocumentsService::new(
             instruments.clone(),
+            grammar.clone(),
             view.clone(),
             documents,
             slots,
             model.clone(),
         ),
-        values: WalkedValuesService::new(instruments.clone(), view.clone()),
+        values: WalkedValuesService::new(instruments.clone(), grammar.clone(), view.clone()),
         diagnostics,
     };
-    TomlWalk {
-        fills: ryo_language::FillService::with_readers(
-            ryo_language::CatalogService,
-            instruments.clone(),
-            readers,
-        ),
-        ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+    TomlWalk::new(
+        instruments.clone(),
+        WalkPorts {
+            fills: ryo_language::FillService::with_readers(
+                ryo_language::CatalogService,
+                instruments.clone(),
+                readers,
+            ),
+            vocabulary: TomlVocabularyService::new(instruments.clone(), grammar),
+            language: domain::language::service::LanguageService::new(instruments),
             syntax,
             view,
             model,
         },
-        instruments,
-    }
+    )
 }
 
 /// Project ports shared by linking and registration.

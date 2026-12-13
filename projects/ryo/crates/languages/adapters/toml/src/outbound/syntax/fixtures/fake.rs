@@ -4,7 +4,8 @@ use super::super::interface::SyntaxPort;
 use super::super::types::SyntaxSource;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{FileTreeWriter, Offset, TreeWrite as _, WalkError};
@@ -23,7 +24,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
     ) -> Result<(), WalkError> {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = field_bits(Field::None);
+        let none = crate::fixtures::contracts::grammar().field_bits(Field::None);
         builder.enter_node(kind_bits(Kind::Node(Node::Toml)), none, start);
         builder.enter_node(kind_bits(Kind::Node(Node::Keyval)), none, start);
         builder.enter_node(kind_bits(Kind::Node(Node::Key)), none, start);

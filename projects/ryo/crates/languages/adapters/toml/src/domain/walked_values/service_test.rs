@@ -6,7 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::view;
@@ -56,12 +57,12 @@ fn subject((token, raw, decoded): Input) -> Value {
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
-        field_bits(Field::None),
+        crate::fixtures::contracts::grammar().field_bits(Field::None),
         Offset::from(0_u32),
     );
     writer.token(
         kind_bits(Kind::Token(token)),
-        field_bits(Field::Val),
+        crate::fixtures::contracts::grammar().field_bits(Field::Val),
         Offset::from(0_u32),
         end,
     );
@@ -80,7 +81,11 @@ fn subject((token, raw, decoded): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let values = WalkedValuesService::new(crate::fixtures::contract::QuietKit, view());
+    let values = WalkedValuesService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::contracts::grammar(),
+        view(),
+    );
     let pos = Some(Position::from(1_u32));
     (
         i64::from(values.integer(&syntax, pos)),

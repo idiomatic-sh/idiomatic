@@ -18,7 +18,7 @@ use crate::domain::key_slots::types::{
 use crate::domain::model::interface::Model;
 use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readability, TomlModel};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::value_kind;
+use crate::domain::syntax::interface::Values;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Count, Integer, MappingKind, Position, ValueKind};
@@ -26,9 +26,11 @@ use std::collections::HashMap;
 
 /// Builds and caches each document using the provider's selected readers.
 #[derive(Debug)]
-pub(crate) struct WalkedDocumentsService<I, V, D, S, M> {
+pub(crate) struct WalkedDocumentsService<I, V, D, S, M, G> {
     /// Measures the first model request.
     instruments: I,
+    /// Classifies the values in a numbered document.
+    grammar: G,
     /// Access to the walked syntax.
     view: V,
     /// Traversal of top-level entries.
@@ -39,13 +41,21 @@ pub(crate) struct WalkedDocumentsService<I, V, D, S, M> {
     model: M,
 }
 
-impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model>
-    WalkedDocumentsService<I, V, D, S, M>
+impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model, G: Values>
+    WalkedDocumentsService<I, V, D, S, M, G>
 {
     /// Bind dependencies for the lifetime of the provider.
-    pub(crate) const fn new(instruments: I, view: V, documents: D, slots: S, model: M) -> Self {
+    pub(crate) const fn new(
+        instruments: I,
+        grammar: G,
+        view: V,
+        documents: D,
+        slots: S,
+        model: M,
+    ) -> Self {
         Self {
             instruments,
+            grammar,
             view,
             documents,
             slots,
@@ -81,7 +91,7 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Mo
             .skip_while(|each| self.view.kind(tree, *each) != Kind::Token(Token::KeyvalSep))
             .find(|each| {
                 let found = self.view.kind(tree, *each);
-                value_kind(found).is_some() || found == Kind::Extra(Extra::Error)
+                self.grammar.value_kind(found).is_some() || found == Kind::Extra(Extra::Error)
             })
     }
 
@@ -147,7 +157,9 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Mo
         self.slots
             .put(&mut model.children, found_slot, part, Child::Value);
         let value = self.value_of(tree, pair);
-        let Some(found) = value.and_then(|each| value_kind(self.view.kind(tree, each))) else {
+        let Some(found) =
+            value.and_then(|each| self.grammar.value_kind(self.view.kind(tree, each)))
+        else {
             record_entry(
                 model,
                 part,
@@ -219,7 +231,7 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Mo
     ) {
         let mut place = 0_usize;
         for each in self.view.children(tree, array) {
-            let Some(found) = value_kind(self.view.kind(tree, each)) else {
+            let Some(found) = self.grammar.value_kind(self.view.kind(tree, each)) else {
                 continue;
             };
             let count = Count::from(place);
@@ -369,8 +381,8 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Mo
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model> WalkedDocuments
-    for WalkedDocumentsService<I, V, D, S, M>
+impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model, G: Values>
+    WalkedDocuments for WalkedDocumentsService<I, V, D, S, M, G>
 {
     fn modelled<'a, K>(&self, file: &'a mut TomlFile<'_, K>) -> ModelledFile<'a, K>
     where
