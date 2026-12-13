@@ -463,5 +463,5 @@ pub(crate) fn test_prepare() -> ryo_operators::PrepareService<
     ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
     Off,
 > {
-    ryo_operators::PrepareService::new(ryo_operators::OperatorItems::all(), test_kernels(), Off)
+    ryo_operators::PrepareService::new(test_kernels(), Off)
 }

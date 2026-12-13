@@ -149,7 +149,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     preparing::emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
+    let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare self-join graph");
     let entry = compute_static_partition_entry(&plan, join_id, 0.into())

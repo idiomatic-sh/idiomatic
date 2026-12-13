@@ -506,7 +506,7 @@ fn prepare_supply_tree_plan(
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
+    let prepare = PrepareService::new(kernels, Off);
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
     let bound = ryo_programs::bound_programs(

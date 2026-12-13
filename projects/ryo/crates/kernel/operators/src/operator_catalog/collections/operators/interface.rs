@@ -17,6 +17,9 @@ use ryo_table::Shape;
 /// # use ryo_operators::{KernelPrepare, Kernels, OperatorFault, PlanNodeId, PreparedProgram, PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
+/// # impl<K: KernelPrepare> ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingKernel<K> {
+/// #     fn shape_of(&self, call: &ryo_operators::OperatorCall, shapes: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
+/// # }
 /// # impl<K: KernelPrepare> KernelPrepare for MissingKernel<K> {
 /// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::Shape],
 /// #         kinds: &[ryo_table::CellWord], words: &mut impl ryo_symbols::Intern)
@@ -32,6 +35,9 @@ use ryo_table::Shape;
 /// ```compile_fail,E0046
 /// #[derive(Clone)]
 /// struct MissingRecipe;
+/// # impl ryo_operators::OperatorShape<ryo_operators::OperatorCall> for MissingRecipe {
+/// #     fn shape_of(&self, _: &ryo_operators::OperatorCall, _: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ryo_operators::OperatorFault> { todo!() }
+/// # }
 /// impl ryo_operators::KernelPrepare for MissingRecipe {}
 /// ```
 ///
@@ -679,6 +685,8 @@ pub(crate) trait RenderSyntaxKernel {
 }
 
 /// Closed collection shared by catalog lookup, logical binding and kernel preparation.
+/// Clones supplied to a catalog and kernel must preserve configured behavior. Authored
+/// operator names and observation identities remain those of the query vocabulary.
 pub trait OperatorBindings<Call> {
     /// Resolve the producers in authored order.
     fn sources(&self, call: &Call) -> StepInputs;
@@ -700,8 +708,11 @@ pub trait OperatorBindings<Call> {
 }
 
 /// Resolve an operator schema while preparing a logical graph.
-pub(crate) trait OperatorShape<Call> {
+pub trait OperatorShape<Call> {
     /// Compute the output shape of the supplied call.
+    ///
+    /// # Errors
+    /// Returns the shape fault from the selected kernel.
     fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
 }
 

@@ -121,12 +121,7 @@ pub(crate) fn admit(
         },
     );
     service::emit(&mut logical, 7.into(), node, 0.into());
-    service::PrepareService::new(
-        ryo_operators::OperatorItems::all(),
-        test_worker::kernels(Off),
-        Off,
-    )
-    .prepare(
+    service::PrepareService::new(test_worker::kernels(Off), Off).prepare(
         &logical,
         &[],
         &mut DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),

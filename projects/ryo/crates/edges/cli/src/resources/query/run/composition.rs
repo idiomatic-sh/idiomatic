@@ -525,7 +525,7 @@ where
     let compare = CompareService::new(function_items.clone(), kit.clone());
     let operators = OperatorCatalogService::new(operator_items.clone(), kit.clone());
     let kernels = KernelsService::new(
-        operator_items.clone(),
+        operator_items,
         function_items.clone(),
         compare.clone(),
         kit.clone(),
@@ -535,7 +535,7 @@ where
         StopsService::new(function_items, kit.clone()),
         kit.clone(),
     );
-    let prepare = PrepareService::new(operator_items, kernels, kit.clone());
+    let prepare = PrepareService::new(kernels, kit.clone());
     let lower = SharedLower(Arc::new(LowerService::<CliLower<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),

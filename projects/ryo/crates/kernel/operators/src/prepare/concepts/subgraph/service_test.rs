@@ -21,11 +21,7 @@ use ryo_table::{CellKind, Shape, ShapeColumn};
 fn empty_program_has_no_precomputed_partition_subgraphs() {
     let program = PreparedProgram::default();
     let kit = instrumentation::recording::Recorder::default();
-    let planner = PrepareService::new(
-        crate::OperatorItems::all(),
-        test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let planner = PrepareService::new(test_worker::kernels(kit.clone()), kit.clone());
     assert!(planner.precompute_partition_subgraphs(&program).is_empty());
     let snapshot = kit.snapshot().expect("empty plan closes");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -102,7 +98,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     preparing::emit(&mut logical, 0.into(), order_id, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
+    let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare order graph");
     assert!(
@@ -170,7 +166,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     preparing::emit(&mut logical, 0.into(), span_id, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
+    let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare span-between graph");
     assert_eq!(

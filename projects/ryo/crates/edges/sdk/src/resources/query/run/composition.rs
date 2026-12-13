@@ -1003,14 +1003,14 @@ impl<K: Instruments> RunComposer<K> {
         let compare = CompareService::new(function_items.clone(), self.kit.clone());
         let operators = OperatorCatalogService::new(operator_items.clone(), self.kit.clone());
         let kernels = KernelsService::new(
-            operator_items.clone(),
+            operator_items,
             function_items.clone(),
             compare.clone(),
             self.kit.clone(),
         );
         let stops = StopsService::new(function_items, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
-        let prepare = PrepareService::new(operator_items, kernels, self.kit.clone());
+        let prepare = PrepareService::new(kernels, self.kit.clone());
         let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),

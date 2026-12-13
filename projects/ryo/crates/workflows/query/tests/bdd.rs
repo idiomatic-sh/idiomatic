@@ -621,7 +621,6 @@ impl LoadPort for BddLoad {
             instruments: rec.clone(),
         });
         let prepare = PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

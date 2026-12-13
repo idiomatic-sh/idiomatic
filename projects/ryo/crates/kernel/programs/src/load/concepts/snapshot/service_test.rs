@@ -80,7 +80,6 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         instruments: Off,
     });
     let prepare_load = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),
@@ -90,7 +89,6 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         Off,
     );
     let prepare_bind = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

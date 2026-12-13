@@ -302,12 +302,11 @@ where
         bytes: b"fixture text".to_vec(),
     };
     let kernels = kernels(kit.clone());
-    let plan = preparing::PrepareService::new(
-        ryo_operators::OperatorItems::all(),
-        kernels.clone(),
-        kit.clone(),
-    )
-    .prepare(&logical, &[], context.symbols())?;
+    let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
+        &logical,
+        &[],
+        context.symbols(),
+    )?;
     Ok(Work {
         driver: running::RunService::new(
             kernels,

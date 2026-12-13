@@ -4,6 +4,10 @@ use instrumentation::{Instruments, Off, recording::Recorder};
 use ops::{Compare as _, OperatorCatalog as _};
 use ryo_operators as ops;
 use ryo_table::{CellKind, Shape, ShapeColumn};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 fn schema(names: &[&str]) -> Shape {
     names
@@ -384,7 +388,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
 
     let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
-    let prepare = ops::PrepareService::new(ReplacementOperators, builder::kernels(Off), Off);
+    let functions = ops::FunctionItems::all();
+    let compare = ops::CompareService::new(functions.clone(), Off);
+    let kernels = ops::KernelsService::new(ReplacementOperators, functions, compare, Off);
+    let prepare = ops::PrepareService::new(kernels.clone(), Off);
     let mut logical = ops::logical_program();
     let node = ops::node(
         &mut logical,
@@ -403,9 +410,6 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         &schema(&["replacement"])
     );
 
-    let functions = ops::FunctionItems::all();
-    let compare = ops::CompareService::new(functions.clone(), Off);
-    let kernels = ops::KernelsService::new(ReplacementOperators, functions, compare, Off);
     assert!(matches!(
         kernels.prepare(
             &work.plan,
@@ -418,25 +422,176 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     ));
 }
 
-struct SuffixInsteadOfPrefix(ops::FunctionItems);
+#[derive(Clone)]
+struct SuffixInsteadOfPrefix {
+    functions: ops::FunctionItems,
+    selections: Arc<AtomicUsize>,
+}
+
+fn replacement() -> SuffixInsteadOfPrefix {
+    SuffixInsteadOfPrefix {
+        functions: ops::FunctionItems::all(),
+        selections: Arc::default(),
+    }
+}
 
 impl<Owner> ops::ScalarSelection<Owner> for SuffixInsteadOfPrefix
 where
     ops::FunctionItems: ops::ScalarSelection<Owner>,
 {
     fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
-        assert_eq!(function, ops::Function::StartsWith);
-        self.0.select(ops::Function::EndsWith)
+        use ops::Function;
+        let _previous = self.selections.fetch_add(1, Ordering::Relaxed);
+        self.functions.select(if function == Function::StartsWith {
+            Function::EndsWith
+        } else if function == Function::EndsWith {
+            Function::StartsWith
+        } else if function == Function::Lower {
+            Function::Pascal
+        } else {
+            function
+        })
     }
 }
 
 #[test]
 fn selected_scalar_implementation_changes_the_predicate_result() {
-    let compare = ops::CompareService::new(SuffixInsteadOfPrefix(ops::FunctionItems::all()), Off);
+    let compare = ops::CompareService::new(replacement(), Off);
     let predicate = compare
         .bind(ops::Function::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
     assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
     assert_eq!(evaluate(b"za"), ops::PredicateOutcome::Fails);
+}
+
+struct WrongKind(ops::FunctionItems);
+impl<Owner> ops::ScalarSelection<Owner> for WrongKind
+where
+    ops::FunctionItems: ops::ScalarSelection<Owner>,
+{
+    fn select(&self, _: ops::Function) -> ops::ScalarFunction<Owner> {
+        self.0.select(ops::Function::StartsWith)
+    }
+}
+
+#[test]
+fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
+    let compare = ops::CompareService::new(WrongKind(ops::FunctionItems::all()), Off);
+    assert!(matches!(
+        compare.bind_globs(&[]),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+    assert!(matches!(
+        compare.bind(ops::Function::Lower, b"z".as_slice().into()),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+}
+
+fn scalar_work(subject: ops::PlanExpression) -> builder::Work<Off> {
+    use ops::{Function, FunctionCall, PlanExpression as Expr};
+    use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _};
+    let condition = Expr::Call(FunctionCall {
+        function: Function::StartsWith,
+        arguments: vec![
+            subject,
+            Expr::Call(FunctionCall {
+                function: Function::Lower,
+                arguments: vec![Expr::Literal(ops::PlanConstant::Text(
+                    "z".to_owned().into(),
+                ))],
+            }),
+        ],
+    });
+    let call = ops::OperatorCall::Select(ops::SelectArguments {
+        sources: vec![ops::SelectSource {
+            alias: ops::SourceAlias::Unwritten,
+            step: 0.into(),
+        }],
+        columns: ops::SelectedColumns::All,
+        condition: ops::RowCondition::Tested(condition.into()),
+        count: ops::CountMark::Unmarked,
+        probe: ops::ProbeMark::Unmarked,
+    });
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "name".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let word = u64::from(u32::from(dict.intern(b"aZ".as_slice().into())));
+    let table = TestTable::from_rows(&shape, &[&[word]]);
+    builder::using_dictionary(
+        &[(&call, &[ops::PlanInput::Relation(0.into())])],
+        &[shape],
+        vec![table],
+        Off,
+        dict,
+    )
+    .unwrap()
+}
+
+#[test]
+fn selected_writer_and_predicate_drive_row_execution() {
+    use ops::Run as _;
+    let column = ops::PlanExpression::Column(ops::ExpressionColumn {
+        alias: ops::SourceAlias::Unwritten,
+        column: "name".to_owned().into(),
+    });
+    let mut control = scalar_work(column.clone());
+    assert!(matches!(
+        builder::execute(&mut control).unwrap(),
+        ops::NodeTable::Empty
+    ));
+    let mut work = scalar_work(column);
+    let items = replacement();
+    let compare = ops::CompareService::new(items.clone(), Off);
+    let kernels = ops::KernelsService::new(ops::OperatorItems::all(), items.clone(), compare, Off);
+    let stops = ops::StopsService::new(items.clone(), Off);
+    let driver = ops::RunService::new(kernels, stops, Off);
+    driver
+        .run(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        )
+        .unwrap();
+    let ops::NodeTable::Materialized(table) = ops::run::service::table(&work.worker, work.node)
+    else {
+        panic!("the selected predicate must retain the source row");
+    };
+    assert_eq!(table.rows_as_words().len(), 1);
+    assert!(items.selections.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn selected_writer_and_predicate_drive_stop_evaluation() {
+    use ops::Stops as _;
+    let subject = ops::PlanExpression::Literal(ops::PlanConstant::Text("aZ".to_owned().into()));
+    let mut control = scalar_work(subject.clone());
+    let mut work = scalar_work(subject);
+    assert_eq!(
+        ops::StopsService::new(ops::FunctionItems::all(), Off).stopped(
+            &control.plan,
+            control.node,
+            &mut control.worker,
+            &mut control.input,
+            &mut control.context
+        ),
+        ops::StopAnswer::Empty
+    );
+    let items = replacement();
+    let stops = ops::StopsService::new(items.clone(), Off);
+    assert_eq!(
+        stops.stopped(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context
+        ),
+        ops::StopAnswer::Proceed
+    );
+    assert!(items.selections.load(Ordering::Relaxed) > 0);
 }

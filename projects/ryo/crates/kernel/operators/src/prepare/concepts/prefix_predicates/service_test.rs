@@ -89,11 +89,7 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
 fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
     use super::interface::KindBinding as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     let kind = CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(7)));
     let kinds = [LiteralWord(7)];
     assert_eq!(owner.bind_kinds(&kind, &[]), None);

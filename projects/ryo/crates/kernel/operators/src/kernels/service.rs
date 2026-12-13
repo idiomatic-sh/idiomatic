@@ -1,6 +1,8 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
-use crate::compare::collections::functions::interface::{FunctionOperation, ScalarSelection};
+use crate::compare::collections::functions::interface::{
+    FunctionOperation, KernelBinding, ScalarFamily, ScalarSelection,
+};
 use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
 use crate::compare::schema::ScalarCell;
@@ -88,6 +90,18 @@ pub struct KernelsService<
     /// Scalar operations bound to the worker's selected instrumentation.
     functions: ScalarFunctions<I, Fns>,
 }
+impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns>
+    operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Ops, Fns>
+{
+    fn shape_of(
+        &self,
+        call: &OperatorCall,
+        inputs: &[&ryo_table::Shape],
+    ) -> Result<ryo_table::Shape, OperatorFault> {
+        self.operators.shape_of(call, inputs)
+    }
+}
+
 impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall>
     for KernelsService<C, I, Ops, Fns>
 {
@@ -392,7 +406,11 @@ where
     }
 }
 
-impl<C: Compare, I, Ops, Fns> Compare for KernelsService<C, I, Ops, Fns> {
+impl<C, I, Ops, Fns> ScalarFamily for KernelsService<C, I, Ops, Fns> {
+    type Selection = Fns;
+}
+
+impl<C: Compare, I, Ops, Fns> KernelBinding for KernelsService<C, I, Ops, Fns> {
     fn bind(
         &self,
         function: Function,
@@ -413,7 +431,11 @@ impl<
 > KernelsService<C, I, Ops, Fns>
 {
     /// Install the operator and function collections, comparison binder and observer.
-    pub const fn new(operators: Ops, items: Fns, compare: C, instruments: I) -> Self {
+    /// Supply a clone of the same selection that configured the comparison binder.
+    pub const fn new(operators: Ops, items: Fns, compare: C, instruments: I) -> Self
+    where
+        C: ScalarFamily<Selection = Fns>,
+    {
         Self {
             compare,
             operators,
@@ -613,7 +635,7 @@ impl<
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let item = self.functions.scalar_function(*function);
+                let item = self.functions.scalar_function(*function)?;
                 match item.operation {
                     FunctionOperation::MakeText(write) => {
                         let mut values = Vec::with_capacity(arguments.len());
@@ -635,11 +657,11 @@ impl<
                         }
                         if matches!(item.name, Function::GlobAny | Function::Matches) {
                             return self
-                                .evaluate_dynamic_pattern(item.name, left, right, answers, res);
+                                .evaluate_dynamic_pattern(*function, left, right, answers, res);
                         }
                         let test = self
                             .compare
-                            .bind(item.name, spelling(right, res).0.as_ref().into())?;
+                            .bind(*function, spelling(right, res).0.as_ref().into())?;
                         ScalarCell::from(matched(left, &test, res))
                     }
                 }

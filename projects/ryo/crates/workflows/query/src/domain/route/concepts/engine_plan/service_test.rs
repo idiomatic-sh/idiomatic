@@ -665,7 +665,6 @@ impl Bind for FullBind {
             });
         }
         let prepare = PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),
@@ -906,7 +905,6 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
 fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<LoadEntry> {
     let lower = build_lower_service();
     let prepare = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

@@ -3,8 +3,20 @@
 ///
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
 ///
-/// ```compile_fail,E0603
-/// use ryo_operators::operator_catalog::collections::operators::interface::OperatorShape;
+/// Shape derivation requires the selected operator bindings.
+///
+/// ```compile_fail,E0432
+/// use ryo_operators::operator_catalog::service::shape_of;
+/// ```
+///
+/// A graph cannot pair a foreign schema collection with its kernel binder.
+///
+/// ```compile_fail,E0061
+/// use instrumentation::Off;
+/// use ryo_operators::{KernelPrepare, OperatorItems, PrepareService};
+/// fn mismatched<K: KernelPrepare>(kernel: K) {
+///     let _ = PrepareService::<K, Off>::new(OperatorItems::all(), kernel, Off);
+/// }
 /// ```
 ///
 /// ```compile_fail,E0603

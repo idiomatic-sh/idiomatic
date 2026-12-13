@@ -590,13 +590,9 @@ pub(crate) fn partition_work(
         let _word = dictionary.intern(symbol.as_bytes().into());
     }
     let kernels = builder::kernels(kit.clone());
-    let plan = op::PrepareService::new(
-        ryo_operators::OperatorItems::all(),
-        kernels.clone(),
-        kit.clone(),
-    )
-    .prepare(&graph, &[], &mut dictionary)
-    .map_err(err)?;
+    let plan = op::PrepareService::new(kernels.clone(), kit.clone())
+        .prepare(&graph, &[], &mut dictionary)
+        .map_err(err)?;
     Ok(builder::Work {
         driver: op::RunService::new(
             kernels,
@@ -633,5 +629,49 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Oracle {
     fn change(&mut self) -> Result<(), ReplayError> {
         <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
         Ok(())
+    }
+}
+
+/// Pass-through wrapper exercising the `Kernels::kernel` trait boundary directly in benches.
+#[derive(Clone, Debug)]
+pub(crate) struct DirectKernel<K>(pub(crate) K);
+impl<K: op::KernelPrepare> op::OperatorShape<op::OperatorCall> for DirectKernel<K> {
+    fn shape_of(
+        &self,
+        call: &op::OperatorCall,
+        inputs: &[&Shape],
+    ) -> Result<Shape, op::OperatorFault> {
+        self.0.shape_of(call, inputs)
+    }
+}
+impl<K: op::ScalarFamily> op::ScalarFamily for DirectKernel<K> {
+    type Selection = K::Selection;
+}
+impl<K: op::KernelPrepare> op::KernelPrepare for DirectKernel<K> {
+    fn prepare(
+        &self,
+        program: &op::PreparedProgram,
+        node: op::PlanNodeId,
+        inputs: &[&Shape],
+        kind_words: &[ryo_table::CellWord],
+        symbols: &mut impl ryo_symbols::Intern,
+    ) -> Result<op::kernels::types::PreparedStep, op::OperatorFault> {
+        self.0.prepare(program, node, inputs, kind_words, symbols)
+    }
+}
+impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K> {
+    fn kernel<N, T, M, P, R>(
+        &self,
+        step: &op::kernels::types::PreparedStep,
+        run: &mut op::kernels::types::KernelRun<'_, op::RunService<N, T, M>, S, P, R>,
+    ) -> Result<(), op::OperatorFault>
+    where
+        N: op::Kernels<S>,
+        T: op::stops::interface::Stops<S>,
+        M: Instruments,
+        P: op::PlanInputs<S>,
+        R: op::Resources<Instruments = P::Instruments>,
+    {
+        self.0.kernel(step, run)
     }
 }

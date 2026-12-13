@@ -557,7 +557,6 @@ fn admit_planned_rules(
         instruments: InnerOff,
     });
     let prepare = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

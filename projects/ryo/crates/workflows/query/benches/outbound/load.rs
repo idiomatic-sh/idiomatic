@@ -303,7 +303,6 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             instruments: InnerOff,
         }),
         PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

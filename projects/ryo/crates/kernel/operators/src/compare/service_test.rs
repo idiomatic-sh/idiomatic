@@ -131,6 +131,9 @@ struct CountingCompare {
     glob_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
+impl crate::ScalarFamily for CountingCompare {
+    type Selection = crate::FunctionItems;
+}
 impl crate::compare::interface::Compare for CountingCompare {
     fn bind(
         &self,
@@ -183,7 +186,6 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         glob_calls: Arc::clone(&glob_calls),
     };
     let prepare = crate::prepare::service::PrepareService::new(
-        crate::OperatorItems::all(),
         KernelsService::new(
             crate::OperatorItems::all(),
             crate::FunctionItems::all(),

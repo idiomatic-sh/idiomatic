@@ -1013,7 +1013,7 @@ fn shield_a_prefix_differential_oracle_300_plans() {
         let _id = dict.intern(sp.as_bytes().into());
     }
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let prep = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off);
+    let prep = PrepareService::new(builder::kernels(Off), Off);
     let mut coverage = OracleCoverage::default();
     for case_idx in 0_usize..300_usize {
         run_differential_case(
@@ -1158,7 +1158,7 @@ fn prepare_direct_reference_program(
         preparing::emit(&mut logical, idx.into(), node, 0.into());
         node
     });
-    let program = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let program = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, &[], dict)
         .expect("prepare");
     (program, nodes)
@@ -1289,7 +1289,7 @@ fn prepare_coloring_test_program(
     );
     preparing::emit(&mut logical, 0.into(), first_node, 0.into());
     preparing::emit(&mut logical, 1.into(), second_node, 0.into());
-    let program = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let program = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, kind_words, dict)
         .expect("prepare");
     (program, first_node, second_node)
@@ -1461,7 +1461,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         },
     );
     preparing::emit(&mut logical, 0.into(), sel_id, 0.into());
-    let program = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let program = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, kind_words, &mut dict)
         .expect("prepare");
     let frozen = ryo_symbols::intern::service::freeze(dict);
@@ -1569,7 +1569,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         },
     );
     preparing::emit(&mut logical, 0.into(), second_id, 0.into());
-    let program = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let program = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, kind_words, &mut dict)
         .expect("prepare");
     let frozen = ryo_symbols::intern::service::freeze(dict);
@@ -1665,7 +1665,7 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     preparing::emit(&mut logical, 0.into(), not_ne_id, 0.into());
     preparing::emit(&mut logical, 1.into(), false_or_id, 0.into());
     preparing::emit(&mut logical, 2.into(), true_and_or_id, 0.into());
-    let program = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let program = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, kind_words, &mut dict)
         .expect("prepare");
     let frozen = ryo_symbols::intern::service::freeze(dict);

@@ -332,7 +332,6 @@ impl Prepare for MockPrepare {
         }
         lock(&self.answers).pop_front().unwrap_or_else(|| {
             PrepareService::new(
-                ryo_operators::OperatorItems::all(),
                 KernelsService::new(
                     ryo_operators::OperatorItems::all(),
                     ryo_operators::FunctionItems::all(),
@@ -362,7 +361,6 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
         ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
     }
     let Ok(prepared) = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

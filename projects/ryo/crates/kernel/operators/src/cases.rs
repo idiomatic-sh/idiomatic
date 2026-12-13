@@ -308,7 +308,8 @@ where
     assert_eq!(T::POINT, OperatorsPoint::Bind(name));
     assert!(T::KIND == FunctionKind::from(name));
     let registered = ScalarFunctions::new(crate::FunctionItems::all(), Recorder::default())
-        .scalar_function(name);
+        .scalar_function(name)
+        .expect("valid registration");
     assert_eq!(registered.name, name);
     assert_eq!(registered.point, T::POINT);
     let (module, _) = std::any::type_name::<T>()

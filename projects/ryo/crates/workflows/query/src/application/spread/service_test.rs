@@ -323,7 +323,6 @@ fn build_two_group_programs() -> Programs {
     let rec = Recorder::default();
     let lower = build_test_lower(&rec);
     let prepare = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

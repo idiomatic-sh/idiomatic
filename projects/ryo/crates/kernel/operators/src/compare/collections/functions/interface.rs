@@ -92,8 +92,47 @@ pub struct ScalarFunction<Owner> {
     pub(crate) point: OperatorsPoint,
 }
 
-/// Resolve a scalar through the owner's typed collection.
+/// A deterministic remapping of the closed scalar vocabulary.
+///
+/// Outside implementations can select existing operations through [`crate::FunctionItems`].
+/// The callback representation stays private. The composition root supplies clones of one
+/// configured selection to the binder, kernels and stop policy. Cloning must preserve its
+/// mapping for the worker lifetime, including any shared dependencies. Query spelling,
+/// identity and result kind are fixed by the protocol. Selecting an incompatible callback
+/// fails binding.
 pub trait ScalarSelection<Owner> {
     /// Borrow the selected item to obtain its registered operation.
     fn select(&self, function: Function) -> ScalarFunction<Owner>;
+}
+
+/// Identifies the scalar selection shared by the binder, evaluator and stop policy.
+/// The stop policy and kernels must use clones of the same configured scalar selection.
+///
+/// ```compile_fail,E0271
+/// use instrumentation::Off;
+/// use ryo_operators::{FunctionItems, KernelPrepare, RunService, ScalarFamily, StopsService};
+/// struct OtherSelection;
+/// fn mismatched<K: KernelPrepare + ScalarFamily<Selection = OtherSelection>>(kernels: K) {
+///     let stops = StopsService::new(FunctionItems::all(), Off);
+///     let _ = RunService::new(kernels, stops, Off);
+/// }
+/// ```
+pub trait ScalarFamily {
+    /// The selection type determined by the composition root.
+    type Selection;
+}
+
+/// Compile predicates during kernel preparation without exposing a public comparator.
+pub(crate) trait KernelBinding {
+    /// Bind a single predicate's right operand.
+    fn bind(
+        &self,
+        function: Function,
+        right: ryo_symbols::TextBytes<'_>,
+    ) -> Result<BoundComparison, OperatorFault>;
+    /// Bind all alternatives of a glob list.
+    fn bind_globs(
+        &self,
+        patterns: &[crate::compare::types::LiteralText],
+    ) -> Result<BoundComparison, OperatorFault>;
 }

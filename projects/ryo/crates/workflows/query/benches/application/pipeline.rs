@@ -521,8 +521,8 @@ fn admit_replay_rules(
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
     });
-    let kernels = KernelsService::new(items.clone(), functions, compare, InnerOff);
-    let prepare = PrepareService::new(items, kernels, InnerOff);
+    let kernels = KernelsService::new(items, functions, compare, InnerOff);
+    let prepare = PrepareService::new(kernels, InnerOff);
     for planned in &plan.rules {
         let worker = [WorkerRule {
             rule: planned.rule,

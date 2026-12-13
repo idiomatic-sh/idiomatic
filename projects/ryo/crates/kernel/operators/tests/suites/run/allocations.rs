@@ -281,10 +281,9 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(Off);
-    let plan =
-        preparing::PrepareService::new(ryo_operators::OperatorItems::all(), kernels.clone(), Off)
-            .prepare(&logical, &[], ops::Resources::symbols(&mut context))
-            .expect("declared allocation graph prepares cleanly");
+    let plan = preparing::PrepareService::new(kernels.clone(), Off)
+        .prepare(&logical, &[], ops::Resources::symbols(&mut context))
+        .expect("declared allocation graph prepares cleanly");
     builder::Work {
         driver: running::RunService::new(
             kernels,

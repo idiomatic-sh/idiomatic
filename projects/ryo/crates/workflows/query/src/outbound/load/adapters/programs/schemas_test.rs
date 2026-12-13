@@ -125,7 +125,6 @@ fn sample_programs() -> Programs {
         instruments: Off,
     });
     let prepare = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),
