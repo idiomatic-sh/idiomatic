@@ -370,12 +370,12 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     let lend_svc = make_test_lend_svc();
     let mut findings = FileAnswers::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
-    let mut read = |mut reader: TestReader, findings: &mut FileAnswers<TestStore>| {
+    let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
         visit_test_reader(
             &lend_svc,
             file,
             &mut scratch,
-            findings,
+            output,
             &mut sink,
             &mut reader,
         )

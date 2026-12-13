@@ -264,11 +264,10 @@ where
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let retained = core.visit_tree.take();
         let mut symbols = std::mem::take(&mut core.visit_symbols);
         let mut loan = VisitTree {
+            tree: core.visit_tree.take(),
             scratch,
-            tree: retained,
         };
         let Some(tree) = loan.tree.as_mut() else {
             self.instruments.leave(read_start, &[]);
@@ -374,10 +373,10 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
 
 /// Returns the reader's reusable tree on every exit, including unwinding.
 struct VisitTree<'a, 's, S: Tables, L, H, I> {
-    /// The scratch state used by the file consumer.
-    scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
     /// Tree borrowed by the reader until the visit ends.
     tree: Option<ryo_tree::FileTree<I>>,
+    /// The scratch state used by the file consumer.
+    scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
 }
 impl<S: Tables, L, H, I> Drop for VisitTree<'_, '_, S, L, H, I> {
     fn drop(&mut self) {
