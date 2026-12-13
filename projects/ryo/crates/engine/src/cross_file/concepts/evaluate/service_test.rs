@@ -137,9 +137,11 @@ impl RuleBudget for ConstBudget {
 fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let factory = Arc::new(Store::default());
     let svc = EvaluateService::new(
-        Arc::clone(&factory),
-        Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        crate::cross_file::concepts::evaluate::types::EvaluationSources {
+            stores: Arc::clone(&factory),
+            catalog: Arc::new(CatalogService),
+            operators: Arc::new(OperatorCatalogService::new(Off)),
+        },
         NoRun,
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Fits)),
@@ -287,9 +289,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 
     // Budget Exceeds -> RuleAnswer::Refused(FileRefusal::OverBudget)
     let svc_exceeds = EvaluateService::new(
-        Arc::clone(&stores),
-        Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        crate::cross_file::concepts::evaluate::types::EvaluationSources {
+            stores: Arc::clone(&stores),
+            catalog: Arc::new(CatalogService),
+            operators: Arc::new(OperatorCatalogService::new(Off)),
+        },
         NoRun,
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
@@ -309,9 +313,11 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = EvaluateService::new(
-        stores,
-        Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        crate::cross_file::concepts::evaluate::types::EvaluationSources {
+            stores,
+            catalog: Arc::new(CatalogService),
+            operators: Arc::new(OperatorCatalogService::new(Off)),
+        },
         NoRun,
         LocateService::new(Off),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
@@ -470,9 +476,11 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         snapshots: Arc::clone(&snapshots),
     };
     let svc = EvaluateService::new(
-        stores,
-        Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        crate::cross_file::concepts::evaluate::types::EvaluationSources {
+            stores,
+            catalog: Arc::new(CatalogService),
+            operators: Arc::new(OperatorCatalogService::new(Off)),
+        },
         NoRun,
         LocateService::new(Off),
         budget,

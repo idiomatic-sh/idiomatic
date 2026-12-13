@@ -108,7 +108,6 @@ pub(super) fn make_screen_view<'a, 'f, S, F, I>(
     lazy: Option<LazyScreenHandles<'a, 'f, S, F, I>>,
 ) -> FileInputs<'a, 'f, S, F, I>
 where
-    I: Instruments,
     S: Tables,
     F: FactAccess<I>,
 {
@@ -156,7 +155,6 @@ fn lend_tree<'a, F, I>(
     empty_tree: &'a FileTree<I>,
 ) -> &'a FileTree<I>
 where
-    I: Instruments,
     F: FactAccess<I>,
 {
     match lend {
@@ -385,12 +383,11 @@ where
 
     /// Runs the post-fill witness checks pass for one group when syntax parsing was whole,
     /// wiring lazy first-use catalog fills when a language file is lent.
-    fn run_group_checks<S, P, O, F>(
+    fn run_group_checks<S, F>(
         &self,
         empty_tree: &FileTree<E::Instruments>,
         binding_nums: &[BindingNumber],
         view_inputs: &GroupViewInputs<'_, S>,
-        ctx: &GroupScreenContext<'_, P, O>,
         lend: &mut FileLend<'_, '_, F, E::Instruments>,
         worker_group: &mut GroupWorkerState<S, E::Instruments>,
         verdicts: &mut [Verdict],
@@ -422,7 +419,7 @@ where
                         provider: LentProvider {
                             facts: &facts_cell,
                             file_words: &file_words_cell,
-                            language: ctx.language_name,
+                            language: view_inputs.language_name,
                             bounds,
                             reserved: &worker_group.reserved,
                             word_cache: &word_cache_cell,
@@ -547,11 +544,10 @@ where
                 reader_store: &core.reader_store,
             },
         );
-        let counts = self.run_group_checks::<S, P, O, F>(
+        let counts = self.run_group_checks::<S, F>(
             &core.empty_tree,
             &binding_nums,
             &checks_view,
-            ctx,
             lend,
             worker_group,
             &mut verdicts,
@@ -701,6 +697,7 @@ where
     };
     let pos_words = (!storage.position_words.is_empty()).then_some(storage.position_words);
     GroupViewInputs {
+        language_name: ctx.language_name,
         file_id: ctx.file.file,
         path: ctx.file.path,
         source: ctx.source_bytes,

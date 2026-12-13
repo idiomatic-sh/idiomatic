@@ -88,7 +88,6 @@ fn crossing_screened_absent<S, P, O, I>(
     crossing_idx: Count,
 ) -> CrossingScreen
 where
-    I: Instruments,
     S: Tables,
 {
     if partials.is_empty()
@@ -115,7 +114,6 @@ fn record_gathered_crossing<S, P, O, Loc, I>(
     muts: &mut RuleMutable<'_, S, Loc, I>,
 ) -> CarriedInput
 where
-    I: Instruments,
     S: Tables,
 {
     if let Some(FilteredCrossing {
@@ -176,7 +174,6 @@ fn resolve_rule_group<'a, 's, S, H, I>(
     groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
 ) -> Result<ResolvedRuleGroup<'a, 's, S, I>, BindingRefusal>
 where
-    I: Instruments,
     S: Tables,
 {
     let spec = shared

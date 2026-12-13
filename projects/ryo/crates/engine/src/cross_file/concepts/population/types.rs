@@ -345,3 +345,13 @@ where
     /// Per-request unread files encountered during closed population collection.
     pub unread: Vec<RequestUnread>,
 }
+
+/// Shared inputs for constructing a [`ProjectPopulationService`](super::service::ProjectPopulationService).
+pub(crate) struct PopulationSources<L, F, Cat> {
+    /// Language provider for project facts.
+    pub(crate) language: Arc<L>,
+    /// Worker table factory.
+    pub(crate) stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub(crate) catalog: Arc<Cat>,
+}

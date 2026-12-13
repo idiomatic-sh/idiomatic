@@ -27,20 +27,7 @@ pub trait Scan: ScanWorkers + Send + Sync {
         O: FileProject;
 
     /// Drives one claimed file through the worker's retained `TypedReader`.
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        reader: &mut R,
-    ) -> ScanResult
+    fn visit_file<O, R>(&self, file: ScanWorkerFile<'_, '_, Self, O>, reader: &mut R) -> ScanResult
     where
         O: FileProject,
         R: TypedReader<Instruments = Self::Instruments>;
@@ -125,3 +112,15 @@ pub trait CrossFileSink<S: Tables> {
     /// Records a manifest file's text when requested.
     fn manifest(&mut self, file: FileId, text: ManifestText);
 }
+
+/// File lent to a scan with its worker's associated types.
+pub type ScanWorkerFile<'a, 's, C, O> = WorkerFile<
+    'a,
+    's,
+    <C as ScanWorkers>::Store,
+    <C as ScanWorkers>::Locate,
+    <C as ScanWorkers>::Host,
+    <C as ScanWorkers>::Project,
+    O,
+    <C as ScanWorkers>::Instruments,
+>;

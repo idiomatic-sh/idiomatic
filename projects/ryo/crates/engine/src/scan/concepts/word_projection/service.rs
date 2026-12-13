@@ -23,7 +23,6 @@ use std::collections::BTreeMap;
 #[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
 pub(crate) fn lend_completeness<F, I>(lend: &FileLend<'_, '_, F, I>) -> LendState
 where
-    I: instrumentation::Instruments,
     F: FactAccess<I>,
 {
     match lend {

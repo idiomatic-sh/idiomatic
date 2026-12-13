@@ -120,3 +120,13 @@ where
     /// Shared answer-side word table reused across published answers.
     pub answer_words: &'a AnswerWords,
 }
+
+/// Shared inputs for constructing a [`EvaluateService`](super::service::EvaluateService).
+pub(crate) struct EvaluationSources<F, Cat, Op> {
+    /// Worker table factory.
+    pub(crate) stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub(crate) catalog: Arc<Cat>,
+    /// Operator catalog for cross-file evaluation.
+    pub(crate) operators: Arc<Op>,
+}

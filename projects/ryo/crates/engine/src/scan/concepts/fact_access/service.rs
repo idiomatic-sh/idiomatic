@@ -22,7 +22,6 @@ fn invoke_named_fill<F, W, I>(
     fillers: &mut [W],
 ) -> Vec<Result<FileRows, WalkError>>
 where
-    I: instrumentation::Instruments,
     F: FactSource<Instruments = I> + ?Sized,
     W: TableFill,
 {

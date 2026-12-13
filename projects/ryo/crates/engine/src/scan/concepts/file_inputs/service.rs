@@ -22,6 +22,7 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
     WordMatch, WordScan,
 };
+use instrumentation::Instruments;
 use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
@@ -185,7 +186,7 @@ fn validate_and_store_slot<S, F, I>(
     run_words: &mut Dictionary<I>,
 ) -> Result<(), FileRefusal>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: Tables,
     F: FactAccess<I>,
 {
@@ -252,7 +253,7 @@ pub(crate) fn fill_catalog_relation<S, F, I>(
     run_words: &mut Dictionary<I>,
 ) -> Result<(), FileRefusal>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
     S: Tables,
     F: FactAccess<I>,
 {
@@ -321,10 +322,7 @@ fn record_refusal(
     OperatorFault::Fill(FillMessage::from(refusal.to_string()))
 }
 
-impl<S: Tables, F: FactAccess<I>, I> ScreenFile for FileInputs<'_, '_, S, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<S: Tables, F: FactAccess<I>, I: Instruments> ScreenFile for FileInputs<'_, '_, S, F, I> {
     type Tree = FileTree<I>;
     type Reader<'a>
         = S::Reader<'a>
@@ -493,10 +491,7 @@ where
     }
 }
 
-impl<S: Tables, F: FactAccess<I>, I> FileInputs<'_, '_, S, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<S: Tables, F: FactAccess<I>, I: Instruments> FileInputs<'_, '_, S, F, I> {
     /// Borrows the slot for `relation` when it is not recorded as partial.
     fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
         (self.cache.coverage(relation) != RelationCoverage::Partial)
@@ -526,10 +521,7 @@ where
     }
 }
 
-impl<S: Tables, F: FactAccess<I>, I> PlanInputs<S> for FileInputs<'_, '_, S, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<S: Tables, F: FactAccess<I>, I: Instruments> PlanInputs<S> for FileInputs<'_, '_, S, F, I> {
     type Instruments = I;
     type Tree = FileTree<I>;
 
@@ -729,10 +721,7 @@ where
     }
 }
 
-impl<'f, F: FactAccess<I>, I> Resources for FileResources<'_, 'f, F, I>
-where
-    I: instrumentation::Instruments,
-{
+impl<'f, F: FactAccess<I>, I: Instruments> Resources for FileResources<'_, 'f, F, I> {
     type Instruments = I;
     type Render<'a>
         = StepRenderer<'a, 'f, F, I>
@@ -784,10 +773,7 @@ pub(crate) struct FactCacheReset<I> {
     instruments: I,
 }
 
-impl<I> FactCacheReset<I>
-where
-    I: instrumentation::Instruments,
-{
+impl<I: Instruments> FactCacheReset<I> {
     /// Bind the recorder at scan construction.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }

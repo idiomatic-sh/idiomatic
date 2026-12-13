@@ -341,9 +341,11 @@ where
 {
     /// Constructs a per-file project population service owning its collaborators.
     pub(crate) fn new(
-        language: Arc<L>,
-        stores: Arc<F>,
-        catalog: Arc<Cat>,
+        super::types::PopulationSources {
+            language,
+            stores,
+            catalog,
+        }: super::types::PopulationSources<L, F, Cat>,
         description: Desc,
         symbols: Arc<Sym>,
         projector: P,

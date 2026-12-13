@@ -257,16 +257,7 @@ where
             FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
         };
         let notes = effective_notes(&file, core.shared.state().bindings);
-        let fields = if demand.needs_fields == Presence::Present {
-            FieldRequest::Wanted
-        } else {
-            FieldRequest::Unwanted
-        };
-        let words = if demand.needs_words == Presence::Present {
-            WordRequest::Wanted
-        } else {
-            WordRequest::Unwanted
-        };
+        let (fields, words) = projection_requests(demand);
         let request = WalkRequest {
             path: file.path,
             file: file.file,
@@ -368,4 +359,19 @@ where
             core_back.visit_symbols = retained_symbols;
         }
     }
+}
+
+/// Translate rule demand into the projections requested from the language reader.
+fn projection_requests(demand: &FileDemand) -> (FieldRequest, WordRequest) {
+    let fields = if demand.needs_fields == Presence::Present {
+        FieldRequest::Wanted
+    } else {
+        FieldRequest::Unwanted
+    };
+    let words = if demand.needs_words == Presence::Present {
+        WordRequest::Wanted
+    } else {
+        WordRequest::Unwanted
+    };
+    (fields, words)
 }

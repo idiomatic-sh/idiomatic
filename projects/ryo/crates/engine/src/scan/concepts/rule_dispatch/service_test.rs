@@ -208,9 +208,11 @@ fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
 fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
     let hosts: [EmptyHost; 0] = [];
     let visit = FileVisitService::new(
-        Store::default(),
-        EmptyBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: EmptyBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,

@@ -165,9 +165,11 @@ where
 {
     /// Constructs a shard evaluation service owning its collaborators and sub-services.
     pub(crate) fn new(
-        stores: Arc<F>,
-        catalog: Arc<Cat>,
-        operators: Arc<Op>,
+        super::types::EvaluationSources {
+            stores,
+            catalog,
+            operators,
+        }: super::types::EvaluationSources<F, Cat, Op>,
         runner: R,
         locate: L,
         budget: B,

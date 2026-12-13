@@ -406,3 +406,13 @@ where
             .finish()
     }
 }
+
+/// Shared inputs for constructing a [`FileVisitService`](super::service::FileVisitService).
+pub(crate) struct FilePreparation<St, B, Sc> {
+    /// Worker table factory.
+    pub(crate) stores: St,
+    /// Rule binder for the selected language.
+    pub(crate) bind: B,
+    /// Screen builder for the bound rules.
+    pub(crate) prepare_screens: Sc,
+}

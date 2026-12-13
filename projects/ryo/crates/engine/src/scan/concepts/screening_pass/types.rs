@@ -165,6 +165,8 @@ pub(crate) struct GroupViewInputs<'a, S>
 where
     S: Tables,
 {
+    /// Language used to resolve lazy facts.
+    pub language_name: &'a LanguageName,
     /// Visited file ID.
     pub file_id: FileId,
     /// Visited repository path.

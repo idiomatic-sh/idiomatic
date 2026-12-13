@@ -197,9 +197,11 @@ where
         }: ScanParts<E>,
     ) -> Self {
         let visit = FileVisitService::new(
-            stores,
-            bind,
-            prepare_screens,
+            crate::scan::concepts::file_visit::types::FilePreparation {
+                stores,
+                bind,
+                prepare_screens,
+            },
             locate,
             catalog,
             terms,

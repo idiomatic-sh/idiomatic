@@ -169,7 +169,6 @@ fn build_eval_inputs<'a, 'f, S, F, I>(
     refusal_out: &'a RefCell<Option<FileRefusal>>,
 ) -> FileInputs<'a, 'f, S, F, I>
 where
-    I: Instruments,
     S: Tables,
     F: FactAccess<I>,
 {

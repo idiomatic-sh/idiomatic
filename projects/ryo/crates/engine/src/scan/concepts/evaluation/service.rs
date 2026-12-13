@@ -84,7 +84,6 @@ fn release_populated_tables<S, L, H, I>(
     tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
     core: &mut ScanScratchCore<'_, S, L, H, I>,
 ) where
-    I: Instruments,
     S: Tables,
 {
     for (table_key, rel_entries) in tables {
@@ -102,7 +101,6 @@ fn release_carried_tables<S, L, H, I>(
     group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
     core: &mut ScanScratchCore<'_, S, L, H, I>,
 ) where
-    I: Instruments,
     S: Tables,
 {
     for (key, batch) in group_batches {
@@ -117,7 +115,6 @@ fn release_named_tables<S, L, H, I>(
     group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     core: &mut ScanScratchCore<'_, S, L, H, I>,
 ) where
-    I: Instruments,
     S: Tables,
 {
     for (key, named_res) in group_named {
@@ -407,7 +404,6 @@ fn emit_requested_notes<S, P, O, F, I>(
     lent: Option<&LentFile<'_, F, I>>,
     sink: SinkCallback<'_, S, I>,
 ) where
-    I: Instruments,
     S: Tables,
     F: FactAccess<I>,
 {

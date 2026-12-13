@@ -168,14 +168,8 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let mut file_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
+    let mut file_words = fresh_words();
     let mut facts = CountingFacts {
         fills: 0_usize,
         rendered_text: b"rendered",
@@ -266,14 +260,8 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
 
 #[test]
 fn file_resources_renders_and_translates_by_spelling() {
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let mut file_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
+    let mut file_words = fresh_words();
     let mut facts = CountingFacts {
         fills: 0_usize,
         rendered_text: b"fmt(x)",
@@ -322,10 +310,7 @@ fn file_resources_renders_and_translates_by_spelling() {
 
 #[test]
 fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut dict = fresh_words();
     let paths = [SourcePath::from("src/main.txt")];
     let mut resources = FileResources::<NoFactSource, Off> {
         symbols: &mut dict,
@@ -367,14 +352,8 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let mut file_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
+    let mut file_words = fresh_words();
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let walk = LanguageWalkSnapshot::default();
     let rel = *CatalogService
@@ -545,10 +524,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
     let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
@@ -572,10 +548,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let (bound, base_node) = prepare_supply_tree_plan(&snapshot, &mut dict);
     let cache = FileFactCache::new(Count::from(CatalogService.all().len()));
     let hosted = BTreeMap::new();
-    let view_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let view_dict = fresh_words();
 
     let mut file_inputs = FileInputs::<_, NoFactSource, Off> {
         file: FileId::from(0_u32),
@@ -722,10 +695,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let root_kind = dict.intern(TextBytes::from(&b"root"[..]));
     let tok_kind = dict.intern(TextBytes::from(&b"ident"[..]));
@@ -748,10 +718,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let (cache, hosted, view_dict) = (
         FileFactCache::new(Count::from(CatalogService.all().len())),
         BTreeMap::new(),
-        ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(Off),
-            &FrozenDictionary::default(),
-        ),
+        fresh_words(),
     );
     let mut file_inputs = FileInputs::<_, NoFactSource, Off> {
         file: FileId::from(0_u32),
@@ -905,14 +872,8 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let mut file_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
+    let mut file_words = fresh_words();
     let mut facts = KeySensitiveFacts;
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
@@ -923,10 +884,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let view_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let view_dict = fresh_words();
 
     let mut inputs = FileInputs {
         file: FileId::from(0_u32),
@@ -1010,17 +968,11 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
-    let view_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let mut missing_inputs = FileInputs::<_, KeySensitiveFacts, Off> {
         file: FileId::from(0_u32),
@@ -1190,10 +1142,7 @@ fn build_two_rule_column_bound(
             ColumnNumber::from(0_u32),
         );
     }
-    let mut prep_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut prep_dict = fresh_words();
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
     let plan = prepare
         .prepare(&logical, &[], &mut prep_dict)
@@ -1216,15 +1165,9 @@ fn fill_two_rules_with_incoming(
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut run_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut run_words = fresh_words();
     let _reserved_zero = run_words.intern(TextBytes::from(&b"reserved_zero"[..]));
-    let mut file_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut file_words = fresh_words();
     let mut facts = ColumnAwareFacts {
         seen_demands: Vec::new(),
     };
@@ -1239,10 +1182,7 @@ fn fill_two_rules_with_incoming(
         LanguageWalkSnapshot::default(),
     );
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let view_dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let view_dict = fresh_words();
     let mut inputs = FileInputs {
         file: FileId::from(7_u32),
         path: SourcePath::from("a.src"),
@@ -1412,4 +1352,11 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
         .expect("this thread")
         .points;
     assert_eq!(points["execute.scan.reset_facts"].calls, 1);
+}
+
+fn fresh_words() -> Dictionary<Off> {
+    ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    )
 }

@@ -108,9 +108,11 @@ impl FileProject for EmptyObs {
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let factory = Arc::new(Store::default());
     let svc = ProjectPopulationService::new(
-        Arc::new(EmptyLang),
-        Arc::clone(&factory),
-        Arc::new(CatalogService),
+        crate::cross_file::concepts::population::types::PopulationSources {
+            language: Arc::new(EmptyLang),
+            stores: Arc::clone(&factory),
+            catalog: Arc::new(CatalogService),
+        },
         DescriptionService,
         Arc::new(SymbolTableService),
         ryo_relations::form::service::FormService::new(
@@ -697,9 +699,11 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
     );
     let factory = Arc::new(Store::default());
     let svc = ProjectPopulationService::new(
-        Arc::new(SingleConnLang(vec![conn])),
-        factory,
-        Arc::new(CatalogService),
+        crate::cross_file::concepts::population::types::PopulationSources {
+            language: Arc::new(SingleConnLang(vec![conn])),
+            stores: factory,
+            catalog: Arc::new(CatalogService),
+        },
         DescriptionService,
         Arc::new(SymbolTableService),
         ryo_relations::form::service::FormService::new(

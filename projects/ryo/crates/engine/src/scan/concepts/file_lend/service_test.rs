@@ -304,7 +304,7 @@ fn make_test_lend_svc() -> FileLendService<
     )
 }
 
-fn make_test_visit_svc() -> FileVisitService<
+type TestVisitService = FileVisitService<
     Store,
     StubBind,
     StubScreen,
@@ -314,11 +314,15 @@ fn make_test_visit_svc() -> FileVisitService<
     ryo_symbols::DictionaryFactory<Off>,
     ryo_tree::FileTreeFactory<Off>,
     Off,
-> {
+>;
+
+fn make_test_visit_svc() -> TestVisitService {
     FileVisitService::new(
-        Store::default(),
-        StubBind,
-        StubScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: StubBind,
+            prepare_screens: StubScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -440,7 +444,7 @@ fn visit_test_reader<R>(
     file: ScanFile<'_, StubProject, StubObserve>,
     scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
-    sink: &mut dyn FnMut(SinkEvent<'_, '_, TestStore, Off>) -> Result<(), ryo_table::TableError>,
+    sink: crate::scan::concepts::crossing_origins::types::SinkCallback<'_, TestStore, Off>,
     reader: &mut R,
 ) -> crate::scan::concepts::outcomes::types::ScanResult
 where

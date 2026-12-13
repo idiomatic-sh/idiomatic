@@ -272,9 +272,11 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 
     let recorder = RecordingInstruments::default();
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -405,9 +407,11 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     };
 
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -519,7 +523,7 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-fn counting_host_visit_service() -> FileVisitService<
+type TestVisitService = FileVisitService<
     Store,
     RefusingBind,
     EmptyScreen,
@@ -529,11 +533,15 @@ fn counting_host_visit_service() -> FileVisitService<
     ryo_symbols::DictionaryFactory<Off>,
     ryo_tree::FileTreeFactory<Off>,
     Off,
-> {
+>;
+
+fn counting_host_visit_service() -> TestVisitService {
     FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -676,9 +684,11 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         fills: AtomicUsize::new(0_usize),
     }];
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,

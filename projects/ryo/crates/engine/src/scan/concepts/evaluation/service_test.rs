@@ -490,9 +490,11 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let paths = [SourcePath::from("project.manifest")];
     let hosts: [EmptyHost; 0] = [];
     let visit = FileVisitService::new(
-        Store::default(),
-        EmptyBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: EmptyBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -648,9 +650,11 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         open_counters: OpenCounters::default(),
     };
     let visit = FileVisitService::new(
-        Store::default(),
-        EmptyBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: EmptyBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
@@ -1047,9 +1051,11 @@ fn open_two_load_scratch<'p>(
     places: &'p [BindingPlace],
 ) -> ScanScratch<'p, TestStore, LocateService<Off>, EmptyHost, (), Off> {
     let visit = FileVisitService::new(
-        Store::default(),
-        EmptyBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: EmptyBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,

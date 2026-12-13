@@ -357,7 +357,9 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     };
     let mut lend = FileLend::Lent(LentWalk::from_numbered(&mut num_file, &mut symbols));
     let lend_state = lend_completeness(&lend);
+    let lang = LanguageName::from("test".to_owned());
     let view_inputs = GroupViewInputs {
+        language_name: &lang,
         file_id: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -371,7 +373,6 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         hosted: &hosted,
         file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
-    let lang = LanguageName::from("test".to_owned());
     let lazy_rows = with_checks_view_for_test(
         &view_inputs,
         &lang,
@@ -392,17 +393,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
 
 #[test]
 fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read() {
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    );
+    let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
@@ -431,11 +422,13 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         hosted: &hosts,
     };
     let visit = FileVisitService::new(
-        Store::default(),
-        StubBind,
-        RecordingScreen {
-            contents_calls: AtomicUsize::new(0_usize),
-            checks_calls: AtomicUsize::new(0_usize),
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: StubBind,
+            prepare_screens: RecordingScreen {
+                contents_calls: AtomicUsize::new(0_usize),
+                checks_calls: AtomicUsize::new(0_usize),
+            },
         },
         LocateService::new(Off),
         CatalogService,
@@ -597,14 +590,8 @@ fn run_word_projection(
         })
         .collect();
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
-    let mut fact_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
-    let mut named_words = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut fact_words = fresh_words();
+    let mut named_words = fresh_words();
     let fields = FieldNames(Vec::new());
     let notes = Bytes::default();
     let mut facts = NoFactSource;
@@ -640,10 +627,7 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
     use crate::screen::types::NonAsciiBareWord;
     use ryo_symbols::{Lookup as _, TextId};
 
-    let mut dict = ryo_symbols::Dictionaries::layer(
-        &ryo_symbols::DictionaryFactory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let mut dict = fresh_words();
     let _absent = dict.reserve(TextBytes::from(&b""[..]));
     let known = dict.intern(TextBytes::from(&b"eval"[..]));
     let count_before = dict.count();
@@ -724,4 +708,22 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
         dict.count() > count_before,
         "Intern mode must intern unseen tokens for pattern predicates"
     );
+}
+
+fn fresh_words() -> Dictionary<Off> {
+    ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    )
+}
+
+fn empty_programs() -> Programs {
+    let mut dict = fresh_words();
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::new(),
+    )
 }

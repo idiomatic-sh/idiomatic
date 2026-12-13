@@ -298,12 +298,8 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
     }];
 
     let paths = [SourcePath::from("a.txt"), SourcePath::from("b.txt")];
-    let mut h1 = Handover::<TestStore, Off>::new(
-        &frozen,
-        AbsentWord::Known(absent_id),
-        &vocabs,
-        &DictionaryFactory::new(Off),
-    );
+    let open_handover = || worker_handover(&frozen, absent_id, &vocabs);
+    let mut h1 = open_handover();
     send_worker_file(
         &mut buf_a,
         &frozen,
@@ -319,12 +315,7 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
     );
     carry_svc.finalize_handover(&mut h1);
 
-    let mut h2 = Handover::<TestStore, Off>::new(
-        &frozen,
-        AbsentWord::Known(absent_id),
-        &vocabs,
-        &DictionaryFactory::new(Off),
-    );
+    let mut h2 = open_handover();
     send_worker_file(
         &mut buf_b,
         &frozen,
@@ -445,31 +436,17 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
     };
 
     // Schedule 1: worker 0 gets a.rs then b.rs.
-    let mut s1_w0 = Handover::<TestStore, Off>::new(
-        &frozen,
-        AbsentWord::Known(absent_id),
-        &[],
-        &DictionaryFactory::new(Off),
-    );
+    let open_handover = || worker_handover(&frozen, absent_id, &[]);
+    let mut s1_w0 = open_handover();
     write_file(&mut s1_w0, 0_u32, &[b"shared", b"zeta"]);
     write_file(&mut s1_w0, 1_u32, &[b"shared", b"alpha"]);
     carry_svc.finalize_handover(&mut s1_w0);
 
     // Schedule 2: worker 0 gets b.rs, worker 1 gets a.rs (swapped order and split workers).
-    let mut s2_w0 = Handover::<TestStore, Off>::new(
-        &frozen,
-        AbsentWord::Known(absent_id),
-        &[],
-        &DictionaryFactory::new(Off),
-    );
+    let mut s2_w0 = open_handover();
     write_file(&mut s2_w0, 1_u32, &[b"shared", b"alpha"]);
     carry_svc.finalize_handover(&mut s2_w0);
-    let mut s2_w1 = Handover::<TestStore, Off>::new(
-        &frozen,
-        AbsentWord::Known(absent_id),
-        &[],
-        &DictionaryFactory::new(Off),
-    );
+    let mut s2_w1 = open_handover();
     write_file(&mut s2_w1, 0_u32, &[b"shared", b"zeta"]);
     carry_svc.finalize_handover(&mut s2_w1);
 
@@ -852,4 +829,17 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
             crate::cross_file::constants::MSG_MISSING_FRONTIER.to_owned()
         ))
     );
+}
+
+fn worker_handover(
+    frozen: &FrozenDictionary,
+    absent_id: TextId,
+    vocabulary: &[TransferVocabulary<'_>],
+) -> Handover<TestStore, Off> {
+    Handover::new(
+        frozen,
+        AbsentWord::Known(absent_id),
+        vocabulary,
+        &DictionaryFactory::new(Off),
+    )
 }

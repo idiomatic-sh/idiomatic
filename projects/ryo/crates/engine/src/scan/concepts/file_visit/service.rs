@@ -290,10 +290,7 @@ struct GroupBindingInputs {
 fn collect_group_bindings<H, I>(
     places: &[BindingPlace],
     inputs: &ScanInputs<'_, H, I>,
-) -> GroupBindingInputs
-where
-    I: Instruments,
-{
+) -> GroupBindingInputs {
     let mut worker_rules = Vec::with_capacity(places.len());
     let mut place_to_binding = FxHashMap::default();
     let mut admitted_rules = Vec::new();
@@ -385,9 +382,11 @@ where
     /// Constructs a [`FileVisitService`] owning its call-preparation and worker-open collaborators.
     #[must_use = "Store FileVisitService inside ScanService."]
     pub(crate) fn new(
-        stores: St,
-        bind: B,
-        prepare_screens: Sc,
+        super::types::FilePreparation {
+            stores,
+            bind,
+            prepare_screens,
+        }: super::types::FilePreparation<St, B, Sc>,
         locate: L,
         catalog: Cat,
         terms: T,
@@ -965,22 +964,15 @@ where
                 .groups
                 .get(&key)
                 .map(|group| &group.dictionary);
+            let empty = || {
+                self.dictionaries
+                    .layer(&ryo_symbols::FrozenDictionary::default())
+            };
             let dictionary = if group_sources.is_empty() {
-                group_dict.map_or_else(
-                    || {
-                        self.dictionaries
-                            .layer(&ryo_symbols::FrozenDictionary::default())
-                    },
-                    |words| self.dictionaries.layer(words),
-                )
+                group_dict.map_or_else(empty, |words| self.dictionaries.layer(words))
             } else {
-                let mut base_dict = group_dict.map_or_else(
-                    || {
-                        self.dictionaries
-                            .layer(&ryo_symbols::FrozenDictionary::default())
-                    },
-                    |words| self.dictionaries.seeded(words),
-                );
+                let mut base_dict =
+                    group_dict.map_or_else(empty, |words| self.dictionaries.seeded(words));
                 let tables = fill_job_host_tables(
                     group_sources,
                     shared.state().hosted,

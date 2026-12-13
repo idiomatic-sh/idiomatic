@@ -32,10 +32,7 @@ use ryo_table::{
     WordRenumbering,
 };
 
-impl<S, I: Instruments> Handover<S, I>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments> Handover<S, I> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
     #[must_use = "Pass FileHandover from Handover::file to Scan::scan and finalize with CrossFile::receive."]
     pub(crate) fn new(
@@ -113,10 +110,7 @@ where
     }
 }
 
-impl<S, I> Drop for FileHandover<'_, S, I>
-where
-    S: Tables,
-{
+impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
     fn drop(&mut self) {
         if self.intake == IntakeState::Finalized {
             return;
@@ -254,8 +248,6 @@ pub(crate) fn source_numbers<'a, S, I, K>(
 ) -> Result<SourceNumbers<'a, S, I, K>, TableError>
 where
     S: Tables,
-    I: Instruments,
-    K: Instruments,
 {
     let mut words = FxHashMap::default();
     let dst_reasons: &[TextId] = match source.language {
@@ -287,10 +279,7 @@ where
     })
 }
 
-impl<S, I: Instruments, K: Instruments> CarryNumbers for SourceNumbers<'_, S, I, K>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments, K: Instruments> CarryNumbers for SourceNumbers<'_, S, I, K> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
@@ -334,10 +323,7 @@ where
     }
 }
 
-impl<S, I: Instruments> CrossFileSink<S> for FileHandover<'_, S, I>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments> CrossFileSink<S> for FileHandover<'_, S, I> {
     fn carry<'t, K>(
         &mut self,
         source: CarrySource<'_, K>,
@@ -673,10 +659,7 @@ pub(crate) struct CarryService<I, D> {
     instruments: I,
 }
 
-impl<I, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService<I, D>
-where
-    I: Instruments,
-{
+impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService<I, D> {
     /// Constructs a carry service instrumented with `instruments`.
     pub(crate) const fn new(instruments: I, dictionaries: D) -> Self {
         Self {

@@ -361,9 +361,11 @@ where
         let symbols = Arc::new(parts.symbols);
         let carry = CarryService::new(parts.instruments.clone(), parts.dictionaries.clone());
         let population = ProjectPopulationService::new(
-            Arc::clone(&language),
-            Arc::clone(&stores),
-            Arc::clone(&catalog),
+            crate::cross_file::concepts::population::types::PopulationSources {
+                language: Arc::clone(&language),
+                stores: Arc::clone(&stores),
+                catalog: Arc::clone(&catalog),
+            },
             parts.description,
             Arc::clone(&symbols),
             parts.projector,
@@ -384,9 +386,11 @@ where
             parts.instruments.clone(),
         );
         let evaluate = EvaluateService::new(
-            Arc::clone(&stores),
-            catalog,
-            operators,
+            crate::cross_file::concepts::evaluate::types::EvaluationSources {
+                stores: Arc::clone(&stores),
+                catalog,
+                operators,
+            },
             parts.run,
             parts.locate,
             parts.budget,

@@ -7,7 +7,10 @@ use crate::tree_text::interface::TreeText;
 use ryo_table::{ByteSpan, Count, Offset, Position};
 
 /// Supply independent reusable trees bound to the caller's instrumentation.
-pub trait FileTrees: Clone + Send + Sync + 'static {
+pub trait FileTrees: Clone + Send + Sync + 'static
+where
+    super::types::FileTree<Self::Instruments>: TreeRead,
+{
     /// Worker kit shared by the tree and its lazily built indexes.
     type Instruments: instrumentation::Instruments;
 
