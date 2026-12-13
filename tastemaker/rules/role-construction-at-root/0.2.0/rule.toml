@@ -1,11 +1,11 @@
 description = "Select implementations at composition roots and depend on their contracts in consumer types."
-why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Recognize configured constructor names and receiverless inherent methods returning Self directly. Indirect returns and external constructors require additional evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. Recognize standard conversion names, configured constructors and receiverless inherent methods returning Self directly or through owning pointers. Other indirect returns and external constructors require additional evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
 param roots: set<string>;
 param constructors: set<string>;
-let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
 let nodes = select id, kind, file from "syntax-tree" where text = "";
 let declarations = select id from nodes where kind = "impl";
 let test-impls = axis(from=tests, relation="syntax-child", direction=descendant, domain=declarations);
@@ -42,7 +42,7 @@ let expressions = select id from nodes where glob_any(kind, "{path-expr,record-e
 let uses = select l.child as id from "syntax-child" as l join expressions as r on l.parent = r.id;
 let refs = select l.occurrence as id, l.file as file, l.span as span, l.target as target from "reference" as l join uses as r on l.occurrence = r.id;
 let assoc = capture(from=refs, path="target", pattern="{*owner}::{method}", captures=["owner","method"]);
-let known = select id, file, span, owner as target from assoc where glob_any(method, $constructors);
+let known = select id, file, span, owner as target from assoc where glob_any(method, $constructors) or glob_any(method, "{from,try_from,from_str,default}");
 let lists = select l.impl as impl, r.id as id from parts as l join nodes as r on l.child = r.id where r.kind = "assoc-item-list";
 let methods = select l.impl as impl, r.child as id from lists as l join "syntax-child" as r on l.id = r.parent;
 let members = select l.impl as impl, l.id as method, r.child as id from methods as l join "syntax-child" as r on l.id = r.parent;
@@ -52,7 +52,21 @@ let receivers = select l.method as method from slots-in-list as l join nodes as 
 let result = select l.impl as impl, l.method as method, r.id as id from members as l join nodes as r on l.id = r.id where r.kind = "ret-type";
 let result-types = select l.impl as impl, l.method as method, r.child as id from result as l join "syntax-child" as r on l.id = r.parent;
 let result-paths = select l.impl as impl, l.method as method, r.child as id from result-types as l join "syntax-child" as r on l.id = r.parent;
-let builds = select l.impl as impl, l.method as method from result-paths as l join "reference" as r on l.id = r.occurrence where r.target = "Self";
+let returns = select l.impl as impl, l.method as method, l.id as id, r.file as file, r.target as target from result-paths as l join "reference" as r on l.id = r.occurrence;
+let direct-builds = select impl, method from returns where target = "Self";
+let renamed-returns = select l.id as id, r.target as target from returns as l join imports as r on l.file = r.file and l.target = r.binding;
+let plain-returns = antijoin(left=returns, right=renamed-returns, left-on=["id"], right-on=["id"]);
+let direct-returns = select id, target from plain-returns;
+let resolved-returns = union(left=direct-returns, right=renamed-returns);
+let pointers = select id from resolved-returns where glob_any(target, "{Arc,Box,Rc,*::Arc,*::Box,*::Rc}");
+let segments = select l.id as path, r.child as id from pointers as l join "syntax-child" as r on l.id = r.parent;
+let arguments = select l.path as path, r.child as id from segments as l join "syntax-child" as r on l.id = r.parent;
+let args = select l.path as path, r.child as id from arguments as l join "syntax-child" as r on l.id = r.parent;
+let inner-types = select l.path as path, r.child as id from args as l join "syntax-child" as r on l.id = r.parent;
+let inner-paths = select l.path as path, r.child as id from inner-types as l join "syntax-child" as r on l.id = r.parent;
+let wrapped = select l.path as id from inner-paths as l join "reference" as r on l.id = r.occurrence where r.target = "Self";
+let wrapped-builds = select l.impl as impl, l.method as method from returns as l join wrapped as r on l.id = r.id;
+let builds = union(left=direct-builds, right=wrapped-builds);
 let associated = antijoin(left=builds, right=receivers, left-on=["method"], right-on=["method"]);
 let trait-owners = select impl from earlier;
 let builders = antijoin(left=associated, right=trait-owners, left-on=["impl"], right-on=["impl"]);
@@ -64,23 +78,13 @@ let written-owners = union(left=direct-owners, right=renamed-owners);
 let named-owners = replace(from=written-owners, text="target", pattern="^.*::", replacement="", output="leaf");
 let discovered-calls = select l.id as id, l.file as file, l.span as span, l.target as target from named-owners as l join factory-names as r on l.leaf = r.leaf and l.method = r.method;
 let calls = union(left=known, right=discovered-calls);
-let default-paths = select id from refs where glob_any(target, "{Default::default,*::Default::default}");
-let default-exprs = select l.parent as id from "syntax-child" as l join default-paths as r on l.child = r.id;
-let default-calls = select l.parent as id from "syntax-child" as l join default-exprs as r on l.child = r.id;
-let initializers = select l.parent as id from "syntax-child" as l join default-calls as r on l.child = r.id;
-let assignments = select l.id as id from initializers as l join "syntax-tree" as r on l.id = r.id where r.kind = "let-stmt";
-let type-refs = select occurrence as id, file, span, target from "reference";
-let annotation-nodes = select l.child as id from "syntax-child" as l join assignments as r on l.parent = r.id;
-let annotation-types = select l.id as id from annotation-nodes as l join "syntax-tree" as r on l.id = r.id where r.kind = "path-type";
-let annotations = select l.child as related from "syntax-child" as l join annotation-types as r on l.parent = r.id;
-let inferred = select r.id as id, r.file as file, r.span as span, r.target as target from annotations as l join type-refs as r on l.related = r.id;
-let concrete-paths = union(left=refs, right=calls);
-let values = union(left=concrete-paths, right=inferred);
+let values = union(left=refs, right=calls);
 let aliases = select l.id as id, l.file as file, l.span as span, r.target as target from values as l join imports as r on l.file = r.file and l.target = r.binding;
 let original = antijoin(left=values, right=aliases, left-on=["id"], right-on=["id"]);
 let concrete = union(left=original, right=aliases);
 let leaves = replace(from=concrete, text="target", pattern="^.*::", replacement="", output="leaf");
 let constructed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let type-refs = select occurrence as id, file, span, target from "reference";
 let type-paths = select l.child as id from "syntax-child" as l join nodes as r on l.parent = r.id where r.kind = "path-type" and not glob_any(r.file, $roots);
 let written-types = select l.id as id, r.file as file, r.span as span, r.target as target from type-paths as l join type-refs as r on l.id = r.id;
 let imported-types = select l.id as id, l.file as file, l.span as span, r.target as target from written-types as l join imports as r on l.file = r.file and l.target = r.binding;
@@ -96,7 +100,7 @@ let type-names = replace(from=nominal, text="target", pattern="^.*::", replaceme
 let named = select id, file, span, leaf from type-names where glob_any(leaf, "{?*Service,?*Adapter,?*UseCaseImpl}");
 let discovered = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join selected as r on l.leaf = r.leaf;
 let dependencies = union(left=named, right=discovered);
-let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param}");
+let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param,let-stmt,type-arg,type-anchor,cast-expr}");
 let exposed = axis(from=dependencies, relation="syntax-child", direction=ancestor, domain=slots);
 let typed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from dependencies as l join exposed as r on l.id = r.id;
 let candidates = union(left=constructed, right=typed);
@@ -292,3 +296,111 @@ fn run() {
 }
 '''
 then.findings = [{ path = "crates/client/src/service.rs", line = 3 }]
+
+[[scenarios]]
+id = "conversion-selection"
+scenario = "Standard conversions, explicit destination types and qualified calls can all select a provider."
+given.files.'crates/provider/src/service.rs' = '''
+impl ChannelPort for Beacon {}
+impl From<Settings> for Beacon { fn from(settings: Settings) -> Self { Self(settings) } }
+impl TryFrom<Row> for Beacon { fn try_from(row: Row) -> Result<Self, Error> { todo!() } }
+impl FromStr for Beacon { fn from_str(text: &str) -> Result<Self, Error> { todo!() } }
+'''
+given.files.'crates/client/src/service.rs' = '''
+use provider::Beacon as Signal;
+fn run() {
+    let _ = Signal::from(settings);
+    let _ = provider::Beacon::try_from(row);
+    let _ = Beacon::from_str(text);
+    let channel: Signal = settings.into();
+    let other: Result<provider::Beacon, _> = row.try_into();
+    let writer: DiskAdapter = settings.into();
+    let _ = <Signal as From<_>>::from(settings);
+    consume(text.parse::<Signal>());
+    consume(Into::<provider::Beacon>::into(settings));
+    consume(ptr as *const Signal);
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 8 },
+  { path = "crates/client/src/service.rs", line = 9 },
+  { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 11 },
+  { path = "crates/client/src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "conversion-data"
+scenario = "Keep generic runtime values, passive conversions and root wiring available."
+given.files.'crates/provider/src/adapter.rs' = '''
+impl ChannelPort for Beacon {}
+impl From<Settings> for Beacon { fn from(settings: Settings) -> Self { Beacon(settings) } }
+impl From<Row> for Frame { fn from(row: Row) -> Self { Frame(row) } }
+'''
+given.files.'crates/client/src/service.rs' = '''
+fn read<T: From<Row>>(row: Row) {
+    let data: T = row.into();
+    consume(Frame::from(row));
+    consume(Into::<T>::into(row));
+    consume(ptr as *const T);
+}
+'''
+given.files.'crates/edge/src/composition.rs' = '''
+fn build() {
+    let channel: Beacon = settings.into();
+    consume(Beacon::from(settings));
+    consume(Into::<Beacon>::into(settings));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "wrapped-constructors"
+scenario = "An owning pointer can carry a newly selected implementation. Receiver methods still operate on the injected instance."
+given.files.'crates/provider/src/service.rs' = '''
+impl ChannelPort for Beacon {}
+use std::rc::Rc as Local;
+impl Beacon {
+    fn shared() -> std::sync::Arc<Self> { todo!() }
+    fn owned() -> Box<Self> { todo!() }
+    fn duplicate(&self) -> Box<Self> { todo!() }
+    fn local() -> Local<Self> { todo!() }
+    fn marker() -> Box<PhantomData<Self>> { todo!() }
+}
+'''
+given.files.'crates/client/src/service.rs' = '''
+fn run() {
+    consume(Beacon::shared());
+    consume(Beacon::owned());
+    consume(Beacon::duplicate(&channel));
+    consume(Beacon::local());
+    consume(Beacon::marker());
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "conditional-selections"
+scenario = "A required test predicate excludes declarations and calls. Optional test branches remain production."
+given.files.'crates/provider/src/service.rs' = '''
+impl ChannelPort for Beacon {}
+#[cfg(all(not(miri), test))]
+impl ChannelPort for Sample {}
+'''
+given.files.'crates/client/src/service.rs' = '''
+#[cfg(all(not(miri), test))]
+fn check() { Beacon::new(); }
+fn read() { Sample::new(); }
+#[cfg(all(not(miri), any(test, feature = "live")))]
+fn live() { Beacon::new(); }
+'''
+then.findings = [{ path = "crates/client/src/service.rs", line = 5 }]
