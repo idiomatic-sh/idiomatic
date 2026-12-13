@@ -83,3 +83,20 @@ fn ordinary_observers_run_a_leaf_once_without_opening_a_span() {
     assert_eq!(calls, 1);
     assert!(observer.0.lock().unwrap().is_empty());
 }
+
+#[test]
+fn ordinary_observers_record_a_dispatched_component_with_its_counts() {
+    let observer = Witness::default();
+    let counts = [MeasurementCount {
+        name: CountName::from("rows"),
+        value: 7.into(),
+    }];
+    let mut calls = 0;
+    let answer = observer.measure_component(PointName::from("fill"), &counts, || {
+        calls += 1;
+        42
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(answer, 42);
+    assert_eq!(*observer.0.lock().unwrap(), [counts]);
+}

@@ -246,6 +246,6 @@ fn reads_and_skipped_over_linked_languages() {
 
 #[test]
 fn default_languages_have_no_providers() {
-    let languages = Languages::<instrumentation::Off>::default();
+    let languages = Languages::<Off>::default();
     assert!(languages.0.is_empty());
 }
