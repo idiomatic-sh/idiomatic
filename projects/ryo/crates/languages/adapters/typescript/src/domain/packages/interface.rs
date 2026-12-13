@@ -13,7 +13,10 @@ pub(crate) trait ManifestSymbols {
 }
 
 /// Pure operations over TypeScript package manifests and repository files.
-pub(crate) trait Packages: PackageLocations {
+pub(crate) trait Packages: PackageLocations + CombineDeclarations {
+    /// Use the same project dictionary for package names and other manifest spellings.
+    fn symbols(&self) -> &impl ManifestSymbols;
+
     /// The project operation bound to its root-selected collaborators.
     type Assembler: AssemblePackages;
     /// Bind the declarations and the kit for package assembly.

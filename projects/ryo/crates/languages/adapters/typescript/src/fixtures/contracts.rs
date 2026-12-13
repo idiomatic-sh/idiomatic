@@ -1,10 +1,8 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::QuietReaders;
 use crate::domain::manifests::interface::ProjectRows;
-
-/// Root-selected readers in the quiet project fixture.
-pub(crate) type QuietReaders = crate::ProjectReaders<QuietKit, ryo_language::SymbolTableService>;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Builds the concrete `WalkUseCase` over TypeScript's real ports and quiet instruments.

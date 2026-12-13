@@ -4,7 +4,7 @@ use crate::domain::links::types::Linked;
 use crate::domain::manifests::interface::{ProjectRows, RowReaders};
 
 /// Answers the `analyzed-source` rows of the repository's TypeScript manifests and files.
-pub(crate) struct AnalyzedSourceItem<R>(pub(crate) core::marker::PhantomData<fn() -> R>);
+pub(crate) struct AnalyzedSourceItem<R>(pub(crate) core::marker::PhantomData<R>);
 
 // Every file the parse noted is examined whole: an import it writes that names no file is the doubt of `source_dependency`.
 ryo_language::reads! {

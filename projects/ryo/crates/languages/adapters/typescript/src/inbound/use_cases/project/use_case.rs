@@ -10,7 +10,7 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{LinksDemand, Manifests, ProjectRows, RowReaders};
+use crate::domain::manifests::interface::{LinksDemand, Manifests, ProjectRows};
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
@@ -39,9 +39,7 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F, A> {
-    /// Manifest row operations selected at composition.
-    pub(crate) rows: A,
+pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
     /// Classifies files from the registered manifest basenames.
     pub(crate) files: F,
     /// Select whether project resolution must link source imports.
@@ -76,8 +74,8 @@ impl<I, Ports> ProjectContract<I, Ports> {
     }
 }
 
-impl<I, R, N, M, P, C, L, X, F, A> ProjectUseCase
-    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F, A>>
+impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
+    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
 where
     I: ryo_language::Instruments,
     R: ManifestReaders,
@@ -88,9 +86,8 @@ where
     L: ResolveLinks + Send + Sync,
     X: ProjectContext + Send + Sync,
     F: Files + Send + Sync,
-    A: RowReaders + Clone,
 {
-    type Derived = ProjectRows<A>;
+    type Derived = ProjectRows<M::Readers>;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -168,10 +165,7 @@ where
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            derived: ProjectRows {
-                linked: derived,
-                readers: self.ports.rows.clone(),
-            },
+            derived: self.ports.manifests.rows(derived),
         })
     }
 

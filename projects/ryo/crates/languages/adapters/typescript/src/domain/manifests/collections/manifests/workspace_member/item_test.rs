@@ -14,7 +14,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value(true),
 }];
 fn subject(files: Input) -> Value {
-    let (written, _) = read::<WorkspaceMemberItem<crate::fixtures::contracts::QuietReaders>>(files);
+    let (written, _) = read::<WorkspaceMemberItem<crate::QuietReaders>>(files);
     written.partial == 0
         && written
             .rows
@@ -27,7 +27,7 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &WorkspaceMemberItem::<crate::fixtures::contracts::QuietReaders>(core::marker::PhantomData),
+        &WorkspaceMemberItem::<crate::QuietReaders>(core::marker::PhantomData),
         ryo_language::Relation::WorkspaceMember,
         &["3 contains 2"],
         &[],

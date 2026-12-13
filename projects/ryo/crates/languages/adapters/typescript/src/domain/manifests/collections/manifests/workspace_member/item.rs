@@ -5,7 +5,7 @@ use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::types::PackageProjection;
 
 /// Answers the `workspace-member` rows of the repository's TypeScript manifests and files.
-pub(crate) struct WorkspaceMemberItem<R>(pub(crate) core::marker::PhantomData<fn() -> R>);
+pub(crate) struct WorkspaceMemberItem<R>(pub(crate) core::marker::PhantomData<R>);
 
 ryo_language::reads! {
     WorkspaceMemberItem<R: RowReaders> => ryo_language::WorkspaceMember, manifests(ProjectRows<R>) |input, _symbols|

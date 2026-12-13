@@ -417,8 +417,11 @@ type ProjectReaders<I, T> = RowParts<
     PackagesService<I, T>,
     CatalogsService<I, PackagesService<I, T>, RequirementReader<PackagesService<I, T>>>,
     LinksService<I, PackagesService<I, T>>,
-    T,
 >;
+
+/// Reader choices for the provider's test worker.
+#[cfg(test)]
+type QuietReaders = ProjectReaders<fixtures::contract::QuietKit, ryo_language::SymbolTableService>;
 
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
 fn build_project<I, T>(
@@ -429,37 +432,36 @@ fn build_project<I, T>(
     ProjectPorts<
         impl ManifestReaders,
         impl outbound::notes::interface::NotesPort,
-        impl domain::manifests::interface::Manifests,
+        impl domain::manifests::interface::Manifests<Readers = ProjectReaders<I, T>>,
         impl domain::packages::interface::AssemblePackages,
         impl domain::catalogs::interface::ResolveCatalogs,
         impl domain::links::interface::ResolveLinks,
         impl ryo_language::ProjectContext,
         impl ryo_language::Files,
-        ProjectReaders<I, T>,
     >,
 >
 where
     I: Instruments,
     T: domain::packages::interface::ManifestSymbols + Clone + Send + Sync + 'static,
 {
-    let packages = PackagesService::new(instruments.clone(), symbols.clone());
+    let packages = PackagesService::new(instruments.clone(), symbols);
     let requirements = RequirementReader {
         packages: packages.clone(),
     };
-    let catalogs =
-        CatalogsService::new(instruments.clone(), packages.clone(), requirements.clone());
+    let catalogs = CatalogsService::new(instruments.clone(), packages.clone(), requirements);
     let links = LinksService::new(instruments.clone(), packages.clone());
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             files: ryo_language::FilesService::new(instruments.clone()),
-            manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-            rows: RowParts {
-                symbols,
-                packages: packages.clone(),
-                catalogs: catalogs.clone(),
-                links: links.clone(),
-            },
+            manifests: domain::manifests::service::ManifestsService::new(
+                instruments.clone(),
+                RowParts {
+                    packages: packages.clone(),
+                    catalogs: catalogs.clone(),
+                    links: links.clone(),
+                },
+            ),
             packages: packages.assembler(),
             catalogs: catalogs.clone().into_resolver(),
             links: links.into_resolver(),
@@ -469,7 +471,7 @@ where
                     instruments.clone(),
                     packages.clone(),
                     catalogs.clone(),
-                    requirements,
+                    catalogs.requirements().clone(),
                 ),
                 pnpm: pnpm(instruments.clone(), packages.clone(), catalogs.clone()),
                 bun: bun(instruments.clone(), catalogs),

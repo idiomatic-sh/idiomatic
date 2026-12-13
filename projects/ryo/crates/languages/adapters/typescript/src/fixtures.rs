@@ -127,3 +127,22 @@ pub(crate) fn catalogs() -> impl crate::domain::catalogs::interface::Catalogs + 
         },
     )
 }
+
+/// The manifest projections and demand policy of the quiet provider.
+pub(crate) fn manifests()
+-> crate::domain::manifests::service::ManifestsService<contract::QuietKit, crate::QuietReaders> {
+    crate::domain::manifests::service::ManifestsService::new(
+        contract::QuietKit,
+        crate::domain::manifests::interface::RowParts {
+            packages: packages(),
+            catalogs: crate::domain::catalogs::service::CatalogsService::new(
+                contract::QuietKit,
+                packages(),
+                crate::domain::catalogs::types::RequirementReader {
+                    packages: packages(),
+                },
+            ),
+            links: crate::domain::links::service::LinksService::new(contract::QuietKit, packages()),
+        },
+    )
+}

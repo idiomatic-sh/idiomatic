@@ -7,7 +7,7 @@ use crate::domain::packages::interface::ManifestSymbols as _;
 use ryo_language::NameText;
 
 /// Answers the `source-dependency` rows of the repository's TypeScript manifests and files.
-pub(crate) struct SourceDependencyItem<R>(pub(crate) core::marker::PhantomData<fn() -> R>);
+pub(crate) struct SourceDependencyItem<R>(pub(crate) core::marker::PhantomData<R>);
 
 // The files are linked from the imports the parse noted of each and the project configurations the manifests declared. An import that
 // names a file of the repository no file is makes the relation read in part at its file; a package, of the repository or outside it,

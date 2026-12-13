@@ -8,6 +8,11 @@ use std::collections::BTreeMap;
 
 /// Operations over npm/pnpm/Bun dependency specs and workspace catalogs.
 pub(crate) trait Catalogs {
+    /// A direct dependency and its catalog entry share the same parsing rules.
+    type Requirements: ReadRequirements;
+    /// Borrow the policy used for both direct entries and catalog expansion.
+    fn requirements(&self) -> &Self::Requirements;
+
     /// The project operation bound to its root-selected collaborators.
     type Resolver: ResolveCatalogs;
     /// Take the resolver bound at composition.

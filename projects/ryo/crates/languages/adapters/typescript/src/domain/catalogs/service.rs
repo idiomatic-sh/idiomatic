@@ -101,6 +101,11 @@ fn spec_of<'a>(
 impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> Catalogs
     for CatalogsService<I, P, R>
 {
+    type Requirements = R;
+    fn requirements(&self) -> &Self::Requirements {
+        &self.resolver.requirements
+    }
+
     type Resolver = CatalogResolver<I, P, R>;
     fn into_resolver(self) -> Self::Resolver {
         self.resolver

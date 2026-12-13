@@ -1,23 +1,36 @@
 //! Implementation of `Manifests` for TypeScript project demand classification.
 
-use super::interface::{LinksDemand, Manifests};
+use super::interface::{LinksDemand, Manifests, ProjectRows, RowReaders};
 use ryo_language::Relation;
 
 /// Select project phases with the instruments chosen at provider composition.
 #[derive(Debug)]
-pub(crate) struct ManifestsService<I> {
+pub(crate) struct ManifestsService<I, R> {
     /// The same worker kit used by the project resolver.
     instruments: I,
+    /// Project policies used by all requested manifest projections.
+    readers: R,
 }
 
-impl<I: ryo_language::Instruments> ManifestsService<I> {
+impl<I: ryo_language::Instruments, R: RowReaders + Clone> ManifestsService<I, R> {
     /// Bind link demand classification to this provider.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: I, readers: R) -> Self {
+        Self {
+            instruments,
+            readers,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Manifests for ManifestsService<I> {
+impl<I: ryo_language::Instruments, R: RowReaders + Clone> Manifests for ManifestsService<I, R> {
+    type Readers = R;
+    fn rows(&self, linked: crate::domain::links::types::Linked) -> ProjectRows<Self::Readers> {
+        ProjectRows {
+            linked,
+            readers: self.readers.clone(),
+        }
+    }
+
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
         let start = self
             .instruments

@@ -2,11 +2,11 @@
 //! and npm and Yarn workspaces unchanged, each with the control that shows what the case rests on.
 
 use super::interface::Catalogs as _;
+use crate::QuietReaders;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::fixtures::contracts::QuietReaders;
 use crate::fixtures::projects::{read, shown};
 use crate::fixtures::workspaces::{
     BUN_NO_CATALOG, BUN_TOP_LEVEL_CATALOGS, BUN_WORKSPACES_CATALOG, MEMBER_OVERRIDES,

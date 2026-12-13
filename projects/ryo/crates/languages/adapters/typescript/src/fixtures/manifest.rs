@@ -1,7 +1,7 @@
 //! Request each relation alone for a linked workspace and a refused manifest with an unresolved import.
 use super::projects::{read_requested, shown};
+use crate::QuietReaders;
 use crate::domain::manifests::interface::ProjectRows;
-use crate::fixtures::contracts::QuietReaders;
 use ryo_language::{CatalogMembership, ManifestItem, Missing, Relation, RelationsItem, Symbols};
 
 /// The sorted file IDs are app.ts (0), lib/index.ts (1), lib/package.json (2) and package.json (3).

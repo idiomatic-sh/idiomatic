@@ -7,7 +7,7 @@ use crate::domain::packages::types::{Dependency, PackageProjection};
 use ryo_language::NameText;
 
 /// Answers the `package-dependency` rows of the repository's TypeScript manifests and files.
-pub(crate) struct PackageDependencyItem<R>(pub(crate) core::marker::PhantomData<fn() -> R>);
+pub(crate) struct PackageDependencyItem<R>(pub(crate) core::marker::PhantomData<R>);
 
 ryo_language::reads! {
     PackageDependencyItem<R: RowReaders> => ryo_language::PackageDependency, manifests(ProjectRows<R>) |input, symbols|

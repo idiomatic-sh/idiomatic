@@ -13,6 +13,11 @@ pub(crate) enum LinksDemand {
 
 /// Interface classifying manifest-level demand for TypeScript project resolution.
 pub(crate) trait Manifests {
+    /// Manifest projections selected for the project.
+    type Readers: RowReaders;
+    /// Bind the linked facts to this project's readers for the requested rows.
+    fn rows(&self, linked: crate::domain::links::types::Linked) -> ProjectRows<Self::Readers>;
+
     /// Answers whether `wanted` requires decoding and linking per-file import notes.
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
 }
@@ -39,9 +44,7 @@ pub(crate) trait RowReaders: Send + Sync + 'static {
 
 /// Typed reader parts bound once at project composition.
 #[derive(Clone)]
-pub(crate) struct RowParts<P, C, L, T> {
-    /// Derived spellings.
-    pub(crate) symbols: T,
+pub(crate) struct RowParts<P, C, L> {
     /// Package projections.
     pub(crate) packages: P,
     /// Dependency specification policy.
@@ -49,15 +52,14 @@ pub(crate) struct RowParts<P, C, L, T> {
     /// Source link projections.
     pub(crate) links: L,
 }
-impl<P, C, L, T> RowReaders for RowParts<P, C, L, T>
+impl<P, C, L> RowReaders for RowParts<P, C, L>
 where
-    T: crate::domain::packages::interface::ManifestSymbols + Send + Sync + 'static,
     P: crate::domain::packages::interface::Packages + Send + Sync + 'static,
     C: crate::domain::catalogs::interface::Catalogs + Send + Sync + 'static,
     L: crate::domain::links::interface::Links + Send + Sync + 'static,
 {
     fn symbols(&self) -> &impl crate::domain::packages::interface::ManifestSymbols {
-        &self.symbols
+        self.packages.symbols()
     }
     fn packages(&self) -> &impl crate::domain::packages::interface::Packages {
         &self.packages

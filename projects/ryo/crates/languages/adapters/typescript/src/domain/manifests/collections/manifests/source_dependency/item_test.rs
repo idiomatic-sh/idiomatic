@@ -41,8 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) =
-        read::<SourceDependencyItem<crate::fixtures::contracts::QuietReaders>>(files);
+    let (written, symbols) = read::<SourceDependencyItem<crate::QuietReaders>>(files);
     let rows: Vec<Link> = written
         .rows
         .iter()
@@ -63,9 +62,7 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &SourceDependencyItem::<crate::fixtures::contracts::QuietReaders>(
-            core::marker::PhantomData,
-        ),
+        &SourceDependencyItem::<crate::QuietReaders>(core::marker::PhantomData),
         ryo_language::Relation::SourceDependency,
         &["0 > 1 at 0..21 as import'./lib/index';"],
         &[],

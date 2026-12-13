@@ -171,8 +171,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((files, expected): Input) -> Value {
-    let (written, symbols) =
-        read::<PackageDependencyItem<crate::fixtures::contracts::QuietReaders>>(files);
+    let (written, symbols) = read::<PackageDependencyItem<crate::QuietReaders>>(files);
     let rows = written
         .rows
         .iter()
@@ -211,9 +210,7 @@ fn subject((files, expected): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &PackageDependencyItem::<crate::fixtures::contracts::QuietReaders>(
-            core::marker::PhantomData,
-        ),
+        &PackageDependencyItem::<crate::QuietReaders>(core::marker::PhantomData),
         ryo_language::Relation::PackageDependency,
         &[
             "3 > 2 Normal Required Workspace Lowered [\"lib\", \"lib\", \"\", \"workspace:*\", \"\", \"\", \"\", \"\", \"\", \"\"]",

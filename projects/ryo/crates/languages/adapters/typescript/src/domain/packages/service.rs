@@ -76,6 +76,10 @@ impl<I: ryo_language::Instruments, T: ManifestSymbols> PackageLocations for Pack
 }
 
 impl<I: ryo_language::Instruments, T: ManifestSymbols + Clone> Packages for PackagesService<I, T> {
+    fn symbols(&self) -> &impl ManifestSymbols {
+        &self.symbols
+    }
+
     type Assembler = PackageAssembler<I, Self>;
     fn assembler(&self) -> Self::Assembler {
         PackageAssembler {

@@ -2,8 +2,8 @@
 
 use super::contract::QuietKit;
 use super::contracts;
+use crate::QuietReaders;
 use crate::domain::manifests::interface::ProjectRows;
-use crate::fixtures::contracts::QuietReaders;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,

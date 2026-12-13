@@ -66,30 +66,14 @@ pub(crate) fn fake_project(
     reader: ManifestReadingFake,
     files: impl ryo_language::Files + Send + Sync + 'static,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::manifests::interface::ProjectRows<
-        crate::fixtures::contracts::QuietReaders,
-    >,
+    Derived = crate::domain::manifests::interface::ProjectRows<crate::QuietReaders>,
     PerFile = ryo_language::NoPerFileProject,
 > {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
-            rows: crate::domain::manifests::interface::RowParts {
-                symbols: ryo_language::SymbolTableService,
-                packages: packages(),
-                catalogs: crate::domain::catalogs::service::CatalogsService::new(
-                    crate::fixtures::contract::QuietKit,
-                    packages(),
-                    RequirementReader {
-                        packages: packages(),
-                    },
-                ),
-                links: LinksService::new(crate::fixtures::contract::QuietKit, packages()),
-            },
             files,
-            manifests: crate::domain::manifests::service::ManifestsService::new(
-                crate::fixtures::contract::QuietKit,
-            ),
+            manifests: crate::fixtures::manifests(),
             packages: PackageAssembler {
                 declarations: packages(),
                 instruments: crate::fixtures::contract::QuietKit,

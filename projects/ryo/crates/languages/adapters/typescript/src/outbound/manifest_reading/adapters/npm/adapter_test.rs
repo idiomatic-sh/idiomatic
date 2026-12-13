@@ -1,7 +1,7 @@
 //! The npm adapter runs the manifest reading port's shared cases.
 use super::adapter::ManifestReadingNpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::catalogs::interface::{ReadRequirements, ResolveCatalogs as _};
+use crate::domain::catalogs::interface::{Catalogs as _, ReadRequirements, ResolveCatalogs as _};
 use crate::domain::packages::types::{
     Binding, Containment, Directory, ManifestPath, Package, PackageName, PackageSet,
     RepositoryPath, Requirement, Spec, Version,
@@ -33,6 +33,7 @@ impl<R: ReadRequirements> ReadRequirements for PinnedRequirements<R> {
 }
 
 /// Treat a separate configuration directory as part of this workspace.
+#[derive(Clone)]
 struct SharedCatalog;
 impl crate::domain::packages::interface::PackageLocations for SharedCatalog {
     fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
@@ -96,11 +97,16 @@ fn succeeds() {
         let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
             packages: crate::fixtures::packages(),
         });
+        let catalogs = crate::domain::catalogs::service::CatalogsService::new(
+            crate::fixtures::contract::QuietKit,
+            SharedCatalog,
+            requirements,
+        );
         let linked = ManifestReadingNpmAdapter::new(
             crate::fixtures::contract::QuietKit,
             crate::fixtures::packages(),
-            crate::fixtures::catalogs(),
-            requirements.clone(),
+            catalogs.clone(),
+            catalogs.requirements().clone(),
         );
         let manifest = ManifestFile {
             path: FilePath::from("package.json".to_owned()),
@@ -153,11 +159,7 @@ fn succeeds() {
             ],
             refused: Vec::new(),
         };
-        let resolver = crate::domain::catalogs::types::CatalogResolver {
-            requirements,
-            instruments: crate::fixtures::contract::QuietKit,
-            packages: SharedCatalog,
-        };
+        let resolver = catalogs.into_resolver();
         let rejected = resolver.resolved(&mut packages);
         assert!(rejected.is_empty(), "{rejected:?}");
         let dependency = packages

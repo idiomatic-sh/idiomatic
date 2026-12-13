@@ -10,7 +10,7 @@ use crate::domain::packages::types::{Diagnosed, Stage};
 use ryo_language::{ByteSpan, NameText, Offset};
 
 /// Answers the `manifest-diagnostic` rows of the repository's manifests.
-pub(crate) struct ManifestDiagnosticItem<R>(pub(crate) core::marker::PhantomData<fn() -> R>);
+pub(crate) struct ManifestDiagnosticItem<R>(pub(crate) core::marker::PhantomData<R>);
 
 // The reader says a refusal as text, with no place in it a byte span could be made of, so the row is at the origin of the file.
 ryo_language::reads! {
