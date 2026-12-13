@@ -227,13 +227,8 @@ fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
-        Given::KindCount => {
-            if kind_count_of(&instance) == 32 && kinds().count() == 32 {
-                Ok("32")
-            } else {
-                Ok("mismatch")
-            }
-        }
+        Given::KindCount if kind_count_of(&instance) == 32 && kinds().count() == 32 => Ok("32"),
+        Given::KindCount => Ok("mismatch"),
         Given::Spells => {
             let tok = spells_for(&instance, kind_bits(Kind::Token(Token::UnquotedKey)));
             let err = spells_for(&instance, kind_bits(Kind::Extra(Extra::Error)));

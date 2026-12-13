@@ -305,7 +305,7 @@ struct ReuseBuffers {
 }
 impl ReuseBuffers {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: impl ryo_language::FileTrees<Instruments = super::QuietKit>) -> Self {
+    fn new(trees: &impl ryo_language::FileTrees<Instruments = super::QuietKit>) -> Self {
         Self {
             tree: trees.empty(),
             symbols: Symbols::default(),
@@ -697,7 +697,7 @@ fn a_second_files_fill_allocates_no_column(
     let second_source = rich_python(32);
 
     let mut reader = walk.open();
-    let mut bufs = ReuseBuffers::new(ryo_language::FileTreeFactory::new(super::QuietKit));
+    let mut bufs = ReuseBuffers::new(&ryo_language::FileTreeFactory::new(super::QuietKit));
 
     check_catalog_column_reuse(
         &mut *reader,

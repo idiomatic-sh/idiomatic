@@ -123,7 +123,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((source, timing): Input) -> Value {
     let mut schedule = BindingSchedule::default();
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
         source,

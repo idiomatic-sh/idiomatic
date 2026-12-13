@@ -148,7 +148,7 @@ struct WalkState {
 }
 impl WalkState {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
+    fn new(trees: &impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
         Self {
             tree: trees.empty(),
             symbols: Symbols::default(),
@@ -217,7 +217,7 @@ fn timed(
     demands: &[RelationDemand],
     text: &str,
 ) -> std::time::Duration {
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     std::iter::repeat_with(|| {
         let started = std::time::Instant::now();
         let rows = read(reader, demands, &mut state, "generated.py", text);
@@ -266,7 +266,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "generated.py", &text);
         std::hint::black_box(rows)
@@ -386,7 +386,7 @@ fn pinned_allocation_corpus(bencher: divan::Bencher<'_, '_>) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "bindings.py", &text);
         std::hint::black_box(rows)

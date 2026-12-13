@@ -162,7 +162,7 @@ struct ReuseBuffers {
 }
 impl ReuseBuffers {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
+    fn new(trees: &impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
         Self {
             tree: trees.empty(),
             symbols: Symbols::default(),
@@ -390,7 +390,7 @@ fn a_second_files_fill_allocates_no_column(
     let syntax_err_second = "function a( { function b( {";
 
     let mut reader = walk.open();
-    let mut bufs = ReuseBuffers::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut bufs = ReuseBuffers::new(&ryo_language::FileTreeFactory::new(QuietKit));
 
     for &rel in &answered {
         let (warm, first, second) = if rel == Relation::SyntaxError {

@@ -67,17 +67,16 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
     }
 }
 
+/// Syntax tree used by model tests.
+type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
+
 /// Parses `source` under `settings`, walks it into `table`, and lends the finished table, the library's node of each node id
 /// and the settings' language target to `visit`.
 pub(crate) fn walked(
-    table: &mut FileTree<crate::fixtures::contract::QuietKit>,
+    table: &mut ModelTree,
     source: &str,
     settings: PythonParserSettings,
-    visit: &mut dyn FnMut(
-        &FileTree<crate::fixtures::contract::QuietKit>,
-        &[AnyNodeRef<'_>],
-        TargetVersion,
-    ),
+    visit: &mut dyn FnMut(&ModelTree, &[AnyNodeRef<'_>], TargetVersion),
 ) {
     let parsed = parse_unchecked(source, options(PythonSourceKind::Python, settings));
     let module = parsed.syntax();

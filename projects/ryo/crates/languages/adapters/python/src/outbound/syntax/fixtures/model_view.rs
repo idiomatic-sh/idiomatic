@@ -27,7 +27,7 @@ pub(crate) struct ModelFixture {
 impl ModelFixture {
     /// Open the syntax tree with the same quiet kit as this model fixture.
     pub(crate) fn new(
-        trees: impl ryo_language::FileTrees<Instruments = crate::fixtures::contract::QuietKit>,
+        trees: &impl ryo_language::FileTrees<Instruments = crate::fixtures::contract::QuietKit>,
     ) -> Self {
         Self {
             table: trees.empty(),

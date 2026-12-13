@@ -568,7 +568,7 @@ impl crate::Dictionaries for RegistrationDictionaries {
     type Instruments = RegistrationProbe;
 
     fn layer(&self, base: &ryo_symbols::FrozenDictionary) -> Dictionary<Self::Instruments> {
-        self.layers.fetch_add(1, Ordering::SeqCst);
+        let _previous = self.layers.fetch_add(1, Ordering::SeqCst);
         self.factory.layer(base)
     }
 

@@ -38,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Queries `KeyedRowsService::scope_rows_of` for the module scope key.
 fn subject(source: Input) -> usize {
-    let mut fixture = ModelFixture::new(ryo_language::FileTreeFactory::new(
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let mut count = 0_usize;
@@ -59,7 +59,7 @@ fn subject(source: Input) -> usize {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
         "x = 1\ny = x\n",

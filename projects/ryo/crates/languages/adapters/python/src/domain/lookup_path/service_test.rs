@@ -152,7 +152,7 @@ fn subject((source, line, text): Input) -> &'static str {
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
         source,

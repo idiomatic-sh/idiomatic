@@ -208,7 +208,7 @@ fn check_class_refusal(relation: Relation, reason: &str) {
     let mut buffers = FillBuffers::default();
     let mut visits = 0_usize;
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0_u32),
         &mut |view| {

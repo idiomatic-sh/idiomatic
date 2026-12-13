@@ -357,14 +357,16 @@ pub(super) fn all_columns_demand(relation: Relation) -> Demand {
 }
 
 /// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
-fn check_one_catalog_relation<I: Instruments>(
+fn check_one_catalog_relation<I>(
     language: &crate::support::FixtureLanguage<impl Instruments>,
     reader: &mut dyn ryo_language::NumberedReader<Instruments = I>,
     tree: &mut FileTree<I>,
     symbols: &mut Symbols,
     relations_dir: &Path,
     item: super::relations::RelationFixture,
-) {
+) where
+    I: Instruments,
+{
     let walk = language.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();

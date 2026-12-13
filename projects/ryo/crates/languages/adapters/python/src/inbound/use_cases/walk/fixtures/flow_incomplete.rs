@@ -14,11 +14,21 @@ use ryo_language::{
     SyntaxCompleteness,
 };
 
+/// Relations requiring flow analysis.
+const FLOW_RELATIONS: [Relation; 6] = [
+    Relation::BindingEvent,
+    Relation::BindingRead,
+    Relation::BindingResolution,
+    Relation::BindingShadow,
+    Relation::BindingUse,
+    Relation::LookupScope,
+];
+
 /// Verifies `fills_are_complete` ignores `FlowState::Incomplete` while flow-dependent fills report `Partial`.
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
     let walk = crate::fixtures::contracts::walk();
-    let mut fixture = ModelFixture::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();
     let mut ran = false;
@@ -82,15 +92,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             );
         }
 
-        let flow_relations = [
-            Relation::BindingEvent,
-            Relation::BindingRead,
-            Relation::BindingResolution,
-            Relation::BindingShadow,
-            Relation::BindingUse,
-            Relation::LookupScope,
-        ];
-        for rel in flow_relations {
+        for rel in FLOW_RELATIONS {
             let mut sink = ColumnSink::default();
             let answer = fact_source.fill(rel, &Demand::Exists, &mut words, &mut sink);
             if !matches!(answer, FactAnswer::Partial(_)) {

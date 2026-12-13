@@ -77,7 +77,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     let mut flow = FlowModel::default();
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
         source,

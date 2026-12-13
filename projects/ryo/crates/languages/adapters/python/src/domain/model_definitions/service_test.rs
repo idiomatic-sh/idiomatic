@@ -61,7 +61,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((source, name): Input) -> Value {
     let mut words = Vec::new();
     viewed(
-        &mut ModelFixture::new(ryo_language::FileTreeFactory::new(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
         source,

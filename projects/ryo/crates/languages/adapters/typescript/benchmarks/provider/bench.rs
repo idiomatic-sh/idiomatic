@@ -91,7 +91,7 @@ struct WalkState {
 }
 impl WalkState {
     /// Open the worker buffers once outside the measurement loop.
-    fn new(trees: impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
+    fn new(trees: &impl ryo_language::FileTrees<Instruments = QuietKit>) -> Self {
         Self {
             tree: trees.empty(),
             symbols: Symbols::default(),
@@ -223,7 +223,7 @@ fn complexity() {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let small = generated(SIZE);
     let large = generated(4 * SIZE);
     let small_time = timed(&mut *reader, &demands, &mut state, &small);
@@ -257,7 +257,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let rows = read(&mut *reader, &demands, &mut state, "generated.ts", &text);
         std::hint::black_box(rows)
@@ -316,7 +316,7 @@ fn pinned_corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
     };
     let demands = answered_demands(&linked);
     let mut reader = linked.walk().open();
-    let mut state = WalkState::new(ryo_language::FileTreeFactory::new(QuietKit));
+    let mut state = WalkState::new(&ryo_language::FileTreeFactory::new(QuietKit));
     bencher.bench_local(|| {
         let mut total = 0_usize;
         for (name, text) in &loaded {
