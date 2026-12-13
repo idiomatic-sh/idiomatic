@@ -14,23 +14,51 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-At [`738e9bafc`](https://github.com/idiomatic-sh/idiomatic/commit/738e9bafc), the full workspace scan found **3,256 findings across 22 crates**. Against [`c3102259b`](https://github.com/idiomatic-sh/idiomatic/commit/c3102259b) at 3,995, the scan removed 739 and added 0 by rule, path and message, counting repeated occurrences. The published branch contains a subset of the integration work. Keep their totals separate.
+The workspace scan at [`ae997b32f`](https://github.com/idiomatic-sh/idiomatic/commit/ae997b32f) has **2,988 findings across 22 crates**. Compared with `738e9bafc`, 268 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 5 | 74 | 1,899 |
-| component-construction-at-root | 591 | 1,141 | 694 |
-| concrete-service-implementation | 2 | 11 | 243 |
-| no-collaborator-params | 42 | 161 | 64 |
-| service-constructor-kit | 30 | 58 | 116 |
-| no-operation-dependency-params | 42 | 126 | 65 |
-| role-construction-at-root | 27 | 80 | 106 |
+| service-operations-on-traits | 188 | 262 | 1,711 |
+| component-construction-at-root | 50 | 1,191 | 644 |
+| concrete-service-implementation | 13 | 24 | 230 |
+| no-collaborator-params | 6 | 167 | 58 |
+| service-constructor-kit | 5 | 63 | 111 |
+| no-operation-dependency-params | 6 | 132 | 59 |
+| role-construction-at-root | 0 | 80 | 106 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 0 | 9 |
 | contract-operation-receiver | 0 | 18 | 0 |
 
-### Language worker and project composition
+### Operator selection, Python projections, expansion and query codecs
+
+| Scope | Before | Remaining | Removed |
+|---|---:|---:|---:|
+| kernel/operators | 581 | 517 | 64 |
+| kernel/plan | 263 | 233 | 30 |
+| languages/adapters/python | 301 | 235 | 66 |
+| workflows/query | 204 | 96 | 108 |
+
+- All nine language adapters implement the same two contracts. Python's direct link and registrar each assemble one file walk and one project reader. Tests replace the name provider, check both formatting syntaxes and check that syntax reads leave lazy model construction untouched.
+- The catalog and comparison binder provide the operator and scalar selections used by the kernel. Tests exercise mismatched operator identity, selected glob-list dispatch and a shared pattern spelling under two meanings.
+- The plan root selects argument, parser, text and call builders. The decoding replay compares independent expectations across four corpora. Query frame reads and writes each have a separate replay.
+- The first combined scan introduced 90 findings. Later checks caught dependency cycles, missing role coverage and unexercised methods. The table above counts the final scan only.
+- Local verification passed formatting, strict workspace Clippy, 2,502 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1,784 replay captures with wrong-answer controls. Library totals include the language unit tests.
+- Remote checks at 2026-12-13 08:48 UTC on 65 linked PR heads show 33 successful, 31 failed and #799 running. A pushed integration branch is separate from a reviewed PR and its CI verdict.
+
+**Published separately.** [#799](https://github.com/idiomatic-sh/idiomatic/pull/799) follows #798 on stack #781. It cleared 69 findings against its parent and added none, leaving 4,794 on that branch. Its local checks passed 2,483 workspace library tests, seven operator allocation tests, 17 operator contracts, 23 doctests, three CLI smoke tests and 1,773 replays with wrong-answer controls. Opus passed the final operator follow-up. The [remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49088063352) is a separate gate.
+
+**Integration fixes.** Opus identified an ignored name provider in Python, a layer dependency in the query codec and missing substitution tests in expansion. The provider now receives the selected name policy at the tested projections. The plan and query suites exercise alternate implementations. A relation number that cannot fit the pack format previously saturated to the maximum value. Encoding now fails before publication and tests require no cache file. The decoder also rejects a second ordinal for an existing relation. Nested encoding points now report a failed outcome on invalid input. The standard v1 fixture is unchanged.
+
+**Remaining work.** The largest group is 1,711 exposed service operations across 273 files, including 1,184 free functions and 527 inherent methods. Start with the operator worker lifecycle and the engine screen evaluator. The Python projections covered here are a subset of the provider. Numeric literals and other semantic bindings remain to be checked. Publish and verify the plan, query and Python work as separate issues. Continue addressing the service contracts in operators and engine and root wiring in the providers. Resolve failed remote checks and finish a clean full workspace scan before profiling. The three Agy lifts and interface-wide behavior test rollout remain queued.
+
+**Replay expectations.** The cold and warm query cases check the fixed v1 address in `tests/fixtures/load/persisted/key.txt` and the exact contents of `frame.capture`. A loader-scoped version label constrains the byte width. Frame and payload share that representation. Python tests pin the annotation node kinds, spans and IDs and check missing segments on both complete and incomplete input.
+
+**Review limits.** Opus passed the plan review and the final Python and query follow-ups. The Python runner reports the five formatting inputs under separate case names. The query replay pins the standard v1 digest. Alternate versions currently have key-separation checks without an independent fixed digest.
+
+**CI failures.** [#798](https://github.com/idiomatic-sh/idiomatic/actions/runs/49083703990) failed in the Linux Ryo job with architecture diagnostics, including service selections outside the composition root. The job log included resolved findings and in-source ignores as well as open findings. Use the independent full scan for counts. Earlier timing failures in #796 and #797 are still open.
+
+### Language worker and project composition at 738e9bafc
 
 | Scope | Before | Remaining | Removed |
 |---|---:|---:|---:|
