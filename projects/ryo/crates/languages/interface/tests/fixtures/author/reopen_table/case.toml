@@ -25,11 +25,13 @@ counts = {}
 
 [[files]]
 path = "old.txt.capture"
+literal_path = "old.txt"
 roles = ["input"]
 sha256 = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
 
 [[files]]
 path = "source.txt.capture"
+literal_path = "source.txt"
 roles = ["input"]
 sha256 = "27756f050e14a1cb1c1ee867f0eace9ea4d9fcb81b8bee089469f1ebd5fd7b17"
 
@@ -40,5 +42,6 @@ sha256 = "a6c3500ad95fae8db1e6013fa631b0646dea1fcfac922a4112e82f18d71a7708"
 
 [[files]]
 path = "token.txt.capture"
+literal_path = "token.txt"
 roles = ["expected"]
 sha256 = "27756f050e14a1cb1c1ee867f0eace9ea4d9fcb81b8bee089469f1ebd5fd7b17"

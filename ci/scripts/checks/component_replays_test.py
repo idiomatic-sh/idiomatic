@@ -2,7 +2,7 @@ from collections import Counter
 
 import pytest
 
-from ci.scripts.checks.component_replays import verify_report
+from ci.scripts.checks.component_replays import verify_report, workload_files
 
 
 def sample(digest, name, answer=True):
@@ -188,3 +188,26 @@ def test_batch_outside_the_provider_fill_selectors_keeps_its_own_clock():
 
     points = [{"point": "Item.fill", "calls": 2}]
     assert fill_clock("query.batch", 2, points, "outer") is None
+
+
+@pytest.mark.parametrize(
+    "name", ["input", "session.v2", "trace.json", ".env", "x.y/data"]
+)
+def test_dotted_native_captures_keep_their_identity(name):
+    original = {"path": name, "sha256": "same", "roles": ["input"]}
+    native = dict(original, path=name + ".capture")
+    files = workload_files("case.toml", [original])
+    assert workload_files("case.toml", [native]) != files
+    assert workload_files("case.toml", [dict(native, literal_path=name)]) == files
+
+
+@pytest.mark.parametrize("name", ["else", "other/data", "", None, "data.capture"])
+def test_literal_storage_cannot_remap_or_strip_arbitrary_names(name):
+    file = {
+        "path": "data.capture",
+        "literal_path": name,
+        "sha256": "same",
+        "roles": ["input"],
+    }
+    with pytest.raises(ValueError, match="invalid literal_path"):
+        workload_files("case.toml", [file])

@@ -122,6 +122,7 @@ class ComponentCapture:
     keyed: bool
     point_calls: tuple
     entry_clock: str | None = None
+    stored_workload: str | None = None
 
 
 def packages(root, selected):
@@ -158,14 +159,16 @@ def workload_files(manifest, files):
     seen = set()
     for file in files:
         path = file["path"]
-        # A literal source or answer can be stored as e.g. input.ts.capture.
-        # Preserve its logical extension, directories and complete byte identity.
-        # A native capture such as input.capture has no underlying extension.
-        logical = path
-        if path.endswith(".capture"):
-            original = path.removesuffix(".capture")
-            if Path(original).suffix not in ("", ".capture"):
-                logical = original
+        # Only a declared literal may use a storage suffix. Native captures
+        # (including dotted names) keep their complete filename.
+        logical = file.get("literal_path", path)
+        if "literal_path" in file and (
+            not isinstance(logical, str)
+            or not logical
+            or logical.endswith(("/", ".capture"))
+            or path != logical + ".capture"
+        ):
+            raise ValueError(f"{manifest}: invalid literal_path for {path}")
         if logical in seen:
             raise ValueError(f"{manifest}: ambiguous workload artifact {logical}")
         seen.add(logical)
@@ -218,6 +221,17 @@ def inventory(directory, selected=None):
             workload = sha256(
                 json.dumps(scoped, sort_keys=True, default=str).encode()
             ).hexdigest()
+            # Preserve comparisons against a parent that already used the
+            # exact same stored paths and bytes before declaring literal_path.
+            stored_workload = None
+            if any("literal_path" in f for f in capture["files"]):
+                scoped["files"] = sorted(
+                    (f["path"], f["sha256"], sorted(f["roles"]))
+                    for f in capture["files"]
+                )
+                stored_workload = sha256(
+                    json.dumps(scoped, sort_keys=True, default=str).encode()
+                ).hexdigest()
             operations[operation][manifest.relative_to(fixture_dir).as_posix()] = (
                 ComponentCapture(
                     digest,
@@ -227,6 +241,7 @@ def inventory(directory, selected=None):
                     any(p["point"].endswith(".fill_key") for p in points),
                     tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
                     entry,
+                    stored_workload,
                 )
             )
     mixed = sources.keys() & workflows.keys()

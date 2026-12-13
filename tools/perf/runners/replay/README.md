@@ -49,3 +49,12 @@ The ordinary N/4N growth run reports whether it collected each size. Paired qual
 The locked Linux comparison records the original reference input batch at each size, then keeps that many prepared inputs resident on both arms. One stock Divan process per source and pair runs 31 groups, alternating the order of N and 4N. Repetitions within each group run sequentially. A seven-sample pilot on both arms sets the same repetition count for both sizes, aiming for 100 µs of timed work with an estimated 16 ms cap per group. The comparator uses the median of the 31 group means. Each group runs the original registration, including its ordinary preparation and page faults.
 
 Both arms use the same randomly selected stack position immediately above the Divan invocation for each pair. The worker checks the physical marker and records it in the output. Native raw tables, input schedules, worker diagnostics and both source revisions are retained. The ordinary package run still prints the ungrouped collected costs.
+
+### Byte-exact literal files
+
+When a literal source or expected answer needs a `.capture` storage suffix, declare its original name in the same
+`[[files]]` entry. For example, an entry with `path = "src/input.ts.capture"` can declare
+`literal_path = "src/input.ts"`. Replay opens the stored path and verifies the raw manifest digest. CI compares
+the logical path, file roles, SHA-256, format and operation count. A native capture keeps its complete filename
+unless the manifest explicitly identifies it as a stored literal. A mismatched suffix or duplicate logical path
+fails inventory before measurement.

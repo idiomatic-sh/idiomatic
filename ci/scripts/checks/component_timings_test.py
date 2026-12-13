@@ -10,7 +10,6 @@ from ci.scripts.checks.component_replays import (
     captures,
     dispatched_key,
     verify_report,
-    workload_files,
 )
 from ci.scripts.checks.component_replays_test import finished, sample
 
@@ -129,10 +128,19 @@ probe = 1
         return captures(tmp_path)["probe"]
 
     baseline = read(original)
-    renamed = original.replace("input.ts", "input.ts.capture").replace(
-        "expected.txt", "expected.txt.capture"
+    partial = original.replace(
+        'path = "source/input.ts"',
+        'path = "source/input.ts.capture"\nliteral_path = "source/input.ts"',
     )
+    assert timings.common_captures(baseline, read(partial)) == {FIXTURE: FIXTURE}
+    renamed = partial.replace(
+        'path = "expected.txt"',
+        'path = "expected.txt.capture"\nliteral_path = "expected.txt"',
+    )
+    stored = read(renamed.replace("literal_path", "unused"))
+    assert not timings.common_captures(baseline, stored)
     candidate = read(renamed)
+    assert timings.common_captures(stored, candidate) == {FIXTURE: FIXTURE}
     assert baseline[FIXTURE].digest != candidate[FIXTURE].digest
     assert timings.common_captures(baseline, candidate) == {FIXTURE: FIXTURE}
 
@@ -143,20 +151,13 @@ probe = 1
         ("source/", "other/"),
         ("input.ts", "input.js"),
         ("expected.txt", "other.txt"),
-        ("input.ts.capture", "input.ts.capture.capture"),
         ("probe = 1", "probe = 2"),
     ]:
         assert not timings.common_captures(baseline, read(renamed.replace(old, new)))
     with pytest.raises(ValueError, match="ambiguous workload artifact"):
-        read(renamed.replace("expected.txt.capture", "source/input.ts"))
-
-
-def test_native_capture_extension_is_part_of_the_workload():
-    file = {"path": "input.capture", "sha256": "same", "roles": ["input"]}
-    for path in ("input", "input.capture.capture"):
-        assert workload_files(FIXTURE, [file]) != workload_files(
-            FIXTURE, [dict(file, path=path)]
-        )
+        read(renamed.replace("expected.txt", "source/input.ts"))
+    with pytest.raises(ValueError, match="invalid literal_path"):
+        read(renamed.replace("input.ts.capture", "input.ts.capture.capture"))
 
 
 def test_missing_and_unstable_points_fail_closed():

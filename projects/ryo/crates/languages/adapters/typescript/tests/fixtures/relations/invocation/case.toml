@@ -4,6 +4,7 @@ producer = "Minimal invocation with independently authored syntax-child edges fo
 
 [[files]]
 path = "input.ts.capture"
+literal_path = "input.ts"
 roles = ["input"]
 sha256 = "19c1041342240f320fe4443a0d765a0cf391a93e514c110b5fc172cf283dcafa"
 

@@ -9,6 +9,7 @@ sha256 = "bd8f54c1546627f9ba441ddf89a6d0af74a507893aec856f2b74340af39cbc17"
 
 [[files]]
 path = "expected.txt.capture"
+literal_path = "expected.txt"
 roles = ["expected"]
 sha256 = "dc7efb63191e8c037936d3afaafde810ee522c93e34de75e061e348235aaac3b"
 
