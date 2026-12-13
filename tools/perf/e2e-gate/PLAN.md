@@ -10,6 +10,14 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### CI runner and local reproduction
+
+The stack takes the Asymptote 0.2.4 pin from #783 at code revision `7199727af`. The root manifest supplies the version to the installer. Product locks and regression budgets are unchanged.
+
+- Local verification passed 72 CI tests and the focused Ryo formatting check. The CLI selected both tools in the repeated `--tool` example. A manifest test now checks the skill's tool and group selections. Claude Opus reviewed the code.
+- The remote audit on December 13 at 13:19 UTC found 33 passing and 40 failing heads through #807. That count excludes this runner update. Its new remote run must be checked independently.
+- The working branch has separate, unpublished language changes. It still needs the expanded dependency checks, a violation inventory, and a clean workspace run. Profiling remains paused.
+
 ### Screen state and proof contracts
 
 The code at `160e172d5` follows #806. Screen callers use contracts for plans, results, clause evaluation, word demand and worker cleanup. A three-token fixture checks the selected nodes and the unfiltered fallback outside the timed pass. A unit test protects mask alignment when a root has no certificate. Another exercises the worker's end-of-file, reset and ephemeral word cleanup sequence.
