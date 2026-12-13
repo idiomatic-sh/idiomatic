@@ -12,7 +12,7 @@ mod types;
 use crate::domain::language::constants::PYTHON_MANIFESTS;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{
-    ManifestReadingService, ProjectPorts, ReaderFactory,
+    ManifestReading, ManifestReadingService, ProjectPorts, ReaderFactory,
 };
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
@@ -659,7 +659,7 @@ type Dependencies<I, W> = domain::dependencies::service::DependenciesService<
 >;
 /// Project graph used for both registration paths and test substitutions.
 type ProviderProject<R, C, N, I, W> = ProjectContract<
-    ManifestReadingService<R, domain::merging::service::MergingService<Packages<I, W>, I>, I>,
+    R,
     C,
     N,
     I,
@@ -713,10 +713,34 @@ fn project_with<R, C, N, I, W>(
     readers: R,
     module_context: C,
     notes: N,
-) -> ProviderProject<R, C, N, I, W>
+) -> ProviderProject<impl ManifestReading, C, N, I, W>
 where
     W: domain::patterns::interface::MatchWorkspaces + Clone + Send + Sync + 'static,
     R: ReaderFactory,
+    C: outbound::module_context::interface::ModuleContextPort,
+    N: outbound::notes::interface::NotesPort,
+    I: Instruments,
+{
+    let reading = ManifestReadingService::new(
+        readers,
+        domain::merging::service::MergingService::new(
+            policies.packages.clone(),
+            policies.instruments.clone(),
+        ),
+        policies.instruments.clone(),
+    );
+    project_using(policies, reading, module_context, notes)
+}
+/// Wire one manifest service for both discovery and resolution.
+fn project_using<R, C, N, I, W>(
+    policies: ManifestPolicies<I, Packages<I, W>, Dependencies<I, W>>,
+    reading: R,
+    module_context: C,
+    notes: N,
+) -> ProviderProject<R, C, N, I, W>
+where
+    W: domain::patterns::interface::MatchWorkspaces + Clone + Send + Sync + 'static,
+    R: ManifestReading,
     C: outbound::module_context::interface::ModuleContextPort,
     N: outbound::notes::interface::NotesPort,
     I: Instruments,
@@ -732,11 +756,7 @@ where
         namespace: domain::project_namespace::service::ProjectNamespaceService::new(
             instruments.clone(),
         ),
-        reading: ManifestReadingService::new(
-            readers,
-            domain::merging::service::MergingService::new(packages.clone(), instruments.clone()),
-            instruments.clone(),
-        ),
+        reading,
         dependencies,
         packages,
         context: ryo_language::ProjectContextService,
@@ -750,7 +770,7 @@ where
 fn build_project<I>(
     instruments: I,
 ) -> ProviderProject<
-    impl ReaderFactory,
+    impl ManifestReading,
     impl outbound::module_context::interface::ModuleContextPort,
     impl outbound::notes::interface::NotesPort,
     I,

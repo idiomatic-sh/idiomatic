@@ -88,7 +88,7 @@ impl ReaderFactory for EmptyReaders {
 
 /// Builds a `ProjectContract` using the PEP 621 adapter alone.
 pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::ProviderProject<
-    PepReaders,
+    impl crate::inbound::use_cases::project::service::ManifestReading,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
@@ -104,7 +104,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::ProviderP
 
 /// Builds a `ProjectContract` using `ManifestReadingFake` alone.
 pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::ProviderProject<
-    FakeReaders,
+    impl crate::inbound::use_cases::project::service::ManifestReading,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
@@ -120,7 +120,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::Provider
 
 /// Builds a `ProjectContract` with no manifest readers.
 pub(in crate::inbound::use_cases::project) fn empty_contract() -> crate::ProviderProject<
-    EmptyReaders,
+    impl crate::inbound::use_cases::project::service::ManifestReading,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,

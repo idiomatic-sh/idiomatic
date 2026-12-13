@@ -28,6 +28,8 @@ enum Asked {
 enum Ask {
     /// The contract over the files a repository holds, each with its path and its text, and what the run asks for.
     Files(&'static [(&'static str, &'static str)], Asked),
+    /// Use an alternate manifest service that returns a distinct dependency receipt.
+    Substituted,
     /// One scenario of the contract's fixtures, which runs the contract over inputs of its own.
     Scenario(Scenario),
 }
@@ -38,6 +40,8 @@ enum Answer {
     /// How many manifests the run names, how many packages the manifests declared, how many it refused and how many
     /// files it examined.
     Counts(usize, usize, usize, usize),
+    /// Names exposed by the injected manifest reader.
+    Names(&'static [ryo_language::ManifestName]),
     /// What a scenario observed, each check in order, joined by `|`.
     Observed(&'static str),
 }
@@ -48,6 +52,14 @@ type Failure = ProjectError;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("one_injected_service_selects_manifest_names_and_resolution_receipts"),
+        word: Word::Succeeds,
+        input: || Ask::Substituted,
+        expect: Expect::Value(Answer::Names(&[ryo_language::ManifestName::literal(
+            b"custom.cfg",
+        )])),
+    },
     Case {
         name: CaseName("names_one_manifest_and_a_repository_without_one_gives_no_package"),
         word: Word::Succeeds,
@@ -169,6 +181,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs the contract over the row's files, or the scenario the row names.
 fn subject(ask: Input) -> Result<Value, Failure> {
     let (files, asked) = match ask {
+        Ask::Substituted => return substituted(),
         Ask::Files(files, asked) => (files, asked),
         Ask::Scenario(given) => return Ok(Answer::Observed(scenario(given))),
     };
@@ -264,4 +277,54 @@ fn scenario(given: Scenario) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Simulates a provider whose manifest format and dependencies have no Python defaults.
+struct SelectedReading;
+
+impl super::service::ManifestReading for SelectedReading {
+    fn manifests(&self) -> &'static [ryo_language::ManifestName] {
+        &[ryo_language::ManifestName::literal(b"custom.cfg")]
+    }
+
+    fn read_packages(&self, request: &ProjectRequest<'_>) -> super::service::ReadPackages {
+        assert_eq!(request.wanted, &[Relation::FilePackage]);
+        super::service::ReadPackages {
+            linked: Default::default(),
+            consulted: vec![ryo_language::ProjectDependency {
+                path: FilePath::from("included.cfg".to_owned()),
+                state: ryo_language::ProjectDependencyState::Missing,
+            }],
+        }
+    }
+}
+
+/// Exercise the public project operations with a substitute at the composition boundary.
+fn substituted() -> Result<Value, Failure> {
+    use crate::fixtures::contract::QuietKit;
+    let project = crate::project_using(
+        crate::manifest_policies(crate::Patterns::new(QuietKit), QuietKit),
+        SelectedReading,
+        crate::filesystem(QuietKit),
+        crate::postcard(QuietKit),
+    );
+    let resolved = project.resolve(&ProjectRequest {
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        repository: Repository::Disk,
+        root: &RootPath::from(String::new()),
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[Relation::FilePackage],
+    })?;
+    assert_eq!(
+        resolved.consulted,
+        [ryo_language::ProjectDependency {
+            path: FilePath::from("included.cfg".to_owned()),
+            state: ryo_language::ProjectDependencyState::Missing,
+        }]
+    );
+    Ok(Answer::Names(project.manifests()))
 }

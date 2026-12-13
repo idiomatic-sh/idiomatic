@@ -58,9 +58,9 @@ pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, D, P, X> {
 #[derive(Default)]
 pub(crate) struct ReadPackages {
     /// Linked package and validation data.
-    pub(super) linked: Linked,
+    pub(crate) linked: Linked,
     /// Manifest dependencies consulted during reading (such as `-r` includes).
-    pub(super) consulted: Vec<ProjectDependency>,
+    pub(crate) consulted: Vec<ProjectDependency>,
 }
 
 /// Discovers and reads the manifests required by a project request.
