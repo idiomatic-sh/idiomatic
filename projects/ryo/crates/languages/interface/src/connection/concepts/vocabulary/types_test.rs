@@ -94,7 +94,7 @@ fn names<const N: usize>(entries: [(u16, &'static str); N]) -> FieldNames {
             )
         })
         .collect::<FieldSlots<2>>()
-        .into_names()
+        .into()
 }
 
 #[test]

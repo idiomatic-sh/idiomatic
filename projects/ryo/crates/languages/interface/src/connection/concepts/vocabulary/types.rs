@@ -75,10 +75,10 @@ pub struct FieldNames(pub Vec<NameText<'static>>);
 /// The const size is the number of distinct fields in the grammar.
 #[derive(Debug)]
 pub struct FieldSlots<const N: usize> {
-    /// Whether all entries used distinct in-range codes.
-    valid: bool,
     /// Assigned spellings in file-tree order.
     names: Vec<NameText<'static>>,
+    /// First out-of-range or repeated code.
+    invalid: Option<FieldCode>,
 }
 
 impl<const N: usize> FromIterator<(FieldCode, NameText<'static>)> for FieldSlots<N> {
@@ -90,37 +90,36 @@ impl<const N: usize> FromIterator<(FieldCode, NameText<'static>)> for FieldSlots
         for (code, name) in iter {
             let Some(slot) = slots.get_mut(usize::from(u16::from(code))) else {
                 return Self {
-                    valid: false,
                     names: Vec::new(),
+                    invalid: Some(code),
                 };
             };
             if slot.replace(name).is_some() {
                 return Self {
-                    valid: false,
                     names: Vec::new(),
+                    invalid: Some(code),
                 };
             }
         }
         Self {
-            valid: true,
             names: slots.into_iter().flatten().collect(),
+            invalid: None,
         }
     }
 }
 
-impl<const N: usize> FieldSlots<N> {
-    /// Finish the private grammar contract after the provider closes its measurement.
+impl<const N: usize> From<FieldSlots<N>> for FieldNames {
+    /// Check the compiled grammar invariant after closing the provider's measurement.
     ///
     /// # Panics
     ///
     /// A compiled grammar must assign each field a distinct code in `0..N`.
-    #[must_use]
-    pub fn into_names(self) -> FieldNames {
+    fn from(slots: FieldSlots<N>) -> Self {
         assert!(
-            self.valid && self.names.len() == N,
+            slots.invalid.is_none() && slots.names.len() == N,
             "field codes must be dense and unique"
         );
-        FieldNames(self.names)
+        Self(slots.names)
     }
 }
 

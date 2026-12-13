@@ -58,7 +58,7 @@ impl<I: ryo_language::Instruments, G: Syntax> WalkNames for HtmlVocabularyServic
         self.instruments.leave(mark, &[]);
         WalkVocabulary {
             kinds,
-            fields: slots.into_names(),
+            fields: slots.into(),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }
     }
