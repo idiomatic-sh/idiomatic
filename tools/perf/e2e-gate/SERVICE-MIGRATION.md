@@ -1,6 +1,6 @@
 # Ryo service migration findings
 
-## Updated checks for dependency inversion
+## First dependency inversion scan
 
 Applying the #778 TM assets at `c8c8cd55b` to the unchanged #761 crates retained every original fingerprint. The new scan found **5,620 findings across 680 files**. Multiple rules can report the same operation.
 
@@ -9,6 +9,8 @@ Applying the #778 TM assets at `c8c8cd55b` to the unchanged #761 crates retained
 | `no-collaborator-params` | 255 | Check stored collaborators passed to trait methods and their implementations. Exclude bounds used only inside ordinary data. |
 | `role-construction-at-root` | 207 | Match concrete implementations in consumer fields, parameter types, aliases, defaults, results and construction sites. |
 | `constructor-uses-inputs` | 0 | Check for discarded inputs regardless of name. A read alone cannot prove the correct child receives the value. |
+
+In temporary fixtures at each of the 461 service paths, the four original controls and the new `constructor-uses-inputs` check each reported one finding. The fifth control adds an inherent constructor with a named, unused generic argument. These checks produced 2,305 findings with no missing or duplicate paths per rule.
 
 The new cases use unrelated names for contracts and implementations. The rules work from written Rust syntax, role placements and trait bounds. Names shared by unrelated types can collide. Macro expansion, substitution and the identity of the selected implementation still require compiled and runtime checks.
 
