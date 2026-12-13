@@ -88,7 +88,7 @@ impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::I
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
-        frame: PackVersion::V1.frame,
+        frame: super::super::super::constants::PACK_FILE_HEADER,
         payload: P::PAYLOAD_VERSION,
     };
 

@@ -49,7 +49,7 @@ pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
     /// Recorder selected by the load factory.
     type Instruments: instrumentation::Instruments;
     /// Stable identifier for this binary payload layout.
-    const PAYLOAD_VERSION: [u8; 5];
+    const PAYLOAD_VERSION: [u8; super::super::super::constants::VERSION_BYTES];
     /// Encode a refusal-free group and release the snapshot before framing.
     fn encode_programs_payload(
         &self,
@@ -616,7 +616,8 @@ impl<
 > ProgramCodec for ProgramCodecService<W, O, L, D, X, I>
 {
     type Instruments = I;
-    const PAYLOAD_VERSION: [u8; 5] = super::super::super::types::PackVersion::V1.payload;
+    const PAYLOAD_VERSION: [u8; super::super::super::constants::VERSION_BYTES] =
+        super::super::super::constants::V1_PAYLOAD;
 
     fn encode_programs_payload(
         &self,

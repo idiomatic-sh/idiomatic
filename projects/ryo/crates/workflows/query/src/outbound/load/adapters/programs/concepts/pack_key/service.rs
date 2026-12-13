@@ -1,6 +1,6 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
 
-use super::super::super::constants::PACK_FILE_HEADER;
+use super::super::super::constants::{PACK_FILE_HEADER, V1_PAYLOAD, VERSIONED_KEY_PREFIX};
 use super::super::super::types::{PackGroupKey, PackVersion};
 use super::super::operator_codec::service::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
@@ -305,11 +305,14 @@ impl<C: PackRelations + Send + Sync, I: instrumentation::Instruments> PackKey
             concat!(module_path!(), stringify!(::compute_group_key)).into(),
             || {
                 let mut hasher = blake3::Hasher::new();
-                if version == PackVersion::V1 && self.numbering.is_none() {
+                if version.frame == PACK_FILE_HEADER
+                    && version.payload == V1_PAYLOAD
+                    && self.numbering.is_none()
+                {
                     let _header = hasher.update(&PACK_FILE_HEADER);
                 } else {
                     let _version = hasher
-                        .update(b"ryopack-versioned")
+                        .update(VERSIONED_KEY_PREFIX)
                         .update(&version.frame)
                         .update(&version.payload);
                     if let Some(numbering) = self.numbering {

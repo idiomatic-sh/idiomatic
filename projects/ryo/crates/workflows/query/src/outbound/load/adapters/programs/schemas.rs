@@ -146,22 +146,22 @@ impl TryFrom<AdmissionSchema> for Admission {
         let file_cells = match files_tag.0 {
             0_u8 => HostFiles::Keyed,
             1_u8 => HostFiles::Unkeyed,
-            _ => return Err(PackDecodeFault::InvalidPayload),
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
         };
         let sliced_host = match slice_tag.0 {
             0_u8 => HostSlicing::Sliced,
             1_u8 => HostSlicing::Unsliced,
-            _ => return Err(PackDecodeFault::InvalidPayload),
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
         };
         let file_inventory = match inv_tag.0 {
             0_u8 => InventoryNeed::Needed,
             1_u8 => InventoryNeed::Unneeded,
-            _ => return Err(PackDecodeFault::InvalidPayload),
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
         };
         let layout = match layout_tag.0 {
             0_u8 => LayoutUse::Proved,
             1_u8 => LayoutUse::Unproved,
-            _ => return Err(PackDecodeFault::InvalidPayload),
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
         };
         Ok(Admission {
             file_cells,

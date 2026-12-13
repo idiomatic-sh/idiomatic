@@ -2,6 +2,13 @@
 
 use super::super::super::types::PackFileName;
 use super::super::super::types::PackVersion;
+
+/// Published v1 format, pinned independently of the chosen encoder.
+const V1: PackVersion = PackVersion {
+    frame: *b"RYPK\x01",
+    payload: *b"PROG1",
+};
+
 use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
@@ -98,17 +105,14 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
         ryo_relations::CatalogService.all(),
         kit.clone(),
     );
-    let key = |group: &LoadGroup<'_>| keys.compute_group_key(PackVersion::V1, &build_a, group);
+    let key = |group: &LoadGroup<'_>| keys.compute_group_key(V1, &build_a, group);
     let k_base = key(&base_group);
     let snapshot = kit.snapshot().expect("closed key computation");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"];
     assert_eq!(point.calls, 1_u64);
     assert_eq!(k_base, key(&base_group));
     assert_eq!(PackFileName::from(k_base).0.len(), 64_usize);
-    assert_ne!(
-        k_base,
-        keys.compute_group_key(PackVersion::V1, &build_b, &base_group)
-    );
+    assert_ne!(k_base, keys.compute_group_key(V1, &build_b, &base_group));
 
     let packs_mod_b = [LoadPack {
         modules: &mod_b,
@@ -189,11 +193,11 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         ryo_relations::CatalogService.all(),
         instrumentation::Off,
     );
-    let k_base = keys.compute_group_key(PackVersion::V1, &build, &base_group);
+    let k_base = keys.compute_group_key(V1, &build, &base_group);
     assert_ne!(
         k_base,
         keys.compute_group_key(
-            PackVersion::V1,
+            V1,
             &build,
             &LoadGroup {
                 hosted: &hosted_b,
@@ -204,7 +208,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
     assert_ne!(
         k_base,
         keys.compute_group_key(
-            PackVersion::V1,
+            V1,
             &build,
             &LoadGroup {
                 languages: &lang_b,

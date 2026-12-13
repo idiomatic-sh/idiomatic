@@ -97,15 +97,7 @@ pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::outbound::load) struct PackVersion {
     /// Outer envelope layout. The build identity scopes domain semantics.
-    pub frame: [u8; 5],
+    pub frame: [u8; super::constants::VERSION_BYTES],
     /// Encoded snapshot layout.
-    pub payload: [u8; 5],
-}
-
-impl PackVersion {
-    /// The original v1 namespace keeps its historical addresses.
-    pub(in crate::outbound::load) const V1: Self = Self {
-        frame: super::constants::PACK_FILE_HEADER,
-        payload: *b"PROG1",
-    };
+    pub payload: [u8; super::constants::VERSION_BYTES],
 }
