@@ -102,6 +102,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 
 /// Runs the HTML instrumentation point balance check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_vocabulary()?;
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked =
@@ -312,4 +313,25 @@ fn assert_base_resolution(events: &[Event]) {
         ],
         "the linked walk must lend its kit exactly once while resolving the relative base"
     );
+}
+
+/// The selected grammar records inside vocabulary assembly on the same kit.
+fn check_vocabulary() -> Result<(), String> {
+    const VOCABULARY: &str = "ryo_html::inbound::use_cases::walk::service::vocabulary";
+    const KINDS: &str = "ryo_html::domain::syntax::service::kind_names";
+    let log = PointLog::default();
+    let linked = ryo_html::linked(log.clone()).map_err(|err| err.to_string())?;
+    let before = log.snapshot()?.len();
+    let _names = linked.walk().vocabulary();
+    assert_eq!(
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
+            Event::Enter(VOCABULARY),
+            Event::Enter(KINDS),
+            Event::Leave(KINDS, 0),
+            Event::Leave(VOCABULARY, 0),
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
+    );
+    Ok(())
 }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 const EXPECTED_POINTS: &[&str] = &["css.walk.syntax", "css.walk.finished"];
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -100,6 +100,7 @@ fn assert_lifo_and_points_paired(events: &[Event], min_expected: usize) {
 
 /// Runs the CSS instrumentation point check across valid walks and a declined non-CSS walk.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_vocabulary()?;
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked =
@@ -267,5 +268,26 @@ fn check_writer_rounds() -> Result<(), String> {
             .collect();
         assert_eq!(actual, ordered, "one writer per request for {source}");
     }
+    Ok(())
+}
+
+/// The selected grammar records inside vocabulary assembly on the same kit.
+fn check_vocabulary() -> Result<(), String> {
+    const VOCABULARY: &str = "ryo_css::inbound::use_cases::walk::service::vocabulary";
+    const KINDS: &str = "ryo_css::domain::syntax::service::kind_names";
+    let log = PointLog::default();
+    let linked = ryo_css::linked(log.clone()).map_err(|err| err.to_string())?;
+    let before = log.snapshot()?.len();
+    let _names = linked.walk().vocabulary();
+    assert_eq!(
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
+            Event::Enter(VOCABULARY),
+            Event::Enter(KINDS),
+            Event::Leave(KINDS, 0),
+            Event::Leave(VOCABULARY, 0),
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
+    );
     Ok(())
 }

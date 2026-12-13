@@ -1,0 +1,31 @@
+corpus_revision = "1b803267bd58e733cf4b317c388b9642dc02700f"
+engine_revision = "949d3828721cf31396ecdd85efb4cab9d6e3580e"
+producer = "HTML field names transcribed from the grammar declarations in field-code order."
+
+[[files]]
+path = "language.txt"
+roles = ["input"]
+sha256 = "95d53ad4efbcc898697e40693e04357cb6b8e54198270fc9d2b1b51227d23b7b"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "df1c596b63705346c201500e7174f85d3c6f02553162e13a284f7fd3d9332014"
+
+[components]
+"fields.names" = "src/inbound/use_cases/walk/service.rs"
+
+[operations]
+"fields.names" = 1
+
+[entry_clocks]
+"fields.names" = "ryo_html::inbound::use_cases::walk::service::vocabulary"
+
+[expected_outputs]
+"fields.names" = ["ordered-fields"]
+
+[[points]]
+operation = "fields.names"
+point = "ryo_html::inbound::use_cases::walk::service::vocabulary"
+calls = 1
+counts = {}
