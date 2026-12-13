@@ -10,12 +10,15 @@ use ryo_symbols::FrozenDictionary;
 
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_field_projections() {
-    let lend = FileLend::<NoFactSource>::NotLent;
+    let lend = FileLend::<NoFactSource, instrumentation::Off>::NotLent;
     let state = lend_completeness(&lend);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let mut fields = WordSlice::default();
     refresh_file_fields(&lend, FieldVocabulary::PerFile, &mut dict, &mut fields);
     assert_eq!(fields.as_slice(), []);

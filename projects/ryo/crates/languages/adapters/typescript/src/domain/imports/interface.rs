@@ -9,31 +9,31 @@ pub(crate) trait Imports {
     /// Stream all static import rows for the requested file.
     fn static_import_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     );
 
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// Local binding symbol of an import specifier, or unknown for dynamic `import(..)`/`require(..)`.
     fn import_name(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol;
 
     /// Module source symbol of an import declaration, dynamic `import(..)`, or `require(..)`.
     fn import_source(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol>;
 }

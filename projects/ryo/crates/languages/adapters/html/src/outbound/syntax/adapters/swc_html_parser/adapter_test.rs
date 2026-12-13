@@ -10,7 +10,7 @@ use crate::outbound::syntax::fixtures::library;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    Count, ElementForm, FileTree, Integer, Position, Relation, SourcePath, TextCarriage, TokenText,
+    Count, ElementForm, Integer, Position, Relation, SourcePath, TextCarriage, TokenText,
     TreeRead as _, TreeText as _,
 };
 use serde_json::Value as JsonValue;
@@ -104,7 +104,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn succeeds() {
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
     syntax()
         .read(
@@ -130,7 +132,9 @@ fn succeeds() {
 
 /// Projects `syntax_tree` and `syntax_child` rows directly from the `FileTree` built by `SyntaxSwcHtmlParserAdapter`.
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
     syntax()
         .read(
@@ -145,9 +149,12 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
     let mut child_rows = Vec::new();
     for id in (0_u32..count).map(Position::from) {
         let kind = kind_of(finished.kind_of(id));
-        let spelled = <HtmlWalk as ryo_language::Fillers>::spells(kind_bits(kind))
-            == TextCarriage::Carries
-            && (finished.form_of(id) == ElementForm::Token || finished.children_of(id).is_empty());
+        let spelled =
+            <HtmlWalk<(), crate::fixtures::contract::QuietKit> as ryo_language::Fillers>::spells(
+                kind_bits(kind),
+            ) == TextCarriage::Carries
+                && (finished.form_of(id) == ElementForm::Token
+                    || finished.children_of(id).is_empty());
         let text = if spelled {
             match finished.decoded_of(id) {
                 TokenText::Decoded(decoded) => <&str>::from(decoded).to_owned(),

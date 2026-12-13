@@ -15,21 +15,33 @@ use crate::settings::parser_settings::value::PythonParserSettings;
 use ryo_language::{Count, FileId, FileTree, PropertyText, TreeText as _};
 
 /// The buffers a test keeps between files: the node table and the model.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ModelFixture {
     /// The node table of the file in hand.
-    pub(crate) table: FileTree,
+    pub(crate) table: FileTree<crate::fixtures::contract::QuietKit>,
     /// The model, refilled per file.
     pub(crate) model: SemanticModel,
     /// The settings the files are parsed under.
     pub(crate) settings: PythonParserSettings,
+}
+impl ModelFixture {
+    /// Open the syntax tree with the same quiet kit as this model fixture.
+    pub(crate) fn new(
+        trees: &impl ryo_language::FileTrees<Instruments = crate::fixtures::contract::QuietKit>,
+    ) -> Self {
+        Self {
+            table: trees.empty(),
+            model: SemanticModel::default(),
+            settings: PythonParserSettings::default(),
+        }
+    }
 }
 
 /// The per-file view of one parsed file.
 #[derive(Debug)]
 pub(crate) struct FixtureView<'f> {
     /// The node table.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<crate::fixtures::contract::QuietKit>,
     /// The nodes with their parents and the ends of their subtrees, as the model reads them.
     pub(crate) tree: TypedTree<'f, 'f>,
     /// The file's number.
@@ -43,7 +55,8 @@ pub(crate) struct FixtureView<'f> {
 }
 
 impl SemanticsAccess for FixtureView<'_> {
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         crate::model_builder(crate::fixtures::contract::QuietKit).built(
             self.model,

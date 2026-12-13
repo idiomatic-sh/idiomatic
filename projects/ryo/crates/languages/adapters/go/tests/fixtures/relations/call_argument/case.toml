@@ -44,3 +44,9 @@ operation = "fill.call_argument"
 point = "ryo_go::domain::go_names::service::NameWriter.call_argument_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.call_argument"
+point = "symbols.intern"
+calls = 4
+counts = {}

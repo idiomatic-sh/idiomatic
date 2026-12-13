@@ -4,6 +4,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -21,7 +22,7 @@ fn layers(sets: &[&[&str]]) -> PlanConstant {
 }
 fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, OperatorFault> {
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Symbol,

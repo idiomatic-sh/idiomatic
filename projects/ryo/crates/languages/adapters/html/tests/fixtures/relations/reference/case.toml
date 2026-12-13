@@ -54,3 +54,15 @@ operation = "fill.reference"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "tree.text.property"
+calls = 58
+counts = {}

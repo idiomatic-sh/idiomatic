@@ -87,7 +87,8 @@ where
             slot: SlotIndex::from(0_usize),
             hosted: hosted.clone(),
         }]);
-        let lang = resolve_source_language(&SourceLanguage::Recognized, &[])
+        let unlinked: &[ryo_language::LanguageConnection<instrumentation::Off>] = &[];
+        let lang = resolve_source_language(&SourceLanguage::Recognized, unlinked)
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
         let mut specs = Vec::new();
         for rule in &state.fixture.rules {

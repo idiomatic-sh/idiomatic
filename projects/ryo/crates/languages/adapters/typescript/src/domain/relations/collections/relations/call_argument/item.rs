@@ -5,11 +5,11 @@ use crate::domain::call_argument_reader::service::CallArgumentReaderService;
 use crate::domain::file_view::types::TypeScriptWalk;
 
 /// Reads the `call-argument` rows of one TypeScript file from its syntax tree.
-pub(crate) struct CallArgumentItem;
+pub(crate) struct CallArgumentItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `call-argument` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CallArgumentItem => ryo_language::CallArgument, walk(TypeScriptWalk) |file, words, rows, kit| {
+    CallArgumentItem<I> => ryo_language::CallArgument, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         CallArgumentReaderService::new(kit).call_argument_rows(file, words, rows);
     }
 }

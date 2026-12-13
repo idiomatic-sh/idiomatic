@@ -122,9 +122,10 @@ pub use walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
+pub use walk::concepts::parse_memory::interface::ParseMemory;
 pub use walk::concepts::parse_memory::service::{
     ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
-    check_project_wanted_gate, check_render_capability, check_scratch_high_water_shrink,
+    check_project_wanted_gate, check_render_capability,
 };
 pub use walk::concepts::parse_memory::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample,
@@ -139,7 +140,6 @@ pub use ryo_operators::{
 };
 pub use ryo_relations::catalog::service::name_ref_literal;
 pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
-pub use ryo_relations::row_writer::service::row_kind_literal;
 pub use ryo_relations::terms::service::{
     reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
 };
@@ -253,10 +253,10 @@ pub use ryo_relations::{
     visibility::{Visibility, VisibilityColumn, VisibilityRow},
     workspace_member::{WorkspaceMember, WorkspaceMemberColumn, WorkspaceMemberRow},
 };
-pub use ryo_symbols::intern::service::{base, clear, freeze, layer, seeded, share};
+pub use ryo_symbols::intern::service::{base, clear, freeze, share};
 pub use ryo_symbols::{
-    BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
-    TextLookup,
+    BodyMatch, Dictionaries, Dictionary, DictionaryFactory, FrozenDictionary, Intern, Lookup,
+    TextBytes, TextCount, TextId, TextLookup,
 };
 pub use ryo_table::table::service::{
     cell_word_from_le_bytes, count_from_le_bytes, name_literal, position_from_le_bytes,
@@ -276,8 +276,8 @@ pub use ryo_tree::tree_write::service::{
 pub use ryo_tree::{
     AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
     ElementForm, ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedText,
-    Expanded, ExpansionId, Extent, FieldCode, FileTree, FileTreeWriter, Flags, IMPLIED, Implied,
-    KIND_LIMIT, KindBits, KindSet, KindsPresent, Line, LineColumn, Locate, LocateService, NO_FIELD,
-    Place, PlaceBytes, Presence, PropertyId, PropertyText, SyntaxAcceptance, TOKEN, TokenText,
-    TreeImpact, TreeRead, TreeText, TreeWrite,
+    Expanded, ExpansionId, Extent, FieldCode, FileTree, FileTreeFactory, FileTreeWriter, FileTrees,
+    Flags, IMPLIED, Implied, KIND_LIMIT, KindBits, KindSet, KindsPresent, Line, LineColumn, Locate,
+    LocateService, NO_FIELD, Place, PlaceBytes, Presence, PropertyId, PropertyText,
+    SyntaxAcceptance, TOKEN, TokenText, TreeImpact, TreeRead, TreeText, TreeWrite,
 };

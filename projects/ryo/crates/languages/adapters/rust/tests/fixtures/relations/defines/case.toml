@@ -44,3 +44,9 @@ operation = "fill.defines"
 point = "ryo_rust::domain::declarations::service::DeclarationWriter.defines_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 80
+counts = {}

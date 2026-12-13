@@ -126,18 +126,19 @@ where
     /// # Errors
     ///
     /// Propagates any [`OperatorFault`] raised while evaluating an affected cross-file step.
-    pub fn restrict_uncertain<S>(
+    pub fn restrict_uncertain<S, Kit>(
         &self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
+        inputs: &mut impl PlanInputs<S, Instruments = Kit>,
+        resources: &mut impl Resources<Instruments = Kit>,
     ) -> Result<(), OperatorFault>
     where
         S: Tables,
         R: Run<S>,
+        Kit: instrumentation::Instruments,
     {
         if incomplete.is_empty() {
             return Ok(());

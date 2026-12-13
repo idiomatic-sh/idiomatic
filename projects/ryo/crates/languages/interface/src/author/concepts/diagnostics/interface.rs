@@ -9,9 +9,9 @@ pub trait DiagnosticRows {
     /// Intern message and metadata spellings and preserve file-local diagnostic ordinals.
     fn write_diagnostics(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl instrumentation::Instruments>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl instrumentation::Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     );
 }

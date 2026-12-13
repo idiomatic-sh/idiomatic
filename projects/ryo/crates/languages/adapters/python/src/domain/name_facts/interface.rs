@@ -25,7 +25,7 @@ pub(crate) trait NameFacts {
     /// k` binds `k` and imports `.m.n`; `from m import *` binds names no file states and imports `m`. None for any other node.
     fn imported<'b>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>>;
@@ -34,7 +34,7 @@ pub(crate) trait NameFacts {
     /// between the parentheses of its call. None for any other node.
     fn decoration<'b>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>>;
@@ -50,11 +50,19 @@ pub(crate) trait NameFacts {
     /// How the parameter at `id` takes its argument, its place among the parameters of its callable, and the callable: none for a node
     /// that is no parameter of a parameter list.
     #[must_use = "returns a value that should be used by the caller"]
-    fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace>;
+    fn parameter_place(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<ParameterPlace>;
 
     /// The place of the decorator at `id` among the decorators of its definition, from zero.
     #[must_use = "returns a value that should be used by the caller"]
-    fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer;
+    fn decorator_ordinal(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Integer;
 }
 
 /// Stream the requested facts in syntax order.
@@ -62,8 +70,8 @@ pub(crate) trait WriteNameFacts {
     /// Emit the complete result of one file request.
     fn call_argument_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     );
 }

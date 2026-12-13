@@ -8,11 +8,11 @@ use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, FactSource, FieldRequest, FileFacts, FileId,
-    FilePackageRow, FilePath, FileTree, FileVisit, Flag, GivenProjectInventory,
-    ManifestDiagnosticRow, ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing,
-    ObservedEntries, PackageDependencyRow, ProjectRequest, ProjectSearchScope, Relation,
-    ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, WorkspaceMemberRow,
+    FilePackageRow, FilePath, FileVisit, Flag, GivenProjectInventory, ManifestDiagnosticRow,
+    ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, ObservedEntries,
+    PackageDependencyRow, ProjectRequest, ProjectSearchScope, Relation, ReportText, Repository,
+    RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, WorkspaceMemberRow,
 };
 
 /// What an item wrote for a repository.
@@ -186,9 +186,10 @@ struct NoteCapture {
 }
 
 impl FileVisit for NoteCapture {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         file.facts.notes(file.tree, file.source, &mut self.notes);
     }
@@ -202,7 +203,9 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         return Bytes::default();
     }
     let mut scratch = crate::inbound::use_cases::walk::use_case::GoScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut tree = ryo_language::writer(
         &mut file_tree,
         ryo_language::count_from_le_bytes(

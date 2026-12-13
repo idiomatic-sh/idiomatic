@@ -8,7 +8,7 @@ use ryo_language::{FileTree, Flag, Position};
 pub(crate) trait AnnotationEvaluation {
     /// Returns whether `tree` contains any annotation or return-annotation element.
     #[must_use = "returns whether any annotation element is present in the tree"]
-    fn has_annotation(&self, tree: &FileTree) -> Flag;
+    fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag;
 
     /// Classifies annotation evaluation policy from the module's `__future__` annotations flag
     /// and configured Python target version.
@@ -18,7 +18,7 @@ pub(crate) trait AnnotationEvaluation {
     /// Emits evaluation rows for every element inside an annotation using reusable worker `scratch`.
     fn rows(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl ryo_language::Instruments>,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,

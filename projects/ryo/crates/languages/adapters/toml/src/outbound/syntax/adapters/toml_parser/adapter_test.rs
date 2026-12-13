@@ -223,7 +223,7 @@ fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 
 /// Our tree at `at` as the standard has it: the entries below a header are in the table the header opens, and the standard's table
 /// is the header alone, so they are put after it.
-fn ours(tree: &FileTree, at: Position, out: &mut Vec<Shape>) {
+fn ours(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position, out: &mut Vec<Shape>) {
     let kind = kind_of(tree.kind_of(at));
     let span = tree.span_of(at);
     let (mut end, mut under, mut after) = (u32::from(span.end), Vec::new(), Vec::new());

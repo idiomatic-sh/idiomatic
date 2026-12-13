@@ -90,7 +90,9 @@ fn subject(input: Input) -> Value {
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
             viewed(
-                &mut ModelFixture::default(),
+                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+                    crate::fixtures::contract::QuietKit,
+                )),
                 source,
                 FileId::from(0),
                 &mut |view| {

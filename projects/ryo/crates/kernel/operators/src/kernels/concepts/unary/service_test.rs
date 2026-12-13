@@ -5,6 +5,7 @@ use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn runs_unary_kernels_end_to_end() {
@@ -60,7 +61,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
         let mut work = workload(OperatorName::Words, 1, kit.clone()).unwrap();
         if outcome == "Failed" {
             work.context.dictionary =
-                ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+                DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
             let id = work.context.dictionary.intern([0xff].as_slice().into());
             assert_eq!(u32::from(id), 0);
             assert!(matches!(

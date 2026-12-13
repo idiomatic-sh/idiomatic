@@ -85,3 +85,9 @@ operation = "fill.static_import"
 point = "ryo_typescript::domain::imports::service::ImportsService.static_import_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "symbols.intern"
+calls = 4
+counts = {}

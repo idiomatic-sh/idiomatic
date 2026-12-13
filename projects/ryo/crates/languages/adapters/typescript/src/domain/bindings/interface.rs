@@ -12,21 +12,21 @@ pub(crate) trait Bindings {
     /// Definitions bound by declaration `at`.
     fn definitions<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a;
 
     /// Lazily builds and borrows the file's `BindingIndex`.
     fn indexed<'m>(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         cell: &'m RefCell<BindingIndex>,
     ) -> Ref<'m, BindingIndex>;
 
     /// Candidate declarations that reference `at` resolves to.
     fn candidates<'i>(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         index: &'i BindingIndex,
         at: Position,
     ) -> &'i [BoundName];
@@ -34,7 +34,7 @@ pub(crate) trait Bindings {
     /// Primary declaration position that reference `at` resolves to, if any.
     fn declaration(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         index: &BindingIndex,
         at: Position,
     ) -> Option<Position>;
@@ -42,23 +42,31 @@ pub(crate) trait Bindings {
     /// Context word symbol (`value`, `type`, `write`, `read-write`) for reference `at`.
     fn context(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol>;
 
     /// Binding state symbol (`unique-declaration`, `alternative-declarations`, `builtin`, `unbound`).
     fn state(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         index: &BindingIndex,
         at: Position,
     ) -> Symbol;
 
     /// Nearest enclosing function execution boundary, or file root.
-    fn phase(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position;
+    fn phase(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position;
 
     /// Certainty word symbol (`unique` or `alternative`) for `candidates`.
-    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol;
+    fn certainty(
+        &self,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        candidates: &[BoundName],
+    ) -> Symbol;
 }

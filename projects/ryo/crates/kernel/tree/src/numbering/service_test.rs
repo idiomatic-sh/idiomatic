@@ -1,10 +1,11 @@
 //! Sequential ordinals include deferred token children.
 use crate::{
-    FileTree, TreeRead as _, tree_write::service::finished, tree_write::service_test::small,
+    FileTreeFactory, FileTrees as _, TreeRead as _, tree_write::service::finished,
+    tree_write::service_test::small,
 };
 #[test]
 fn ordinals_include_deferred_tokens() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(

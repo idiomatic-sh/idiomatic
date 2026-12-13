@@ -17,7 +17,7 @@ use crate::fixtures::walking::walked_with;
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileTree, FileVisit, KindBits,
+    ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileVisit, KindBits,
     LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _, VisitRequest,
     WalkError, WalkRequest, WordRequest, writer,
 };
@@ -337,9 +337,10 @@ struct LawChecker<'a> {
 use std::fmt::Write as _;
 
 impl FileVisit for LawChecker<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = QuietKit>,
     {
         self.found.clear();
         for law in broken_laws(file.tree, self.kinds, self.length)
@@ -354,9 +355,12 @@ impl FileVisit for LawChecker<'_> {
 /// The laws the walked table of one source breaks.
 fn law_differences<W>(walk: &W, folder: &str, bytes: &[u8]) -> Result<String, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
-    let (mut table, mut scratch) = (FileTree::default(), W::Scratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        W::Scratch::default(),
+    );
     let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
     let mut checker = LawChecker {
         folder,
@@ -378,7 +382,7 @@ where
 /// The walk's kind count against the language's kinds.
 fn kind_difference<W>(_walk: &W) -> String
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
     if W::KIND_COUNT == Count::from(kinds().count()) {
         String::new()
@@ -394,7 +398,7 @@ where
 /// Vocabulary consistency between the walk and the linked language.
 fn name_differences<W>(_walk: &W) -> String
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
     let names = W::vocabulary(&QuietKit);
     let mut found = String::new();
@@ -451,9 +455,10 @@ where
 struct Numbering(Option<FileId>);
 
 impl FileVisit for Numbering {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = QuietKit>,
     {
         self.0 = Some(file.file);
     }
@@ -462,9 +467,12 @@ impl FileVisit for Numbering {
 /// Verifies `FileId` propagation through `WalkUseCase::walk`.
 fn numbered<W>(walk: &W, number: FileId) -> Result<String, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
-    let (mut table, mut numbering) = (FileTree::default(), Numbering(None));
+    let (mut table, mut numbering) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        Numbering(None),
+    );
     let mut tree_writer = writer(&mut table, W::KIND_COUNT);
     walk.walk(
         WalkRequest {
@@ -486,7 +494,7 @@ where
 /// Verifies direct walk parity against `ryo_python::linked`.
 fn linked<W>(walk: &W) -> Result<String, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = QuietKit>,
 {
     const SOURCE: &[u8] = b"x = 1\n";
     let request = WalkRequest {
@@ -495,7 +503,10 @@ where
         source: ByteSlice::from(SOURCE),
         fields: FieldRequest::Wanted,
     };
-    let (mut own, mut numbering) = (FileTree::default(), Numbering(None));
+    let (mut own, mut numbering) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        Numbering(None),
+    );
     let mut tree_writer = writer(&mut own, W::KIND_COUNT);
     walk.walk(
         request,
@@ -509,7 +520,7 @@ where
     };
     let engine = connection.walk();
     let mut reader = engine.open();
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let mut lent_id = None;
     let visit_request = VisitRequest {
@@ -562,16 +573,20 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
     struct CompletenessProbe(Option<FillCompleteness>);
 
     impl FileVisit for CompletenessProbe {
-        fn visit<F>(&mut self, file: FileFacts<'_, F>)
+        type Instruments = QuietKit;
+        fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
         where
-            F: FactSource,
+            F: FactSource<Instruments = QuietKit>,
         {
             self.0 = Some(file.facts.fills_are_complete());
         }
     }
 
     let walk = python_walk();
-    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let (mut table, mut scratch) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        PythonWalkScratch::default(),
+    );
     let mut probe = CompletenessProbe(None);
     walked_with(
         &walk,
@@ -601,7 +616,10 @@ fn check_detected_path(path: &str) -> Result<Value, Failure> {
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
     let mut reader = connection.walk().open();
-    let (mut table, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let (mut table, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::Symbols::default(),
+    );
     let mut visits = 0_u32;
     reader.visit(
         VisitRequest {
@@ -716,7 +734,7 @@ fn refuses() {
 }
 
 fn verify_python_declared_columns(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
     syms: &ryo_language::Symbols,
     src_bytes: ByteSlice<'_>,
     identifier: &dyn ryo_language::IdentifierTest,
@@ -828,7 +846,10 @@ fn check_source_words_declared_columns() {
         "        return x or y\n",
     );
     let mut reader = linked.walk().open();
-    let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let (mut tree, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::Symbols::default(),
+    );
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
     reader

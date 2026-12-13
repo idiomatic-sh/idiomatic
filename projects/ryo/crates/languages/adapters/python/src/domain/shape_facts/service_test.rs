@@ -63,7 +63,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut index = crate::domain::model::types::KeyTable::default();
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(crate::fixtures::contract::QuietKit).shapes(
             file,
@@ -110,7 +113,10 @@ fn preflight() -> Failure {
         "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
     ));
     with_file("1\n2\n", &mut |file| {
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut text = TextBuffer::default();
         ShapeFactsService::new(probe.clone()).shapes(
             file,

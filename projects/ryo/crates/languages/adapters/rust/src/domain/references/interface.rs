@@ -92,28 +92,28 @@ pub(crate) trait WriteReferences {
     fn reference_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     );
     /// Written call targets in unexpanded syntax.
     fn static_call_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<StaticCallRow>,
     );
     /// Arguments in parameter order, including each method receiver.
     fn call_argument_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<CallArgumentRow>,
     );
     /// Attributes of named declarations in declaration order.
     fn decorates_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DecoratesRow>,
     );
 }

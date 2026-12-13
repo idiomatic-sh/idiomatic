@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.static_call" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.static_call"
+point = "symbols.intern"
+calls = 3
+counts = {}

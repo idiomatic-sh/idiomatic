@@ -9,8 +9,8 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSlice, Count, FileTree, NameText, Offset, Position, TokenText, TreeRead as _,
-    TreeText as _, finished, writer,
+    ByteSlice, Count, NameText, Offset, Position, TokenText, TreeRead as _, TreeText as _,
+    finished, writer,
 };
 
 type Input = &'static str;
@@ -33,7 +33,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,
@@ -51,7 +53,9 @@ fn subject(source: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,

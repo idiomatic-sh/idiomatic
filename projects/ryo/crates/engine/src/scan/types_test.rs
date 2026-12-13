@@ -174,3 +174,15 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         b"refused"
     );
 }
+
+#[test]
+fn borrowed_scan_handles_do_not_require_a_copyable_or_debug_recorder() {
+    struct Opaque;
+    fn require_traits<T>()
+    where
+        T: Copy + core::fmt::Debug,
+    {
+    }
+    require_traits::<super::types::ScanLanguage<'_, Opaque>>();
+    require_traits::<super::concepts::crossing_origins::types::CarrySource<'_, Opaque>>();
+}

@@ -4,9 +4,8 @@
 
 use ryo_go::GoPoint;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
-    WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
+    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -296,7 +295,7 @@ fn check_batches<const N: usize>(
         .open()
         .visit(
             request,
-            &mut FileTree::default(),
+            &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone())),
             &mut Symbols::default(),
             &mut |file, _| {
                 for ((relation, ..), count) in batches.into_iter().zip(counts) {
@@ -374,7 +373,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         ryo_go::linked(log.clone()).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 3] = [
         (
@@ -546,7 +545,9 @@ fn check_shape_productions() -> Result<(), String> {
         worker
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    log.clone(),
+                )),
                 &mut Symbols::default(),
                 &mut |_, _| {},
             )

@@ -28,7 +28,8 @@ use ryo_relations::{
 use ryo_ryoql::{
     CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
 };
-use ryo_symbols::{FrozenDictionary, Intern, TextBytes, intern::service::layer};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{FrozenDictionary, Intern, TextBytes};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -53,6 +54,7 @@ impl ryo_plan::lower::service::LowerEnv for TestEnv {
     type Instruments = Off;
 }
 impl LoadEnv for TestEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
@@ -60,6 +62,7 @@ impl LoadEnv for TestEnv {
     type Instruments = Off;
 }
 impl BindEnv for TestEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Catalog = CatalogService;
@@ -338,7 +341,11 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
         ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
     }
     let Ok(prepared) = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
-        .prepare(&graph, &[], &mut layer(&FrozenDictionary::default()))
+        .prepare(
+            &graph,
+            &[],
+            &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        )
     else {
         panic!("prepared fault fixture");
     };
@@ -394,6 +401,7 @@ pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguag
         MockLower::with_plan(plan),
         MockPrepare::default(),
         TermsService,
+        DictionaryFactory::new(Off),
         Off,
     );
     load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
@@ -406,13 +414,20 @@ pub(crate) fn bind_with(
     bindings: &[WorkerRule],
     prepare: MockPrepare,
 ) -> BoundPrograms {
-    BindService::<TestEnv>::new(MockLower::empty(), prepare, CatalogService, Off).bind(
+    BindService::<TestEnv>::new(
+        MockLower::empty(),
+        prepare,
+        CatalogService,
+        DictionaryFactory::new(Off),
+        Off,
+    )
+    .bind(
         loaded,
         BindRequest {
             language,
             bindings,
             kind_words: &[],
         },
-        &mut layer(&FrozenDictionary::default()),
+        &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
     )
 }

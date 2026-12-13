@@ -44,3 +44,9 @@ operation = "fill.identifier"
 point = "ryo_python::domain::node::service::IdentifierWriter.identifier_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.identifier"
+point = "symbols.intern"
+calls = 1
+counts = {}

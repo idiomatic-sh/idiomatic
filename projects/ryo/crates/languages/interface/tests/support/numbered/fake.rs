@@ -13,6 +13,16 @@ use ryo_language::{
 };
 use ryo_symbols::Dictionary;
 
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory,
+};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Expansions, FileFacts, FileRelation, FileVisit, OptionalCapability, ProjectUse, Recognition,
+    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
+use ryo_table::Count;
+use ryo_tree::tree_write;
 use std::collections::HashMap;
 
 /// Per-file state held during one `BatchWalk::walk` visit.
@@ -38,7 +48,7 @@ where
     fn fill(
         _instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<TokenLinkRow>,
     ) {
         for &(src, dst) in file.links {
@@ -80,6 +90,7 @@ pub(crate) struct BatchWalk<I> {
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
+    type Instruments = I;
     type File<'f> = WalkFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -88,7 +99,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
     fn token_link(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
@@ -153,7 +164,10 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[FixtureEvent]) {
+pub(crate) fn write_file_tree(
+    writer: &mut FileTreeWriter<'_, impl Instruments>,
+    events: &[FixtureEvent],
+) {
     for event in events {
         match event {
             FixtureEvent::EnterNode { kind, start } => {
@@ -217,7 +231,7 @@ pub(crate) struct LayerObservation {
 }
 
 /// Capture all ordinary slots only when both forward and reverse lookups agree.
-fn ordinary_slots(words: &Dictionary) -> Option<Vec<Vec<u8>>> {
+fn ordinary_slots(words: &Dictionary<ryo_replay::ComponentKit>) -> Option<Vec<Vec<u8>>> {
     use ryo_symbols::{Lookup as _, TextId, TextLookup};
     (0..u64::from(words.count()))
         .map(|slot| {
@@ -229,12 +243,13 @@ fn ordinary_slots(words: &Dictionary) -> Option<Vec<Vec<u8>>> {
 }
 
 impl ryo_language::NumberedConsumer for LayerObservation {
+    type Instruments = ryo_replay::ComponentKit;
     fn consume<F>(
         &mut self,
-        file: ryo_language::NumberedFile<'_, F>,
+        file: ryo_language::NumberedFile<'_, ryo_replay::ComponentKit, F>,
         _symbols: &mut ryo_language::Symbols,
     ) where
-        F: ryo_language::FactSource,
+        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit>,
     {
         use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
         self.fact = ordinary_slots(file.fact_words);
@@ -243,5 +258,102 @@ impl ryo_language::NumberedConsumer for LayerObservation {
         let inserted = file.fact_words.intern(path);
         self.independent = file.fact_words.find(path) == TextLookup::Found(inserted)
             && file.named_words.find(path) == TextLookup::Missing;
+    }
+}
+
+/// Wrap the stateless provider scratch so a missing reader reset fails on reuse.
+#[derive(Default)]
+pub(crate) struct BatchScratch {
+    /// Present until the production reader returns this file's scratch.
+    active: Option<()>,
+}
+
+impl ryo_language::WalkScratch for BatchScratch {
+    fn reset_after_file(&mut self) {
+        if let Some(mut scratch) = self.active.take() {
+            scratch.reset_after_file();
+        }
+    }
+}
+
+impl BatchScratch {
+    /// Reject a second file until the reader has released the previous one.
+    pub(crate) fn enter(&mut self) -> Result<(), WalkError> {
+        if self.active.replace(()).is_some() {
+            return Err(WalkError::Library);
+        }
+        Ok(())
+    }
+}
+
+impl<I: Instruments> WalkUseCase for BatchWalk<I> {
+    type Scratch = BatchScratch;
+
+    const KIND_COUNT: Count =
+        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Reads
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
+        scratch: &mut Self::Scratch,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+    ) -> Result<(), WalkError> {
+        scratch.enter()?;
+        let Some(record) = self.files.get(&u32::from(request.file)) else {
+            return Err(WalkError::Unsupported);
+        };
+        write_file_tree(tree, &record.events);
+        let finished = tree_write::service::finished(tree);
+        let mut state = WalkFileState {
+            file: request.file,
+            links: &record.links,
+            note_bytes: record.path.as_bytes(),
+        };
+        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
+        visit.visit(FileFacts {
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+            file: request.file,
+            path: request.path,
+        });
+        Ok(())
     }
 }

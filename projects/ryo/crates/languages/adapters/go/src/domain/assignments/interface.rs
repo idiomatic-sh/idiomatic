@@ -14,17 +14,21 @@ pub(crate) trait Assignments {
         I: ryo_language::Instruments;
 
     /// Returns the assignment operator token and its position, if present.
-    fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator>;
+    fn operator(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Operator>;
     /// Iterates the left-hand target expressions of an assignment or `range` statement.
     fn left<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Iterates the right-hand value expressions of an assignment statement.
     fn right<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 }
@@ -34,7 +38,7 @@ pub(crate) trait WriteStatements {
     /// Zip each assignment's targets with its right-hand values, retaining direct strings.
     fn statement_rows(
         &self,
-        tree: &WalkedTree<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     );
 }

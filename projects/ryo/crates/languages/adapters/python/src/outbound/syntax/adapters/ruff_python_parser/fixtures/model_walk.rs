@@ -28,7 +28,7 @@ use ryo_language::{
 /// The walk: every node the library's source-order visit enters, numbered as it opens.
 struct Walker<'b, 't, 'a> {
     /// The table's builder.
-    builder: &'b mut FileTreeWriter<'t>,
+    builder: &'b mut FileTreeWriter<'t, crate::fixtures::contract::QuietKit>,
     /// The library's node of each id so far.
     nodes: Vec<AnyNodeRef<'a>>,
     /// What the module's future-annotations property says.
@@ -67,13 +67,16 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
     }
 }
 
+/// Syntax tree used by model tests.
+type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
+
 /// Parses `source` under `settings`, walks it into `table`, and lends the finished table, the library's node of each node id
 /// and the settings' language target to `visit`.
 pub(crate) fn walked(
-    table: &mut FileTree,
+    table: &mut ModelTree,
     source: &str,
     settings: PythonParserSettings,
-    visit: &mut dyn FnMut(&FileTree, &[AnyNodeRef<'_>], TargetVersion),
+    visit: &mut dyn FnMut(&ModelTree, &[AnyNodeRef<'_>], TargetVersion),
 ) {
     let parsed = parse_unchecked(source, options(PythonSourceKind::Python, settings));
     let module = parsed.syntax();

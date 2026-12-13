@@ -179,13 +179,13 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxTomlParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         scratch: &mut ParserScratch,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) -> Result<(), WalkError> {
         let mark = self
             .passes

@@ -6,6 +6,7 @@ use crate::test_worker::{self, Work};
 use crate::{OperatorCall as Call, PlanConstant, PlanInput};
 use instrumentation::recording::Recorder;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 type Steps = Vec<(Call, Vec<PlanInput<'static>>)>;
 fn name(value: &str) -> ColumnName {
@@ -240,7 +241,8 @@ fn text_steps() -> Steps {
 }
 /// Physical byte/cell fixtures from the three-row fed case or six-row combined case, with small tree and ordered edges.
 pub(crate) fn prepared(steps: &Steps, spellings: &[&str], recorder: Recorder) -> Work<Recorder> {
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let mut id = |word: &str| u64::from(u32::from(dict.intern(word.as_bytes().into())));
     let defs = spellings
         .iter()

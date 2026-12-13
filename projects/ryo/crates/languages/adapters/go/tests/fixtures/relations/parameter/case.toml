@@ -44,3 +44,9 @@ operation = "fill.parameter"
 point = "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "symbols.intern"
+calls = 19
+counts = {}

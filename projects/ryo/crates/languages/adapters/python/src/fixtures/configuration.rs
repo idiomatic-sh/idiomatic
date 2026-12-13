@@ -50,7 +50,10 @@ fn declared_target(text: &str) -> Result<Option<String>, String> {
 }
 
 /// Construct the language for a validated target.
-fn configured<I>(target: PythonTargetVersion, instruments: I) -> Result<ConfiguredFixture, String>
+fn configured<I>(
+    target: PythonTargetVersion,
+    instruments: I,
+) -> Result<ConfiguredFixture<I>, String>
 where
     I: Instruments,
 {
@@ -64,7 +67,7 @@ where
 /// # Errors
 ///
 /// Returns the malformed declaration, unsupported target, or link error.
-pub(crate) fn select<I>(text: &str, instruments: I) -> Result<SelectedFixture, String>
+pub(crate) fn select<I>(text: &str, instruments: I) -> Result<SelectedFixture<I>, String>
 where
     I: Instruments,
 {

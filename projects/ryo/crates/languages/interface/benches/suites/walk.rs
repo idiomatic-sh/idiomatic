@@ -6,6 +6,7 @@ use crate::language_capture::{
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_language::DictionaryFactory;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
@@ -13,92 +14,28 @@ use ryo_language::{
     SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
     WalkRequest, WordRequest,
 };
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{Shape, StoredRead as _, Tables as _};
 use std::collections::HashMap;
 use std::hint::black_box;
 
-use crate::numbered_fake::{BatchWalk, WalkFileState, write_file_tree};
-use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
-};
-use ryo_language::walk::interface::WalkUseCase;
+use crate::numbered_fake::BatchWalk;
 use ryo_language::{
-    Connection as _, ConnectionService, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, OptionalCapability, ProjectUse, Recognition, SourceWords, UnknownName,
+    HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
 };
-use ryo_table::Count;
-use ryo_tree::tree_write;
-impl<I: Instruments> WalkUseCase for BatchWalk<I> {
-    type Scratch = ();
 
-    const KIND_COUNT: Count =
-        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
-
-    fn capabilities(&self) -> &'static [OptionalCapability] {
-        &[]
+/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
+fn check_fixture_reset_guard() -> Result<(), ReplayError> {
+    use ryo_language::WalkScratch as _;
+    let mut scratch = crate::numbered_fake::BatchScratch::default();
+    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
+        return Err(ReplayError::new("unguarded reuse of file scratch"));
     }
-
-    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
-    }
-
-    fn includes_expansions(&self, _relation: Relation) -> Expansions {
-        Expansions::Excluded
-    }
-
-    fn named_declarations(&self) -> &'static [FileRelation] {
-        &[]
-    }
-
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Reads
-    }
-
-    fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
-    }
-
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
-
-    fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
-    }
-
-    fn uses_project(&self) -> ProjectUse {
-        ProjectUse::Ignores
-    }
-
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
-    ) -> Result<(), WalkError> {
-        ryo_language::WalkScratch::reset_after_file(scratch);
-        let Some(record) = self.files.get(&u32::from(request.file)) else {
-            return Err(WalkError::Unsupported);
-        };
-        write_file_tree(tree, &record.events);
-        let finished = tree_write::service::finished(tree);
-        let mut state = WalkFileState {
-            file: request.file,
-            links: &record.links,
-            note_bytes: record.path.as_bytes(),
-        };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
-            tree: finished,
-            source: request.source,
-            facts: &mut facts,
-            file: request.file,
-            path: request.path,
-        });
-        Ok(())
-    }
+    scratch.reset_after_file();
+    scratch
+        .enter()
+        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
 }
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
@@ -117,7 +54,9 @@ fn token_link_shape() -> Shape {
 }
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
-struct StoreWalkConsumer<'s> {
+struct StoreWalkConsumer<'s, I> {
+    /// Ties the consumer to the kit used by its typed reader.
+    worker: std::marker::PhantomData<I>,
     /// Pooled worker store accepting filled columns.
     store: &'s mut Store<Off>,
     /// Prepared 5-column `token-link` shape.
@@ -128,10 +67,11 @@ struct StoreWalkConsumer<'s> {
     observed: WalkObserved,
 }
 
-impl NumberedConsumer for StoreWalkConsumer<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
+    type Instruments = I;
+    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
         let elems = u64::try_from(usize::from(file.tree.element_count())).unwrap_or(u64::MAX);
@@ -178,7 +118,9 @@ where
     I: Instruments,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalk<I>, I>,
+    walk: NumberedWalk<BatchWalk<I>, I, DictionaryFactory<I>>,
+    /// Worker factory for each replay tree.
+    trees: FileTreeFactory<I>,
     /// Multi-file batch descriptors (`path`, `source`).
     inputs: Vec<(String, Vec<u8>)>,
 }
@@ -190,12 +132,13 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
     type Prepared = WalkPrepared<I>;
     type Expected = WalkObserved;
-    type Output<'a> = WalkObserved;
+    type Output<'a> = Result<WalkObserved, ReplayError>;
 
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_fixture_reset_guard()?;
         let fixture: LanguageFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
@@ -222,16 +165,22 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                 files: files_map,
                 instruments: kit.clone(),
             },
-            kit,
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
-            prepared: WalkPrepared { walk, inputs },
+            prepared: WalkPrepared {
+                walk,
+                inputs,
+                trees: FileTreeFactory::new(kit),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let trees = &state.trees;
         let walk = &state.walk;
         let projections_ok =
             walk.projections() == [Relation::SemanticSyntax, Relation::SemanticChild];
@@ -243,9 +192,10 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
-                    let mut tree = FileTree::default();
+                    let mut tree = trees.empty();
                     let mut symbols = Symbols::default();
                     let mut consumer = StoreWalkConsumer {
+                        worker: std::marker::PhantomData,
                         store: &mut store,
                         shape: &shape,
                         demand: &demand,
@@ -259,31 +209,40 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                             source: ByteSlice::from(source.as_slice()),
                             fields: FieldRequest::Unwanted,
                         };
-                        let _visited = reader.visit(
-                            VisitRequest {
-                                request,
-                                naming: LanguageNaming::Detected,
-                                notes: NoteRequest::Wanted,
-                                words: WordRequest::Wanted,
-                            },
-                            &mut tree,
-                            &mut symbols,
-                            &mut consumer,
-                        );
+                        reader
+                            .visit(
+                                VisitRequest {
+                                    request,
+                                    naming: LanguageNaming::Detected,
+                                    notes: NoteRequest::Wanted,
+                                    words: WordRequest::Wanted,
+                                },
+                                &mut tree,
+                                &mut symbols,
+                                &mut consumer,
+                            )
+                            .map_err(|error| ReplayError::new(format!("visit {path}: {error}")))?;
                     }
-                    consumer.observed
+                    Ok::<_, ReplayError>(consumer.observed)
                 })
                 .join()
-                .unwrap_or_default()
-        });
+                .map_err(|_panic| ReplayError::new("walk worker panicked"))?
+        })?;
         observed.projections_ok = projections_ok;
-        observed
+        Ok(observed)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let actual = match actual {
+            Ok(observation) => observation,
+            Err(error) => {
+                checks.check("files-walked", Err(error));
+                return;
+            }
+        };
         checks.check(
             "files-walked",
             (actual.files == expected.files)
@@ -358,6 +317,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             files: files_map,
             instruments: Off,
         },
+        DictionaryFactory::new(Off),
         Off,
     ) else {
         return;
@@ -367,7 +327,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {
-        let mut probe_tree = FileTree::default();
+        let mut probe_tree = FileTreeFactory::new(Off).empty();
         let mut probe_symbols = Symbols::default();
         let mut visited_elements = 0_usize;
         let probe_req = WalkRequest {
@@ -400,11 +360,12 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         );
     }
     let mut reader = walk.open_typed();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
 
     bencher.bench_local(|| {
         let mut consumer = StoreWalkConsumer {
+            worker: std::marker::PhantomData,
             store: &mut store,
             shape: &shape,
             demand: &demand,
@@ -417,7 +378,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Unwanted,
             };
-            let _visited = reader.visit(
+            let result = reader.visit(
                 VisitRequest {
                     request,
                     naming: LanguageNaming::Detected,
@@ -428,6 +389,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 &mut symbols,
                 &mut consumer,
             );
+            assert_eq!(result, Ok(()), "failed synthetic visit of {path}");
         }
         let _observed = black_box(consumer.observed);
     });
@@ -448,9 +410,10 @@ struct NumberedObservation {
 }
 
 impl NumberedConsumer for NumberedObservation {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = ComponentKit;
+    fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = ComponentKit>,
     {
         self.words.extend_from_slice(file.words);
         self.notes
@@ -462,13 +425,13 @@ impl NumberedConsumer for NumberedObservation {
 /// Own the source and the reader's output so all spelling lookups happen after timing.
 pub(crate) struct SingleVisit {
     /// Worker-bound numbered walker.
-    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit>,
+    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
     source: Vec<u8>,
     /// Tree receiving the captured event stream.
-    tree: FileTree,
+    tree: FileTree<ComponentKit>,
     /// File-local symbol table for resolving observed spellings.
     symbols: Symbols,
     /// Outputs captured by the consumer.
@@ -603,7 +566,8 @@ impl SingleVisit {
                 files: HashMap::from([(0_u32, record)]),
                 instruments: kit.clone(),
             },
-            kit,
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let observed = NumberedObservation {
@@ -616,7 +580,7 @@ impl SingleVisit {
                 walk,
                 path,
                 source,
-                tree: FileTree::default(),
+                tree: FileTreeFactory::new(kit.clone()).empty(),
                 symbols: Symbols::default(),
                 observed,
             },
@@ -700,6 +664,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
                 files: std::mem::take(files),
                 instruments: kit.clone(),
             },
+            DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -719,7 +684,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         walk.open_typed()
             .visit(
                 visit,
-                &mut FileTree::default(),
+                &mut FileTreeFactory::new(kit.clone()).empty(),
                 &mut Symbols::default(),
                 &mut observed,
             )
@@ -761,5 +726,54 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
 impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         ryo_replay::Counterexample::<WalkReplay>::change(&mut self.token_words)
+    }
+}
+
+impl crate::walk_requests::ParseMemoryReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+            .check_multiplier(
+                linked,
+                ParseMemorySample {
+                    path: SourcePath::from("contract.fixture"),
+                    source: ByteSlice::from(source.as_slice()),
+                    max_multiplier: *ceiling,
+                },
+                || {
+                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
+    }
+}
+
+impl crate::walk_requests::ScratchReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+            .check_scratch_high_water_shrink(
+                linked,
+                ScratchShrinkSample {
+                    path: SourcePath::from("contract.fixture"),
+                    large_source: ByteSlice::from(large.as_slice()),
+                    tiny_source: ByteSlice::from(tiny.as_slice()),
+                    max_retained_bytes: *limit,
+                },
+                || {
+                    let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
     }
 }

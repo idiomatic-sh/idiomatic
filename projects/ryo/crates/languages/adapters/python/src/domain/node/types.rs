@@ -43,10 +43,10 @@ pub(crate) struct WalkedTree<'t> {
 }
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SyntaxFile<'f> {
+#[derive(Debug)]
+pub(crate) struct SyntaxFile<'f, I> {
     /// The node table the walk wrote.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The typed node of each syntax node of the file's own tree, by its id.
     pub(crate) nodes: &'f [AnyNodeRef<'f>],
     /// Every typed node by its place, with its parent and the end of its subtree: the file's own tree, then the nodes of each
@@ -58,6 +58,12 @@ pub(crate) struct SyntaxFile<'f> {
     pub(crate) file: FileId,
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
+}
+impl<I> Copy for SyntaxFile<'_, I> {}
+impl<I> Clone for SyntaxFile<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// A syntax node of a walked file: its id and its typed node.
@@ -128,13 +134,13 @@ pub(crate) struct WalkBuffers {
 
 /// What a walk hands its caller, and what it asks of it.
 #[derive(Debug)]
-pub(crate) enum Walked<'b, 'w, 't> {
+pub(crate) enum Walked<'b, 'w, 't, I> {
     /// The tree so far, with the strings the walk met since it last asked: the caller answers the places of those the language
     /// reads as type expressions, and the walk embeds the expression of each that parses as one.
     Strings(&'b WalkedTree<'t>),
     /// The whole syntax AST, whose table the builder holds, lent after token streams and walk
     /// temporaries have been dropped: the caller reads it and answers nothing.
-    Whole(&'b mut FileTreeWriter<'w>, &'b WalkedAst<'t>),
+    Whole(&'b mut FileTreeWriter<'w, I>, &'b WalkedAst<'t>),
 }
 
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers

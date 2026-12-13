@@ -205,7 +205,11 @@ fn schema(relation: &str, column: &str, kind: CellKind) -> NamedRelationSchema {
 pub(crate) struct DeclarationReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
     const OPERATION: OperationId = OperationId::new("validate.declarations");
-    type Prepared = Option<(ValidateRequest, CorpusLanguage, ryo_replay::ComponentKit)>;
+    type Prepared = Option<(
+        ValidateRequest,
+        CorpusLanguage<ryo_replay::ComponentKit>,
+        ryo_replay::ComponentKit,
+    )>;
     type Expected = String;
     type Output<'a> = Option<Vec<NamedRelationSchema>>;
     fn prepare(

@@ -9,10 +9,10 @@ use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StaticCall;
 
 /// The reader the `parse` contract hands the `static_call` relation to, which reads its rows from a file's tree.
-pub(crate) struct StaticCallItem;
+pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticCallItem => StaticCall, walk(GoWalk) |file, words, rows, kit| {
+    StaticCallItem<I> => StaticCall, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).static_call_rows(&file.tree, &words, rows);
     }

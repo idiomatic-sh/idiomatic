@@ -63,6 +63,7 @@ impl LowerEnv for BenchLowerEnv {
 pub(crate) struct BenchLoadEnv<I>(PhantomData<I>);
 
 impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<SyntaxService<BenchSyntaxEnv>, Off>;
     type Lower = LowerService<BenchLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
@@ -95,7 +96,14 @@ where
 {
     let parse = ParseService::new(SyntaxService::<BenchSyntaxEnv>::new(Off), Off);
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    LoadService::<BenchLoadEnv<I>>::new(parse, build_lower(), prepare, TermsService, kit)
+    LoadService::<BenchLoadEnv<I>>::new(
+        parse,
+        build_lower(),
+        prepare,
+        TermsService,
+        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Restored multi-corpus workload for [`LoadService`] and [`ryo_programs::BindService`] replay.

@@ -2,8 +2,7 @@
 //! are CSS, drives the syntax port into `FileTreeWriter`, and lends the walked file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{CssScratch, CssWalk};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::{interface::Language as _, service::LanguageService};
@@ -30,8 +29,6 @@ where
 {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
-    /// Finishes the writer and borrows the file's view and scratch storage.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -106,9 +103,9 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, I> WalkUseCase for CssWalk<WalkPorts<S, I>>
+impl<S, I> WalkUseCase for CssWalk<WalkPorts<S, I>, I>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = CssScratch;
@@ -238,9 +235,9 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut CssScratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
@@ -255,7 +252,7 @@ where
                 .read(SyntaxSource(bytes), request.path, scratch, tree);
             self.ports.instruments.leave(start, &[]);
         }
-        let mut file = self.ports.views.open(tree, &request, scratch);
+        let mut file = self.views.open(tree, &request, scratch);
         let finished_tree = file.syntax.table;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);

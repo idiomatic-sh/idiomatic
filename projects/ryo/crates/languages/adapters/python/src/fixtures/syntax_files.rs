@@ -50,7 +50,9 @@ impl<'t> SourceOrderVisitor<'t> for Numbering<'_, 't> {
 }
 
 /// The parent of each node of a finished table and where its subtree ends, by id: what the walk lends beside its typed nodes.
-pub(crate) fn outline(table: &FileTree) -> (Vec<Position>, Vec<Position>) {
+pub(crate) fn outline(
+    table: &FileTree<crate::fixtures::contract::QuietKit>,
+) -> (Vec<Position>, Vec<Position>) {
     let count = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
     let parents: Vec<Position> = (0..count)
         .map(|id| table.parent_of(Position::from(id)))
@@ -68,9 +70,11 @@ pub(crate) fn outline(table: &FileTree) -> (Vec<Position>, Vec<Position>) {
 /// When the source is not walked or the parser refuses it: a test's source is Python the parser reads.
 pub(crate) fn with_file<F>(source: &str, read: &mut F)
 where
-    F: FnMut(&SyntaxFile<'_>),
+    F: FnMut(&SyntaxFile<'_, crate::fixtures::contract::QuietKit>),
 {
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
     let walk = super::contracts::walk();
     let walked = super::walking::walked(

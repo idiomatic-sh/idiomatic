@@ -475,10 +475,9 @@ fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
     let store_one =
         build_at_with_build(connect(), cache_dir.clone(), build.clone(), spy_one.clone());
     let linter_one = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(spy_one.clone()),
         WorkerPool::current_thread(spy_one.clone()),
         store_one,
-        spy_one.clone(),
         ryo_query::outbound::session_report::factory::off(spy_one.clone()),
     );
     let first_answers = linter_one.lint(vec![real_rule_request(repo.clone())]);
@@ -508,10 +507,9 @@ fn eval_pack_cache_cold_to_warm() -> Result<Value, Failure> {
     let spy_two = OutcomeSpy::default();
     let store_two = build_at_with_build(connect(), cache_dir, build, spy_two.clone());
     let linter_two = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(spy_two.clone()),
         WorkerPool::current_thread(spy_two.clone()),
         store_two,
-        spy_two.clone(),
         ryo_query::outbound::session_report::factory::off(spy_two.clone()),
     );
     let second_answers = linter_two.lint(vec![real_rule_request(repo)]);

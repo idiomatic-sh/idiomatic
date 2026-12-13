@@ -2,7 +2,7 @@
 //! [`LanguageRegistrations`].
 
 use crate::domain::language::errors::RegistrationError;
-use crate::domain::language::types::LanguageRegistrations;
+use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -16,7 +16,6 @@ use ryo_ryoql::{
     query_module_source_try_new as build_module_source, with_modules as bind_query_modules,
 };
 use ryo_table::{ColumnName, ShapeColumn};
-use std::sync::Arc;
 
 /// Extracts the column schema of a [`ryo_language::FileRelation`] for conflict comparison.
 fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {
@@ -30,37 +29,73 @@ fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {
         .collect()
 }
 
+/// Collects the walk and project engine returned by a provider's registration function.
+#[derive(Clone, Copy, Debug)]
+pub struct ProviderRegistrar;
+
 impl<K: Instruments> LanguageRegistrations<K> {
-    /// Registers one language whose `NumberedWalk` uses this bundle's exact measurement kit `K`.
+    /// Select the recorder for provider registration, validation, and all query workers.
+    #[must_use = "register providers and pass this bundle to an SDK entry"]
+    pub fn instrumented(kit: K) -> Self {
+        Self {
+            workers: WorkerFactories {
+                dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+                trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+            },
+            kit,
+            connections: Vec::new(),
+        }
+    }
+
+    /// Register a linked provider using this bundle's instruments and dictionary factory.
+    /// Pass the provider's `register` function, or a closure for provider-specific settings.
     ///
     /// # Errors
+    /// Returns [`RegistrationError`] for invalid fixed names, duplicate languages, conflicting
+    /// named relations, or exhausted registration capacity.
+    pub fn register_provider<F>(&mut self, provider: F) -> Result<LanguageNumber, RegistrationError>
+    where
+        F: FnOnce(
+            K,
+            ryo_language::DictionaryFactory<K>,
+            &mut ProviderRegistrar,
+        ) -> Result<LanguageConnection<K>, ryo_language::FixedNamesError>,
+    {
+        let connection = provider(
+            self.kit.clone(),
+            self.workers.dictionaries.clone(),
+            &mut ProviderRegistrar,
+        )?;
+        self.push_connection(connection)
+    }
+
+    /// Register a custom walk and project engine built with the bundle's kit.
     ///
-    /// Returns [`RegistrationError`] if `name` is already registered, if any named relation
-    /// conflicts in columns with an earlier language, or if registration capacity is exceeded.
+    /// # Errors
+    /// Returns [`RegistrationError`] for invalid fixed names, duplicate languages, conflicting
+    /// named relations, or exhausted registration capacity.
     pub fn register_walk<W, P>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, K>,
-        project: P,
+        make_walk: impl FnOnce(K) -> W,
+        make_project: impl FnOnce(K) -> P,
     ) -> Result<LanguageNumber, RegistrationError>
     where
-        W: WalkUseCase,
+        W: WalkUseCase<Instruments = K>,
         P: ProjectEngine + 'static,
     {
-        self.push_connection(walk.into_connection(name, build, project))
-    }
-
-    /// Consumes the bundle and returns a shared immutable slice of its registered connections.
-    #[must_use = "share the registered language connections across openers and language ports"]
-    pub(crate) fn into_shared(self) -> Arc<[LanguageConnection]> {
-        Arc::from(self.connections)
+        let walk = make_walk(self.kit.clone());
+        let numbered =
+            NumberedWalk::new(walk, self.workers.dictionaries.clone(), self.kit.clone())?;
+        let project = make_project(self.kit.clone());
+        self.push_connection(numbered.into_connection(name, build, project))
     }
 
     /// Validates uniqueness and named-relation compatibility before appending a new connection.
     fn push_connection(
         &mut self,
-        connection: LanguageConnection,
+        connection: LanguageConnection<K>,
     ) -> Result<LanguageNumber, RegistrationError> {
         if self
             .connections
@@ -99,22 +134,22 @@ impl<K: Instruments> LanguageRegistrations<K> {
     }
 }
 
-impl<K: Instruments> LanguageRegistration for LanguageRegistrations<K> {
-    type Registered = Result<LanguageNumber, RegistrationError>;
+impl<K: Instruments> LanguageRegistration<K> for ProviderRegistrar {
+    type Registered = LanguageConnection<K>;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, K, D>,
         project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = K>,
+        D: ryo_language::Dictionaries<Instruments = K>,
         P: ProjectEngine + 'static,
     {
-        self.push_connection(walk.into_connection(name, build, project))
+        walk.into_connection(name, build, project)
     }
 }
 

@@ -5,11 +5,12 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Assert original input order as well as every added rank and step.
 fn check_order(
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<Off>,
     value_kind: CellKind,
     by: impl IntoIterator<Item = (OrderKind, SortDirection)>,
     rows: &[[u64; 3]],
@@ -76,14 +77,14 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
         [1, 1, (-2_i64).cast_unsigned()],
     ];
     check_order(
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
         CellKind::Number,
         [(OrderKind::Number, SortDirection::Ascending)],
         &rows,
         &[[2, 2], [1, 2], [1, 2], [0, 0], [0, 0]],
     )?;
     check_order(
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
         CellKind::Number,
         [],
         &rows,
@@ -113,7 +114,7 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
         ),
     ] {
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let rows = ["a10", "A2", "a2", "a02"]
             .into_iter()
             .zip(0_u64..)

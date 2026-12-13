@@ -14,7 +14,7 @@ pub(crate) trait FileView {
         I: ryo_language::Instruments;
 
     /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile;
+    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
 
     /// Bind a handle for opening files throughout the linked provider's lifetime.
     fn opener<I>(&self, instruments: I) -> Self::Opener<I>
@@ -22,23 +22,25 @@ pub(crate) trait FileView {
         I: ryo_language::Instruments;
 
     /// Wraps a file dictionary and reusable scratch buffer into a shared `WalkWords` view.
-    fn words<'w>(
+    fn words<'w, K>(
         &self,
-        dictionary: &'w mut Dictionary,
+        dictionary: &'w mut Dictionary<K>,
         scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w>;
+    ) -> WalkWords<'w, K>
+    where
+        K: ryo_language::Instruments;
 }
 
 /// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile {
+pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f>;
+    ) -> GoFile<'f, I>;
 }
 
 /// Projection of a syntax tree into source coordinates.
@@ -46,7 +48,7 @@ pub(crate) trait Locations {
     /// Emit all positions, reusing the worker's line buffer.
     fn source_location_rows(
         &self,
-        tree: &super::types::WalkedTree<'_>,
+        tree: &super::types::WalkedTree<'_, impl ryo_language::Instruments>,
         starts: &mut Vec<ryo_language::Offset>,
         rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
     );

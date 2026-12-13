@@ -8,6 +8,7 @@ use crate::{
     RowComparison,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs";
@@ -106,7 +107,7 @@ fn evaluate(
     }
     let shape = edges_shape();
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let field = u64::from(u32::from(dictionary.intern(b"field".as_slice().into())));
     let rows = input
         .iter()

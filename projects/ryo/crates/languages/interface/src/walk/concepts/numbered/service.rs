@@ -46,9 +46,10 @@ use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
-impl<W, I> NumberedWalk<W, I>
+impl<W, I, D> NumberedWalk<W, I, D>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
     /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
@@ -58,17 +59,18 @@ where
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
     /// if a fixed name appears more than once in the fixed vocabulary.
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(walk: W, instruments: I) -> Result<Self, FixedNamesError> {
+    pub fn new(walk: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
         let WalkVocabulary { fields, fixed, .. } = W::vocabulary(&instruments);
         instruments.leave(vocab_start, &[]);
 
         let checked = CheckedNames::try_from(fixed.0.as_slice())?;
 
-        let base = FixedVocabulary::new(&instruments).freeze(checked);
+        let base = FixedVocabulary::new(&dictionaries, &instruments).freeze(checked);
 
         Ok(Self {
             walk,
+            dictionaries,
             fields,
             base,
             instruments,
@@ -82,7 +84,7 @@ where
         name: LanguageName,
         build: LanguageBuild,
         project: P,
-    ) -> LanguageConnection
+    ) -> LanguageConnection<I>
     where
         P: ProjectEngine + 'static,
     {
@@ -91,17 +93,17 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> impl TypedReader + '_ {
+    pub fn open_typed(&self) -> impl TypedReader<Instruments = I> + '_ {
         self.open_reader()
     }
 
     /// Allocates one worker reader with independent fact and named dictionary layers.
-    fn open_reader(&self) -> TypedWalkReader<'_, W, I> {
+    fn open_reader(&self) -> TypedWalkReader<'_, W, I, D> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
-        let fact_words = ryo_symbols::intern::service::layer(&self.base);
-        let named_words = ryo_symbols::intern::service::layer(&self.base);
+        let fact_words = self.dictionaries.layer(&self.base);
+        let named_words = self.dictionaries.layer(&self.base);
         instruments.leave(layer_start, &[]);
         instruments.leave(open_start, &[]);
         TypedWalkReader {
@@ -115,11 +117,13 @@ where
     }
 }
 
-impl<W, I> WalkEngine for NumberedWalk<W, I>
+impl<W, I, D> WalkEngine for NumberedWalk<W, I, D>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
+    type Instruments = I;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         let mut promised: Vec<OptionalCapability> = CatalogService
             .all()
@@ -152,7 +156,7 @@ where
         self.walk.named_declarations()
     }
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = I> + '_> {
         Box::new(self.open_reader())
     }
     fn projections(&self) -> &'static [Relation] {
@@ -184,15 +188,17 @@ where
     }
 }
 
-impl<W, I, C> FileVisit for Lend<'_, W, I, C>
+impl<W, I, D, C> FileVisit for Lend<'_, W, I, D, C>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
-    C: NumberedConsumer,
+    C: NumberedConsumer<Instruments = I>,
 {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = I;
+    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
         self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
         let visit_count = usize::from(self.visits);
@@ -254,17 +260,19 @@ where
     }
 }
 
-impl<W, I> TypedReader for TypedWalkReader<'_, W, I>
+impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
+    type Instruments = I;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree,
+        tree: &mut FileTree<I>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
+        consume: &mut impl NumberedConsumer<Instruments = I>,
     ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
@@ -346,10 +354,11 @@ where
     }
 }
 
-impl NumberedConsumer for ClosureConsumer<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
+    type Instruments = I;
+    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
         (self.0)(
             NumberedFile {
@@ -367,18 +376,20 @@ impl NumberedConsumer for ClosureConsumer<'_> {
     }
 }
 
-impl<W, I> NumberedReader for TypedWalkReader<'_, W, I>
+impl<W, I, D> NumberedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
+    type Instruments = I;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree,
+        tree: &mut FileTree<I>,
         symbols: &mut Symbols,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-        consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);
         TypedReader::visit(self, visit, tree, symbols, &mut adapter)
@@ -389,8 +400,8 @@ where
 fn shrink_reader_buffers(
     words: &mut Vec<Symbol>,
     notes: &mut Bytes,
-    fact_words: &mut Dictionary,
-    named_words: &mut Dictionary,
+    fact_words: &mut Dictionary<impl Instruments>,
+    named_words: &mut Dictionary<impl Instruments>,
 ) {
     words.clear();
     if words.capacity() > TRIGGER_WORDS {
@@ -407,7 +418,7 @@ fn shrink_reader_buffers(
 
 /// Borrows the decoded or as-written spelling of a text-bearing leaf.
 pub(super) fn token_spelling<'a>(
-    tree: &'a FileTree,
+    tree: &'a FileTree<impl Instruments>,
     source: ByteSlice<'a>,
     at: Position,
     carriage: TextCarriage,

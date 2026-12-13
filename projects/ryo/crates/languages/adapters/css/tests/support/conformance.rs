@@ -12,15 +12,15 @@ use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
+    FileTree, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
@@ -85,9 +85,9 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 }
 
 /// Borrowed context for projecting native tree relations from a `FileTree`.
-struct TreeView<'a> {
+struct TreeView<'a, I> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<I>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -118,7 +118,10 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)
@@ -197,7 +200,7 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -207,7 +210,7 @@ pub(super) fn read_catalog_fixture(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -387,7 +390,10 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for CSS.
-fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) {
+fn check_catalog_coverage(
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    covered: &[Relation],
+) {
     let walk = linked.walk();
     let project = linked.project();
     let mut answered = 0_usize;
@@ -441,7 +447,7 @@ fn collect_css_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 /// Walks every `.css` file under `dir` and verifies every answered relation fills cleanly.
 fn walk_directory(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     dir: &Path,
     seen_spelled: &mut BTreeSet<String>,
@@ -471,7 +477,7 @@ fn walk_directory(
         })
         .collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
 
@@ -519,8 +525,8 @@ fn walk_directory(
 
 /// Runs the full CSS conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+        .map_err(|err| format!("ryo_css::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let fixtures = catalog_fixtures();
     let covered: Vec<Relation> = fixtures.iter().map(|entry| entry.relation).collect();
@@ -575,6 +581,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("css project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
+        linked.tree(),
         SourcePath::from("probe.css"),
         ByteSlice::from(b"body { color: red; }".as_slice()),
         ryo_language::RenderSupport::Unsupported,

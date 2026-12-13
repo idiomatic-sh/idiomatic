@@ -15,12 +15,13 @@ pub trait HostTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if filling the host table fails.
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
+        K: instrumentation::Instruments,
         W: TableFill;
 }

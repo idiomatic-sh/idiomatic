@@ -9,8 +9,7 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FileId, FileTree, FrozenDictionary, NameText, Offset, Position,
-    TreeWrite as _, layer,
+    ByteSlice, Count, FileId, FrozenDictionary, NameText, Offset, Position, TreeWrite as _,
 };
 
 /// Scenarios exercising `FileViewService`.
@@ -49,7 +48,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Value {
     match scenario {
         Scenario::RecordAndDecode => {
-            let mut file_tree = FileTree::default();
+            let mut file_tree = ryo_language::FileTrees::empty(
+                &ryo_language::FileTreeFactory::new(crate::fixtures::contract::QuietKit),
+            );
             let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
                 kind_bits(Kind::Node(Node::Toml)),
@@ -83,7 +84,10 @@ fn subject(scenario: Input) -> Value {
                 && FileViewService.kind(&syntax, pos) == Kind::Token(Token::BasicString)
         }
         Scenario::WordInterning => {
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let first = FileViewService.word(&mut words, NameText::from("package"));
             let second = FileViewService.word(&mut words, NameText::from("package"));
             let other = FileViewService.word(&mut words, NameText::from("version"));

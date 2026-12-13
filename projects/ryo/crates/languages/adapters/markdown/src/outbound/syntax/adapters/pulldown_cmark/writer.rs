@@ -15,9 +15,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
 /// Writes a lossless Markdown syntax tree into `FileTreeWriter` using reused scratch buffers.
-pub(super) struct NumberedWriter<'b, 'w, 'd, 's> {
+pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I> {
     /// Target file tree writer.
-    pub(super) builder: &'b mut FileTreeWriter<'w>,
+    pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// Source file bytes for gap whitespace/markup classification.
     source: ByteSlice<'s>,
     /// Reused decoded token text store.
@@ -30,10 +30,10 @@ pub(super) struct NumberedWriter<'b, 'w, 'd, 's> {
     end: Offset,
 }
 
-impl<'b, 'w, 'd, 's> NumberedWriter<'b, 'w, 'd, 's> {
+impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's, I> {
     /// Opens a numbered writer whose document root node is already entered on `builder`.
     pub(super) fn new(
-        builder: &'b mut FileTreeWriter<'w>,
+        builder: &'b mut FileTreeWriter<'w, I>,
         source: ByteSlice<'s>,
         decodings: &'d mut Decodings,
         walk: &'d mut WalkBuffers,

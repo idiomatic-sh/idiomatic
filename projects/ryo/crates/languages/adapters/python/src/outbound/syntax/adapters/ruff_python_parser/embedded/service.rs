@@ -170,11 +170,11 @@ pub(in super::super) fn finish_embedded(
 }
 
 /// Writes one batch of selected string annotations before the walk examines nested strings.
-pub(in super::super) trait EmbeddedWriter {
+pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     /// Writes the expression of one parsed string as an embedded segment of the table, its nodes after the tree's.
     fn write_segment<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -185,7 +185,7 @@ pub(in super::super) trait EmbeddedWriter {
     /// Releases each token stream before parsing the next selected string.
     fn write_round<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],
@@ -194,10 +194,10 @@ pub(in super::super) trait EmbeddedWriter {
     ) -> Vec<ModExpression>;
 }
 
-impl<I: ryo_language::Instruments> EmbeddedWriter for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments> EmbeddedWriter<I> for super::super::types::RuffPasses<I> {
     fn write_segment<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         texts: &mut Vec<NameText<'p>>,
@@ -275,7 +275,7 @@ impl<I: ryo_language::Instruments> EmbeddedWriter for super::super::types::RuffP
 
     fn write_round<'p>(
         &self,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         tree: &mut WalkedTree<'p>,
         open_ends: &mut Vec<Offset>,
         hosts: &[Position],

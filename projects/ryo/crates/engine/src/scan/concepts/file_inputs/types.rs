@@ -62,11 +62,13 @@ pub(crate) enum RelationSlot<T> {
 }
 
 /// Borrowed or interior-mutable view of the group's run dictionary for `ScreenFile`.
-pub(crate) enum RunWordsView<'a> {
+pub(crate) enum RunWordsView<'a, I> {
     /// Immutable borrow when lazy fills are disabled (contents pass / no-lend).
-    Borrowed(&'a Dictionary),
+    Borrowed(&'a Dictionary<I>),
+    /// Frozen base read independently of the mutable run suffix.
+    Frozen(&'a ryo_symbols::FrozenDictionary),
     /// Interior-mutable borrow shared with lazy fills triggered during `ScreenFile::facts`.
-    Lazy(&'a RefCell<&'a mut Dictionary>),
+    Lazy(&'a RefCell<&'a mut Dictionary<I>>),
 }
 
 /// Per-file relation cache shared across `ScreenFile` and `PlanInputs` so each relation is filled
@@ -89,10 +91,10 @@ where
 }
 
 /// Bundled read-only parameters for [`super::service::fill_catalog_relation`].
-pub(crate) struct CatalogFillRequest<'a, 'f, S, F>
+pub(crate) struct CatalogFillRequest<'a, 'f, S, F, I>
 where
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Captured catalog metadata snapshot.
     pub catalog: &'a CatalogSnapshot,
@@ -101,7 +103,7 @@ where
     /// Requested fill demand.
     pub demand: &'a Demand,
     /// Lent provider handles.
-    pub provider: &'a LentProvider<'a, 'f, F>,
+    pub provider: &'a LentProvider<'a, 'f, F, I>,
     /// Shared per-file fact cache.
     pub facts: &'a FileFactCache<S>,
     /// Whether this fill is eager or lazy.
@@ -110,14 +112,14 @@ where
 
 /// Scoped interior-mutable handles to the lent language provider and file dictionary, held only
 /// during synchronous fill or render calls.
-pub(crate) struct LentProvider<'a, 'f, F>
+pub(crate) struct LentProvider<'a, 'f, F, I>
 where
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Lent concrete fact source.
     pub facts: &'a RefCell<&'f mut F>,
     /// Lent per-file catalog dictionary.
-    pub file_words: &'a RefCell<&'f mut Dictionary>,
+    pub file_words: &'a RefCell<&'f mut Dictionary<I>>,
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Valid file extent bounds.
@@ -129,10 +131,10 @@ where
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFile` and `PlanInputs`.
-pub(crate) struct FileInputs<'a, 'f, S, F>
+pub(crate) struct FileInputs<'a, 'f, S, F, I>
 where
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Visited file identifier.
     pub file: FileId,
@@ -141,7 +143,7 @@ where
     /// Raw file source bytes.
     pub source: FileBytes<'a>,
     /// Finished file syntax tree.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
     /// Parse recovery status for checks screening.
     pub parse: ParseRecovery,
     /// Projection completeness flags for contents screening.
@@ -163,7 +165,7 @@ where
     /// Shared per-file catalog relation cache.
     pub cache: &'a FileFactCache<S>,
     /// Optional lent provider for claimed files with available reads.
-    pub provider: Option<LentProvider<'a, 'f, F>>,
+    pub provider: Option<LentProvider<'a, 'f, F, I>>,
     /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
     pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Host sources bound to the active rule, resolving each [`ryo_operators::HostedNumber`] to its supplier.
@@ -175,7 +177,7 @@ where
     /// Project tables populated for the active binding's layout.
     pub project_tables: &'a [NamedEntry<S::Table>],
     /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
-    pub run_words_view: RunWordsView<'a>,
+    pub run_words_view: RunWordsView<'a, I>,
     /// Scoped mutable handles for lazy fills triggered inside `ScreenFile::facts`.
     pub lazy_buffers: Option<&'a RefCell<&'a mut FileBuffers<S>>>,
     /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
@@ -190,12 +192,12 @@ where
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and
 /// constructing step-scoped syntax renderers.
-pub(crate) struct FileResources<'a, 'f, F>
+pub(crate) struct FileResources<'a, 'f, F, I>
 where
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Mutable run dictionary owned/lent exclusively through `FileResources`.
-    pub symbols: &'a mut Dictionary,
+    pub symbols: &'a mut Dictionary<I>,
     /// Run-wide repository paths for file cell path lookup and capture paths.
     pub paths: &'a [SourcePath<'a>],
     /// Reserved absent word ID in `symbols`.
@@ -205,5 +207,5 @@ where
     /// Optional scoped provider borrow for `RenderRows`.
     pub facts: Option<&'a RefCell<&'f mut F>>,
     /// Optional scoped file dictionary borrow for `RenderRows`.
-    pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
+    pub file_words: Option<&'a RefCell<&'f mut Dictionary<I>>>,
 }

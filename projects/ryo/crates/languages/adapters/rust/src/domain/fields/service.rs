@@ -543,7 +543,7 @@ fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
     if set { Leaf::Token } else { Leaf::Node }
 }
 
-impl FieldTree for WrittenFieldTree<'_> {
+impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
     fn parent(&self, at: Position) -> Position {
         self.tree.parent_of(at)
     }
@@ -562,7 +562,11 @@ impl FieldTree for WrittenFieldTree<'_> {
 }
 
 impl<I: ryo_language::Instruments> ClassifyFields for FieldClassifier<I> {
-    fn classify(&self, tree: &mut FileTreeWriter<'_>, token_bits: &[TokenBitWord]) {
+    fn classify(
+        &self,
+        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        token_bits: &[TokenBitWord],
+    ) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

@@ -9,7 +9,7 @@ use core::fmt;
 use ryo_table::{Count, Tables};
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
-pub struct WorkerFile<'a, 's, S, L, H, P, O>
+pub struct WorkerFile<'a, 's, S, L, H, P, O, I>
 where
     S: Tables,
 {
@@ -18,15 +18,16 @@ where
     /// Pre-resolved file demand borrowed directly from the worker's interned selection cache.
     pub(crate) demand: &'a FileDemand,
     /// Active worker scratch.
-    pub(crate) scratch: &'a mut ScanScratch<'s, S, L, H>,
+    pub(crate) scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
     /// Destination outcomes buffer.
     pub(crate) findings: &'a mut FileAnswers<S>,
     /// Erased sink callback.
-    pub(crate) sink: SinkCallback<'a, S>,
+    pub(crate) sink: SinkCallback<'a, S, I>,
 }
 
-impl<S, L, H, P, O> fmt::Debug for WorkerFile<'_, '_, S, L, H, P, O>
+impl<S, L, H, P, O, I> fmt::Debug for WorkerFile<'_, '_, S, L, H, P, O, I>
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -51,11 +52,11 @@ where
     /// Resolved file demand.
     pub(super) demand: &'a FileDemand,
     /// Borrowed worker scratch.
-    pub(super) scratch: &'a mut ScanScratch<'s, S, L, H>,
+    pub(super) scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
     /// Destination findings buffer.
     pub(super) findings: &'a mut FileAnswers<S>,
     /// Erased cross-file sink callback.
-    pub(super) sink: SinkCallback<'a, S>,
+    pub(super) sink: SinkCallback<'a, S, I>,
     /// Number of files delivered by the reader during this visit.
     pub(super) delivered: Count,
     /// Evaluation result captured on delivery.

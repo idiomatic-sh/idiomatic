@@ -101,6 +101,7 @@ impl Parse for MockParse {
 /// Test [`LoadEnv`] wired with [`MockParse`] and [`MockLower`].
 struct ParseTestEnv;
 impl LoadEnv for ParseTestEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
     type Parse = MockParse;
     type Lower = MockLower;
     type Prepare = MockPrepare;
@@ -124,6 +125,7 @@ fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
         lower.clone(),
         MockPrepare::default(),
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
         Off,
     );
     let loaded = service.load(request);

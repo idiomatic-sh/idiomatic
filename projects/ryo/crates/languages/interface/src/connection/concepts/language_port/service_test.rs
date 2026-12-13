@@ -32,7 +32,7 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_operators::TextCarriage;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{
@@ -51,8 +51,9 @@ macro_rules! compact_methods {
 
 struct NoopReader;
 impl NumberedReader for NoopReader {
+    type Instruments = Recorder;
     compact_methods! {
-        fn visit(&mut self, _: VisitRequest<'_>, _: &mut FileTree, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
+        fn visit(&mut self, _: VisitRequest<'_>, _: &mut FileTree<Recorder>, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_, Recorder>, &mut Symbols)) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
     }
@@ -60,6 +61,7 @@ impl NumberedReader for NoopReader {
 
 struct StubWalk(&'static [UnknownName]);
 impl WalkEngine for StubWalk {
+    type Instruments = Recorder;
     compact_methods! {
         fn capabilities(&self) -> Vec<OptionalCapability> { Vec::new() }
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::from("") }
@@ -67,7 +69,7 @@ impl WalkEngine for StubWalk {
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn kind_count(&self) -> Count { Count::from(1_usize) }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
-        fn open(&self) -> Box<dyn NumberedReader + '_> { Box::new(NoopReader) }
+        fn open(&self) -> Box<dyn NumberedReader<Instruments=Self::Instruments> + '_> { Box::new(NoopReader) }
         fn projections(&self) -> &'static [Relation] { &[] }
         fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Declines }
         fn render_support(&self) -> RenderSupport { RenderSupport::Unsupported }
@@ -198,7 +200,7 @@ compact_methods! {
         entries: &[&str],
         seen_notes: NoteLog,
         mode: ReplyMode,
-    ) -> LanguageConnection {
+    ) -> LanguageConnection<Recorder> {
         LanguageConnection::new(
             LanguageName::from(meta.0.to_owned()),
             LanguageBuild::from(meta.1.to_owned()),
@@ -206,7 +208,7 @@ compact_methods! {
             MockProject { manifests, entries: entries.iter().map(|entry| file_path(entry)).collect(), seen_notes, mode },
         )
     }
-    fn conn(name: &str, mode: ReplyMode) -> LanguageConnection {
+    fn conn(name: &str, mode: ReplyMode) -> LanguageConnection<Recorder> {
         make_conn((name, "0.1.0"), &[], &[], &[], NoteLog::default(), mode)
     }
     fn with_req<R>(files: &[FilePath], notes: &[FileNote], body: impl FnOnce(&ProjectToRead<'_>) -> R) -> R {
@@ -214,18 +216,18 @@ compact_methods! {
         let req = ProjectToRead { root: &root, repository: Repository::Given, search_scope: &scope, given_inventory: &inventory, observed_entries: &observed, manifests: &[], files, notes, wanted: &[Relation::WorkspaceMember] };
         body(&req)
     }
-    fn run_project_with_counts(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
-        let port = LanguagePortService::new(Languages(connections), Off);
+    fn run_project_with_counts(connections: Vec<LanguageConnection<Recorder>>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
+        let port = LanguagePortService::new(Languages(connections), Recorder::default());
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
             let result = port.project(req, &mut symbols, &mut writer);
             (result, writer.workspace_rows, writer.partials)
         })
     }
-    fn run_project(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> Result<ProjectAnswer, LanguageError> {
+    fn run_project(connections: Vec<LanguageConnection<Recorder>>, files: &[FilePath], notes: &[FileNote]) -> Result<ProjectAnswer, LanguageError> {
         run_project_with_counts(connections, files, notes).0
     }
-    fn assert_manifest_err(connections: Vec<LanguageConnection>, expected: &str, label: &str) {
+    fn assert_manifest_err(connections: Vec<LanguageConnection<Recorder>>, expected: &str, label: &str) {
         let err = Err(LanguageError::Manifest { reason: tool_msg(expected) });
         assert_eq!(run_project(connections, &[], &[]), err, "{label}");
     }
@@ -243,7 +245,7 @@ compact_methods! {
         let refused = vec![Refused { path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
         let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
-        let kit = instrumentation::recording::Recorder::default();
+        let kit = Recorder::default();
         let port = LanguagePortService::new(Languages(vec![first, second]), kit.clone());
         assert_eq!(port.connections().len(), 2_usize, "preserves link count");
         let linked_vals = port.linked();
@@ -355,7 +357,7 @@ fn unlisted_manifests_agree_regardless_of_order_and_consulted_dedups_non_adjacen
 #[test]
 fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     let failing = conn("alpha", ReplyMode::FailManifest("must not run"));
-    let port = LanguagePortService::new(Languages(vec![failing]), Off);
+    let port = LanguagePortService::new(Languages(vec![failing]), Recorder::default());
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let inventory = GivenProjectInventory::default();
@@ -395,7 +397,7 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         NoteLog::default(),
         ok_mode(Vec::new(), Vec::new(), true),
     );
-    let port = LanguagePortService::new(Languages(vec![connection]), Off);
+    let port = LanguagePortService::new(Languages(vec![connection]), Recorder::default());
     with_req(&[], &[], |requested| {
         let empty = ProjectToRead {
             wanted: &[],

@@ -44,3 +44,9 @@ operation = "fill.function"
 point = "ryo_go::domain::signatures::service::SignatureWriter.function_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.function"
+point = "symbols.intern"
+calls = 4
+counts = {}

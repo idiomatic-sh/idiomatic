@@ -20,6 +20,7 @@ use ryo_ryoql::{
     QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,
 };
 use ryo_symbols::Intern;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::{BTreeMap, HashMap};
 
@@ -102,6 +103,7 @@ impl Prepare for ContractPrepare {
 struct ContractEnv;
 
 impl LoadEnv for ContractEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ContractParse;
     type Lower = ContractLower;
     type Prepare = ContractPrepare;
@@ -110,6 +112,7 @@ impl LoadEnv for ContractEnv {
 }
 
 impl BindEnv for ContractEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = ContractLower;
     type Prepare = ContractPrepare;
     type Catalog = CatalogService;
@@ -155,10 +158,16 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
         lower.clone(),
         ContractPrepare,
         TermsService,
+        DictionaryFactory::new(recorder.clone()),
         recorder.clone(),
     );
-    let binder =
-        BindService::<ContractEnv>::new(lower, ContractPrepare, CatalogService, recorder.clone());
+    let binder = BindService::<ContractEnv>::new(
+        lower,
+        ContractPrepare,
+        CatalogService,
+        DictionaryFactory::new(recorder.clone()),
+        recorder.clone(),
+    );
 
     let catalog = ryo_ryoql::syntax::service::query_module_catalog_try_new(std::iter::empty())
         .unwrap_or_else(|err| panic!("empty catalog: {err}"));
@@ -222,7 +231,7 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
             slice: BindingSlice::Ordinary,
         },
     ];
-    let mut dict = ryo_symbols::intern::service::seeded(symbols(&loaded.programs));
+    let mut dict = DictionaryFactory::new(instrumentation::Off).seeded(symbols(&loaded.programs));
     let _bound = binder.bind(
         &loaded.programs,
         BindRequest {

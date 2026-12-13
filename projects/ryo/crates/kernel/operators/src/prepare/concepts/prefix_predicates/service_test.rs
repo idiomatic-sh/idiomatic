@@ -11,13 +11,14 @@ use crate::prepare::concepts::prefix::types::{
     PrefixPhysicalCol, PrefixReg,
 };
 use crate::run::concepts::prefix_match::service::eval_predicate;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 
 #[test]
 fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let kind_id = dict.intern(b"ident".as_slice().into());
     let text_id = dict.intern(b"alpha".as_slice().into());
     let cols = [

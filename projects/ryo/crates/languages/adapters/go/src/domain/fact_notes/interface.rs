@@ -6,5 +6,5 @@ use crate::domain::file_view::types::WalkedTree;
 /// Operations for extracting per-file import notes from a walked Go syntax tree.
 pub(crate) trait FactNotes {
     /// Extracts all valid import specs from `tree` in source order.
-    fn noted(&self, tree: &WalkedTree<'_>) -> Note;
+    fn noted(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>) -> Note;
 }

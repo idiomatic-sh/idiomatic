@@ -8,50 +8,52 @@ use ryo_language::{
     FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
     Languages, NumberedWalk, ProjectEngine,
 };
-use std::sync::Arc;
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
-pub(crate) struct Registered {
-    /// Registered language connections in deterministic provider order.
-    connections: Arc<[LanguageConnection]>,
+pub(crate) struct Registered<I> {
+    /// Ordered connections shared by validation, scan and cross-file execution.
+    pub(crate) languages: Languages<I>,
+    /// Dictionary factory selected for every walk and worker.
+    pub(crate) dictionaries: ryo_language::DictionaryFactory<I>,
+    /// Factory for the worker trees.
+    pub(crate) trees: ryo_tree::FileTreeFactory<I>,
+    /// Instruments shared with the workers.
+    pub(crate) kit: I,
 }
 
-impl Registered {
-    /// Borrows the registered language connections slice in provider order.
-    #[must_use = "pass registered connections to LanguagePortService or RegisteredOpeners"]
-    pub(crate) fn shared(&self) -> Arc<[LanguageConnection]> {
-        Arc::clone(&self.connections)
-    }
-
-    /// Builds a [`Languages`] collection from the registered connections.
-    #[must_use = "pass Languages to LanguagePortService or Edge::new"]
-    pub(crate) fn languages(&self) -> Languages {
-        Languages(self.connections.to_vec())
+impl<I: Instruments> Registered<I> {
+    /// Directory exclusions declared by the registered languages in stable order.
+    pub(crate) fn skipped(&self) -> std::collections::BTreeSet<&'static str> {
+        self.languages
+            .0
+            .iter()
+            .flat_map(|language| language.walk().skips())
+            .map(|directory| <&'static str>::from(*directory))
+            .collect()
     }
 }
 
 /// Collector implementing [`LanguageRegistration`] to erase each provider's checked walk and
 /// project engine into a [`LanguageConnection`] in registration order.
-#[derive(Default)]
-struct CliRegistration {
+struct CliRegistration<I> {
     /// Accumulated language connections.
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<I>>,
 }
 
-impl LanguageRegistration for CliRegistration {
+impl<I: Instruments> LanguageRegistration<I> for CliRegistration<I> {
     type Registered = ();
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.connections
@@ -66,33 +68,37 @@ pub(crate) struct LanguageRegistry<I> {
     kit: I,
 }
 
-impl<I> LanguageRegistry<I> {
-    /// Creates a language registry holding `kit`.
+impl<I: Instruments> LanguageRegistry<I> {
+    /// Select the kit used by both providers and their workers.
     #[must_use = "call connect() on LanguageRegistry to register the linked languages"]
     pub(crate) fn new(kit: I) -> Self {
         Self { kit }
     }
-}
 
-impl<I: Instruments> LanguageRegistry<I> {
     /// Registers every language provider this build links, in deterministic directory order.
     ///
     /// # Errors
     ///
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-    pub(crate) fn connect(&self) -> Result<Registered, FixedNamesError> {
-        let mut registrar = CliRegistration::default();
-        ryo_css::register(self.kit.clone(), &mut registrar)?;
-        ryo_go::register(self.kit.clone(), &mut registrar)?;
-        ryo_html::register(self.kit.clone(), &mut registrar)?;
-        ryo_json::register(self.kit.clone(), &mut registrar)?;
-        ryo_markdown::register(self.kit.clone(), &mut registrar)?;
-        ryo_python::register(self.kit.clone(), &mut registrar)?;
-        ryo_rust::register(self.kit.clone(), &mut registrar)?;
-        ryo_toml::register(self.kit.clone(), &mut registrar)?;
-        ryo_typescript::register(self.kit.clone(), &mut registrar)?;
+    pub(crate) fn connect(self) -> Result<Registered<I>, FixedNamesError> {
+        let dictionaries = ryo_language::DictionaryFactory::new(self.kit.clone());
+        let mut registrar = CliRegistration {
+            connections: Vec::new(),
+        };
+        ryo_css::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_go::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_html::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_json::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_markdown::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_python::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_rust::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_toml::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
+        ryo_typescript::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;
         Ok(Registered {
-            connections: Arc::from(registrar.connections),
+            languages: Languages(registrar.connections),
+            dictionaries,
+            trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
+            kit: self.kit,
         })
     }
 }

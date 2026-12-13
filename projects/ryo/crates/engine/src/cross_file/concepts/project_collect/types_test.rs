@@ -35,12 +35,16 @@ fn project_row_collector_stages_rows_and_partials() {
 #[test]
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     use ryo_language::ProjectFileRows;
-    use ryo_relations::cells::interface::ProjectRows as _;
     use ryo_relations::cells::service::RowEncoder;
-    use ryo_relations::form::service::TypedBatchProjector;
+    use ryo_relations::form::interface::ProjectRows as _;
+    use ryo_relations::form::service::FormService;
     use ryo_relations::source_dependency::SourceDependencyRow;
     let kit = instrumentation::recording::Recorder::default();
-    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit.clone());
+    let projector = FormService::new(
+        RowEncoder::new(kit.clone()),
+        ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+        kit.clone(),
+    );
     let mut staged = ProjectFileRows::new();
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
@@ -78,4 +82,5 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.cells.encode-row"].calls, 2);
     assert_eq!(points["relations.form.project"].calls, 1);
+    assert_eq!(points["relations.row_writer.partial"].calls, 1);
 }

@@ -9,13 +9,14 @@ use crate::prepare::concepts::prefix::schema::PrefixColMap;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, CellWord};
 use ryo_tree::Presence;
 
 #[test]
 fn field_algebra_preserves_empty_and_disjunction_semantics() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let empty_id = dict.intern([].as_slice().into());
     let left_id = dict.intern(b"left".as_slice().into());
     let right_id = dict.intern(b"right".as_slice().into());

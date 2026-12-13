@@ -269,3 +269,45 @@ fn leaf_does_not_consume_the_enclosing_component_dispatch() {
             .contains_key(&crate::artifacts::RecordedName("parent".into()))
     );
 }
+
+#[test]
+fn only_the_dispatched_fill_owns_the_worker_dictionary_calls() {
+    use instrumentation::Instruments as _;
+    use ryo_symbols::{
+        Dictionaries as _, DictionaryFactory, FrozenDictionary, Lookup as _, TextBytes, TextLookup,
+    };
+
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.lending();
+    let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+    let lookup = || words.find(TextBytes::from(&b"absent"[..]));
+    let dispatch = || kit.measure_component("item.fill".into(), &[], lookup);
+
+    recorder.begin_sample();
+    assert_eq!(lookup(), TextLookup::Missing);
+    assert!(
+        recorder.observations().is_err(),
+        "setup cannot stand in for a fill"
+    );
+    assert_eq!(dispatch(), TextLookup::Missing);
+    assert_eq!(lookup(), TextLookup::Missing);
+    let observed = recorder
+        .observations()
+        .expect("one fill with one child lookup");
+    assert_eq!(observed.first_entry, Some(file!()));
+    assert_eq!(observed.points.len(), 2);
+    for name in ["item.fill", "symbols.find"] {
+        assert_eq!(
+            observed.points[&crate::artifacts::RecordedName(name.into())]
+                .counts
+                .calls
+                .0,
+            1
+        );
+    }
+    assert_eq!(dispatch(), TextLookup::Missing);
+    let Err(failure) = recorder.observations() else {
+        panic!("duplicate fill accepted");
+    };
+    assert!(failure.to_string().contains("observed 2"), "{failure}");
+}

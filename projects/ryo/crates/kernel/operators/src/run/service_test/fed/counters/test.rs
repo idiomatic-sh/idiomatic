@@ -3,6 +3,7 @@
 use crate::run::service::{counts, ended};
 use crate::test_streams::{equals, node, output, project, relation, with_definitions};
 use instrumentation::{Instruments, Off, recording::Recorder};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/fed/counters/test.rs";
 fn observed<I>(kit: I) -> ([(u64, u64); 2], Vec<usize>)
@@ -11,7 +12,7 @@ where
 {
     use ryo_symbols::Intern as _;
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let [kind, first, second, name_a, name_b, _never] = ["kind", "r1", "r2", "a", "b", "zzz"]
         .map(|word| u64::from(u32::from(dictionary.intern(word.as_bytes().into()))));
     let physical = [

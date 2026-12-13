@@ -51,3 +51,15 @@ operation = "fill.expression_shape"
 point = "ryo_typescript::domain::expression_shapes::service::ExpressionShapesService.expression_shape_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "symbols.intern"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "tree.text.property"
+calls = 39
+counts = {}

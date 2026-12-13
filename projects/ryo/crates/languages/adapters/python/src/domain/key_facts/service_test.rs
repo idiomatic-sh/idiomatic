@@ -70,7 +70,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
             ));
         with_file("1\n2\n3\n", &mut |file| {
-            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::FrozenDictionary::default(),
+            );
             let mut text = TextBuffer::default();
             KeyFactsService::new(probe.clone()).keyed(
                 file,
@@ -85,7 +88,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
         // Only the last literal may reach interning. Two names keep all node positions unchanged.
         let mut one = crate::domain::model::types::KeyTable::default();
         with_file("x\ny\n3\n", &mut |file| {
-            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::FrozenDictionary::default(),
+            );
             let mut text = TextBuffer::default();
             KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
                 file,
@@ -107,7 +113,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut index = crate::domain::model::types::KeyTable::default();
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut text = TextBuffer::default();
         KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
             file,
@@ -156,7 +165,10 @@ fn preflight() -> Failure {
         "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
     ));
     with_file("1\n2\n", &mut |file| {
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         let mut text = TextBuffer::default();
         KeyFactsService::new(probe.clone()).keyed(
             file,

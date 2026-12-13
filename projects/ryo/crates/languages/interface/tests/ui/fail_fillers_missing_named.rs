@@ -8,6 +8,7 @@ use ryo_language::{
 struct MissingNamed;
 
 impl Fillers for MissingNamed {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

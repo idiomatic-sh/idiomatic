@@ -23,14 +23,20 @@ use ryo_language::{Count, Integer, ParameterKind, Position};
 pub(crate) struct SignaturesService;
 
 /// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
-fn bracketed(tree: &WalkedTree<'_>, list: Position) -> Option<Position> {
+fn bracketed(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    list: Position,
+) -> Option<Position> {
     children(tree, list)
         .next()
         .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
 }
 
 /// The parts of the function type at `function_type`.
-fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
+fn of_type(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    function_type: Position,
+) -> Signature {
     let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
     let mut found = Signature::default();
     let mut passed = false;
@@ -56,17 +62,17 @@ fn of_type(tree: &WalkedTree<'_>, function_type: Position) -> Signature {
 }
 
 /// How many nodes a field holds: all its names, and then their type.
-fn held(tree: &WalkedTree<'_>, field: Position) -> Count {
+fn held(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
     Count::from(nodes(tree, field).count())
 }
 
 /// How many names a field declares: all its nodes but the last, unless it has only one, which is a type.
-fn named(tree: &WalkedTree<'_>, field: Position) -> Count {
+fn named(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
     Count::from(usize::from(held(tree, field)).saturating_sub(1))
 }
 
 /// How many places a field takes in its list: one for each name, one for a field with none.
-fn width(tree: &WalkedTree<'_>, field: Position) -> Count {
+fn width(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
     Count::from(usize::from(named(tree, field)).max(1))
 }
 
@@ -84,7 +90,11 @@ impl Signatures for SignaturesService {
         SignatureWriter { instruments }
     }
 
-    fn signature(&self, tree: &WalkedTree<'_>, function: Position) -> Signature {
+    fn signature(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        function: Position,
+    ) -> Signature {
         let Some(function_type) =
             nodes(tree, function).find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
         else {
@@ -95,7 +105,11 @@ impl Signatures for SignaturesService {
         found
     }
 
-    fn listing(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Listing> {
+    fn listing(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        list: Position,
+    ) -> Option<Listing> {
         let holder = parent(tree, list);
         match kind(tree, holder) {
             Kind::Node(Node::StructType) => Some(Listing::Members),
@@ -117,7 +131,11 @@ impl Signatures for SignaturesService {
         }
     }
 
-    fn callable(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Callable> {
+    fn callable(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        list: Position,
+    ) -> Option<Callable> {
         let function_type = parent(tree, list);
         if kind(tree, function_type) != Kind::Node(Node::FuncType) {
             return None;
@@ -136,8 +154,8 @@ impl Signatures for SignaturesService {
 
     fn parameters<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
-        symbols: &'a WalkWords<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &'a WalkWords<'_, impl ryo_language::Instruments>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = parent(tree, field);
@@ -194,8 +212,8 @@ impl Signatures for SignaturesService {
 impl<I: ryo_language::Instruments> super::interface::WriteSignatures for SignatureWriter<'_, I> {
     fn function_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
     ) {
         let start = self
@@ -226,8 +244,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteSignatures for Signatu
     }
     fn parameter_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
     ) {
         let start = self

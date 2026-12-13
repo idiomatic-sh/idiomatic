@@ -6,6 +6,9 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `jsonc_parser` syntax adapter: the parser library the language reads with.
 #[must_use = "returns the jsonc_parser syntax adapter"]
-pub(crate) fn jsonc_parser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
+pub(crate) fn jsonc_parser<I>(instruments: I) -> impl SyntaxPort<I>
+where
+    I: ryo_language::Instruments,
+{
     super::adapters::jsonc_parser::adapter::SyntaxJsoncParserAdapter { instruments }
 }

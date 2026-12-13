@@ -13,7 +13,10 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, ElementForm, FileTree, Position, TreeRead as _, finished, writer};
 
 /// The nodes under `at`, each written `kind(held held)`, its tokens left out.
-pub(in super::super) fn nesting(elements: &FileTree, at: Position) -> String {
+pub(in super::super) fn nesting(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    at: Position,
+) -> String {
     let held: Vec<String> = elements
         .children_of(at)
         .iter()
@@ -69,7 +72,10 @@ pub(in super::super) fn mdast_name(kind: Kind) -> Option<String> {
 }
 
 /// Whether the element at `at` is part of a line of text: what mdast puts in a paragraph.
-pub(in super::super) fn is_phrasing(elements: &FileTree, at: Position) -> bool {
+pub(in super::super) fn is_phrasing(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    at: Position,
+) -> bool {
     match kind_of(elements.kind_of(at)) {
         Kind::Node(
             Node::Text
@@ -122,7 +128,11 @@ pub(in super::super) fn is_phrasing(elements: &FileTree, at: Position) -> bool {
 }
 
 /// Our tree at `at` projected onto mdast.
-pub(in super::super) fn project(elements: &FileTree, at: Position, out: &mut Vec<Shape>) {
+pub(in super::super) fn project(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    at: Position,
+    out: &mut Vec<Shape>,
+) {
     let kind = kind_of(elements.kind_of(at));
     let Some(name) = mdast_name(kind) else {
         return;
@@ -158,7 +168,10 @@ pub(in super::super) fn project(elements: &FileTree, at: Position, out: &mut Vec
 }
 
 /// The elements under `at` as mdast holds them: mdast has no section, so the elements a section holds are held by what holds it.
-pub(in super::super) fn held(elements: &FileTree, at: Position) -> Vec<Position> {
+pub(in super::super) fn held(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    at: Position,
+) -> Vec<Position> {
     let mut found = Vec::new();
     for each in elements.children_of(at).iter().copied() {
         if kind_of(elements.kind_of(each)) == Kind::Extra(Extra::Section) {
@@ -194,8 +207,10 @@ pub(in super::super) fn joined(node: Shape) -> Shape {
 }
 
 /// The file tree the adapter walks `text` into.
-pub(in super::super) fn walked_table(text: &str) -> FileTree {
-    let mut table = FileTree::default();
+pub(in super::super) fn walked_table(text: &str) -> FileTree<crate::fixtures::contract::QuietKit> {
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut decodings = Decodings::default();
     let mut walk = WalkBuffers::default();
     {
@@ -209,7 +224,7 @@ pub(in super::super) fn walked_table(text: &str) -> FileTree {
             &mut walk,
             &mut builder,
         );
-        let _: &FileTree = finished(&mut builder);
+        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }
     table
 }

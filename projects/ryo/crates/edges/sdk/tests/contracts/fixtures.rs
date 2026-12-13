@@ -16,13 +16,12 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FilePackageRow, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
     Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits,
-    LanguageBuild, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordForm,
+    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
+    ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
+    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
+    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -72,7 +71,9 @@ static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 /// whitespace-delimited token starting with `fn_` (or every non-marker token when `include_plain`
 /// is set). Reports `SyntaxCompleteness::Partial` when the source contains [`PARTIAL_SYNTAX_MARKER`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk {
+pub(crate) struct DemoWalk<K = Off> {
+    /// Measurement kit shared with the worker.
+    pub(crate) kit: K,
     /// Parser configuration identity distinguishing two provider configurations for cache tests.
     pub(crate) config: &'static [u8; 7],
     /// When true, emits a function row even for tokens without the `fn_` prefix.
@@ -81,9 +82,17 @@ pub(crate) struct DemoWalk {
     pub(crate) uses_project: bool,
 }
 
-impl Default for DemoWalk {
+impl Default for DemoWalk<Off> {
     fn default() -> Self {
+        Self::new(Off)
+    }
+}
+
+impl<K> DemoWalk<K> {
+    /// Binds the fixture to the registering edge's kit.
+    pub(crate) fn new(kit: K) -> Self {
         Self {
+            kit,
             config: b"demo-v1",
             include_plain: false,
             uses_project: false,
@@ -92,9 +101,9 @@ impl Default for DemoWalk {
 }
 
 /// Per-file state lent to `DemoWalk`'s fillers.
-pub(crate) struct DemoFileState<'f> {
+pub(crate) struct DemoFileState<'f, K> {
     /// Finished syntax tree for this file.
-    tree: &'f FileTree,
+    tree: &'f FileTree<K>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -104,10 +113,10 @@ pub(crate) struct DemoFileState<'f> {
 }
 
 /// Filler writing `FunctionRow`s from every `KIND_FUNC` token.
-struct DemoFunctionItem;
+struct DemoFunctionItem<K>(core::marker::PhantomData<K>);
 
 ryo_language::fills! {
-    DemoFunctionItem => Function, walk(DemoWalk) |file, words, rows| {
+    DemoFunctionItem<K> => Function, walk(DemoWalk<K>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -142,19 +151,20 @@ macro_rules! all_but_demo {
     };
 }
 
-impl Fillers for DemoWalk {
-    type File<'f> = DemoFileState<'f>;
+impl<K: Instruments> Fillers for DemoWalk<K> {
+    type Instruments = K;
+    type File<'f> = DemoFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<DemoFunctionItem<K>>(instruments, file, words, demand, rows)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
@@ -219,7 +229,7 @@ impl Fillers for DemoWalk {
     }
 }
 
-impl WalkUseCase for DemoWalk {
+impl<K: Instruments> WalkUseCase for DemoWalk<K> {
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -276,9 +286,9 @@ impl WalkUseCase for DemoWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, K>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = K>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -318,7 +328,7 @@ impl WalkUseCase for DemoWalk {
             source: raw,
             has_syntax_error,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -338,7 +348,7 @@ pub(crate) struct BetaWalk;
 /// Per-file state for [`BetaWalk`].
 pub(crate) struct BetaFileState<'f> {
     /// Finished syntax tree.
-    tree: &'f FileTree,
+    tree: &'f FileTree<Off>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -372,6 +382,7 @@ ryo_language::fills! {
 }
 
 impl Fillers for BetaWalk {
+    type Instruments = Off;
     type File<'f> = BetaFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
@@ -379,7 +390,7 @@ impl Fillers for BetaWalk {
     fn function(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -493,9 +504,9 @@ impl WalkUseCase for BetaWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Off>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -699,18 +710,20 @@ pub(crate) fn root_path(path: &std::path::Path) -> RootPath {
 }
 
 /// Registers `DemoWalk` into a fresh [`LanguageRegistrations`] bundle.
-pub(crate) fn demo_registrations<K>(walk: DemoWalk) -> Result<LanguageRegistrations<K>, String>
+pub(crate) fn demo_registrations<K>(walk: DemoWalk<K>) -> Result<LanguageRegistrations<K>, String>
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            NoopProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
@@ -810,44 +823,48 @@ impl ProjectEngine for ModuleIdProjectEngine {
 }
 
 /// Registers `DemoWalk` paired with [`ObservingProjectEngine`] for cross-file & B1 tests.
-pub(crate) fn observing_demo_registrations<K>() -> Result<LanguageRegistrations<K>, String>
+pub(crate) fn observing_demo_registrations<K>(kit: K) -> Result<LanguageRegistrations<K>, String>
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
     let walk = DemoWalk {
         uses_project: true,
-        ..DemoWalk::default()
+        ..DemoWalk::new(kit)
     };
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            ObservingProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| ObservingProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
 }
 
 /// Registers `DemoWalk` paired with [`ModuleIdProjectEngine`] for `FileSlice` per-file proof tests.
-pub(crate) fn module_id_demo_registrations<K>() -> Result<LanguageRegistrations<K>, String>
+pub(crate) fn module_id_demo_registrations<K>(kit: K) -> Result<LanguageRegistrations<K>, String>
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
     let walk = DemoWalk {
         uses_project: true,
-        ..DemoWalk::default()
+        ..DemoWalk::new(kit)
     };
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            ModuleIdProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| ModuleIdProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
@@ -855,27 +872,22 @@ where
 
 /// Registers both `demo` (ordinal 0) and `beta` (ordinal 1) into one [`LanguageRegistrations`]
 /// bundle.
-pub(crate) fn multi_language_registrations<K>() -> Result<LanguageRegistrations<K>, String>
-where
-    K: Instruments,
-{
-    let mut bundle = LanguageRegistrations::<K>::default();
-    let demo_walk = NumberedWalk::new(DemoWalk::default(), Off).map_err(|err| err.to_string())?;
-    let beta_walk = NumberedWalk::new(BetaWalk, Off).map_err(|err| err.to_string())?;
+pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off>, String> {
+    let mut bundle = LanguageRegistrations::<Off>::default();
     let demo_ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            demo_walk,
-            NoopProjectEngine,
+            |_| DemoWalk::default(),
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     let beta_ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("beta")),
             LanguageBuild::from(String::from("0.1.0")),
-            beta_walk,
-            NoopProjectEngine,
+            |_| BetaWalk,
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     assert_eq!(

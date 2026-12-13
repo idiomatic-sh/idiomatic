@@ -44,3 +44,9 @@ operation = "toml.publish"
 point = "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "symbols.intern"
+calls = 4
+counts = {}

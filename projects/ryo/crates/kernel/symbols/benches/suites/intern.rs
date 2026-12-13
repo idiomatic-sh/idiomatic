@@ -15,6 +15,7 @@ pub(crate) mod builder {
 use builder::{Call, restore};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextId};
 
 /// Full reference sequence, including repeated spellings.
@@ -23,7 +24,7 @@ pub(crate) struct InternReplay;
 /// Buffers and restored dictionary for one independent sample.
 pub(crate) struct Input {
     /// Restored subject of the measured operation.
-    words: Dictionary,
+    words: Dictionary<instrumentation::Off>,
     /// The actual ordered probe sequence.
     calls: Vec<Box<[u8]>>,
     /// Capacity reserved before the measured interval.
@@ -115,8 +116,8 @@ pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
 }
 
 /// Fill the measured prefix before Divan begins timing a read operation.
-pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
-    let mut dict = service::layer(&FrozenDictionary::default());
+pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary<instrumentation::Off> {
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for text in words {
         let _id = dict.intern(text.as_ref().into());
     }
@@ -131,7 +132,9 @@ use std::hint::black_box;
 pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
-        .with_inputs(|| service::layer(&FrozenDictionary::default()))
+        .with_inputs(|| {
+            DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default())
+        })
         .bench_local_refs(|dict| {
             for text in &words {
                 let _id = black_box(dict.intern(text.as_ref().into()));
@@ -143,7 +146,9 @@ pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
 pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
-        .with_inputs(|| service::layer(&FrozenDictionary::default()))
+        .with_inputs(|| {
+            DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default())
+        })
         .bench_local_refs(|dict| {
             for text in &words {
                 let _id = black_box(dict.reserve(text.as_ref().into()));
@@ -155,7 +160,9 @@ pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
 pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
-        .with_inputs(|| service::layer(&FrozenDictionary::default()))
+        .with_inputs(|| {
+            DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default())
+        })
         .bench_local_refs(|dict| {
             let Ok(()) =
                 dict.intern_all(words.iter().map(Ok::<_, core::convert::Infallible>), |id| {
@@ -181,7 +188,9 @@ pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
         .with_inputs(|| Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX)))
         .bench_local_refs(|layers| {
             for _ in 0..count {
-                layers.push(black_box(service::layer(&frozen)));
+                layers.push(black_box(
+                    DictionaryFactory::new(instrumentation::Off).layer(&frozen),
+                ));
             }
         });
 }
@@ -209,7 +218,7 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
     let base = service::freeze(populated(prefix));
     bench
         .with_inputs(|| {
-            let mut worker = service::seeded(&base);
+            let mut worker = DictionaryFactory::new(instrumentation::Off).seeded(&base);
             for text in suffix {
                 let _id = worker.intern(text.as_ref().into());
             }
@@ -221,7 +230,7 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
 /// Measure seeded at the supplied workload size.
 pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
-    bench.bench_local(|| black_box(service::seeded(&frozen)));
+    bench.bench_local(|| black_box(DictionaryFactory::new(instrumentation::Off).seeded(&frozen)));
 }
 
 /// Replay the first ordinary insertion after the captured initial vocabulary.
@@ -244,10 +253,8 @@ impl ReplayCase<ryo_replay::RecordingKit> for InsertReplay {
             .into_iter()
             .find(|call| u64::from(u32::from(call.expected)) == captured.initial)
             .ok_or_else(|| ReplayError::new("no first insertion in capture"))?;
-        let words = Dictionary::new(
-            &ryo_symbols::freeze(captured.words),
-            kit.at_point("symbols.intern"),
-        );
+        let words = DictionaryFactory::new(kit.at_point("symbols.intern"))
+            .layer(&ryo_symbols::freeze(captured.words));
         if words.find(expected.spelling.as_ref().into()) != ryo_symbols::TextLookup::Missing {
             return Err(ReplayError::new("first insertion already present"));
         }

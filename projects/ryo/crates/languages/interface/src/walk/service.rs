@@ -69,8 +69,9 @@ macro_rules! fills {
         }
     };
     (@measure $kit:ident, $item:ident.$method:ident, $body:block) => {
-        $kit.measure(
+        $kit.measure_component(
             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.$method)).into(),
+            &[],
             || $body,
         )
     };
@@ -91,7 +92,7 @@ macro_rules! fills {
             fn fill(
                 instruments: &impl $crate::Instruments,
                 $file: &mut <$walk as $crate::Fillers>::File<'_>,
-                $words: &mut $crate::Dictionary,
+                $words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 $crate::fills!(@measure instruments, $item.fill, {
@@ -138,7 +139,7 @@ macro_rules! fills {
             fn fill_key(
                 instruments: &impl $crate::Instruments,
                 file: &mut <$walk as $crate::Fillers>::File<'_>,
-                words: &mut $crate::Dictionary,
+                words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
                 column: $crate::Column,
                 key: $crate::CellWord,
                 rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
@@ -166,7 +167,7 @@ macro_rules! fills {
                     };
                     if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        return instruments.measure_with_counts(
+                        return instruments.measure_component(
                             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                             &[
                                 $crate::MeasurementCount {
@@ -218,7 +219,7 @@ macro_rules! filler_method {
         fn $module(
             _instruments: &impl $crate::Instruments,
             file: &mut Self::File<'_>,
-            words: &mut $crate::Dictionary,
+            words: &mut $crate::Dictionary<Self::Instruments>,
             demand: &$crate::Demand,
             rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill;
@@ -240,7 +241,7 @@ macro_rules! no_fillers {
         fn $module(
             _instruments: &impl $crate::Instruments,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary,
+            _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {
@@ -266,7 +267,7 @@ macro_rules! no_filler {
         fn $module(
             _instruments: &impl $crate::Instruments,
             _file: &mut Self::File<'_>,
-            _words: &mut $crate::Dictionary,
+            _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,
             _rows: &mut impl $crate::Rows<$crate::$row>,
         ) -> $crate::Fill {

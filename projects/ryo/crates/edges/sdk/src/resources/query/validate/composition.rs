@@ -50,20 +50,19 @@ where
 
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
 #[must_use = "invoke validate() on the returned Validator"]
-pub(super) fn build_silent_validator<K>(languages: LanguageRegistrations<K>) -> Validator
-where
-    K: Instruments,
-{
-    build_validator(languages, InstrumentsOff)
+pub(super) fn build_silent_validator(
+    languages: LanguageRegistrations<InstrumentsOff>,
+) -> Validator {
+    build_validator(languages)
 }
 
-/// Builds a [`Validator`] wired once from `languages` and instrumented with `kit`.
+/// Builds a [`Validator`] wired once from `languages` and its own kit.
 #[must_use = "invoke validate() on the returned Validator"]
-pub(super) fn build_validator<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Validator
+pub(super) fn build_validator<I>(languages: LanguageRegistrations<I>) -> Validator
 where
-    K: Instruments,
     I: Instruments,
 {
+    let kit = languages.kit;
     let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(kit.clone())));
     let operators = OperatorCatalogService::new(kit.clone());
     let check =

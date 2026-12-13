@@ -22,7 +22,11 @@ pub(crate) trait Constraints {
     /// Extracts the trimmed constraint expression following the directive prefix.
     fn argument<'a>(&self, line: NameText<'a>) -> NameText<'a>;
     /// Classifies the comment token at `at` in `tree`.
-    fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint;
+    fn constraint_at(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Constraint;
 }
 
 /// Build directive projection for a single Go file.
@@ -30,8 +34,8 @@ pub(crate) trait WriteDirectives {
     /// Write exactly the build constraints recognized in the header.
     fn directive_rows(
         &self,
-        tree: &WalkedTree<'_>,
-        words: &crate::domain::file_view::types::WalkWords<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &crate::domain::file_view::types::WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     );
 }

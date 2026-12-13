@@ -13,6 +13,10 @@ pub use cross_file::concepts::budget::interface::RuleBudget;
 pub use cross_file::concepts::budget::service::UnboundedBudget;
 pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
 pub use cross_file::concepts::missing::interface::MissingContribution;
+pub use cross_file::concepts::population::interface::{BuildPopulation, PopulationFactory};
+pub use cross_file::concepts::population::service::{
+    PopulationParts, ProjectPopulationFactory, ProjectPopulationService,
+};
 pub use cross_file::concepts::population::types::{ClosedPopulations, ProjectPopulation};
 pub use cross_file::concepts::source_read::interface::CrossFileSource;
 pub use cross_file::concepts::source_read::types::ProjectSource;

@@ -9,16 +9,16 @@ pub(crate) trait Decorations {
     /// Stream all decorates rows for the requested file.
     fn decorates_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
     );
 
     /// Text between the parentheses of the decorator call at `at`, or empty if not a call.
     fn arguments(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol;
 }

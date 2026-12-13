@@ -22,6 +22,7 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
     WordMatch, WordScan,
 };
+use instrumentation::Instruments;
 use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
@@ -176,17 +177,18 @@ impl<S: Tables> FileFactCache<S> {
 }
 
 /// Validates a completed catalog filler, binds its words, and stores the table or refusal in `slot_cell`.
-fn validate_and_store_slot<S, F>(
-    req: &CatalogFillRequest<'_, '_, S, F>,
+fn validate_and_store_slot<S, F, I>(
+    req: &CatalogFillRequest<'_, '_, S, F, I>,
     rel_name: RelationName,
     filler: S::Filler,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
     buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary,
+    run_words: &mut Dictionary<I>,
 ) -> Result<(), FileRefusal>
 where
+    I: Instruments,
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     let fail = |refusal: FileRefusal| -> Result<(), FileRefusal> {
         if req.timing == FillTiming::Lazy {
@@ -245,14 +247,15 @@ fn store_absent_slot<S>(
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when filling or extent validation fails.
-pub(crate) fn fill_catalog_relation<S, F>(
-    req: &CatalogFillRequest<'_, '_, S, F>,
+pub(crate) fn fill_catalog_relation<S, F, I>(
+    req: &CatalogFillRequest<'_, '_, S, F, I>,
     buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary,
+    run_words: &mut Dictionary<I>,
 ) -> Result<(), FileRefusal>
 where
+    I: Instruments,
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     let ordinal = req.catalog.number_of(req.relation);
     let Some(slot_cell) = req.facts.slot(ordinal) else {
@@ -319,8 +322,8 @@ fn record_refusal(
     OperatorFault::Fill(FillMessage::from(refusal.to_string()))
 }
 
-impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
-    type Tree = FileTree;
+impl<S: Tables, F: FactAccess<I>, I: Instruments> ScreenFile for FileInputs<'_, '_, S, F, I> {
+    type Tree = FileTree<I>;
     type Reader<'a>
         = S::Reader<'a>
     where
@@ -334,7 +337,7 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
         ByteSlice::from(<&[u8]>::from(self.source))
     }
 
-    fn tree(&self) -> &FileTree {
+    fn tree(&self) -> &FileTree<I> {
         self.tree
     }
 
@@ -452,6 +455,7 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
     ) -> WordMatch {
         match &self.run_words_view {
             RunWordsView::Borrowed(dict) => test(dict.text(word)),
+            RunWordsView::Frozen(dict) => test(dict.text(word)),
             RunWordsView::Lazy(cell) => test(cell.borrow().text(word)),
         }
     }
@@ -465,6 +469,7 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
     fn find(&self, spelling: TextBytes<'_>) -> TextLookup {
         match &self.run_words_view {
             RunWordsView::Borrowed(dict) => dict.find(spelling),
+            RunWordsView::Frozen(dict) => dict.find(spelling),
             RunWordsView::Lazy(cell) => cell.borrow().find(spelling),
         }
     }
@@ -486,7 +491,7 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
     }
 }
 
-impl<S: Tables, F: FactAccess> FileInputs<'_, '_, S, F> {
+impl<S: Tables, F: FactAccess<I>, I: Instruments> FileInputs<'_, '_, S, F, I> {
     /// Borrows the slot for `relation` when it is not recorded as partial.
     fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
         (self.cache.coverage(relation) != RelationCoverage::Partial)
@@ -516,8 +521,9 @@ impl<S: Tables, F: FactAccess> FileInputs<'_, '_, S, F> {
     }
 }
 
-impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
-    type Tree = FileTree;
+impl<S: Tables, F: FactAccess<I>, I: Instruments> PlanInputs<S> for FileInputs<'_, '_, S, F, I> {
+    type Instruments = I;
+    type Tree = FileTree<I>;
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match ryo_programs::input(self.bound, relation) {
@@ -573,7 +579,7 @@ impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<S>,
-        symbols: &mut Dictionary,
+        symbols: &mut Dictionary<I>,
     ) -> Result<(), OperatorFault> {
         let InputSource::Filled(rel) = ryo_programs::input(self.bound, relation) else {
             return Ok(());
@@ -715,9 +721,10 @@ impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
     }
 }
 
-impl<'f, F: FactAccess> Resources for FileResources<'_, 'f, F> {
+impl<'f, F: FactAccess<I>, I: Instruments> Resources for FileResources<'_, 'f, F, I> {
+    type Instruments = I;
     type Render<'a>
-        = StepRenderer<'a, 'f, F>
+        = StepRenderer<'a, 'f, F, I>
     where
         Self: 'a;
 
@@ -754,7 +761,7 @@ impl<'f, F: FactAccess> Resources for FileResources<'_, 'f, F> {
         OpenFileBytes::from(<&[u8]>::from(self.source))
     }
 
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<I> {
         self.symbols
     }
 }
@@ -766,10 +773,7 @@ pub(crate) struct FactCacheReset<I> {
     instruments: I,
 }
 
-impl<I> FactCacheReset<I>
-where
-    I: instrumentation::Instruments,
-{
+impl<I: Instruments> FactCacheReset<I> {
     /// Bind the recorder at scan construction.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }

@@ -109,10 +109,9 @@ fn sdk_enters_and_balances_linter_new_and_linter_lint_points() {
 
     let kit = LifoInstruments::default();
     let linter = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
         cache::off(),
-        kit.clone(),
         report::off(),
     );
 

@@ -5,10 +5,10 @@ use crate::domain::file_view::types::GoWalk;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 
 /// The reader the `walk` use case hands the `syntax_error` relation to, which reads its rows from a file's tree.
-pub(crate) struct SyntaxErrorItem;
+pub(crate) struct SyntaxErrorItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxErrorItem => SyntaxError, walk(GoWalk) |file, words, rows, kit| {
+    SyntaxErrorItem<I> => SyntaxError, walk(GoWalk<I>) |file, words, rows, kit| {
         DiagnosticRowsService::new(kit).write_diagnostics(file.tree.table, file.tree.file, words, rows);
     }
 }

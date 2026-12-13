@@ -18,12 +18,14 @@ use ryo_programs::{
 };
 use ryo_relations::{Catalog as _, CatalogService, KindVocabulary, LanguageName, Relation};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::marker::PhantomData;
 
 /// Production [`BindEnv`] wiring real domain collaborators over measuring adapter `I`.
 pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
 
 impl<I: Instruments> BindEnv for BenchBindEnv<I> {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = LowerService<BenchLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Catalog = CatalogService;
@@ -36,7 +38,13 @@ where
     I: Instruments,
 {
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    BindService::<BenchBindEnv<I>>::new(build_lower(), prepare, CatalogService, kit)
+    BindService::<BenchBindEnv<I>>::new(
+        build_lower(),
+        prepare,
+        CatalogService,
+        DictionaryFactory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Build a synthetic linked language supplying `Relation::Function` for growth benchmarks.
@@ -64,7 +72,7 @@ pub(crate) fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(
     let binder = build_binder(Off);
     let language = bench_language();
     bencher
-        .with_inputs(|| ryo_symbols::intern::service::seeded(symbols(&loaded.programs)))
+        .with_inputs(|| DictionaryFactory::new(Off).seeded(symbols(&loaded.programs)))
         .bench_local_refs(|dict| {
             let bound = binder.bind(
                 &loaded.programs,
@@ -130,7 +138,7 @@ pub(crate) struct BindState<I: Instruments> {
     /// Service under replay bound to the active measuring kit.
     binder: BindService<BenchBindEnv<I>>,
     /// Fresh symbol dictionary seeded outside the measured invocation.
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<Off>,
     /// Preloaded immutable programs prepared outside timing.
     programs: Programs,
     /// Target linked language for the corpus.
@@ -195,7 +203,7 @@ impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
         Ok(Preparation {
             prepared: BindState {
                 binder: build_binder(T::kit(kit)),
-                dictionary: ryo_symbols::intern::service::seeded(symbols(&loaded.programs)),
+                dictionary: DictionaryFactory::new(Off).seeded(symbols(&loaded.programs)),
                 programs: loaded.programs,
                 language: inputs.language,
                 workers: inputs.workers,

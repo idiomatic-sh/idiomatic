@@ -23,6 +23,8 @@ pub trait CrossFile: Send + Sync {
     type Instruments: Instruments;
     /// Language symbol table reader retained by owned per-file project populations.
     type Symbols: SymbolTable + Send + Sync;
+    /// Selected projector for live typed project batches.
+    type Projector: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone;
 
     /// Builds an owned per-file project population for `selected` rules before files are scanned.
     fn project_population<O>(
@@ -30,12 +32,25 @@ pub trait CrossFile: Send + Sync {
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
+    ) -> ProjectPopulation<
+        <Self::Store as PackTables>::Packed,
+        Self::Instruments,
+        Self::Symbols,
+        Self::Projector,
+    >
     where
         O: FileProject;
 
+    /// Opens one worker handover with the injected dictionary factory.
+    fn handover(
+        &self,
+        prefix: &ryo_symbols::FrozenDictionary,
+        absent: crate::scan::concepts::answers::types::AbsentWord,
+        vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments>;
+
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
-    fn receive(&self, handover: &mut Handover<Self::Store>);
+    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>);
 
     /// Joins worker handovers in file order, collects or reuses closed project populations,
     /// spreads cross-file evaluation across shards, and releases carried tables inside the call.
@@ -47,7 +62,7 @@ pub trait CrossFile: Send + Sync {
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
+        handed: Handovers<Self::Store, Self::Instruments>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where

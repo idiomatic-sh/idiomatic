@@ -8,10 +8,10 @@ use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::Reference;
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct ReferenceItem;
+pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem => Reference, walk(CssWalk) |file, words, rows, kit| {
+    ReferenceItem<I> => Reference, walk(CssWalk<(), I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).reference_rows(file.syntax, words, rows);
     }
 }

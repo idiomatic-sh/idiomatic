@@ -511,8 +511,9 @@ impl EntryInput {
         request.repeat_first_manifest()?;
         let kit = kit.at_point(operation.into());
         let connection = ryo_language::link!(
-            "entries",walk:crate::connection_fake::ConnWalk,
+            "entries",walk:crate::connection_fake::ConnWalk(std::marker::PhantomData),
             project:BenchProject{manifests:fixture.manifests},
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -563,8 +564,9 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
         }]);
         let kit = kit.at_point("language.project.delivery");
         let connection = ryo_language::link!(
-            "delivery",walk:crate::connection_fake::ConnWalk,
+            "delivery",walk:crate::connection_fake::ConnWalk(std::marker::PhantomData),
             project:crate::connection_fake::ConnProject,
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;

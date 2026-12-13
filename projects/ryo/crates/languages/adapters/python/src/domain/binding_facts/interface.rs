@@ -32,15 +32,15 @@ pub(crate) trait BindingFacts {
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v>>
+    ) -> Option<ModelRead<'v, V::Instruments>>
     where
         V: SemanticsAccess;
 
     /// The row of one read: what the read is for and what can reach it.
     fn read_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowRead,
     ) -> BindingReadRow;
@@ -48,8 +48,8 @@ pub(crate) trait BindingFacts {
     /// The row of one binding that shadows an earlier definition of its name.
     fn shadow_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowShadow,
     ) -> BindingShadowRow;
@@ -61,7 +61,7 @@ pub(crate) trait WriteBindingFacts {
     fn binding_event_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
         V: SemanticsAccess;
@@ -70,7 +70,7 @@ pub(crate) trait WriteBindingFacts {
     fn binding_read_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
         V: SemanticsAccess;
@@ -79,7 +79,7 @@ pub(crate) trait WriteBindingFacts {
     fn binding_use_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
         V: SemanticsAccess;
@@ -88,7 +88,7 @@ pub(crate) trait WriteBindingFacts {
     fn binding_shadow_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
         V: SemanticsAccess;
@@ -97,7 +97,7 @@ pub(crate) trait WriteBindingFacts {
     fn lookup_scope_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
         V: SemanticsAccess;
@@ -109,7 +109,7 @@ pub(crate) trait WriteBindingFacts {
     fn binding_resolution_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
         V: SemanticsAccess;

@@ -28,8 +28,8 @@ pub(in crate::outbound::syntax::adapters::swc_html_parser) trait Output {
 }
 
 /// The numbered file tree writer of the walk use case.
-pub(in crate::outbound::syntax::adapters::swc_html_parser) struct Numbered<'b, 't>(
-    pub(in crate::outbound::syntax::adapters::swc_html_parser) &'b mut FileTreeWriter<'t>,
+pub(in crate::outbound::syntax::adapters::swc_html_parser) struct Numbered<'b, 't, I>(
+    pub(in crate::outbound::syntax::adapters::swc_html_parser) &'b mut FileTreeWriter<'t, I>,
 );
 
 /// The role a node of `kind` has under its parent, as the code the tree holds.
@@ -37,7 +37,7 @@ const fn field(kind: Kind) -> FieldCode {
     field_bits(field_of_kind(kind))
 }
 
-impl Output for Numbered<'_, '_> {
+impl<I: ryo_language::Instruments> Output for Numbered<'_, '_, I> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.0.enter_node(kind_bits(kind), field(kind), start);
     }

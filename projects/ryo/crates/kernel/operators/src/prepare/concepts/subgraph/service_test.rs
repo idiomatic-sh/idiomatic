@@ -14,6 +14,7 @@ use crate::{
     OperatorCall, OrderArguments, SelectArguments, SourceAlias, SpanBetweenArguments, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
@@ -96,7 +97,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     );
     preparing::emit(&mut logical, 0.into(), order_id, 0.into());
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare order graph");
@@ -164,7 +165,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     );
     preparing::emit(&mut logical, 0.into(), span_id, 0.into());
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare span-between graph");

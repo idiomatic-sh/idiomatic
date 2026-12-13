@@ -4,6 +4,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -19,7 +20,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
             kind: CellKind::Number,
         },
     ]);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let encoded = [b"aaa".as_slice(), b"\xffaa\x80".as_slice(), b"".as_slice()]
         .map(|text| u64::from(u32::from(words.intern(text.into()))));
     let rows = TestTable::from_rows(

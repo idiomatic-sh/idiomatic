@@ -760,7 +760,7 @@ fn build_registrations<K: Instruments>(
     py_target: &str,
     kit: K,
 ) -> Result<LanguageRegistrations<K>, String> {
-    let mut regs = LanguageRegistrations::default();
+    let mut regs = LanguageRegistrations::instrumented(kit);
     let tv = match py_target {
         "3.7" => PythonTargetVersion::Py37,
         "3.8" => PythonTargetVersion::Py38,
@@ -774,8 +774,7 @@ fn build_registrations<K: Instruments>(
     };
     macro_rules! reg {
         ($crate_ident:ident, $name:literal) => {
-            $crate_ident::register(kit.clone(), &mut regs)
-                .map_err(|e| format!("{} register vocab: {e}", $name))?
+            regs.register_provider($crate_ident::register)
                 .map_err(|e| format!("{} register: {e}", $name))?;
         };
     }
@@ -784,9 +783,15 @@ fn build_registrations<K: Instruments>(
     reg!(ryo_html, "html");
     reg!(ryo_json, "json");
     reg!(ryo_markdown, "markdown");
-    ryo_python::register_with_settings(PythonParserSettings::new(tv), kit.clone(), &mut regs)
-        .map_err(|e| format!("python register vocab: {e}"))?
-        .map_err(|e| format!("python register: {e}"))?;
+    regs.register_provider(|kit, dictionaries, registrar| {
+        ryo_python::register_with_settings(
+            PythonParserSettings::new(tv),
+            kit,
+            dictionaries,
+            registrar,
+        )
+    })
+    .map_err(|e| format!("python register: {e}"))?;
     reg!(ryo_rust, "rust");
     reg!(ryo_toml, "toml");
     reg!(ryo_typescript, "typescript");
@@ -1016,7 +1021,6 @@ fn run_once<K: Instruments>(
                 regs,
                 pool,
                 cache::at_with(dir.to_path_buf(), kit.clone()),
-                kit,
                 collector.clone(),
             );
             linter.lint(requests)
@@ -1026,7 +1030,6 @@ fn run_once<K: Instruments>(
                 regs,
                 pool,
                 cache::off_with(kit.clone()),
-                kit,
                 collector.clone(),
             );
             linter.lint(requests)

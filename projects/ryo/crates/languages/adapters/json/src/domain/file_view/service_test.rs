@@ -9,8 +9,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, Offset, Position, TreeWrite as _, finished,
-    writer,
+    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
 };
 
 /// Input token source and decoded text pair.
@@ -30,7 +29,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Writes a single string token into a `FileTree`, records its decoded text, and reads it back.
 fn subject((raw, decoded_text): Input) -> Value {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(

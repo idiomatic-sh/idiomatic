@@ -35,7 +35,7 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
     Offset::from(at.to_u32().saturating_sub(u32::from(origin)))
 }
 
-impl<I> Walker<'_, '_, '_, I> {
+impl<I: ryo_language::Instruments> Walker<'_, '_, '_, I> {
     /// Where the next token not written starts; the end of the text when every token is written.
     fn next_start(&self) -> Offset {
         self.tokens
@@ -108,7 +108,7 @@ impl<I> Walker<'_, '_, '_, I> {
     }
 }
 
-impl<'t, I> Walker<'_, '_, 't, I> {
+impl<'t, I: ryo_language::Instruments> Walker<'_, '_, 't, I> {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
     fn field_of(&mut self, node: AnyNodeRef<'t>) -> Field {

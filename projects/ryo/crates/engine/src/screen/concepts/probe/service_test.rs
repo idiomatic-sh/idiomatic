@@ -17,6 +17,7 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenWord, WordMatch, WordScan,
 };
+use instrumentation::Off;
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::FrontierPlace;
 use ryo_plan::BindingNumber;
@@ -27,6 +28,7 @@ use ryo_table::{
     TableColumns,
 };
 use ryo_tree::{FileTree, Presence};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
@@ -106,12 +108,12 @@ impl TableColumns for HugeKeyReader<'_> {
 }
 
 struct HugeKeyFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
     keys: Vec<u64>,
     vals: Vec<u64>,
 }
 impl ScreenFile for HugeKeyFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = HugeKeyReader<'r>;
     fn tree(&self) -> &Self::Tree {
         &self.tree
@@ -197,7 +199,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         outcome: CompiledOutcome::Refused,
     });
     let file = HugeKeyFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         keys: vec![u64::from(u32::MAX - 1_u32)],
         vals: vec![7_u64],
     };
@@ -276,7 +278,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         exact: ExactEligibility::Eligible,
     });
     let file = HugeKeyFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         keys: vec![2_u64, 5_u64, 9_u64, 12_u64],
         vals: vec![7_u64, 8_u64, 7_u64, 99_u64],
     };

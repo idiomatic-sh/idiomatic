@@ -227,10 +227,9 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let text = RyoQlQuery::try_from(QueryText::from(source))
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let validator = Validator::instrumented(
-            LanguageRegistrations::<InstrumentsOff>::default(),
+        let validator = Validator::instrumented(LanguageRegistrations::instrumented(
             kit.at_point("sdk.validate.dispatch"),
-        );
+        ));
         Ok(Preparation {
             prepared: (
                 validator,
@@ -437,10 +436,9 @@ impl ReplayCase<RecordingKit> for LintReplay {
             return Err(ReplayError::new("expected at least one file"));
         }
         let linter = Linter::instrumented(
-            LanguageRegistrations::default(),
+            LanguageRegistrations::instrumented(kit.at_point("sdk.linter.lint")),
             WorkerPool::current_thread(InstrumentsOff),
             cache::off(),
-            kit.at_point("sdk.linter.lint"),
             report::off(),
         );
         Ok(Preparation {

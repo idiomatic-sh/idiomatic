@@ -187,6 +187,18 @@ point = "ryo_programs::bind::concepts::classification::service::classify_binding
 calls = 1
 counts = {}
 
+[[points]]
+operation = "programs.load"
+point = "symbols.intern"
+calls = 214
+counts = {}
+
+[[points]]
+operation = "programs.load"
+point = "symbols.find"
+calls = 10
+counts = {}
+
 [expected_outputs]
 "programs.classify-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.publish-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]

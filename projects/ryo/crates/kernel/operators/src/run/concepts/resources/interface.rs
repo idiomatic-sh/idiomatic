@@ -4,6 +4,8 @@ use crate::operator_catalog::errors::OperatorFault;
 
 /// What a kernel borrows from the engine besides rows: the complete inventory.
 pub trait Resources {
+    /// Measurements selected for this worker’s symbol dictionary.
+    type Instruments: instrumentation::Instruments;
     /// Renderer borrowed for one batch of rows.
     type Render<'a>: RenderRows
     where
@@ -22,7 +24,7 @@ pub trait Resources {
     /// Borrow the open file’s original bytes.
     fn source(&self) -> OpenFileBytes<'_>;
     /// Borrow the worker’s dictionary for lookups or interning.
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary;
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments>;
 }
 /// Renders syntax with the caller’s per-file resources.
 pub trait RenderRows {

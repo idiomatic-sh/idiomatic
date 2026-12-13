@@ -4,20 +4,24 @@ use ryo_symbols::{
     BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
     TextLookup,
 };
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{intern::service as intern, lookup::service as lookup};
 use std::collections::HashMap;
 
 /// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
-fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
+fn layered_lookup_and_seeded_intern(
+    words: &mut Dictionary<instrumentation::Off>,
+    text: TextBytes<'_>,
+) {
     let id = words.intern(text);
     let frozen = intern::share(words);
-    let mut layer = intern::layer(&frozen);
+    let mut layer = DictionaryFactory::new(instrumentation::Off).layer(&frozen);
     assert_eq!(
         lookup::same(intern::base(&layer), &frozen),
         BodyMatch::Shared,
         "layer retains its base"
     );
-    let mut seeded = intern::seeded(&frozen);
+    let mut seeded = DictionaryFactory::new(instrumentation::Off).seeded(&frozen);
     assert_eq!(
         seeded.intern(layer.text(id)),
         id,
@@ -46,7 +50,7 @@ fn root_contract(raw: u32, bytes: &[u8]) {
         value
     }
     let frozen = FrozenDictionary::default();
-    let mut words = intern::layer(&frozen);
+    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
     let count = ordered(copied(lookup::count_from_le_bytes(
         u64::from(raw).to_le_bytes(),
@@ -102,7 +106,7 @@ fn auto_traits() {
     {
     }
     shared::<FrozenDictionary>();
-    moved::<Dictionary>();
+    moved::<Dictionary<instrumentation::Off>>();
 }
 
 /// Exercise the coordinator's snapshot and worker's seeded layer as a downstream application.
@@ -110,7 +114,8 @@ fn auto_traits() {
 fn caller_uses_the_public_data_and_service_contracts() {
     auto_traits();
     root_contract(7, b"entry");
-    let mut words = intern::layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     layered_lookup_and_seeded_intern(&mut words, TextBytes::from(b"entry".as_slice()));
 }
 
@@ -204,7 +209,7 @@ fn generic_dictionary_contract() {
         assert_eq!(words.find(x), TextLookup::Found(ids[0]));
     }
     exercise(&mut LocalWords::default());
-    exercise(&mut intern::layer(&FrozenDictionary::default()));
+    exercise(&mut DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default()));
 }
 
 /// U6, finish.rs:471. Ordinary insertion checks the current slot after a membership miss.

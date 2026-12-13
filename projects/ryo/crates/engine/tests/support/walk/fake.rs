@@ -1,7 +1,7 @@
 //! Local `WalkUseCase`, `Fillers`, `LanguageConnection`, and `FileProject` doubles.
 
 use crate::screen_fixture::DEMO_IDENTIFIERS;
-use instrumentation::Off;
+use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
@@ -33,21 +33,21 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk;
+pub(crate) struct DemoWalk<I>(pub(crate) I);
 
 /// Per-file state lent to `DemoWalk`'s fillers.
-pub(crate) struct DemoFileState<'f> {
-    tree: &'f FileTree,
+pub(crate) struct DemoFileState<'f, I> {
+    tree: &'f FileTree<I>,
     file: FileId,
     source: &'f [u8],
     path: &'f str,
 }
 
 /// Filler writing `FunctionRow`s from `KIND_FUNC` tokens, plus scenario overrides by path.
-struct DemoFunctionItem;
+struct DemoFunctionItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DemoFunctionItem => Function, walk(DemoWalk) |file, words, rows| {
+    DemoFunctionItem<I> => Function, walk(DemoWalk<I>) |file, words, rows| {
         if file.path == "src/fault_span.ext" {
             let sym = Symbol::from(u32::from(words.intern(TextBytes::from(&b"bad_span"[..]))));
             rows.write(FunctionRow {
@@ -113,19 +113,20 @@ macro_rules! all_but_demo {
     };
 }
 
-impl Fillers for DemoWalk {
-    type File<'f> = DemoFileState<'f>;
+impl<I: Instruments> Fillers for DemoWalk<I> {
+    type Instruments = I;
+    type File<'f> = DemoFileState<'f, I>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<DemoFunctionItem<I>>(instruments, file, words, demand, rows)
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
@@ -179,7 +180,7 @@ impl Fillers for DemoWalk {
         }
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -193,7 +194,7 @@ impl Fillers for DemoWalk {
     }
 }
 
-impl WalkUseCase for DemoWalk {
+impl<I: Instruments> WalkUseCase for DemoWalk<I> {
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
 
@@ -231,9 +232,9 @@ impl WalkUseCase for DemoWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -269,7 +270,7 @@ impl WalkUseCase for DemoWalk {
             source: raw,
             path: request.path.as_ref(),
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.0);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -332,12 +333,19 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 /// Builds a `LanguageConnection` backed by `DemoWalk`.
-pub(crate) fn demo_connection(name: &str) -> LanguageConnection {
-    let walk = NumberedWalk::new(DemoWalk, Off).expect("demo walk links");
-    LanguageConnection::new(
+pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection<I>
+where
+    I: Instruments,
+{
+    let walk = NumberedWalk::new(
+        DemoWalk(kit.clone()),
+        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        kit,
+    )
+    .expect("demo walk links");
+    walk.into_connection(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        walk,
         NoopProjectEngine,
     )
 }

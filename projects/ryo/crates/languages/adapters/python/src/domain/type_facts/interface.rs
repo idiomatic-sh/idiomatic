@@ -13,5 +13,9 @@ pub(crate) trait TypeFacts {
 
     /// Writes the basic type of every syntax node of `file` into `types`, by place: one pass from the last node to the first, so an
     /// operand's type is known before the operation's is asked.
-    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>);
+    fn resolutions(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        types: &mut Vec<Resolution>,
+    );
 }

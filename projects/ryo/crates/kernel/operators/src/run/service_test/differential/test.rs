@@ -22,8 +22,10 @@ use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, WorkerShare};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::cmp::Ordering;
 
 /// Deterministic xorshift64 seed for the differential oracle.
@@ -186,7 +188,7 @@ fn find_col(shape: &Shape, name: &ColumnName) -> (usize, CellKind) {
 fn ref_cmp_cells(
     left: (CellKind, u64),
     right: (CellKind, u64),
-    dict: &ryo_symbols::Dictionary,
+    dict: &ryo_symbols::Dictionary<Off>,
 ) -> Option<Ordering> {
     if left.1 == u64::MAX || right.1 == u64::MAX {
         return None;
@@ -211,7 +213,7 @@ fn ref_cmp_cells(
 fn eval_expr(
     expr: &PlanExpression,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> (CellKind, u64) {
     match expr {
         PlanExpression::Column(col_ref) => {
@@ -306,7 +308,7 @@ fn eval_expr(
 fn eval_cond(
     cond: &RowCondition,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> bool {
     match cond {
         RowCondition::Every => true,
@@ -321,7 +323,7 @@ fn eval_cond(
 fn project_select_row(
     args: &SelectArguments,
     sources: &[(Option<&str>, &RefTable, usize)],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> Vec<u64> {
     match &args.columns {
         SelectedColumns::All => {
@@ -491,7 +493,7 @@ fn walk_capture_slots<'a>(
 fn ref_select(
     args: &SelectArguments,
     inputs: &[&RefTable],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> RefTable {
     let shape = select_output_shape(args, inputs);
     let aliases: Vec<Option<&str>> = args
@@ -756,7 +758,7 @@ fn ref_order_cmp(
     rhs: u64,
     kind: CellKind,
     mode: OrderKind,
-    dict: &ryo_symbols::Dictionary,
+    dict: &ryo_symbols::Dictionary<Off>,
 ) -> Ordering {
     if lhs == rhs {
         return Ordering::Equal;
@@ -793,7 +795,11 @@ fn ref_order_cmp(
 }
 
 /// Evaluate `OperatorCall::Order` with plain per-partition sorting.
-fn ref_order(args: &OrderArguments, src: &RefTable, dict: &ryo_symbols::Dictionary) -> RefTable {
+fn ref_order(
+    args: &OrderArguments,
+    src: &RefTable,
+    dict: &ryo_symbols::Dictionary<Off>,
+) -> RefTable {
     let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
     out_cols.push(ShapeColumn {
         name: args.rank.clone(),
@@ -882,7 +888,7 @@ fn ref_order(args: &OrderArguments, src: &RefTable, dict: &ryo_symbols::Dictiona
 fn ref_capture(
     args: &CaptureArguments,
     src: &RefTable,
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> RefTable {
     let mut out_cols = ryo_table::table::service::columns(&src.shape).to_vec();
     for cap in &args.captures {
@@ -951,7 +957,7 @@ fn ref_capture(
 fn eval_operator(
     call: &OperatorCall,
     inputs: &[&RefTable],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> RefTable {
     match call {
         OperatorCall::Select(args) => ref_select(args, inputs, dict),
@@ -997,7 +1003,7 @@ fn eval_operator(
 fn eval_plan_reference(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> RefTable {
     let mut results: Vec<RefTable> = Vec::with_capacity(steps.len());
     for step in steps {
@@ -1031,7 +1037,7 @@ enum CanonicalCell {
 fn canonicalize_rows(
     shape: &Shape,
     rows: &[Vec<u64>],
-    dict: &ryo_symbols::Dictionary,
+    dict: &ryo_symbols::Dictionary<Off>,
 ) -> Vec<Vec<CanonicalCell>> {
     let cols = ryo_table::table::service::columns(shape);
     let mut out: Vec<Vec<CanonicalCell>> = rows
@@ -1186,7 +1192,7 @@ fn record_reachable_coverage(
 fn prepare_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
 ) -> (crate::PreparedProgram, PlanNodeId) {
@@ -1268,7 +1274,7 @@ fn make_file_inputs(tables: &[RefTable], empty_vocab: &TestTable) -> builder::In
         closed: false,
         file: 0_u64.into(),
         fail_next_fill: false,
-        tree: ryo_tree::FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         grammar_kinds: empty_vocab.clone(),
         grammar_fields: empty_vocab.clone(),
         text_policy: Vec::new(),
@@ -1282,10 +1288,10 @@ fn run_real_plan(
     steps: &[GenStep],
     base_tables: &[RefTable],
     warmup_tables: Option<&[RefTable]>,
-    mut dict: ryo_symbols::Dictionary,
+    mut dict: ryo_symbols::Dictionary<Off>,
     is_targeted_heavy: bool,
     coverage: &mut Coverage,
-) -> (Shape, Vec<Vec<u64>>, ryo_symbols::Dictionary) {
+) -> (Shape, Vec<Vec<u64>>, ryo_symbols::Dictionary<Off>) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let driver = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
@@ -1327,8 +1333,8 @@ fn run_real_plan(
 }
 
 /// Build a fresh dictionary pre-interned with `VOCAB`.
-fn base_dictionary() -> (ryo_symbols::Dictionary, Vec<u64>) {
-    let mut dict = ryo_symbols::layer(&ryo_symbols::FrozenDictionary::default());
+fn base_dictionary() -> (ryo_symbols::Dictionary<Off>, Vec<u64>) {
+    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let ids = VOCAB
         .iter()
         .map(|text| u64::from(u32::from(dict.intern(text.as_bytes().into()))))

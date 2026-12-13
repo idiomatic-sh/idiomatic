@@ -266,7 +266,7 @@ impl WalkScratch for PythonWalkScratch {
 
 impl<S, N, I, B, F, L> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L>>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -403,9 +403,9 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut PythonWalkScratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
         let mut elements_written = 0_u64;
         let syntax_mark = self
@@ -416,7 +416,7 @@ where
         let buffers = std::mem::take(&mut scratch.walk);
         let emit_fields = FieldRequest::Wanted;
         let mut built = Built::default();
-        let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
+        let mut consume = |walked: Walked<'_, '_, '_, I>, hosts: &mut Vec<Position>| match walked {
             Walked::Strings(walked_tree) => {
                 self.type_hosts(scratch, &mut built, walked_tree, hosts);
             }
@@ -545,7 +545,7 @@ pub(crate) fn fixed_names() -> FixedNames {
 
 impl<S, N, I, B, F, L> PythonWalk<WalkPorts<S, N, I, B, F, L>>
 where
-    S: SyntaxPort,
+    S: SyntaxPort<I>,
     N: NotesPort,
     I: Instruments,
     B: BraceFormatPort,

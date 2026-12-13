@@ -6,8 +6,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
-    FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, NamedRequest,
-    Relation, SourcePath, WalkError, WalkRequest, layer, writer,
+    FileFacts, FileId, FileRelation, FileVisit, Flag, FrozenDictionary, NamedRequest, Relation,
+    SourcePath, WalkError, WalkRequest, writer,
 };
 
 /// Summary of one `fill_with` invocation.
@@ -41,11 +41,15 @@ struct SingleFillVisitor<'a> {
 }
 
 impl FileVisit for SingleFillVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &FrozenDictionary::default(),
+        );
         let mut sink = ColumnSink::default();
         let answer = file
             .facts
@@ -73,9 +77,11 @@ pub(crate) fn fill_with<W>(
     demand: &Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkUseCase<Scratch = JsonScratch>,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit, Scratch = JsonScratch>,
 {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = JsonScratch::default();
     let request = WalkRequest {
@@ -102,11 +108,15 @@ pub(crate) struct UnsupportedNamedVisitor {
 }
 
 impl FileVisit for UnsupportedNamedVisitor {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &FrozenDictionary::default(),
+        );
         let mut sink = ColumnSink::default();
         let relations = [&self.unknown];
         let req = NamedRequest {
@@ -139,11 +149,15 @@ impl ryo_language::Instruments for OrdinalPasses {
 }
 
 impl FileVisit for OrdinalPasses {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    type Instruments = OrdinalPasses;
+    fn visit<F>(&mut self, file: FileFacts<'_, OrdinalPasses, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = OrdinalPasses>,
     {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(self.clone()),
+            &FrozenDictionary::default(),
+        );
         let before = self.0.load(std::sync::atomic::Ordering::Relaxed);
         for (relation, passes) in [
             (Relation::Comment, 0),

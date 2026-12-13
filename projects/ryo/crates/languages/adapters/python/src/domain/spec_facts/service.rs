@@ -29,7 +29,11 @@ impl<'i, I> SpecFactsService<'i, I> {
 }
 
 impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
-    fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
+    fn owner(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
         let mut below = at;
         let mut above = (file.table).parent_of(at);
         while above != below {
@@ -44,7 +48,11 @@ impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
         None
     }
 
-    fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut Vec<OwnedField>) {
+    fn owned_fields(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        owned: &mut Vec<OwnedField>,
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -70,7 +78,7 @@ impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
 
     fn parent_place(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         group: &[OwnedField],
         field: OwnedField,
     ) -> Option<SpecOrdinal> {

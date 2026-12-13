@@ -5,7 +5,7 @@ use super::errors::ValidateError;
 use super::service::ValidationLanguagesService;
 use super::types::AttributedOrigin;
 use crate::domain::validation_languages::interface::ValidationLanguages as _;
-use instrumentation::Off;
+use crate::outbound::check::fixtures::fake::NoopInstruments;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
     KindBits, LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile,
@@ -25,12 +25,13 @@ use std::sync::LazyLock;
 
 struct StubReader;
 impl NumberedReader for StubReader {
+    type Instruments = NoopInstruments;
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
-        _: &mut FileTree,
+        _: &mut FileTree<Self::Instruments>,
         _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -38,6 +39,7 @@ impl NumberedReader for StubReader {
 
 struct DeclaringWalk(&'static [FileRelation]);
 impl WalkEngine for DeclaringWalk {
+    type Instruments = NoopInstruments;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -56,7 +58,7 @@ impl WalkEngine for DeclaringWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         self.0
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
         Box::new(StubReader)
     }
     fn projections(&self) -> &'static [Relation] {
@@ -132,7 +134,7 @@ impl ProjectEngine for StubProject {
 pub(super) fn connection_declaring(
     name: &str,
     declarations: &'static [FileRelation],
-) -> LanguageConnection {
+) -> LanguageConnection<NoopInstruments> {
     LanguageConnection::new(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from(String::from("0.1.0")),
@@ -211,7 +213,10 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         connection_declaring("alpha", &*ALPHA_DECLS),
         connection_declaring("beta", &*BETA_DECLS),
     ]);
-    let resolver = ValidationLanguagesService::new(LanguagePortService::new(languages, Off), Off);
+    let resolver = ValidationLanguagesService::new(
+        LanguagePortService::new(languages, NoopInstruments),
+        NoopInstruments,
+    );
     let merged = resolver.declarations(vec![explicit_shared.clone(), explicit_only.clone()]);
     let expected = vec![
         explicit_shared,

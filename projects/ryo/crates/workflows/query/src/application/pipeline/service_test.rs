@@ -281,10 +281,16 @@ struct MatrixScan {
 }
 
 impl ScanWorkers for MatrixScan {
+    type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Project = ProjectPopulation<
+        FakeAnswers,
+        Recorder,
+        SymbolTableService,
+        <MatrixCrossFile as CrossFile>::Projector,
+    >;
     type Shared<'p>
         = ()
     where
@@ -293,7 +299,7 @@ impl ScanWorkers for MatrixScan {
         = MatrixScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -320,7 +326,7 @@ impl Scan for MatrixScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
@@ -353,12 +359,21 @@ impl Scan for MatrixScan {
     }
     fn visit_file<O, R>(
         &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -371,7 +386,8 @@ impl Scan for MatrixScan {
 struct MatrixLanguage;
 
 impl LanguagePort for MatrixLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Recorder;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -408,45 +424,50 @@ impl MissingContribution for MatrixMissing {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct MatrixCrossFile;
+#[derive(Clone)]
+struct MatrixCrossFile(Recorder);
 
-impl CrossFile for MatrixCrossFile {
-    type Store = FakeStore;
+struct CfEnv;
+impl CrossFileEnv for CfEnv {
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
+    type Trees = ryo_tree::FileTreeFactory<Recorder>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
+    type Language = MatrixLanguage;
+    type Stores = FakeStore;
     type Host = RequestHosts;
-    type Instruments = Recorder;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Recorder>;
     type Symbols = SymbolTableService;
-    fn project_population<O>(
-        &self,
-        _programs: &ryo_programs::Programs,
-        _selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
-    where
-        O: FileProject,
-    {
-        struct CfEnv;
-        impl CrossFileEnv for CfEnv {
-            type Language = MatrixLanguage;
-            type Stores = FakeStore;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<Recorder>;
-            type Symbols = SymbolTableService;
-            type Run = RunService<
-                KernelsService<CompareService<Recorder>, Recorder>,
-                StopsService<Recorder>,
-                Recorder,
-            >;
-            type Locate = LocateService<Recorder>;
-            type Spread = SerialSpread<Recorder>;
-            type Budget = UnboundedBudget<Recorder>;
-            type Missing = MatrixMissing;
-            type Instruments = Recorder;
-        }
-        let rec = Recorder::default();
-        let svc = CrossFileService::new(CrossFileParts::<CfEnv> {
+    type Projector = <MatrixCrossFile as CrossFile>::Projector;
+    type Run = RunService<
+        KernelsService<CompareService<Recorder>, Recorder>,
+        StopsService<Recorder>,
+        Recorder,
+    >;
+    type Locate = LocateService<Recorder>;
+    type Spread = SerialSpread<Recorder>;
+    type Budget = UnboundedBudget<Recorder>;
+    type Missing = MatrixMissing;
+    type Instruments = Recorder;
+}
+
+impl MatrixCrossFile {
+    fn backend(&self) -> CrossFileService<CfEnv> {
+        let rec = self.0.clone();
+        CrossFileService::new(CrossFileParts::<CfEnv> {
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: MatrixLanguage,
             stores: FakeStore,
             catalog: CatalogService,
@@ -462,15 +483,54 @@ impl CrossFile for MatrixCrossFile {
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: MatrixMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
+                rec.clone(),
+            ),
+            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            trees: ryo_tree::FileTreeFactory::new(rec.clone()),
             instruments: rec,
-        });
+        })
+    }
+}
+
+impl CrossFile for MatrixCrossFile {
+    type Store = FakeStore;
+    type Host = RequestHosts;
+    type Instruments = Recorder;
+    type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    fn project_population<O>(
+        &self,
+        _programs: &ryo_programs::Programs,
+        _selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService, Self::Projector>
+    where
+        O: FileProject,
+    {
+        let svc = self.backend();
         svc.project_population(&empty_programs(), &[], inputs)
     }
-    fn receive(&self, _h: &mut Handover<Self::Store>) {}
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        self.backend().handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, _h: &mut Handover<Self::Store, Self::Instruments>) {}
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handovers: Handovers<Self::Store>,
+        _handovers: Handovers<Self::Store, Self::Instruments>,
         _ret: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -508,7 +568,10 @@ fn load_matrix_group(
     lower: &LowerService<MatrixLowerEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let _empty = dict.intern(TextBytes::from(&[][..]));
     let absent = dict.reserve(TextBytes::from(&[][..]));
     let mut planned = Vec::new();
@@ -649,9 +712,15 @@ where
     R: SessionReportPort + 'static,
     Ca: crate::outbound::cache::interface::CachePort + 'static,
     Sc: Scan<
+            Instruments = Recorder,
             Store = FakeStore,
             Host = RequestHosts,
-            Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>,
+            Project = ProjectPopulation<
+                FakeAnswers,
+                Recorder,
+                SymbolTableService,
+                <MatrixCrossFile as CrossFile>::Projector,
+            >,
         > + 'static,
 {
     type CrossFile = MatrixCrossFile;
@@ -800,7 +869,7 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
                 scans: Arc::clone(&scans),
                 observe_path: None,
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad {
                 calls: Arc::clone(&loads),
@@ -957,7 +1026,7 @@ fn cache_invalidation_matrix_covers_b4_and_b5() {
             scans: Arc::new(AtomicUsize::new(0_usize)),
             observe_path: None,
         },
-        cross_file: MatrixCrossFile,
+        cross_file: MatrixCrossFile(rec.clone()),
         language: MatrixLanguage,
         load: MatrixLoad::default(),
         corpus: CorpusFake::from_files(Vec::new()),
@@ -1001,7 +1070,7 @@ fn soundness_matrix_covers_m1_and_m3() {
                     scans: Arc::clone(&scans),
                     observe_path: None,
                 },
-                cross_file: MatrixCrossFile,
+                cross_file: MatrixCrossFile(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
                 corpus: ScriptedCorpus {
@@ -1059,7 +1128,7 @@ fn soundness_matrix_covers_m2_and_m4() {
                 scans: Arc::clone(&scans),
                 observe_path: Some("outside.txt".to_owned()),
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
@@ -1096,7 +1165,7 @@ fn soundness_matrix_covers_m2_and_m4() {
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 observe_path: None,
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(Vec::new()),
@@ -1345,6 +1414,7 @@ struct RecordingScan<S> {
 }
 
 impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
+    type Instruments = S::Instruments;
     type Locate = S::Locate;
     type Store = S::Store;
     type Host = S::Host;
@@ -1358,7 +1428,7 @@ impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -1391,7 +1461,7 @@ impl<S: Scan> Scan for RecordingScan<S> {
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         self.inner.scan(file, scratch, findings, cross_file)
@@ -1399,12 +1469,21 @@ impl<S: Scan> Scan for RecordingScan<S> {
 
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         self.inner.visit_file(file, reader)
     }
@@ -1418,12 +1497,18 @@ struct RecordingPipelineEnv<S, Ca, Co, L, P, R, Sc, Sr> {
 impl<S, Ca, Co, L, P, R, Sc, Sr> PipelineEnv for RecordingPipelineEnv<S, Ca, Co, L, P, R, Sc, Sr>
 where
     S: Scan<
+            Instruments = instrumentation::Off,
             Store = FakeStore,
             Host = RequestHosts,
             Project = ProjectPopulation<
                 <FakeStore as ryo_table::PackTables>::Packed,
                 instrumentation::Off,
                 SymbolTableService,
+                ryo_relations::form::service::FormService<
+                    ryo_relations::cells::service::RowEncoder<instrumentation::Off>,
+                    ryo_relations::row_writer::service::RowWriterService<instrumentation::Off>,
+                    instrumentation::Off,
+                >,
             >,
         >,
     Ca: crate::outbound::cache::interface::CachePort,
@@ -1894,7 +1979,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
             scans: Arc::new(AtomicUsize::new(0_usize)),
             observe_path: None,
         },
-        cross_file: MatrixCrossFile,
+        cross_file: MatrixCrossFile(discard_rec.clone()),
         language: MatrixLanguage,
         load: MatrixLoad::default(),
         corpus: SecondReadUnstableCorpus {
@@ -1926,7 +2011,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 observe_path: None,
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(active_rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: SecondReadUnstableCorpus {
@@ -2076,7 +2161,7 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
                     scans: Arc::new(AtomicUsize::new(0_usize)),
                     observe_path: None,
                 },
-                cross_file: MatrixCrossFile,
+                cross_file: MatrixCrossFile(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
                 corpus: SecondReadDivergingCorpus {
@@ -2120,7 +2205,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
                 scans: Arc::clone(&scans),
                 observe_path: None,
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: ignore_corpus(root, Vec::new(), SkippedDirectories::default(), rec.clone()),
@@ -2181,7 +2266,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
                 scans: Arc::clone(&scans),
                 observe_path: None,
             },
-            cross_file: MatrixCrossFile,
+            cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(vec![CorpusFile {
@@ -2361,10 +2446,16 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
 struct OverBudgetScan;
 
 impl ScanWorkers for OverBudgetScan {
+    type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Project = ProjectPopulation<
+        FakeAnswers,
+        Recorder,
+        SymbolTableService,
+        <MatrixCrossFile as CrossFile>::Projector,
+    >;
     type Shared<'p>
         = ()
     where
@@ -2374,7 +2465,7 @@ impl ScanWorkers for OverBudgetScan {
     where
         Self: 's;
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -2402,7 +2493,7 @@ impl Scan for OverBudgetScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         for enabled in file.rules.rules {
@@ -2419,12 +2510,21 @@ impl Scan for OverBudgetScan {
 
     fn visit_file<O, R>(
         &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -2441,7 +2541,7 @@ fn refuses_over_budget_without_panic_or_cache_publish() {
         MatrixEnv<CorpusFake, _, SchedulerFake, SessionReportFake, CacheFake, OverBudgetScan>,
     >::new(PipelineParts {
         scan: OverBudgetScan,
-        cross_file: MatrixCrossFile,
+        cross_file: MatrixCrossFile(rec.clone()),
         language: MatrixLanguage,
         load: MatrixLoad::default(),
         corpus: CorpusFake::from_files(Vec::new()),

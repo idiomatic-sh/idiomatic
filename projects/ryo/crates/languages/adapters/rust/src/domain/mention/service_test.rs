@@ -14,8 +14,8 @@ use crate::fixtures::decode::Cell;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileTree,
-    FileVisit, NamedRequest, SourcePath, WalkRequest,
+    ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileVisit,
+    NamedRequest, SourcePath, WalkRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -48,7 +48,9 @@ const EXPECTED: &[MentionExpectedRow] = &[
 ];
 
 /// Visitor invoking `FactSource::named` for `&MENTION`.
-struct MentionVisitor<'a> {
+struct MentionVisitor<'a, D> {
+    /// Dictionary for this file's named relation.
+    dictionaries: D,
     /// Source bytes being walked.
     source: &'a [u8],
     /// Display path for decoded cells.
@@ -63,12 +65,15 @@ struct MentionVisitor<'a> {
     complete: bool,
 }
 
-impl FileVisit for MentionVisitor<'_> {
-    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+impl<D: ryo_language::Dictionaries<Instruments = CountingKit>> FileVisit for MentionVisitor<'_, D> {
+    type Instruments = CountingKit;
+    fn visit<F>(&mut self, file: FileFacts<'_, CountingKit, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = CountingKit>,
     {
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = self
+            .dictionaries
+            .layer(&ryo_language::FrozenDictionary::default());
         let mut sink = ColumnSink::default();
         let results = file.facts.named(
             NamedRequest {
@@ -98,12 +103,14 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         fields: FieldRequest::Wanted,
     };
     let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
     let mut tree = ryo_language::writer(
         &mut file_tree,
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = MentionVisitor {
+        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         source: source.as_bytes(),
         shown,
         kinds: MENTION.columns.iter().map(|col| col.kind).collect(),

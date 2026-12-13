@@ -56,7 +56,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         arguments: &OrderedMatchArguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        dictionary: &Dictionary,
+        dictionary: &Dictionary<impl instrumentation::Instruments>,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where

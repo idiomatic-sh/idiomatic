@@ -141,11 +141,12 @@ impl LowerEnv for PointLowerEnv {
 struct PointLanguage(KindVocabularies);
 
 impl LanguagePort for PointLanguage {
+    type Instruments = TestInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
 
@@ -654,12 +655,15 @@ fn declaration_span_follows_the_resolver_recorder() {
 
     let root = Recorder::default();
     let detached = Recorder::default();
-    let validate = |resolver_kit| {
+    let validate = |resolver_kit: Recorder| {
         let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
             PlainCheck(point_checker()),
             PlainJudge(Mutex::new(VecDeque::new())),
             ValidationLanguagesService::new(
-                PointLanguage(KindVocabularies(Vec::new())),
+                ryo_language::LanguagePortService::new(
+                    ryo_language::Languages::default(),
+                    resolver_kit.clone(),
+                ),
                 resolver_kit,
             ),
             root.clone(),

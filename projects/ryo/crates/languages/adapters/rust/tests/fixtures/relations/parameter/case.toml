@@ -44,3 +44,9 @@ operation = "fill.parameter"
 point = "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "symbols.intern"
+calls = 14
+counts = {}

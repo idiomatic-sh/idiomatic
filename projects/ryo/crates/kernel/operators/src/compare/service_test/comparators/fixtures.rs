@@ -1,6 +1,7 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::{OperatorFault, RenderOutcome, RenderRequest, RenderRows, Resources};
-use ryo_symbols::{Dictionary, FrozenDictionary, TextBytes, TextId, intern::service::layer};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{Dictionary, FrozenDictionary, TextBytes, TextId};
 use ryo_table::{CellWord, ColumnRead, RowNumber};
 
 /// Literal expressions never request a table cursor or a rendered document.
@@ -24,14 +25,15 @@ impl RenderRows for Unread {
     }
 }
 /// A worker that supplies the real symbol spelling for every interned word.
-pub(super) struct Worker(Dictionary);
+pub(super) struct Worker(Dictionary<instrumentation::Off>);
 impl Worker {
     /// Start with the standard reserved IDs and no ordinary words.
     pub(super) fn empty() -> Self {
-        Self(layer(&FrozenDictionary::default()))
+        Self(DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default()))
     }
 }
 impl Resources for Worker {
+    type Instruments = instrumentation::Off;
     type Render<'a> = Unread;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         panic!("no path operand")
@@ -48,7 +50,7 @@ impl Resources for Worker {
     fn source(&self) -> crate::OpenFileBytes<'_> {
         panic!("scalar comparison cannot read the source file")
     }
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
         &mut self.0
     }
 }

@@ -66,3 +66,9 @@ operation = "fill.prose"
 point = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.prose"
+point = "symbols.intern"
+calls = 11
+counts = {}

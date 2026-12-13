@@ -18,6 +18,8 @@ use crate::subject::{
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
 /// Base file count `N` compared against `4N` files.
@@ -36,7 +38,7 @@ struct PooledFillWalk;
 /// Per-file state lent to `Function` and `TokenLink` filling.
 struct PooledFillState<'f> {
     /// Finished file tree lent for this visit.
-    tree: &'f FileTree,
+    tree: &'f FileTree<Off>,
     /// Identifier of the visited file.
     file: FileId,
     /// Extra `partial` / `partial_at` calls to emit after the first (`None` = complete).
@@ -129,6 +131,7 @@ macro_rules! compact_methods {
 }
 
 impl Fillers for PooledFillWalk {
+    type Instruments = Off;
     type File<'f> = PooledFillState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_pooled);
@@ -141,10 +144,10 @@ impl Fillers for PooledFillWalk {
     }
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ConnectionService.filled::<PooledFunctionItem>(instruments, file, words, demand, rows)
         }
-        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ConnectionService.filled_keyed::<PooledTokenLinkItem>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -186,7 +189,7 @@ impl WalkUseCase for PooledFillWalk {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
             let end = Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
             tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
             for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
@@ -241,9 +244,10 @@ impl<T> NumberedConsumer for MeasuringConsumer<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = Off;
+    fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = Off>,
     {
         let (relation, shape, demand, expected_rows) = match self.mode {
             MeasureMode::WholeFunction | MeasureMode::PartialFunction => {
@@ -346,11 +350,12 @@ fn a_second_files_fill_allocates_no_column() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let numbered = NumberedWalk::new(PooledFillWalk, Off).expect("pooled fill walk links");
+    let numbered = NumberedWalk::new(PooledFillWalk, DictionaryFactory::new(Off), Off)
+        .expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {
         store: &mut store,

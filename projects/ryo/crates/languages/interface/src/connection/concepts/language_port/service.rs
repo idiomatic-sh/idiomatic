@@ -42,7 +42,7 @@ impl LanguageNumber {
 #[derive(Debug)]
 pub struct LanguagePortService<I> {
     /// Ordered linked languages.
-    languages: Languages,
+    languages: Languages<I>,
     /// Measuring adapter injected by the edge.
     instruments: I,
 }
@@ -53,7 +53,7 @@ where
 {
     /// Builds the `LanguagePort` service over the linked languages and measuring kit.
     #[must_use = "discarding the service drops the configured language port"]
-    pub const fn new(languages: Languages, instruments: I) -> Self {
+    pub const fn new(languages: Languages<I>, instruments: I) -> Self {
         Self {
             languages,
             instruments,
@@ -110,7 +110,7 @@ enum ProjectDemand {
 
 /// Reports whether `language` declares support for at least one relation in `wanted`.
 fn language_wants_project(
-    language: &LanguageConnection,
+    language: &LanguageConnection<impl Instruments>,
     wanted: &[ryo_relations::Relation],
 ) -> ProjectDemand {
     if wanted
@@ -125,7 +125,7 @@ fn language_wants_project(
 
 /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
 fn run_project(
-    languages: &Languages,
+    languages: &Languages<impl Instruments>,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
     delivery: ProjectDelivery<'_, impl RowWriter + ?Sized, impl Instruments>,
@@ -200,7 +200,8 @@ impl<I> LanguagePort for LanguagePortService<I>
 where
     I: Instruments,
 {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &self.languages.0
     }
 
@@ -318,7 +319,8 @@ impl<L> LanguagePort for &L
 where
     L: LanguagePort + ?Sized,
 {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = L::Instruments;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         (**self).connections()
     }
 

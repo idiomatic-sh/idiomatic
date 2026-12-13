@@ -77,14 +77,14 @@ pub(crate) struct WorkerTransfer<'a, S, N> {
 }
 
 /// Per-source mapper translating scan-side file and symbol IDs into a worker's [`Handover`].
-pub(crate) struct SourceNumbers<'a, S>
+pub(crate) struct SourceNumbers<'a, S, I>
 where
     S: Tables,
 {
     /// Source file paths, dictionary, reserved reasons, and absent identity.
-    pub source: CarrySource<'a>,
+    pub source: CarrySource<'a, I>,
     /// Destination worker handover owning transfer-world paths and words.
-    pub handover: &'a mut Handover<S>,
+    pub handover: &'a mut Handover<S, I>,
     /// Per-source memoized file ID translations.
     pub files: FxHashMap<FileId, CellWord>,
     /// Per-source memoized word ID translations (pre-seeded with reserved reasons).
@@ -131,14 +131,14 @@ where
 }
 
 /// One worker's held hand-overs, packed blocks only (`S::Packed`), with suffix texts past prefix.
-pub struct Handover<S>
+pub struct Handover<S, I>
 where
     S: Tables,
 {
     /// Frozen program prefix retained cheaply so coordinator join seeds the exact same words.
     pub(crate) prefix: FrozenDictionary,
     /// Transfer-world dictionary seeded from the frozen prefix plus reserved vocabularies.
-    pub(crate) words: Dictionary,
+    pub(crate) words: Dictionary<I>,
     /// Exclusive end of the shared prefix (frozen dictionary + reserved vocabulary reasons).
     pub(crate) prefix_count: WordSlot,
     /// Destination reserved absent word identity.
@@ -161,7 +161,7 @@ where
     pub(crate) finalized: FinalizeState,
 }
 
-impl<S> fmt::Debug for Handover<S>
+impl<S, I> fmt::Debug for Handover<S, I>
 where
     S: Tables,
 {
@@ -175,12 +175,12 @@ where
 }
 
 /// The intake for one file passed to `Scan::scan` as its `CrossFileSink`; silent when untouched.
-pub struct FileHandover<'h, S>
+pub struct FileHandover<'h, S, I>
 where
     S: Tables,
 {
     /// Owning worker handover.
-    pub(crate) handover: &'h mut Handover<S>,
+    pub(crate) handover: &'h mut Handover<S, I>,
     /// Whether the owning handover was open when this intake was created.
     pub(crate) intake: IntakeState,
     /// File identifier recorded by the first sink call on this file.
@@ -199,7 +199,7 @@ where
     pub(crate) last_dispatched_request: Option<RequestPlace>,
 }
 
-impl<S> fmt::Debug for FileHandover<'_, S>
+impl<S, I> fmt::Debug for FileHandover<'_, S, I>
 where
     S: Tables,
 {

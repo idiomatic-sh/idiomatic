@@ -17,10 +17,10 @@ pub(crate) struct TomlWalk<P, I> {
 }
 
 /// A walked file's syntax: its file tree in place, and its text.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TomlSyntax<'f> {
+#[derive(Debug)]
+pub(crate) struct TomlSyntax<'f, I> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -28,14 +28,20 @@ pub(crate) struct TomlSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
+impl<I> Copy for TomlSyntax<'_, I> {}
+impl<I> Clone for TomlSyntax<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 /// One walked file as the fillers read it: its syntax in place, its model, and reusable line-start offsets.
 #[derive(Debug)]
-pub(crate) struct TomlFile<'f, V> {
+pub(crate) struct TomlFile<'f, V, I> {
     /// Borrowed file operations for computing the model on first demand.
     pub(crate) views: &'f V,
     /// The file tree and the text.
-    pub(crate) syntax: TomlSyntax<'f>,
+    pub(crate) syntax: TomlSyntax<'f, I>,
     /// The model, lent from the worker's buffers.
     pub(crate) model: &'f mut TomlModel,
     /// Reusable line-start offsets for `source_location` fills.
@@ -45,12 +51,18 @@ pub(crate) struct TomlFile<'f, V> {
 }
 
 /// Materialized logical document model alongside the walked file's syntax view.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ModelledFile<'a> {
+#[derive(Debug)]
+pub(crate) struct ModelledFile<'a, I> {
     /// Built document model for the file.
     pub(crate) model: &'a TomlModel,
     /// Syntax view of the same file.
-    pub(crate) syntax: TomlSyntax<'a>,
+    pub(crate) syntax: TomlSyntax<'a, I>,
+}
+impl<I> Copy for ModelledFile<'_, I> {}
+impl<I> Clone for ModelledFile<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// Whether a file's model has been worked out.

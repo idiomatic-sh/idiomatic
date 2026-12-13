@@ -17,6 +17,9 @@ use ryo_engine::{
     ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
     UnboundedBudget,
 };
+use ryo_engine::{
+    BuildPopulation as _, PopulationFactory as _, PopulationParts, ProjectPopulationFactory,
+};
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
     LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState,
@@ -38,6 +41,7 @@ use ryo_tree::LocateService;
 use std::hint::black_box;
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Worker store type used by cross-file benchmarks.
 type BenchStore = Store;
@@ -47,9 +51,10 @@ type BenchStores = Store;
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
-struct BenchLanguagePort(Vec<(u32, u32)>);
-impl LanguagePort for BenchLanguagePort {
-    fn connections(&self) -> &[LanguageConnection] {
+struct BenchLanguagePort<I>(Vec<(u32, u32)>, PhantomData<I>);
+impl<I: Instruments> LanguagePort for BenchLanguagePort<I> {
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<I>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -133,24 +138,42 @@ impl<I> CrossFileEnv for BenchCrossFileEnv<I>
 where
     I: Instruments + Clone,
 {
-    type Language = BenchLanguagePort;
+    type Populations = ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
+    type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
     type Catalog = CatalogService;
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = BenchRunner;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<I>;
     type Budget = UnboundedBudget<I>;
     type Missing = BenchMissing;
     type Instruments = I;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
 }
 
 /// Observed totals `(rules, joined_rows, dependencies, reach_whole)` from one [`CrossFileReplay`] run.
-#[derive(Default)]
-pub(crate) struct CrossFileObserved([u64; 4], Option<CrossFileAnswers<BenchStore>>);
+pub(crate) struct CrossFileObserved([u64; 4], CrossFileAnswers<BenchStore>);
 
 /// `OnePerKey` keeps the lexicographically first token-link payload per member file.
 fn joined_rows(
@@ -185,9 +208,8 @@ fn joined_rows(
 /// Verify all original requests, including the result reused by repeat memoization.
 fn verify_join<const REQUESTS: usize>(
     expected: &[(String, [u64; 5])],
-    actual: Option<CrossFileAnswers<BenchStore>>,
+    answers: &CrossFileAnswers<BenchStore>,
 ) -> Result<(), ReplayError> {
-    let answers = actual.ok_or_else(|| ReplayError::new("cross-file run failed"))?;
     if !answers.unread.is_empty()
         || answers.rules.len() != REQUESTS
         || answers.dependencies.len() != REQUESTS
@@ -239,11 +261,62 @@ fn verify_join<const REQUESTS: usize>(
     Ok(())
 }
 
-/// Prepared state `(service, programs, present_word, files, inventory)` for `CrossFileReplay`.
+/// Check the selected builder against the captured reach before timing the coordinator.
+fn check_population(
+    programs: &Programs,
+    inventory: &[FilePath],
+    memberships: Vec<(u32, u32)>,
+    whole: u64,
+) -> Result<(), ReplayError> {
+    let builder =
+        <BenchCrossFileEnv<Off> as CrossFileEnv>::Populations::default().create(PopulationParts {
+            language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
+            stores: Arc::new(Store::default()),
+            catalog: Arc::new(CatalogService),
+            description: DescriptionService,
+            symbols: Arc::new(SymbolTableService),
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
+                Off,
+            ),
+            instruments: Off,
+            dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        });
+    if builder.supports_in_visit(inventory, &[ryo_relations::Relation::WorkspaceMember])
+        != ryo_tree::Presence::Absent
+    {
+        return Err(ReplayError::new(
+            "the corpus port has no per-file language connections",
+        ));
+    }
+    let rule = RuleOrdinal::from(2);
+    let population = builder.build_project_population(
+        programs,
+        &[rule],
+        &ProjectInputs {
+            root: &RootPath::from("/repo".to_owned()),
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory,
+            scope: &UNDECLARED_SCOPE,
+            given_inventory: &GivenProjectInventory::default(),
+            observe: &BenchMissing,
+        },
+    );
+    if u64::from(population.per_file(rule) == ProjectReach::WholeProject) != whole {
+        return Err(ReplayError::new(
+            "project builder disagrees with the captured reach",
+        ));
+    }
+    Ok(())
+}
+
+/// Real worker handovers prepared before timing population, receipt and evaluation.
 pub(crate) struct CrossFilePrepared<I>(
     CrossFileService<BenchCrossFileEnv<I>>,
     Programs,
-    String,
+    Option<Vec<Handover<BenchStore, I>>>,
     Vec<FixtureFile>,
     Vec<FilePath>,
 )
@@ -256,7 +329,7 @@ fn build_cross_file_state<I>(
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
     kit: I,
-) -> CrossFilePrepared<I>
+) -> Result<CrossFilePrepared<I>, ReplayError>
 where
     I: Instruments + Clone,
 {
@@ -266,7 +339,10 @@ where
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
-        language: BenchLanguagePort(memberships),
+        populations: ProjectPopulationFactory::default(),
+        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        language: BenchLanguagePort(memberships, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,
@@ -277,19 +353,35 @@ where
         spread: SerialSpread::new(kit.clone()),
         budget: UnboundedBudget::new(kit.clone()),
         missing: BenchMissing,
-        instruments: kit,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+        instruments: kit.clone(),
     });
-    CrossFilePrepared(svc, programs, present.to_owned(), files, inv)
+    // The replay starts its clock after prepare. Worker scans supply this sample's inputs.
+    let handovers = carry_files_into_handovers(kit, present, &files, &programs, &svc)?;
+    Ok(CrossFilePrepared(
+        svc,
+        programs,
+        Some(handovers),
+        files,
+        inv,
+    ))
 }
 
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
 fn run_cross_file_pass<I, const REQUESTS: usize>(
-    state: &CrossFilePrepared<I>,
-    mut handovers: Vec<Handover<BenchStore>>,
-) -> CrossFileObserved
+    state: &mut CrossFilePrepared<I>,
+) -> Result<CrossFileObserved, ReplayError>
 where
     I: Instruments + Clone,
 {
+    let mut handovers = state
+        .2
+        .take()
+        .ok_or_else(|| ReplayError::new("cross-file sample already consumed"))?;
     let (root, given, observe) = (
         RootPath::from("/repo".to_owned()),
         GivenProjectInventory::default(),
@@ -354,9 +446,10 @@ where
         bindings: &bindings,
         registered_work: Count::from(REQUESTS),
     };
-    let Ok(answers) = state.0.cross_file(run, Handovers(handovers), &mut retained) else {
-        return CrossFileObserved::default();
-    };
+    let answers = state
+        .0
+        .cross_file(run, Handovers(handovers), &mut retained)
+        .map_err(|error| ReplayError::new(format!("cross-file evaluation failed: {error}")))?;
     let joined: u64 = answers
         .rules
         .iter()
@@ -365,15 +458,15 @@ where
             RuleAnswer::Empty { .. } | RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => 0,
         })
         .sum();
-    CrossFileObserved(
+    Ok(CrossFileObserved(
         [
             u64::try_from(answers.rules.len()).unwrap_or(u64::MAX),
             joined,
             u64::try_from(answers.dependencies.len()).unwrap_or(u64::MAX),
             reach,
         ],
-        Some(answers),
-    )
+        answers,
+    ))
 }
 
 /// Replay `CrossFileService` (`project_population`, `receive`, `cross_file`) across the four corpora.
@@ -386,7 +479,7 @@ where
     type Prepared = CrossFilePrepared<I>;
     type Expected = ProjectionAnswers<[u64; 5], 4>;
     type Output<'a>
-        = CrossFileObserved
+        = Result<CrossFileObserved, ReplayError>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -397,13 +490,15 @@ where
         check_ops(capture, <Self as ReplayCase<I>>::OPERATION, 2)?;
         let exp = fixture.expected;
         let rows = joined_rows(&fixture)?;
+        let prepared = build_cross_file_state(
+            &fixture.present_word,
+            fixture.files,
+            fixture.memberships.clone(),
+            kit,
+        )?;
+        check_population(&prepared.1, &prepared.4, fixture.memberships, exp[15])?;
         Ok(Preparation {
-            prepared: build_cross_file_state(
-                &fixture.present_word,
-                fixture.files,
-                fixture.memberships,
-                kit,
-            ),
+            prepared,
             expected: ProjectionAnswers {
                 counts: if REQUESTS == 1 {
                     [
@@ -421,10 +516,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        carry_files_into_handovers(&state.2, &state.3, &state.1).map_or_else(
-            |_| CrossFileObserved::default(),
-            |handovers| run_cross_file_pass::<_, REQUESTS>(state, handovers),
-        )
+        run_cross_file_pass::<_, REQUESTS>(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -436,10 +528,17 @@ where
             "cross-file-dependencies",
             "cross-file-reach-whole",
         ];
+        let actual = match actual {
+            Ok(observation) => observation,
+            Err(error) => {
+                checks.check("cross-file-joined-answers", Err(error));
+                return;
+            }
+        };
         check_all(checks, &NAMES, &expected.counts, &actual.0);
         checks.check(
             "cross-file-joined-answers",
-            verify_join::<REQUESTS>(&expected.rows, actual.1),
+            verify_join::<REQUESTS>(&expected.rows, &actual.1),
         );
     }
 }
@@ -450,10 +549,29 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    let state = build_cross_file_state("target", files, memberships, Off);
-    bencher.bench_local(|| {
-        if let Ok(handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1) {
-            let _observed = black_box(run_cross_file_pass::<_, 2>(&state, handovers));
-        }
-    });
+    bencher
+        .with_inputs(|| {
+            let prepared =
+                build_cross_file_state("target", files.clone(), memberships.clone(), Off);
+            assert!(
+                prepared.is_ok(),
+                "handover preparation failed: {:?}",
+                prepared.as_ref().err()
+            );
+            prepared
+        })
+        .bench_local_refs(|prepared| {
+            let result = prepared
+                .as_mut()
+                .map_err(|error| error.to_string())
+                .and_then(|state| {
+                    run_cross_file_pass::<_, 2>(state).map_err(|error| error.to_string())
+                });
+            assert!(
+                result.is_ok(),
+                "cross-file sample failed: {:?}",
+                result.err()
+            );
+            let _observed = black_box(result);
+        });
 }

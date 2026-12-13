@@ -8,7 +8,7 @@ use ryo_language::{
 };
 
 /// Fills the `source_location` rows of one CSS file from its file tree using a reused line-starts buffer.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 /// One-based line and zero-based byte column of a source offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(CssWalk) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, walk(CssWalk<(), I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts = file.line_starts.as_slice();

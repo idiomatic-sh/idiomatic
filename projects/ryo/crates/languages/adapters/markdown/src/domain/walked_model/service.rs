@@ -17,8 +17,9 @@ use ryo_language::{Cells as _, CellsService, NodeId, Position, TreeRead as _};
 pub(crate) struct WalkedModelService;
 
 impl WalkedModel for WalkedModelService {
-    fn sectioned<'a, V>(&self, file: &'a mut MarkdownFile<'_, V>) -> SectionedFile<'a>
+    fn sectioned<'a, V, K>(&self, file: &'a mut MarkdownFile<'_, V, K>) -> SectionedFile<'a, K>
     where
+        K: ryo_language::Instruments,
         V: SettleSections,
     {
         let syntax = file.syntax;
@@ -35,7 +36,12 @@ impl WalkedModel for WalkedModelService {
         }
     }
 
-    fn holding(&self, syntax: &MarkdownSyntax<'_>, sections: &Sections, at: Position) -> Holding {
+    fn holding(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        sections: &Sections,
+        at: Position,
+    ) -> Holding {
         let start = FileViewService.span_at(syntax, at).start;
         let is_after_nodes = u64::from(u32::from(at))
             >= u64::try_from(usize::from(syntax.table.node_count())).unwrap_or(u64::MAX);
@@ -63,14 +69,23 @@ impl WalkedModel for WalkedModelService {
         Holding::Document
     }
 
-    fn owner(&self, syntax: &MarkdownSyntax<'_>, sections: &Sections, at: Position) -> NodeId {
+    fn owner(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        sections: &Sections,
+        at: Position,
+    ) -> NodeId {
         match self.holding(syntax, sections, at) {
             Holding::Section(section) => CellsService.node_id(syntax.file, section.heading),
             Holding::Document => CellsService.node_id(syntax.file, Position::from(0_u32)),
         }
     }
 
-    fn defined<'a>(&self, syntax: &MarkdownSyntax<'a>, at: Position) -> Defined<'a> {
+    fn defined<'a>(
+        &self,
+        syntax: &MarkdownSyntax<'a, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Defined<'a> {
         let of = FileViewService.kind(syntax, at);
         if of == Kind::Node(Node::Definition) {
             FileViewService
@@ -97,7 +112,11 @@ impl WalkedModel for WalkedModelService {
 mod tests;
 
 impl<I: ryo_language::Instruments> SettleSections for FileViews<I> {
-    fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
+    fn settle(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        sections: &mut Sections,
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

@@ -126,7 +126,7 @@ fn split_join_call() -> OperatorCall {
 /// Builds the prepared [`LoadEntry`] for split Rule 2 over `token-link` frontier + `workspace-member`.
 fn build_split_entry(
     prepare: &BenchPrepare,
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
     base_l: &OperatorCall,
     base_w: &OperatorCall,
     join_call: &OperatorCall,
@@ -194,7 +194,10 @@ fn build_split_entry(
 }
 
 /// Builds split Rule 2 `(PlannedRule, LoadEntry)`.
-fn build_split_rule(prepare: &BenchPrepare, dict: &mut Dictionary) -> (PlannedRule, LoadEntry) {
+fn build_split_rule(
+    prepare: &BenchPrepare,
+    dict: &mut Dictionary<Off>,
+) -> (PlannedRule, LoadEntry) {
     let (base_l, base_w, join_call) = (
         OperatorCall::Base(RelationInput::from(2)),
         OperatorCall::Base(RelationInput::from(0)),
@@ -240,7 +243,7 @@ fn admit_local_rule(
     lower: &LowerService<BenchLowerEnv>,
     prepare: &BenchPrepare,
     plan: &Plan,
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
     ord: u32,
     base: &str,
 ) -> LoadEntry {
@@ -303,7 +306,10 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
         build_lower(),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let (split_rule, split_entry) = build_split_rule(&prepare, &mut dict);
     let mk_local = |ord: u32, rel_in: u32, op: OperatorCall, subj: &str| PlannedRule {

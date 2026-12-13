@@ -36,7 +36,7 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     fn render(
         _file: &mut W::File<'_>,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<W::Instruments>,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::Unsupported(RenderReason::from(
             UNRENDERED_LANGUAGE_REASON,
@@ -49,9 +49,9 @@ impl Connection for ConnectionService {
         &self,
         file: &'a mut W::File<'f>,
         instruments: &'a I,
-    ) -> impl FactSource + 'a
+    ) -> impl FactSource<Instruments = I> + 'a
     where
-        W: Fillers,
+        W: Fillers<Instruments = I>,
         I: Instruments,
         'f: 'a,
     {
@@ -70,9 +70,9 @@ impl Connection for ConnectionService {
 
     fn syntax_error_rows(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl Instruments>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
         crate::author::concepts::diagnostics::service::write_rows(tree, file, words, rows);
@@ -82,7 +82,7 @@ impl Connection for ConnectionService {
         &self,
         instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
         demand: &Demand,
         rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
     ) -> Fill
@@ -101,7 +101,7 @@ impl Connection for ConnectionService {
         &self,
         instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
         demand: &Demand,
         rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
     ) -> Fill
@@ -138,7 +138,7 @@ impl Connection for ConnectionService {
 /// Concrete `FactSource` lent by `Connection::file_source`.
 struct FileSource<'a, 'f, W, I>
 where
-    W: Fillers,
+    W: Fillers<Instruments = I>,
     'f: 'a,
 {
     /// Language's per-file state lent for the visit.
@@ -165,13 +165,13 @@ macro_rules! fill_arm {
         if $relation == Relation::$item {
             type Item = crate::$item;
             const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
-            struct Arm<'a, 'f, W: Fillers, I: Instruments> {
+            struct Arm<'a, 'f, W: Fillers<Instruments=I>, I: Instruments> {
                 instruments: &'a I,
                 file: &'a mut W::File<'f>,
-                words: &'a mut Dictionary,
+                words: &'a mut Dictionary<I>,
                 demand: &'a Demand,
             }
-            impl<W: Fillers, I: Instruments> crate::connection::concepts::filler_writer::service::FillRunner<Item>
+            impl<W: Fillers<Instruments=I>, I: Instruments> crate::connection::concepts::filler_writer::service::FillRunner<Item>
                 for Arm<'_, '_, W, I>
             {
                 #[inline]
@@ -198,7 +198,7 @@ macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         impl<W, I> FileSource<'_, '_, W, I>
         where
-            W: Fillers,
+            W: Fillers<Instruments=I>,
             I: Instruments,
         {
             /// Dispatches one catalog relation fill to its generated `Fillers` method.
@@ -206,7 +206,7 @@ macro_rules! file_source_answers {
                 &mut self,
                 relation: Relation,
                 demand: &Demand,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 out: &mut (impl TableFill + ?Sized),
             ) -> FillResult {
                 let file = &mut *self.file;
@@ -221,9 +221,10 @@ macro_rules! file_source_answers {
 
         impl<W, I> FactSource for FileSource<'_, '_, W, I>
         where
-            W: Fillers,
+            W: Fillers<Instruments=I>,
             I: Instruments,
         {
+            type Instruments = I;
             fn completeness(&self) -> FileCompleteness {
                 W::completeness(self.file)
             }
@@ -232,7 +233,7 @@ macro_rules! file_source_answers {
                 &mut self,
                 relation: Relation,
                 demand: &Demand,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 out: &mut dyn TableFill,
             ) -> FactAnswer {
                 let point = PointName::from(LanguagePoint::Fill(relation));
@@ -261,7 +262,7 @@ macro_rules! file_source_answers {
 
             fn named(
                 &mut self,
-                request: NamedRequest<'_, '_>,
+                request: NamedRequest<'_, '_, I>,
                 out: &mut [&mut dyn TableFill],
             ) -> Vec<Result<FileRows, WalkError>> {
                 let point = PointName::from(LanguagePoint::Named);
@@ -287,7 +288,7 @@ macro_rules! file_source_answers {
                 replies
             }
 
-            fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+            fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
                 match W::notes() {
                     FileNotes::Absent => {}
                     FileNotes::FromFile(write) => write(self.file, out),
@@ -298,7 +299,7 @@ macro_rules! file_source_answers {
             fn render(
                 &mut self,
                 request: RenderRequest<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
             ) -> Result<RenderOutcome, WalkError> {
                 match W::Renderer::SUPPORT {
                     RenderSupport::Supported => W::Renderer::render(self.file, request, words),
@@ -318,10 +319,11 @@ ryo_relations::each_relation!(file_source_answers);
 macro_rules! link {
     (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
     (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
+            let dictionaries = $dictionaries;
             let instruments = $instruments;
-            $crate::NumberedWalk::new($walk, ::core::clone::Clone::clone(&instruments)).map(
+            $crate::NumberedWalk::new($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
                     $crate::LanguageRegistration::register(
                         $registrar,
@@ -336,22 +338,22 @@ macro_rules! link {
             )
         }
     };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
         {
             struct OrdinaryRegistration;
-            impl $crate::LanguageRegistration for OrdinaryRegistration {
-                type Registered = $crate::LanguageConnection;
+            impl<I: $crate::Instruments> $crate::LanguageRegistration<I> for OrdinaryRegistration {
+                type Registered = $crate::LanguageConnection<I>;
 
-                fn register<W, I, P>(
+                fn register<W, P, D>(
                     &mut self,
                     name: $crate::LanguageName,
                     build: $crate::LanguageBuild,
-                    walk: $crate::NumberedWalk<W, I>,
+                    walk: $crate::NumberedWalk<W, I, D>,
                     project: P,
                 ) -> Self::Registered
                 where
-                    W: $crate::walk::interface::WalkUseCase,
-                    I: $crate::Instruments,
+                    W: $crate::walk::interface::WalkUseCase<Instruments=I>,
+                    D: $crate::Dictionaries<Instruments=I>,
                     P: $crate::ProjectEngine + 'static,
                 {
                     walk.into_connection(name, build, project)
@@ -362,6 +364,7 @@ macro_rules! link {
                 walk: $walk,
                 project: $project,
                 $(manifests: $plan,)?
+                dictionaries: $dictionaries,
                 instruments: $instruments,
                 register: &mut OrdinaryRegistration,
             )

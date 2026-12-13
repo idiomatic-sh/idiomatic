@@ -14,16 +14,16 @@ use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, SyntaxAcceptance, SyntaxCompleteness, TreeRead as _, TreeText as _, VisitRequest,
-    WalkRequest, WordRequest,
+    FileTree, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    SyntaxAcceptance, SyntaxCompleteness, TreeRead as _, TreeText as _, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
@@ -88,9 +88,9 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 }
 
 /// Borrowed context for projecting native tree relations from a `FileTree`.
-struct TreeView<'a> {
+struct TreeView<'a, I> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<I>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -121,7 +121,10 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)
@@ -200,7 +203,7 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token/extra kind seen into `seen_spelled`.
 pub(super) fn read_catalog_fixture(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -210,7 +213,7 @@ pub(super) fn read_catalog_fixture(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -396,7 +399,10 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for JSON.
-fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) {
+fn check_catalog_coverage(
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    covered: &[Relation],
+) {
     let walk = linked.walk();
     let project = linked.project();
     let mut answered = 0_usize;
@@ -450,7 +456,7 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), 
 
 /// Walks a directory of suite or corpus files, asserting `expected_acceptance` on each matching file.
 fn check_fixture_group(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     subdir: &str,
     expected_acceptance: SyntaxAcceptance,
@@ -460,7 +466,7 @@ fn check_fixture_group(
     let walk = linked.walk();
     let vocabulary = walk.vocabulary();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
 
     let mut files = Vec::new();
@@ -522,7 +528,7 @@ fn check_fixture_group(
 
 /// Walks every `y_` valid file and `n_` invalid file in `JSONTestSuite` plus all corpus files.
 fn check_suite_and_corpus(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -555,8 +561,8 @@ fn check_suite_and_corpus(
 
 /// Runs the complete JSON conformance check suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+        .map_err(|err| format!("ryo_json::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let relations_root = fixtures_root.join("relations");
 
@@ -590,6 +596,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("json project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
+        linked.tree(),
         SourcePath::from("probe.json"),
         ByteSlice::from(b"{\"a\": 1}".as_slice()),
         ryo_language::RenderSupport::Unsupported,

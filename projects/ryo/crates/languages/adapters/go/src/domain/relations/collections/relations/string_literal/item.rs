@@ -10,10 +10,10 @@ use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StringLiteral;
 
 /// The reader the `parse` contract hands the `string_literal` relation to, which reads its rows from a file's tree.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem => StringLiteral, walk(GoWalk) |file, words, rows, kit| {
+    StringLiteralItem<I> => StringLiteral, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).string_literal_rows(&file.tree, &words, rows);
     }

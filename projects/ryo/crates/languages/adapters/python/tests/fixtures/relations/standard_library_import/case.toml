@@ -44,3 +44,9 @@ operation = "fill.standard_library_import"
 point = "ryo_python::domain::standard_library::service::StandardImportWriter.standard_library_import_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.standard_library_import"
+point = "symbols.intern"
+calls = 1
+counts = {}

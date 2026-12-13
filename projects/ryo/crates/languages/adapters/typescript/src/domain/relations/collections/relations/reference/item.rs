@@ -14,11 +14,11 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `reference` rows of one TypeScript file from its syntax tree.
-pub(crate) struct ReferenceItem;
+pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `reference` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ReferenceItem => ryo_language::Reference, walk(TypeScriptWalk) |file, words, rows| {
+    ReferenceItem<I> => ryo_language::Reference, walk(TypeScriptWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Reference as ryo_language::RelationsItem>::Row;
         let file = &*file;

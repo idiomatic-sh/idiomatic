@@ -27,14 +27,17 @@ impl<I: ryo_language::Instruments> SyntaxRuffPythonParserAdapter<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxRuffPythonParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         options: WalkOptions,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: WalkBuffers,
-        on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
+        on_walked: &mut impl FnMut(
+            crate::domain::node::types::Walked<'_, '_, '_, I>,
+            &mut Vec<Position>,
+        ),
     ) -> WalkBuffers {
         let mark = self
             .passes

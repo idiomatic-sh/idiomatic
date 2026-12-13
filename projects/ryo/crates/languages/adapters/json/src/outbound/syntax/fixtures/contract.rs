@@ -51,7 +51,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a
 /// parent among the elements.
-fn well_formed(table: &FileTree) -> bool {
+fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).all(|at| {
         let parent = table.parent_of(at);
@@ -68,7 +68,7 @@ fn well_formed(table: &FileTree) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
             Ok(with_table(adapter, text, dialect, well_formed))
@@ -79,12 +79,14 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T>(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     text: &str,
     dialect: Dialect,
-    look: impl FnOnce(&FileTree) -> T,
+    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> T {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut builder = writer(&mut tree, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
@@ -102,7 +104,7 @@ fn with_table<T>(
 /// before its children): its kind and the text it spans.
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)> {

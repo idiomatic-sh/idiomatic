@@ -29,6 +29,7 @@ use ryo_table::{
     StoredRead, TableColumns,
 };
 use ryo_tree::{FieldCode, FileTree, KindBits, Presence, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy)]
@@ -65,7 +66,7 @@ impl TableColumns for EmptyReader {
 }
 
 struct MockWitnessFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
     parse: ParseRecovery,
     words: Option<Vec<TextId>>,
     partials: Vec<Relation>,
@@ -74,7 +75,7 @@ struct MockWitnessFile {
 }
 
 impl ScreenFile for MockWitnessFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = EmptyReader;
 
     fn tree(&self) -> &Self::Tree {
@@ -199,7 +200,7 @@ impl TableColumns for PairReader<'_> {
 }
 
 struct FactFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
     keys: Vec<u64>,
     vals: Vec<u64>,
     fact_calls: AtomicUsize,
@@ -209,7 +210,7 @@ struct FactFile {
 }
 
 impl ScreenFile for FactFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = PairReader<'r>;
 
     fn tree(&self) -> &Self::Tree {
@@ -281,8 +282,8 @@ impl ScreenFile for FactFile {
     }
 }
 
-fn tree_with_kind(kind: u16) -> FileTree {
-    let mut tree = FileTree::default();
+fn tree_with_kind(kind: u16) -> FileTree<Off> {
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
     writer.enter_node(
         KindBits::from(kind),
@@ -513,7 +514,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     let mut scratch = ScreenScratch::default();
 
     let unneeded = MockWitnessFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
@@ -529,7 +530,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     );
 
     let needed = MockWitnessFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
@@ -583,7 +584,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     state.needs.push(ScreenNeed::Some(filter_b));
 
     let file = FactFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         keys: vec![4_u64, 9_u64],
         vals: vec![10_u64, 99_u64],
         fact_calls: AtomicUsize::new(0_usize),
@@ -677,7 +678,7 @@ fn build_coverage_and_unknown_program() -> (WitnessProgram, DomainId, DomainId, 
 fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     let (program, text_dom, kind_dom, _, text_need) = build_coverage_and_unknown_program();
     let partial_words_file = FactFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         keys: Vec::new(),
         vals: Vec::new(),
         fact_calls: AtomicUsize::new(0_usize),
@@ -720,7 +721,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
 #[test]
 fn unknown_fact_downgrades_both_precision_to_approximate() {
     let (program, _, _, both_dom, _) = build_coverage_and_unknown_program();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     {
         let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         writer.enter_node(
@@ -782,7 +783,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
     program.syntax_only =
         crate::screen::concepts::compact::service::compute_syntax_only(&program.domains);
     program.edges = vec![None; program.domains.len()];
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),

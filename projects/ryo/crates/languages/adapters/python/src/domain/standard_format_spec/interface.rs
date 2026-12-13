@@ -17,14 +17,14 @@ pub(crate) trait StandardFormatSpec {
     /// A conversion as a word of the file; the word of no text for none.
     fn conversion_word(
         &self,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         conversion: Option<crate::domain::format_syntax::types::FormatCharacter>,
     ) -> ryo_language::Symbol;
 
     /// The presentation type an invalid specification names, as a word of the file; the word of no text for any other outcome.
     fn invalid_type_word(
         &self,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         outcome: StandardSpecOutcome,
     ) -> ryo_language::Symbol;
 
@@ -44,8 +44,8 @@ pub(crate) trait WriteFString {
     /// Stream each f-string's fields in source order.
     fn fstring_rows(
         &self,
-        input: super::types::FStringInput<'_, '_>,
-        words: &mut ryo_language::Dictionary,
+        input: super::types::FStringInput<'_, '_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     );
 }

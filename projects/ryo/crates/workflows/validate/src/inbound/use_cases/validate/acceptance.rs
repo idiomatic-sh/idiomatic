@@ -252,6 +252,7 @@ struct BddLanguage {
 }
 
 impl LanguagePort for BddLanguage {
+    type Instruments = BddInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.log
             .lock()
@@ -260,7 +261,7 @@ impl LanguagePort for BddLanguage {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

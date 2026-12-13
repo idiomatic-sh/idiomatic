@@ -49,14 +49,15 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _sink: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -65,7 +66,7 @@ impl HostTables for EmptyHost {
 struct StubProject {
     wants_notes: NoteRequest,
 }
-impl ProjectTables for StubProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for StubProject {
     fn reads_in_visit(&self) -> NoteRequest {
         self.wants_notes
     }
@@ -74,7 +75,7 @@ impl ProjectTables for StubProject {
         _part: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _sink: &mut W,
     ) -> WitnessAvailability
     where
@@ -84,7 +85,7 @@ impl ProjectTables for StubProject {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W>,
+        _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -194,49 +195,40 @@ impl ScreeningPassEnv for StubPassEnv {
 
 struct StubRunner;
 impl Run<TestStore> for StubRunner {
-    fn run(
+    fn run<K>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
-    fn as_of_excluding(
+    fn as_of_excluding<K>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _excluded_files: &[ryo_table::CellWord],
         _buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
-    }
-}
-
-struct FailingReader {
-    walk_err: Option<WalkError>,
-}
-impl TypedReader for FailingReader {
-    fn visit(
-        &mut self,
-        _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
-        _symbols: &mut Symbols,
-        _consumer: &mut impl NumberedConsumer,
-    ) -> Result<(), WalkError> {
-        if let Some(err) = self.walk_err {
-            return Err(err);
-        }
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
 }
 
 fn empty_programs() -> Programs {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     ryo_programs::programs(
         ryo_symbols::intern::service::freeze(dict),
@@ -291,28 +283,41 @@ fn make_test_lend_svc() -> FileLendService<
     )
 }
 
-fn make_test_visit_svc() -> FileVisitService<
+type TestVisitService = FileVisitService<
     Store,
     StubBind,
     StubScreen,
     LocateService<Off>,
     CatalogService,
     TermsService,
+    ryo_symbols::DictionaryFactory<Off>,
+    ryo_tree::FileTreeFactory<Off>,
     Off,
-> {
+>;
+
+fn make_test_visit_svc() -> TestVisitService {
     FileVisitService::new(
-        Store::default(),
-        StubBind,
-        StubScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: StubBind,
+            prepare_screens: StubScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     )
 }
 
-#[test]
-fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
+fn with_visit(
+    run: impl FnOnce(
+        ScanFile<'_, StubProject, StubObserve>,
+        &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+        &[ScanBinding],
+    ),
+) {
     let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -348,7 +353,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         JobRules(&places),
     );
     let open_counters = core.open_counters;
-    let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ());
+    let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let (observe, root) = (
         StubObserve(ProjectSearchScope::Undeclared),
         RootPath::from("/repo".to_owned()),
@@ -363,52 +368,80 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         request: RequestPlace::from(0_u32),
     }];
     let file = make_scan_file(&enabled, &observe, &projects, &root);
-    assert_eq!(effective_notes(&file, &bindings), NoteRequest::Wanted);
-    let lend_svc = make_test_lend_svc();
-    let mut findings = FileAnswers::default();
-    let mut sink = |_: SinkEvent<'_, '_, TestStore>| Ok(());
-    let mut silent = FailingReader { walk_err: None };
-    assert!(matches!(
-        visit_test_reader(
+    run(file, &mut scratch, &bindings);
+}
+
+#[test]
+fn missing_tree_preserves_worker_symbols() {
+    with_visit(|file, scratch, _bindings| {
+        let lend_svc = make_test_lend_svc();
+        let mut findings = FileAnswers::default();
+        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        // Refusing a visit without a tree must not discard the retained symbol table.
+        let core = scratch.core_mut().expect("worker core");
+        core.visit_tree = None;
+        let empty = ryo_language::ByteSlice::from(&b""[..]);
+        let marker = ryo_table::NameText::from("retained");
+        let symbol = ryo_language::SymbolTable::intern_derived(
+            &SymbolTableService,
+            &mut core.visit_symbols,
+            empty,
+            marker,
+        );
+        let missing = visit_test_reader(
             &lend_svc,
             file,
-            &mut scratch,
+            scratch,
             &mut findings,
             &mut sink,
-            &mut silent
-        )
-        .status,
-        Err(ScanError::NotDelivered)
-    ));
-    let mut broken = FailingReader {
-        walk_err: Some(WalkError::Unsupported),
-    };
-    assert!(matches!(
-        visit_test_reader(
-            &lend_svc,
-            file,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
-            &mut broken
-        )
-        .status,
-        Err(ScanError::Walk(WalkError::Unsupported))
-    ));
-    let mut double_reader = DoubleDeliveryReader;
-    assert!(matches!(
-        visit_test_reader(
-            &lend_svc,
-            file,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
-            &mut double_reader,
-        )
-        .status,
-        Err(ScanError::NotDelivered)
-    ));
-    assert!(findings.rules.is_empty());
+            &mut TestReader::Abort,
+        );
+        assert!(matches!(missing.status, Err(ScanError::NotDelivered)));
+        let retained = scratch.core_mut().expect("worker core");
+        assert_eq!(
+            ryo_language::SymbolTable::text_of(
+                &SymbolTableService,
+                &retained.visit_symbols,
+                empty,
+                symbol
+            ),
+            ryo_language::SymbolText::Text(marker),
+        );
+    });
+}
+
+#[test]
+fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
+    with_visit(|file, scratch, bindings| {
+        assert_eq!(
+            effective_notes::<_, _, Off>(&file, bindings),
+            NoteRequest::Wanted
+        );
+        let lend_svc = make_test_lend_svc();
+        let mut findings = FileAnswers::default();
+        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
+            visit_test_reader(&lend_svc, file, scratch, output, &mut sink, &mut reader).status
+        };
+        for count in [0, 2] {
+            assert!(matches!(
+                read(TestReader::Deliver(count), &mut findings),
+                Err(ScanError::NotDelivered)
+            ));
+        }
+        assert!(matches!(
+            read(TestReader::Fail, &mut findings),
+            Err(ScanError::Walk(WalkError::Unsupported))
+        ));
+        assert!(findings.rules.is_empty());
+        let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read(TestReader::Abort, &mut findings)
+        }));
+        let _payload = aborted.expect_err("reader unwinds during the visit");
+        read(TestReader::Deliver(1), &mut findings)
+            .expect("the same worker can deliver the next file after an aborted visit");
+        assert_eq!(findings.rules.len(), 1);
+    });
 }
 
 fn visit_test_reader<R>(
@@ -421,13 +454,13 @@ fn visit_test_reader<R>(
         Off,
     >,
     file: ScanFile<'_, StubProject, StubObserve>,
-    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost>,
+    scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,
-    sink: &mut dyn FnMut(SinkEvent<'_, '_, TestStore>) -> Result<(), ryo_table::TableError>,
+    sink: crate::scan::concepts::crossing_origins::types::SinkCallback<'_, TestStore, Off>,
     reader: &mut R,
 ) -> crate::scan::concepts::outcomes::types::ScanResult
 where
-    R: TypedReader,
+    R: TypedReader<Instruments = Off>,
 {
     let demand = FileDemand::default();
     lend_svc.visit_with_reader(
@@ -444,6 +477,7 @@ where
 
 struct DummyFacts;
 impl ryo_language::FactSource for DummyFacts {
+    type Instruments = Off;
     fn completeness(&self) -> ryo_language::FileCompleteness {
         ryo_language::FileCompleteness {
             syntax: ryo_language::SyntaxCompleteness::Complete,
@@ -454,7 +488,7 @@ impl ryo_language::FactSource for DummyFacts {
         &mut self,
         _relation: Relation,
         _demand: &ryo_operators::Demand,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<Off>,
         _out: &mut dyn TableFill,
     ) -> ryo_language::FactAnswer {
         ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
@@ -464,14 +498,14 @@ impl ryo_language::FactSource for DummyFacts {
     }
     fn named(
         &mut self,
-        _request: ryo_language::NamedRequest<'_, '_>,
+        _request: ryo_language::NamedRequest<'_, '_, Off>,
         _out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<ryo_language::FileRows, WalkError>> {
         Vec::new()
     }
     fn notes(
         &mut self,
-        _tree: &FileTree,
+        _tree: &FileTree<Off>,
         _source: ryo_language::ByteSlice<'_>,
         _out: &mut ryo_language::Bytes,
     ) {
@@ -479,27 +513,43 @@ impl ryo_language::FactSource for DummyFacts {
     fn render(
         &mut self,
         _request: ryo_operators::RenderRequest<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<Off>,
     ) -> Result<ryo_operators::RenderOutcome, WalkError> {
         Ok(ryo_operators::RenderOutcome::NotApplicable)
     }
 }
 
-struct DoubleDeliveryReader;
-impl TypedReader for DoubleDeliveryReader {
+pub(in crate::scan) enum TestReader {
+    Abort,
+    Fail,
+    Deliver(usize),
+}
+impl TypedReader for TestReader {
+    type Instruments = Off;
     fn visit(
         &mut self,
         _request: VisitRequest<'_>,
-        tree: &mut FileTree,
+        tree: &mut FileTree<Off>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
+        consume: &mut impl NumberedConsumer<Instruments = Off>,
     ) -> Result<(), WalkError> {
-        let mut fact_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-        let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let deliveries = match self {
+            Self::Abort => std::panic::resume_unwind(Box::new(())),
+            Self::Fail => return Err(WalkError::Unsupported),
+            Self::Deliver(count) => *count,
+        };
+        let mut fact_words = ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        );
+        let mut named_words = ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        );
         let notes = ryo_language::Bytes::default();
         let fields = ryo_language::FieldNames(Vec::new());
         let mut facts = DummyFacts;
-        for _ in 0_usize..2_usize {
+        for _ in 0_usize..deliveries {
             consume.consume(
                 ryo_language::NumberedFile {
                     tree,

@@ -4,9 +4,7 @@ use super::interface::SyntaxReading as _;
 use super::service::SyntaxReadingService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
-use ryo_language::{
-    ByteSlice, FrozenDictionary, Intern as _, NameText, Offset, Symbol, TextBytes, layer,
-};
+use ryo_language::{ByteSlice, FrozenDictionary, Intern as _, NameText, Offset, Symbol, TextBytes};
 
 /// Scenarios testing composite name assembly and lookup in `WordSink`.
 #[derive(Clone, Copy, Debug)]
@@ -29,7 +27,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Scenario) -> String {
     match scenario {
         Scenario::CompositeName => {
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let mut buf = WordBuffer::default();
             let mut sink = SyntaxReadingService.word_sink(&mut words, &mut buf);
             let src = ByteSlice::from(&b"alpha.beta"[..]);
@@ -53,7 +54,10 @@ fn subject(scenario: Scenario) -> String {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let bad = Symbol::from(u32::from(
         words.intern(TextBytes::from(b"part\xff".as_slice())),
     ));

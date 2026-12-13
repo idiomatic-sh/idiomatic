@@ -349,8 +349,11 @@ fn resolve_root(root: Option<&str>) -> (String, Option<tempfile::TempDir>) {
 }
 
 /// Builds an [`Edge`] for `root` and `format` over linked languages.
-fn edge_of(root: String, format: Format) -> Edge<Off> {
-    let registered = LanguageRegistry::new(Off)
+fn edge_of<I>(root: String, format: Format, kit: I) -> Edge<I>
+where
+    I: instrumentation::Instruments,
+{
+    let registered = LanguageRegistry::new(kit.clone())
         .connect()
         .expect("all nine languages link");
     Edge::new(
@@ -361,9 +364,8 @@ fn edge_of(root: String, format: Format) -> Edge<Off> {
             format,
             ProgressSlot::default(),
             crate::output::render::types::Destination::Console,
-            Off,
+            kit,
         ),
-        Off,
     )
 }
 
@@ -380,7 +382,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         .map_err(|_refused| Outcome::Failure)?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
-    let edge = edge_of(resolved_root, format);
+    let edge = edge_of(resolved_root, format, Off);
     let _checked = super::schemas::request(
         edge.start.as_ref().to_owned(),
         &parsed.arguments.text,
@@ -434,7 +436,7 @@ fn printed(line: &[&'static str]) -> Printed {
             .map_err(|refused| refused.to_string())?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
     let format = parsed.output.format();
-    let edge = edge_of(resolved_root, format);
+    let edge = edge_of(resolved_root, format, Off);
     let limit = parsed.arguments.limit;
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let out = Box::new(Shared(Arc::clone(&bytes)));
@@ -655,14 +657,13 @@ impl SchedulerPort for RecordingScheduler {
 /// The refusal path has its own validator, built separately from `query validate`.
 fn query_run_records_refusal_declarations() {
     let kit = instrumentation::recording::Recorder::default();
-    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet);
+    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, kit.clone());
     let ports = build_ports(
         &RunSettings::from_edge(&edge, MemoryBudget::Machine),
         &edge.registered,
         Pool {
             scheduler: Arc::new(RecordingScheduler),
         },
-        kit.clone(),
     )
     .expect("compose the CLI run ports");
     let query = RyoQlQuery::try_from(QueryView::from("let = ;")).expect("nonempty query");
@@ -678,7 +679,7 @@ fn query_run_records_refusal_declarations() {
 /// Proves `build_ports` places the exact injected `Arc<S>` scheduler into `RowsPorts`.
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
-    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet);
+    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet, Off);
     let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
     let ports = build_ports(
         &settings,
@@ -686,7 +687,6 @@ fn query_run_composes_one_scheduler() {
         Pool {
             scheduler: Arc::clone(&recording),
         },
-        Off,
     )
     .expect("build_ports succeeds");
     assert!(
@@ -950,7 +950,6 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
             streams_opened: Arc::clone(&fail_streams),
             bytes: Arc::clone(&fail_bytes),
         }),
-        Off,
     );
     let bad_args = RunArguments {
         text: vec!["not valid ryoql".to_owned()],
@@ -975,7 +974,6 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
             streams_opened: Arc::clone(&ok_streams),
             bytes: Arc::clone(&ok_bytes),
         }),
-        Off,
     );
     let ok_args = RunArguments {
         text: vec![FUNCTIONS.to_owned()],
@@ -1019,7 +1017,7 @@ fn query_run_preserves_output_errors() {
         limit: RowLimit::default(),
     };
     for format in [Format::Json, Format::Terminal] {
-        let edge = edge_of(SAMPLE.to_owned(), format);
+        let edge = edge_of(SAMPLE.to_owned(), format, Off);
         let executor = RunExecutor::new(
             FakeRows {
                 answer: Ok(RunReport::default()),

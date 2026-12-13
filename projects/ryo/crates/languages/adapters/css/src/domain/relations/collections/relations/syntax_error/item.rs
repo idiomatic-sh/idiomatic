@@ -5,10 +5,10 @@ use crate::domain::file_view::types::CssWalk;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct SyntaxErrorItem;
+pub(crate) struct SyntaxErrorItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxErrorItem => SyntaxError, walk(CssWalk) |file, words, rows, kit| {
+    SyntaxErrorItem<I> => SyntaxError, walk(CssWalk<(), I>) |file, words, rows, kit| {
         DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
     }
 }

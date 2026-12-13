@@ -4,8 +4,11 @@
 
 /// The `oxc_parser` syntax adapter: the parser library the language reads with.
 #[must_use = "constructs the Oxc syntax adapter"]
-pub(crate) fn oxc_parser(
-    instruments: impl ryo_language::Instruments,
-) -> impl crate::outbound::syntax::interface::SyntaxPort {
+pub(crate) fn oxc_parser<I>(
+    instruments: I,
+) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+where
+    I: ryo_language::Instruments,
+{
     super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter::new(instruments)
 }

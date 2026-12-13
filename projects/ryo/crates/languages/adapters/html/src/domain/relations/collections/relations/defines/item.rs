@@ -7,10 +7,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Defines;
 
 /// The item the engine's fill of the `defines` relation is registered on.
-pub(crate) struct DefinesItem;
+pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DefinesItem => Defines, walk(HtmlWalk) |file, words, rows, kit| {
+    DefinesItem<I> => Defines, walk(HtmlWalk<(), I>) |file, words, rows, kit| {
         WalkedValuesService::new(kit).defines_rows(file, words, rows);
     }
 }

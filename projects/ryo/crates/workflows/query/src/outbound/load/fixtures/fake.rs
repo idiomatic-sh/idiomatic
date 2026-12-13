@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
 #[must_use = "use the constructed empty LoadedRules in load tests"]
 pub(crate) fn empty_loaded_rules() -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let _empty = dictionary.intern(TextBytes::from(&b""[..]));
     let absent = dictionary.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(dictionary);

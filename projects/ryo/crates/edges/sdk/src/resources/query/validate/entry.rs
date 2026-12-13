@@ -19,14 +19,13 @@ impl Validator {
     }
 
     /// Builds and wires a validator once over `languages` while recording instrumentation points
-    /// on `kit`.
+    /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Self
+    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Self
     where
-        K: Instruments,
         I: Instruments,
     {
-        build_validator(languages, kit)
+        build_validator(languages)
     }
 
     /// Validates a RyoQL query against the registered languages without running it over a

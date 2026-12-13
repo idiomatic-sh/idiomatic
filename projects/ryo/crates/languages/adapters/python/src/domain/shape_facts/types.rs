@@ -6,11 +6,11 @@ use ryo_language::{Dictionary, Position, ShapeWord};
 
 /// The shapes of a file being built: the classes found so far, the file's words and a text buffer.
 #[derive(Debug)]
-pub(crate) struct ShapeBuild<'b> {
+pub(crate) struct ShapeBuild<'b, I> {
     /// The classes by node id, and the key in hand.
     pub index: &'b mut KeyTable<Position, ShapeWord>,
     /// The words of the file: a name, a literal's value and an operator are each one.
-    pub words: &'b mut Dictionary,
+    pub words: &'b mut Dictionary<I>,
     /// A text built for one literal.
     pub text: &'b mut TextBuffer,
 }

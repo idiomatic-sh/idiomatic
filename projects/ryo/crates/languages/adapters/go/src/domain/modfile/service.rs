@@ -10,7 +10,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeWrite as _};
 
-impl Output for GoTreeWriter<'_, '_> {
+impl<I: ryo_language::Instruments> Output for GoTreeWriter<'_, '_, I> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.builder
             .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);

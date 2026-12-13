@@ -184,7 +184,7 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -195,6 +195,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::RustManifests,
+        dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
 }
@@ -204,10 +205,14 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+pub fn register<I, R>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone());
     let project = build_project(instruments.clone());
@@ -216,6 +221,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::RustManifests,
+        dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
     )

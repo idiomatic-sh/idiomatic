@@ -42,9 +42,7 @@ use tempfile::TempDir;
 /// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
 pub(crate) const BASE_INPUTS: u16 = 64;
 
-use crate::application::pipeline::{
-    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
-};
+use crate::application::pipeline::{ReplayCrossFile, ReplayProgramsLoad, ReplayScan};
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
     make_named_query, matches_rows, materialize_corpus,
@@ -68,9 +66,9 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
+    type Scan = ReplayScan<I>;
+    type CrossFile = ReplayCrossFile<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -101,7 +99,7 @@ fn build_replay_query_uc<I>(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
     kit: &I,
-    scan: ReplayScan,
+    scan: ReplayScan<I>,
     build_id: &'static str,
 ) -> impl ryo_query::inbound::use_cases::query::interface::QueryUseCase
 where
@@ -112,8 +110,11 @@ where
     QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
         QueryPorts {
             scan,
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(kit.clone()),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -392,8 +393,11 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
     let uc = QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
         QueryPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(InnerOff),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
             path_globs: globset_globs(InnerOff),

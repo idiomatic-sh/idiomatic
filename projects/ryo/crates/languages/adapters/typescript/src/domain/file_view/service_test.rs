@@ -3,7 +3,7 @@
 use super::interface::FileView as _;
 use super::service::FileViewService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{FrozenDictionary, NameText, layer};
+use ryo_language::{FrozenDictionary, NameText};
 
 /// Scenarios exercising `FileViewService::word`.
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +26,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Scenario) -> bool {
     match scenario {
         Scenario::IdempotentIntern => {
-            let mut words = layer(&FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &FrozenDictionary::default(),
+            );
             let first = FileViewService.word(&mut words, NameText::from("alpha"));
             let second = FileViewService.word(&mut words, NameText::from("alpha"));
             let third = FileViewService.word(&mut words, NameText::from("beta"));

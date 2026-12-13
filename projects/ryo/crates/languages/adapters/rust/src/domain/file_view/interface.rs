@@ -8,7 +8,12 @@ use ryo_language::{
 /// Value convertible into a cell stored in the per-file dictionary.
 pub(crate) trait FileCell {
     /// Converts `self` using `symbols`, `source`, and the per-file `words` dictionary.
-    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self;
+    fn cell(
+        self,
+        symbols: &Symbols,
+        source: ByteSlice<'_>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+    ) -> Self;
 }
 
 /// Per-relation filler implemented by every Rust relation item over `RustFile`.
@@ -23,7 +28,7 @@ where
     fn fill(
         instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
 }
@@ -45,7 +50,7 @@ pub(crate) trait FileView {
         value: T,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
     ) -> T
     where
         T: FileCell;
@@ -55,7 +60,7 @@ pub(crate) trait FileView {
         &self,
         instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where
         F: RustFill,

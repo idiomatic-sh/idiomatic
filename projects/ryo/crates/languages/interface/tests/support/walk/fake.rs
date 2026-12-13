@@ -114,7 +114,7 @@ impl FixtureWalk {
 /// Per-file state lent to `FixtureWalk`'s fillers.
 pub(crate) struct FixtureFile<'f> {
     /// Finished syntax tree lent for this file.
-    tree: &'f FileTree,
+    tree: &'f FileTree<PointLog>,
     /// Raw source bytes of this file.
     source: ByteSlice<'f>,
     /// File identifier of this file.
@@ -126,7 +126,7 @@ pub(crate) struct FixtureFile<'f> {
 }
 
 /// Collects token positions in preorder for `FixtureFile`.
-fn token_positions(tree: &FileTree) -> Vec<Position> {
+fn token_positions(tree: &FileTree<PointLog>) -> Vec<Position> {
     (0..usize::from(tree.element_count()))
         .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
         .filter(|&at| {
@@ -214,18 +214,19 @@ macro_rules! compact_methods {
 }
 
 impl Fillers for FixtureWalk {
+    type Instruments = PointLog;
     type File<'f> = FixtureFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ConnectionService.filled::<FixtureFunction>(instruments, file, words, demand, rows)
         }
-        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
             ConnectionService.filled_keyed::<FixtureTokenLink>(instruments, file, words, demand, rows)
         }
-        fn syntax_error(_instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
+        fn syntax_error(_instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<PointLog>, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
@@ -318,9 +319,9 @@ impl WalkUseCase for FixtureWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, PointLog>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         if let Some(error) = self.force_error {
             return Err(error);

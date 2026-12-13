@@ -440,7 +440,7 @@ pub(crate) fn decode_columns(
 
 /// Records every spelled kind seen with a present token word in `tree` into `seen_spelled`.
 pub(crate) fn record_spelled_kinds(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     words: &[Symbol],
     kinds: &[NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
@@ -461,7 +461,7 @@ pub(crate) fn record_spelled_kinds(
 
 /// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` was observed in `seen_spelled`.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl Instruments>,
     seen_spelled: &BTreeSet<String>,
 ) -> Result<(), String> {
     let walk = linked.walk();
@@ -485,3 +485,5 @@ pub(crate) fn verify_spelled_kind_coverage(
     }
     Ok(())
 }
+
+ryo_replay::provider_fixture!(ryo_html::linked);

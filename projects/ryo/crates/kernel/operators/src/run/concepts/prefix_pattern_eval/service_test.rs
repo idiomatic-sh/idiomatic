@@ -16,7 +16,8 @@ use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
 use ryo_table::{CellWord, Count, Offset, Position};
-use ryo_tree::{FileTree, Presence, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_tree::{Presence, TreeWrite as _};
 
 fn build_parent_child_pattern() -> TreePattern {
     TreePattern {
@@ -80,7 +81,7 @@ fn build_parent_child_pattern() -> TreePattern {
 #[test]
 fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     let source = b"fn x".to_vec();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(1_u16.into(), 0_u16.into(), Offset::from(0));

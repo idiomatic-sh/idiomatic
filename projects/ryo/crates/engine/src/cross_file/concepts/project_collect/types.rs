@@ -106,7 +106,7 @@ pub(crate) struct ProjectRowCollector {
 }
 
 /// Inputs describing one closed project population collection or cache lookup.
-pub(crate) struct ClosedCollectRequest<'a, S, O>
+pub(crate) struct ClosedCollectRequest<'a, S, O, I>
 where
     S: Tables,
 {
@@ -115,7 +115,7 @@ where
     /// Independent read outcome for each full inventory slot.
     pub inventory_files: &'a [RequestFile<'a>],
     /// Coordinator-joined handovers holding per-file notes and manifests.
-    pub joined: &'a JoinedHandovers<S>,
+    pub joined: &'a JoinedHandovers<S, I>,
     /// Requested project-scope catalog relations.
     pub wanted: &'a [Relation],
 }

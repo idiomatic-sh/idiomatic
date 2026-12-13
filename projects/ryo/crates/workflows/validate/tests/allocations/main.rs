@@ -102,11 +102,12 @@ impl LowerEnv for AllocLowerEnv {
 struct AllocLanguage(KindVocabularies);
 
 impl LanguagePort for AllocLanguage {
+    type Instruments = AllocOff;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
 

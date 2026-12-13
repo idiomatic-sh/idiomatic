@@ -66,3 +66,9 @@ operation = "fill.defines"
 point = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 16
+counts = {}

@@ -8,7 +8,7 @@ use crate::domain::model::service::ModelService;
 use ryo_language::{Integer, Offset, Position, TreeRead as _};
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 /// One-based line and zero-based byte column for a source offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => ryo_language::SourceLocation, walk(TypeScriptWalk) |file, _words, rows, kit| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, walk(TypeScriptWalk<I>) |file, _words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let bytes = <&[u8]>::from(file.source);

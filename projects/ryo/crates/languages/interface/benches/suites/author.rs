@@ -15,6 +15,7 @@ use ryo_language::{
     SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
     WrittenTarget,
 };
+use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
@@ -572,24 +573,25 @@ use ryo_symbols::{Dictionary, FrozenDictionary};
 pub(crate) struct DiagnosticsReplay;
 impl ReplayCase<RecordingKit> for DiagnosticsReplay {
     const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
-    type Prepared = (FileTree, FileId, Dictionary, DiagnosticBatch, ComponentKit);
-    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary);
+    type Prepared = (
+        FileTree<ComponentKit>,
+        FileId,
+        Dictionary<ComponentKit>,
+        DiagnosticBatch,
+        ComponentKit,
+    );
+    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary<ComponentKit>);
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
-        let (tree, id, expected) = crate::connection_fake::diagnostic_input(capture)?;
-        let words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let kit = kit.at_point("language.diagnostics.rows");
+        let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
+        let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
         Ok(Preparation {
-            prepared: (
-                tree,
-                id,
-                words,
-                DiagnosticBatch::default(),
-                kit.at_point("language.diagnostics.rows"),
-            ),
+            prepared: (tree, id, words, DiagnosticBatch::default(), kit),
             expected,
         })
     }

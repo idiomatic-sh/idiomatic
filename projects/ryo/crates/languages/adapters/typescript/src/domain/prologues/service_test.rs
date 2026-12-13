@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
-use ryo_language::{FrozenDictionary, layer};
+use ryo_language::FrozenDictionary;
 
 type Input = ();
 type Value = String;
@@ -20,7 +20,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): ()) -> String {
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &FrozenDictionary::default(),
+    );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     let sym = ProloguesService::new(&crate::fixtures::contract::QuietKit).argument(&mut sink);

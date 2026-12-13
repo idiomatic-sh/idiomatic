@@ -20,6 +20,8 @@ use crate::author::{
     concepts::diagnostics::types::SyntaxCompleteness,
     types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage},
 };
+use crate::{Dictionaries as _, DictionaryFactory};
+use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
@@ -36,8 +38,8 @@ use ryo_table::{
     RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns as _, Tables as _,
 };
 use ryo_tree::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, TreeImpact,
-    TreeWrite as _, tree_write,
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact, TreeWrite as _,
+    tree_write,
 };
 use std::sync::{
     Arc,
@@ -117,14 +119,14 @@ compact_methods! {
     }
     fn fixed_setup(items: &[&'static str]) -> (FixedNames, FrozenDictionary) {
         let names = FixedNames(items.iter().map(|&text| NameText::from(text)).collect());
-        let mut base = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut base = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let _empty = base.intern(TextBytes::from(&b""[..]));
         for &entry in &names.0 { let _id = base.intern(TextBytes::from(<&str>::from(entry).as_bytes())); }
         (names, ryo_symbols::intern::service::freeze(base))
     }
     fn verify_fixed_in_own_words() {
         let (names, frozen) = fixed_setup(&["next-token", "other"]);
-        let mut words = ryo_symbols::intern::service::layer(&frozen);
+        let mut words = DictionaryFactory::new(Off).layer(&frozen);
         let first = ConnectionService.fixed(&names, FixedWord::from(0_u32));
         assert_eq!(first, TextId::from(1_u32), "first fixed word is place 1");
         assert_eq!(words.intern(TextBytes::from(&b"next-token"[..])), first, "interning matches fixed id");
@@ -133,13 +135,13 @@ compact_methods! {
     }
     fn verify_fixed_after_empty() {
         let (names, frozen) = fixed_setup(&["alpha", "beta", "gamma"]);
-        let mut words = ryo_symbols::intern::service::layer(&frozen);
+        let mut words = DictionaryFactory::new(Off).layer(&frozen);
         assert_eq!(words.intern(TextBytes::from(&b""[..])), TextId::from(0_u32), "empty at 0");
         for place in 0_u32..3_u32 { assert_eq!(ConnectionService.fixed(&names, FixedWord::from(place)), TextId::from(place + 1_u32), "place + 1"); }
     }
     fn verify_fixed_same_cell_every_file() {
         let (names, frozen) = fixed_setup(&["next-token", "tail"]);
-        let (mut file_a, mut file_b) = (ryo_symbols::intern::service::layer(&frozen), ryo_symbols::intern::service::layer(&frozen));
+        let (mut file_a, mut file_b) = (DictionaryFactory::new(Off).layer(&frozen), DictionaryFactory::new(Off).layer(&frozen));
         let (_a, _b) = (file_a.intern(TextBytes::from(&b"only-in-a"[..])), file_b.intern(TextBytes::from(&b"only-in-b"[..])));
         let (expected, tail) = (ConnectionService.fixed(&names, FixedWord::from(1_u32)), TextBytes::from(&b"tail"[..]));
         assert_eq!((file_a.intern(tail), file_b.intern(tail)), (expected, expected), "same fixed cell in every file");
@@ -149,7 +151,7 @@ compact_methods! {
     }
     fn verify_fixed_interns_to_text() {
         let (names, frozen) = fixed_setup(&["first", "second"]);
-        let mut words = ryo_symbols::intern::service::layer(&frozen);
+        let mut words = DictionaryFactory::new(Off).layer(&frozen);
         for (idx, &entry) in names.0.iter().enumerate() {
             let fixed_id = ConnectionService.fixed(&names, FixedWord::from(u32::try_from(idx).unwrap_or(0_u32)));
             let bytes = TextBytes::from(<&str>::from(entry).as_bytes());
@@ -157,7 +159,7 @@ compact_methods! {
         }
     }
     fn verify_syntax_error_rows() {
-        let mut tree = FileTree::default();
+        let mut tree = FileTreeFactory::new(Off).empty();
         let mut writer = tree_write::service::writer(&mut tree, Count::from(2_usize));
         writer.enter_node(KindBits::from(1_u16), ryo_tree::NO_FIELD, Offset::from(0_u32));
         let meta = DiagnosticMetadata { phase: DiagnosticPhase::Validation, impact: TreeImpact::Preserved, code: DiagnosticCode::from("E001") };
@@ -165,7 +167,7 @@ compact_methods! {
         writer.diagnose_with_metadata(start, end, NameText::from("bad token"), meta);
         writer.leave_node(end);
         let finished = tree_write::service::finished(&mut writer);
-        let (mut words, mut kept) = (ryo_symbols::intern::service::layer(&FrozenDictionary::default()), KeptDiagnostics::default());
+        let (mut words, mut kept) = (DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), KeptDiagnostics::default());
         ConnectionService.syntax_error_rows(finished, FileId::from(3_u32), &mut words, &mut kept);
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
@@ -176,8 +178,8 @@ compact_methods! {
         }
     }
     fn verify_render_outcomes() {
-        let (mut state, mut words, context) = (MockState::new(0_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
+        let (mut state, mut words, context) = (MockState::new(0_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
+        let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
         assert!(matches!(render(1_u32), Ok(RenderOutcome::NotApplicable)), "na");
@@ -190,8 +192,8 @@ compact_methods! {
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()));
-        let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
+        let (mut state, mut words) = (MockState::new(7_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()));
+        let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
         for demand in demands {
             probe.reset();
             let mut sink = store.write_filled(&prepared);
@@ -212,9 +214,9 @@ compact_methods! {
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::intern::service::layer(&FrozenDictionary::default()));
         let kit = instrumentation::recording::Recorder::default();
-        let mut source = ConnectionService.file_source::<MockWalk, _>(&mut state, &kit);
+        let (mut state, mut words) = (MockState::new(4_u32), DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default()));
+        let mut source = ConnectionService.file_source::<MockWalk<_>, _>(&mut state, &kit);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(rel, demand, &mut words, &mut sink);
@@ -256,9 +258,9 @@ compact_methods! {
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
         let mut state = MockState::new(2_u32);
-        let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut named_words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let mut run_named = |mock: &mut MockState| {
-            let mut source = ConnectionService.file_source::<MockWalk, Off>(mock, &Off);
+            let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(mock, &Off);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
             source.named(req, &mut [&mut sink_a, &mut sink_b])
@@ -271,21 +273,22 @@ compact_methods! {
         probe.reset();
         let kit = instrumentation::recording::Recorder::default();
         let mut file = ();
-        let mut unsupported = ConnectionService.file_source::<UnrenderedWalk, _>(&mut file, &kit);
+        let mut unsupported_words=DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+        let mut unsupported = ConnectionService.file_source::<UnrenderedWalk<_>, _>(&mut file, &kit);
         let mut sink = store.write_filled(&prepared);
-        let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
+        let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut unsupported_words };
         assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
         assert_eq!(probe.counts(), (0, 0), "unsupported requests leave sinks untouched");
         let snapshot = kit.snapshot().expect("named dispatch completed");
         let point = &snapshot.threads[&std::thread::current().id()].points["language.named"];
         assert_eq!(point.calls, 1);
         assert_eq!(point.counts["relations"], 2);
-        let empty = NamedRequest { relations: &[], words: &mut named_words };
+        let empty = NamedRequest { relations: &[], words: &mut unsupported_words };
         assert_eq!(unsupported.named(empty, &mut []), Vec::new());
     }
 }
 
-struct MockWalk;
+struct MockWalk<I>(std::marker::PhantomData<I>);
 struct MockState {
     file: FileId,
     short_named: bool,
@@ -299,7 +302,7 @@ impl MockState {
 
 struct TokenLinkFill<I>(std::marker::PhantomData<I>);
 crate::fills! {
-    TokenLinkFill<I> => TokenLink, walk(MockWalk) |file, _words, rows| {
+    TokenLinkFill<I> => TokenLink, walk(MockWalk<I>) |file, _words, rows| {
         for index in 0_u32..3_u32 { rows.write(link_row(file.file, index)); }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
@@ -318,13 +321,13 @@ macro_rules! no_fillers_except_token_link_group {
     };
 }
 
-impl SyntaxRenderer<MockWalk> for MockWalk {
+impl<I: Instruments> SyntaxRenderer<MockWalk<I>> for MockWalk<I> {
     const SUPPORT: RenderSupport = RenderSupport::Supported;
 
     fn render(
         file: &mut MockState,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         file.seen_renders.push(request.node);
         match u32::from(request.node) {
@@ -338,7 +341,8 @@ impl SyntaxRenderer<MockWalk> for MockWalk {
     }
 }
 
-impl Fillers for MockWalk {
+impl<I: Instruments> Fillers for MockWalk<I> {
+    type Instruments = I;
     type File<'f> = MockState;
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
@@ -381,8 +385,8 @@ impl Fillers for MockWalk {
     }
 
     compact_methods! {
-        fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<TokenLinkFill<Off>>(instruments, file, words, demand, rows)
+        fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<I>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ConnectionService.filled_keyed::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -456,9 +460,10 @@ fn file_source_forwards_render_outcomes() {
     verify_render_outcomes();
 }
 
-struct UnrenderedWalk;
+struct UnrenderedWalk<I>(std::marker::PhantomData<I>);
 
-impl Fillers for UnrenderedWalk {
+impl<I: Instruments> Fillers for UnrenderedWalk<I> {
+    type Instruments = I;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
@@ -486,8 +491,8 @@ impl Fillers for UnrenderedWalk {
 #[test]
 fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut source = ConnectionService.file_source::<UnrenderedWalk, Off>(&mut state, &Off);
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut source = ConnectionService.file_source::<UnrenderedWalk<_>, Off>(&mut state, &Off);
     let context = RenderContext::from("expr".to_owned());
     let outcome = source
         .render(
@@ -511,7 +516,7 @@ fn a_named_relation_writes_its_declared_columns_in_order() {
 
 #[test]
 fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(1_usize));
     writer.enter_node(
         KindBits::from(1_u16),
@@ -523,11 +528,11 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let bytes = ByteSlice::from(&b"hello"[..]);
     let mut output = Bytes::from(b"kept:".to_vec());
     let mut empty = ();
-    let mut absent = ConnectionService.file_source::<UnrenderedWalk, Off>(&mut empty, &Off);
+    let mut absent = ConnectionService.file_source::<UnrenderedWalk<_>, Off>(&mut empty, &Off);
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
-    let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
+    let mut source = ConnectionService.file_source::<MockWalk<_>, Off>(&mut state, &Off);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }

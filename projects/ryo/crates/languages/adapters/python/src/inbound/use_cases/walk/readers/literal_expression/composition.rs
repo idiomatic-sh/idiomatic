@@ -50,7 +50,7 @@ where
     /// Evaluates whether the string literal at `node` parses as a Python type annotation expression.
     fn parsed_as_annotation(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<ryo_language::Position>,
         carrier: &mut TextBuffer,
@@ -99,7 +99,7 @@ where
     pub(crate) fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::LiteralExpressionParseRow>,
     ) {
         let syntax = file.syntax;

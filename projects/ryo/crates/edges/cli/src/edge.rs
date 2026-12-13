@@ -21,35 +21,33 @@ pub(crate) struct Edge<I> {
     /// How many threads the machine can run at once, read once where the process starts.
     pub(crate) machine: WorkerCount,
     /// Paired language connections registered once at startup.
-    pub(crate) registered: Registered,
+    pub(crate) registered: Registered<I>,
     /// Injected instrumentation kit for the run.
     pub(crate) kit: I,
 }
 
-impl<I> Edge<I> {
+impl<I: instrumentation::Instruments> Edge<I> {
     /// Builds the command edge using the registered language set's declared skips.
     #[must_use = "pass Edge to the dispatched resource command"]
     pub(crate) fn new(
         start: RootPath,
         machine: WorkerCount,
-        registered: Registered,
+        registered: Registered<I>,
         // ignore: idiomatic.arch/no-dyn-trait - CLI Edge carries runtime-selected output Render adapter
         render: Box<dyn Render>,
-        kit: I,
     ) -> Self {
         let skipped: Vec<FilePath> = registered
-            .languages()
             .skipped()
-            .into_keys()
-            .map(|key| FilePath::from(String::from(<&'static str>::from(key))))
+            .into_iter()
+            .map(|key| FilePath::from(String::from(key)))
             .collect();
         Self {
             start,
             skipped: SkippedDirectories(skipped),
             render,
             machine,
+            kit: registered.kit.clone(),
             registered,
-            kit,
         }
     }
 }

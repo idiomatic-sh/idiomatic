@@ -132,12 +132,12 @@ fn assert_all_points_paired(events: &[Event]) {
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
 fn check_declined_walk_balanced<R>(
     reader: &mut R,
-    tree: &mut FileTree,
+    tree: &mut FileTree<PointLog>,
     symbols: &mut Symbols,
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader + ?Sized,
+    R: ryo_language::NumberedReader<Instruments = PointLog> + ?Sized,
 {
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -168,7 +168,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         ryo_rust::linked(log.clone()).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     // Project path lookup uses binary search. Walk files in the same sorted order.
     let sources: [(&str, &[u8]); 4] = [
@@ -333,7 +333,9 @@ fn check_writer_cases<const N: usize, const M: usize>(
             .open()
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    log.clone(),
+                )),
                 &mut Symbols::default(),
                 &mut |file, _| {
                     for ((relation, _, _), count) in writers.into_iter().zip(counts) {
@@ -548,7 +550,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
     let log = PointLog::default();
     let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     let mut expected = Vec::new();
     for (id, source, relation) in [

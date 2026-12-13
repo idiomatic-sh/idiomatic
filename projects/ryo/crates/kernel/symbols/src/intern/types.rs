@@ -6,9 +6,10 @@ use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 ///
 /// ```
 /// use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextBytes, TextLookup};
-/// use ryo_symbols::intern::service::{freeze, layer};
+/// use ryo_symbols::{Dictionaries as _, DictionaryFactory, freeze};
 ///
-/// let mut words = layer(&FrozenDictionary::default());
+/// let factory = DictionaryFactory::new(instrumentation::Off);
+/// let mut words = factory.layer(&FrozenDictionary::default());
 /// let name = TextBytes::from(&b"name"[..]);
 /// let id = words.intern(name);
 /// let base = freeze(words);
@@ -16,9 +17,9 @@ use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 /// assert_eq!(base.text(id), name);
 /// ```
 #[derive(Debug)]
-pub struct Dictionary<I = instrumentation::Off> {
-    /// Worker measurements, absent for layers opened without instrumentation.
-    pub(crate) instruments: Option<I>,
+pub struct Dictionary<I> {
+    /// Worker measurements selected by the dictionary factory.
+    pub(crate) instruments: I,
     /// File origin retained by clear.
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.

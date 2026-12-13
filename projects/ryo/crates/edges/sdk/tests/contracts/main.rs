@@ -24,7 +24,7 @@ use ryo::query::{
     cache, operator_word, query_module_catalog_try_new, query_module_source_try_new, report,
     with_modules,
 };
-use ryo_language::{LanguageBuild, LanguageRegistration as _, NumberedWalk};
+use ryo_language::LanguageBuild;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -253,7 +253,7 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     // Closed cross-file query with `cache::off()` uses the caller's pooled scheduler.
     let cf_scheduler = CountingScheduler::default();
     let cf_linter = Linter::new(
-        observing_demo_registrations().expect("observing demo"),
+        observing_demo_registrations(InstrumentsOff).expect("observing demo"),
         WorkerPool::over(cf_scheduler.clone(), WorkerCount::from(2_u32)),
         cache::off(),
     );
@@ -282,7 +282,7 @@ fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
     let disk_scheduler = CountingScheduler::default();
     let disk_store = dir.path().join(".ryo-disk-cache");
     let disk_linter = Linter::new(
-        observing_demo_registrations().expect("observing demo"),
+        observing_demo_registrations(InstrumentsOff).expect("observing demo"),
         WorkerPool::over(disk_scheduler.clone(), WorkerCount::from(2_u32)),
         cache::at(disk_store),
     );
@@ -318,10 +318,9 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
     let cold_kit = RecordingInstruments::default();
     let cold_tally = RecordingReport::default();
     let first = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(cold_kit.clone())).expect("demo"),
         WorkerPool::current_thread(cold_kit.clone()),
         cache::at_with(store_dir.clone(), cold_kit.clone()),
-        cold_kit.clone(),
         cold_tally.clone(),
     );
     let cold = first.lint(vec![req.clone()])[0]
@@ -350,10 +349,9 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
     let warm_kit = RecordingInstruments::default();
     let warm_tally = RecordingReport::default();
     let second = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(warm_kit.clone())).expect("demo"),
         WorkerPool::current_thread(warm_kit.clone()),
         cache::at_with(store_dir, warm_kit.clone()),
-        warm_kit.clone(),
         warm_tally.clone(),
     );
     let warm = second.lint(vec![req.clone()])[0]
@@ -445,18 +443,18 @@ fn assert_b1_create_delete_invalidation(
     }
     let linter = if use_disk_cache {
         Linter::instrumented(
-            observing_demo_registrations().map_err(|err| format!("observing demo: {err}"))?,
+            observing_demo_registrations(kit.clone())
+                .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
             cache::at_with(store_dir, kit.clone()),
-            kit.clone(),
             report::off(),
         )
     } else {
         Linter::instrumented(
-            observing_demo_registrations().map_err(|err| format!("observing demo: {err}"))?,
+            observing_demo_registrations(kit.clone())
+                .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
             cache::memory_with(kit.clone()),
-            kit.clone(),
             report::off(),
         )
     };
@@ -570,10 +568,9 @@ fn b1_reused_linter_invalidates_cache_on_entry_create_delete_and_file_edit() {
     // Content edit invalidation on reused Linter with `cache::memory_with`.
     let edit_kit = RecordingInstruments::default();
     let edit_linter = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(edit_kit.clone())).expect("demo"),
         WorkerPool::current_thread(edit_kit.clone()),
         cache::memory_with(edit_kit.clone()),
-        edit_kit.clone(),
         report::off(),
     );
     let fn_req = walked_request(
@@ -612,7 +609,6 @@ fn assert_single_crossing_canonical_aliases(
         demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
         cache::off(),
-        InstrumentsOff,
         same_root_tally.clone(),
     );
     let alias_batch = vec![
@@ -670,7 +666,6 @@ fn assert_single_crossing_given_batch(
         demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
         WorkerPool::current_thread(InstrumentsOff),
         cache::off(),
-        InstrumentsOff,
         given_tally.clone(),
     );
     let given_batch = vec![
@@ -751,10 +746,9 @@ fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canon
     let kit = RecordingInstruments::default();
     let tally = RecordingReport::default();
     let linter = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(kit.clone())).expect("demo"),
         WorkerPool::current_thread(kit.clone()),
         cache::memory_with(kit.clone()),
-        kit.clone(),
         tally.clone(),
     );
     let id = rule_id("fns").expect("rule id");
@@ -903,13 +897,13 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
     fs::write(dir.path().join("gamma.beta"), "beta_from_beta").expect("write beta");
     fs::write(dir.path().join("readme.txt"), "unclaimed text").expect("write txt");
 
-    let mut langs = multi_language_registrations::<InstrumentsOff>().expect("two languages");
+    let mut langs = multi_language_registrations().expect("two languages");
     // Duplicate language name must be refused cleanly.
-    let dup = langs.register(
+    let dup = langs.register_walk(
         LanguageName::from(String::from("demo")),
         LanguageBuild::from(String::from("0.2.0")),
-        NumberedWalk::new(DemoWalk::default(), InstrumentsOff).expect("walk"),
-        fixtures::NoopProjectEngine,
+        |_| DemoWalk::default(),
+        |_| fixtures::NoopProjectEngine,
     );
     assert!(matches!(
         dup,
@@ -973,6 +967,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
     let shared_store = dir.path().join("shared-cache");
     let linter_v1 = Linter::new(
         demo_registrations(DemoWalk {
+            kit: InstrumentsOff,
             config: b"demo-v1",
             include_plain: false,
             uses_project: false,
@@ -983,6 +978,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
     );
     let linter_v2 = Linter::new(
         demo_registrations(DemoWalk {
+            kit: InstrumentsOff,
             config: b"demo-v2",
             include_plain: true,
             uses_project: false,
@@ -1019,10 +1015,9 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     let kit = RecordingInstruments::default();
     let session = report::check_session_line_with(kit.clone());
     let linter = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(kit.clone())).expect("demo"),
         WorkerPool::current_thread(kit.clone()),
         cache::memory_with(kit.clone()),
-        kit,
         session.clone(),
     );
     let mut req = walked_request(
@@ -1045,10 +1040,9 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
 
     let event_kit = RecordingInstruments::default();
     let events_linter = Linter::instrumented(
-        demo_registrations(DemoWalk::default()).expect("demo"),
+        demo_registrations(DemoWalk::new(event_kit.clone())).expect("demo"),
         WorkerPool::current_thread(event_kit.clone()),
         cache::off(),
-        event_kit.clone(),
         report::node_counters_event_with(event_kit.clone()),
     );
     let _events_report = events_linter.lint(vec![req])[0]
@@ -1188,7 +1182,7 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
 
     // Cross-file project query through `Runner::run`!
     let cf_runner = Runner::new(
-        observing_demo_registrations::<InstrumentsOff>().expect("observing"),
+        observing_demo_registrations(InstrumentsOff).expect("observing"),
         pool.clone(),
         MemoryBudget::Unbounded,
     );
@@ -1229,7 +1223,7 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
 #[test]
 fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     let kit = RecordingInstruments::default();
-    let languages = demo_registrations::<RecordingInstruments>(DemoWalk::default()).expect("demo");
+    let languages = demo_registrations(DemoWalk::new(kit.clone())).expect("demo");
     let examples = [
         "let s = select id, file, span from \"syntax-tree\";\nemit s subject \"file\" key(\"span\");",
         "let s = select id, file, span from \"syntax-tree\";\nlet p = project(from=s, columns=[\"file\", \"span\"]);\nemit p subject \"file\" key(\"span\");",
@@ -1251,7 +1245,7 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     ];
     assert_eq!(examples.len(), 17_usize);
 
-    let inst_validator = Validator::instrumented(languages.clone(), kit);
+    let inst_validator = Validator::instrumented(languages.clone());
     for (idx, text) in examples.iter().enumerate() {
         let report = inst_validator
             .validate(ValidateRequest {
@@ -1493,7 +1487,7 @@ fn multi_rule_pack_project_rule_after_file_rules_avoids_missing_input() {
         },
     );
 
-    let registrations = observing_demo_registrations().expect("observing demo");
+    let registrations = observing_demo_registrations(InstrumentsOff).expect("observing demo");
     let linter = Linter::new(
         registrations,
         WorkerPool::current_thread(InstrumentsOff),
@@ -1766,7 +1760,7 @@ fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_fi
     ];
     let instruments = RecordingInstruments::default();
     let linter = Linter::new(
-        module_id_demo_registrations().expect("module_id demo registrations"),
+        module_id_demo_registrations(InstrumentsOff).expect("module_id demo registrations"),
         WorkerPool::current_thread(instruments.clone()),
         cache::off(),
     );

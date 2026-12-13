@@ -33,8 +33,7 @@ use ryo_table::{
     StoreFactory as _, StoredRead as _, TableWrite as _, WorkerShare,
 };
 use ryo_tree::{
-    FileTree, Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, Presence,
-    TreeWrite as _,
+    Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, Presence, TreeWrite as _,
 };
 use std::collections::BTreeMap;
 
@@ -76,7 +75,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         CellWord::from(0_u64),
     ]);
     let table = writer.finish();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
@@ -152,7 +151,10 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
     );
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
 
     let file = FileId::from(4_u32);
@@ -221,7 +223,10 @@ fn prepare_antijoin_plan() -> (PreparedProgram, PlanNodeId) {
     );
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, anti)
 }
@@ -268,9 +273,12 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     };
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let mut worker_group = GroupWorkerState::<TestStore> {
+    let mut worker_group = GroupWorkerState::<TestStore, Off> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
-        dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        dictionary: ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
@@ -309,7 +317,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         },
     ];
     let hosted = BTreeMap::new();
-    let tree = FileTree::default();
+    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let lang = LanguageName::from("test".to_owned());
     let paths = [SourcePath::from("a.src")];
     let eval_ctx = NodeEvalContext {
@@ -339,7 +347,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let runner = RunService::new(kernels, StopsService::new(Off), Off);
     let eval_svc = RuleEvalService::new(runner, OperatorCatalogService::new(Off), Off);
-    let mut lent: Option<LentFile<'_, NoFactSource>> = None;
+    let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
 
     // 1) Complete right input: Antijoin produces 1 row.
     let mut no_partials = Vec::new();

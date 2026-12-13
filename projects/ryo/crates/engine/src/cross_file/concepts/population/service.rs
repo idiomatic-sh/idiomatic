@@ -3,6 +3,7 @@
 //! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
 //! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
 
+use super::interface::{BuildPopulation, PopulationFactory};
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
     PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
@@ -40,9 +41,6 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::cells::interface::ProjectRows as _;
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::service::TypedBatchProjector;
 use ryo_relations::{
     Catalog, Description, FileId, NameRef, Relation, RelationLookup, RelationNotes, RowScope,
 };
@@ -150,7 +148,7 @@ where
     }
 }
 
-impl VisitContext {
+impl<I: Instruments> VisitContext<I> {
     /// Borrows this visit context as a zero-clone [`ProjectRequest`] paired with `observed`.
     pub(crate) fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
         ProjectRequest {
@@ -167,11 +165,12 @@ impl VisitContext {
     }
 }
 
-impl<K, I, Sym> ProjectPopulation<K, I, Sym>
+impl<K, I, Sym, P> ProjectPopulation<K, I, Sym, P>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file
     /// run (`WholeProject`).
@@ -190,9 +189,9 @@ where
     /// Returns [`FileRefusal::Project`] on missing inventory path, receipt mismatch, or engine error.
     pub(crate) fn read_visit_tables<O, W>(
         &self,
-        visit: &VisitContext,
+        visit: &VisitContext<I>,
         req: &VisitReadRequest<'_, O>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         fills: &mut [W],
         result: &mut ProjectFileRead,
     ) -> Result<Count, FileRefusal>
@@ -297,9 +296,56 @@ fn fill_empty_visits<W>(
     }
 }
 
+/// Creates the project population builder selected by the composing edge.
+pub struct ProjectPopulationFactory<B>(core::marker::PhantomData<fn() -> B>);
+
+impl<B> fmt::Debug for ProjectPopulationFactory<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(stringify!(ProjectPopulationFactory))
+    }
+}
+
+impl<B> Default for ProjectPopulationFactory<B> {
+    fn default() -> Self {
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl<B, SharedParts> PopulationFactory<SharedParts> for ProjectPopulationFactory<B>
+where
+    B: BuildPopulation + From<SharedParts>,
+{
+    type Builder = B;
+
+    fn create(self, inputs: SharedParts) -> Self::Builder {
+        B::from(inputs)
+    }
+}
+
+/// Collaborators shared between project population and cross-file collection.
+#[derive(Debug)]
+pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+    /// Language provider for project facts.
+    pub language: Arc<L>,
+    /// Worker table factory.
+    pub stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub catalog: Arc<Cat>,
+    /// Relation metadata for project notes.
+    pub description: Desc,
+    /// Language symbol decoder.
+    pub symbols: Arc<Sym>,
+    /// Typed row projector.
+    pub projector: P,
+    /// Measurement adapter for the run.
+    pub instruments: I,
+    /// Factory for worker dictionaries.
+    pub dictionaries: D,
+}
+
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
-pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
+pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Shared table store factory.
@@ -313,37 +359,62 @@ pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
     /// Relation description metadata (`needs_notes`).
     description: Desc,
     /// Project typed rows into the existing staging buffers.
-    projector: TypedBatchProjector<RowEncoder<I>, I>,
+    projector: P,
     /// Measuring adapter.
     instruments: I,
+    /// Creates worker dictionaries from frozen words.
+    dictionaries: D,
 }
 
-impl<L, F, Cat, Desc, Sym, I> fmt::Debug for ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
+impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I> ProjectPopulationService<L, F, Cat, Desc, Sym, I>
+impl<L, F, Cat, Desc, Sym, I, P, D> From<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
-    L: LanguagePort,
+    L: LanguagePort<Instruments = I>,
     F: StoreFactory,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments + Clone,
 {
-    /// Constructs a per-file project population service owning its collaborators.
-    pub(crate) fn new(
-        language: Arc<L>,
-        stores: Arc<F>,
-        catalog: Arc<Cat>,
-        description: Desc,
-        symbols: Arc<Sym>,
-        projector: TypedBatchProjector<RowEncoder<I>, I>,
-        instruments: I,
-    ) -> Self {
+    fn from(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
+        Self::new(inputs)
+    }
+}
+
+impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+where
+    L: LanguagePort<Instruments = I>,
+    F: StoreFactory,
+    Cat: Catalog,
+    Desc: Description,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments + Clone,
+{
+    /// Shares the coordinator's inputs and binds the project writer once.
+    pub(super) fn new(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
+        let PopulationParts {
+            language,
+            stores,
+            catalog,
+            description,
+            symbols,
+            projector,
+            instruments,
+            dictionaries,
+        } = inputs;
         let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
         Self {
             language,
@@ -354,94 +425,7 @@ where
             description,
             projector,
             instruments,
-        }
-    }
-
-    /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
-    pub(crate) fn build_project_population<O>(
-        &self,
-        programs: &Programs,
-        selected: &[RuleOrdinal],
-        inputs: &ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym>
-    where
-        O: FileProject,
-    {
-        let start = self
-            .instruments
-            .enter(CrossFilePoint::ProjectPopulation.into());
-        let rule_rels = self.selected_project_relations(programs, selected);
-        let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
-
-        let catalog_snapshot = self.snapshot_catalog();
-        if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
-            for item in &rule_rels {
-                let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
-            }
-            self.instruments.leave(start, &[]);
-            return ProjectPopulation {
-                reach,
-                parts: FxHashMap::default(),
-                words: FrozenDictionary::default(),
-                visit: None,
-                catalog: catalog_snapshot,
-                symbols: Arc::clone(&self.symbols),
-                projector: self.projector.clone(),
-                instruments: self.instruments.clone(),
-            };
-        }
-
-        let mut store = self.stores.worker(WorkerShare(Count::from(1_usize)));
-        let mut build = PopulationBuild {
-            words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-            parts: FxHashMap::default(),
-            visit_relations: Vec::new(),
-        };
-        let mut set_outcomes: Vec<(Vec<Relation>, ProjectReach)> = Vec::new();
-
-        for item in rule_rels {
-            let ordinal = item.rule;
-            let rels = item.relations;
-            if rels.is_empty() {
-                let _prev = reach.insert(ordinal, ProjectReach::PerFile);
-                continue;
-            }
-            if let Some((_, cached)) = set_outcomes.iter().find(|(set, _)| set == &rels) {
-                let _prev = reach.insert(ordinal, *cached);
-                continue;
-            }
-            let verdict = self.evaluate_relation_set(&mut store, inputs, &rels, &mut build);
-            let _prev = reach.insert(ordinal, verdict);
-            set_outcomes.push((rels, verdict));
-        }
-
-        let visit = if build.visit_relations.is_empty() {
-            None
-        } else {
-            self.probe_visit_context(inputs, &build.visit_relations)
-        };
-        let frozen_words = ryo_symbols::intern::service::freeze(build.words);
-        let per_file_count = reach
-            .values()
-            .filter(|&&verdict| verdict == ProjectReach::PerFile)
-            .count();
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsOut.into(),
-                value: CountAmount::from(u64::try_from(per_file_count).unwrap_or(u64::MAX)),
-            }],
-        );
-
-        ProjectPopulation {
-            reach,
-            parts: build.parts,
-            words: frozen_words,
-            visit,
-            catalog: catalog_snapshot,
-            symbols: Arc::clone(&self.symbols),
-            projector: self.projector.clone(),
-            instruments: self.instruments.clone(),
+            dictionaries,
         }
     }
 
@@ -483,47 +467,13 @@ where
         out
     }
 
-    /// Returns `Presence::Present` iff `inventory` and `in_visit` are non-empty, at least one
-    /// linked language resolves an `in_visit` relation per-file, and every language declaring
-    /// `Coverage::Answers` for any `in_visit` relation also resolves that relation per-file.
-    pub(super) fn supports_in_visit(
-        &self,
-        inventory: &[FilePath],
-        in_visit: &[Relation],
-    ) -> Presence {
-        if inventory.is_empty() || in_visit.is_empty() {
-            return Presence::Absent;
-        }
-        let connections = self.language.connections();
-        let mut any_per_file = false;
-        for &rel in in_visit {
-            for conn in connections {
-                let engine = conn.project();
-                let serves_per_file = engine.per_file_support() == PerFileSupport::Supported
-                    && engine.per_file_relations().contains(&rel);
-                if serves_per_file {
-                    any_per_file = true;
-                } else if engine.coverage(rel) == Coverage::Answers {
-                    return Presence::Absent;
-                } else {
-                    // Language does not answer `rel`; skip it.
-                }
-            }
-        }
-        if any_per_file {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
-
     /// Builds a [`VisitContext`] when linked languages statically support per-file resolution for
     /// all `in_visit` relations.
     fn probe_visit_context<O>(
         &self,
         inputs: &ProjectInputs<'_, O>,
         in_visit: &[Relation],
-    ) -> Option<VisitContext> {
+    ) -> Option<VisitContext<I>> {
         if self.supports_in_visit(inputs.inventory, in_visit) == Presence::Absent {
             return None;
         }
@@ -692,7 +642,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         kept: &[Relation],
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Option<Vec<RelationFileSlice<S::Packed>>>
     where
         S: Tables,
@@ -721,7 +671,7 @@ where
         let mut partials = Vec::new();
         if self
             .writers
-            .drain_into_writers::<S>(
+            .drain_into_writers::<S, I>(
                 collector,
                 &symbols,
                 &all_paths,
@@ -762,7 +712,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         rels: &[Relation],
-        build: &mut PopulationBuild<S::Packed>,
+        build: &mut PopulationBuild<S::Packed, I>,
     ) -> ProjectReach
     where
         S: Tables,
@@ -826,11 +776,146 @@ where
     }
 }
 
-impl<K, I, Sym> ProjectTables for ProjectPopulation<K, I, Sym>
+impl<L, F, Cat, Desc, Sym, I, P, D> BuildPopulation
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+where
+    L: LanguagePort<Instruments = I>,
+    F: StoreFactory,
+    Cat: Catalog,
+    Desc: Description,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments + Clone,
+{
+    type Instruments = I;
+    type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P>;
+
+    /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
+    fn build_project_population<O>(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: &ProjectInputs<'_, O>,
+    ) -> Self::Population
+    where
+        O: FileProject,
+    {
+        let start = self
+            .instruments
+            .enter(CrossFilePoint::ProjectPopulation.into());
+        let rule_rels = self.selected_project_relations(programs, selected);
+        let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
+
+        let catalog_snapshot = self.snapshot_catalog();
+        if matches!(inputs.root_check, ProjectRoot::Refused(_)) {
+            for item in &rule_rels {
+                let _prev = reach.insert(item.rule, ProjectReach::WholeProject);
+            }
+            self.instruments.leave(start, &[]);
+            return ProjectPopulation {
+                reach,
+                parts: FxHashMap::default(),
+                words: FrozenDictionary::default(),
+                visit: None,
+                catalog: catalog_snapshot,
+                symbols: Arc::clone(&self.symbols),
+                projector: self.projector.clone(),
+                instruments: self.instruments.clone(),
+            };
+        }
+
+        let mut store = self.stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut build = PopulationBuild {
+            words: self.dictionaries.layer(&FrozenDictionary::default()),
+            parts: FxHashMap::default(),
+            visit_relations: Vec::new(),
+        };
+        let mut set_outcomes: Vec<(Vec<Relation>, ProjectReach)> = Vec::new();
+
+        for item in rule_rels {
+            let ordinal = item.rule;
+            let rels = item.relations;
+            if rels.is_empty() {
+                let _prev = reach.insert(ordinal, ProjectReach::PerFile);
+                continue;
+            }
+            if let Some((_, cached)) = set_outcomes.iter().find(|(set, _)| set == &rels) {
+                let _prev = reach.insert(ordinal, *cached);
+                continue;
+            }
+            let verdict = self.evaluate_relation_set(&mut store, inputs, &rels, &mut build);
+            let _prev = reach.insert(ordinal, verdict);
+            set_outcomes.push((rels, verdict));
+        }
+
+        let visit = if build.visit_relations.is_empty() {
+            None
+        } else {
+            self.probe_visit_context(inputs, &build.visit_relations)
+        };
+        let frozen_words = ryo_symbols::intern::service::freeze(build.words);
+        let per_file_count = reach
+            .values()
+            .filter(|&&verdict| verdict == ProjectReach::PerFile)
+            .count();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(u64::try_from(per_file_count).unwrap_or(u64::MAX)),
+            }],
+        );
+
+        ProjectPopulation {
+            reach,
+            parts: build.parts,
+            words: frozen_words,
+            visit,
+            catalog: catalog_snapshot,
+            symbols: Arc::clone(&self.symbols),
+            projector: self.projector.clone(),
+            instruments: self.instruments.clone(),
+        }
+    }
+
+    /// Returns `Presence::Present` iff `inventory` and `in_visit` are non-empty, at least one
+    /// linked language resolves an `in_visit` relation per-file, and every language declaring
+    /// `Coverage::Answers` for any `in_visit` relation also resolves that relation per-file.
+    fn supports_in_visit(&self, inventory: &[FilePath], in_visit: &[Relation]) -> Presence {
+        if inventory.is_empty() || in_visit.is_empty() {
+            return Presence::Absent;
+        }
+        let connections = self.language.connections();
+        let mut any_per_file = false;
+        for &rel in in_visit {
+            for conn in connections {
+                let engine = conn.project();
+                let serves_per_file = engine.per_file_support() == PerFileSupport::Supported
+                    && engine.per_file_relations().contains(&rel);
+                if serves_per_file {
+                    any_per_file = true;
+                } else if engine.coverage(rel) == Coverage::Answers {
+                    return Presence::Absent;
+                } else {
+                    // Language does not answer `rel`; skip it.
+                }
+            }
+        }
+        if any_per_file {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+}
+
+impl<K, I, Sym, P> ProjectTables<I> for ProjectPopulation<K, I, Sym, P>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     fn reads_in_visit(&self) -> NoteRequest {
         if self.visit.is_some() {
@@ -845,7 +930,7 @@ where
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -865,7 +950,7 @@ where
 
     fn file_tables<O, W>(
         &self,
-        request: FileTablesRequest<'_, O, W>,
+        request: FileTablesRequest<'_, O, W, I>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,

@@ -4,7 +4,7 @@
 use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
+    ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId,
     LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
     VisitRequest, WalkRequest, WordRequest,
 };
@@ -30,7 +30,7 @@ pub(super) fn generated_module(count: usize) -> String {
 /// Walks `source` filling every non-tree answered catalog relation and returns
 /// `(element_count, per_relation_rows)`.
 fn walk_all_rows(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<QuietKit>,
     source: &str,
 ) -> Result<(usize, BTreeMap<Relation, usize>), String> {
     let walk = linked.walk();
@@ -50,7 +50,7 @@ fn walk_all_rows(
         })
         .collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {

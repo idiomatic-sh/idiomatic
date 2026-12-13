@@ -38,7 +38,10 @@ use ryo_language::{
 use std::fmt::Write as _;
 
 /// The class a node was found to have.
-fn class_of(build: &ShapeBuild<'_>, id: Position) -> Option<Position> {
+fn class_of(
+    build: &ShapeBuild<'_, impl ryo_language::Instruments>,
+    id: Position,
+) -> Option<Position> {
     build
         .index
         .classes
@@ -48,7 +51,11 @@ fn class_of(build: &ShapeBuild<'_>, id: Position) -> Option<Position> {
 }
 
 /// Appends a property of the node whose value is one of the language's fixed words.
-fn property(build: &mut ShapeBuild<'_>, named: PropertyId, value: NameText<'_>) {
+fn property(
+    build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+    named: PropertyId,
+    value: NameText<'_>,
+) {
     let text = NodeService.word(build.words, value);
     let _room = KeysService.push_key_word(
         &mut build.index.index,
@@ -60,7 +67,11 @@ fn property(build: &mut ShapeBuild<'_>, named: PropertyId, value: NameText<'_>) 
 }
 
 /// Appends a property whose value is written out: a number's value, an interpolation's conversion.
-fn written_property(build: &mut ShapeBuild<'_>, named: PropertyId, value: impl std::fmt::Display) {
+fn written_property(
+    build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+    named: PropertyId,
+    value: impl std::fmt::Display,
+) {
     build.text.0.clear();
     // Writing into a `String` does not fail.
     let _written: std::fmt::Result = write!(build.text.0, "{value}");
@@ -77,7 +88,7 @@ fn written_property(build: &mut ShapeBuild<'_>, named: PropertyId, value: impl s
 
 /// Appends the payload the parser holds for a node: the kind and the value of a scalar, the debug text and the conversion of an
 /// interpolation. A node of any other kind holds none.
-fn payload(build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) {
+fn payload(build: &mut ShapeBuild<'_, impl ryo_language::Instruments>, node: AnyNodeRef<'_>) {
     if let AnyNodeRef::ExprNumberLiteral(number) = node {
         match &number.value {
             Number::Int(integer) => {
@@ -147,7 +158,7 @@ fn payload(build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) {
 }
 
 /// Appends the literal text that waits in the buffer, if any, as one piece.
-fn flush(build: &mut ShapeBuild<'_>, pending: &mut Pending) {
+fn flush(build: &mut ShapeBuild<'_, impl ryo_language::Instruments>, pending: &mut Pending) {
     if *pending == Pending::Text {
         let text = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
         let _room = KeysService.push_key_word(&mut build.index.index, ShapeWord::Literal(text));
@@ -159,7 +170,7 @@ fn flush(build: &mut ShapeBuild<'_>, pending: &mut Pending) {
 /// Appends the literal pieces and the interpolations of an f-string, a t-string or a format spec: adjacent literal pieces are one
 /// piece, and an interpolation is a child of the string whatever part of it holds it.
 fn segments(
-    build: &mut ShapeBuild<'_>,
+    build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
     elements: &InterpolatedStringElements,
     pending: &mut Pending,
 ) {
@@ -190,7 +201,10 @@ fn segments(
 
 /// Appends what a name or a string is by its value, not by its children: a name's spelling as the language reads it, a string's
 /// decoded text; a scalar is its payload alone. Answers how `node` is read.
-fn valued(build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) -> ShapeReading {
+fn valued(
+    build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+    node: AnyNodeRef<'_>,
+) -> ShapeReading {
     let mut pending = Pending::Nothing;
     build.text.0.clear();
     let name = if let AnyNodeRef::ExprName(name) = node {
@@ -250,7 +264,12 @@ fn valued(build: &mut ShapeBuild<'_>, node: AnyNodeRef<'_>) -> ShapeReading {
 
 /// Appends the children of a node in the order they are written: a node child by its field and its class, an operator or a
 /// keyword by its kind and its text. The arguments of a call are read positional first, then by keyword.
-fn children(file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>, id: Position, kind: Kind) {
+fn children(
+    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+    id: Position,
+    kind: Kind,
+) {
     let listed = file.table.children_of(id);
     if kind == Kind::Extra(Extra::CallArguments) {
         for wanted in [Field::Args, Field::Keywords] {
@@ -317,7 +336,11 @@ impl<I> ShapeFactsService<I> {
 }
 
 impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
-    fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
+    fn shapes(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        build: &mut ShapeBuild<'_, impl ryo_language::Instruments>,
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

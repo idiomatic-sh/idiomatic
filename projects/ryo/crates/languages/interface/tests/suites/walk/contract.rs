@@ -5,13 +5,15 @@ use crate::recorder::PointLog;
 use crate::store_table::open_worker;
 use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
-    FactAnswer, FactSource, FieldRequest, FileId, FileRows, FileTree, FillCompleteness, FillExtent,
+    FactAnswer, FactSource, FieldRequest, FileId, FileRows, FillCompleteness, FillExtent,
     LanguageNaming, Lookup as _, Missing, NamedRequest, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId,
     ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
 /// Encodes `(file, pos)` as a table `CellWord`.
@@ -30,12 +32,20 @@ fn simple_request<'a>(path: &'a str, file: u32, source: &'a [u8]) -> WalkRequest
 }
 
 /// Runs one typed reader visit with fresh tree/symbols buffers.
-fn visit_walk<R, C>(reader: &mut R, req: WalkRequest<'_>, consumer: &mut C) -> Result<(), WalkError>
+fn visit_walk<R, C>(
+    kit: &PointLog,
+    reader: &mut R,
+    req: WalkRequest<'_>,
+    consumer: &mut C,
+) -> Result<(), WalkError>
 where
-    R: TypedReader,
-    C: NumberedConsumer,
+    R: TypedReader<Instruments = PointLog>,
+    C: NumberedConsumer<Instruments = PointLog>,
 {
-    let (mut tree, mut syms) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut syms) = (
+        FileTreeFactory::new(kit.clone()).empty(),
+        Symbols::default(),
+    );
     reader.visit(
         VisitRequest {
             request: req,
@@ -64,12 +74,12 @@ where
 fn fill_named_tag<T, F>(
     store: &mut T,
     shape: &T::Prepared,
-    file: &mut NumberedFile<'_, F>,
+    file: &mut NumberedFile<'_, PointLog, F>,
     expected: FileRows,
 ) -> T::Validated
 where
     T: Tables,
-    F: FactSource,
+    F: FactSource<Instruments = PointLog>,
 {
     let mut writer = store.write_filled(shape);
     let named_req = NamedRequest {
@@ -105,14 +115,14 @@ where
     /// Fills `relation` using `self.shapes[shape_idx]`, asserts `expected`, and returns the validated slot.
     fn fill_slot<F>(
         &mut self,
-        file: &mut NumberedFile<'_, F>,
+        file: &mut NumberedFile<'_, PointLog, F>,
         relation: Relation,
         shape_idx: usize,
         demand: &Demand,
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let mut writer = self.store.write_filled(self.shapes[shape_idx]);
         let ans = file
@@ -125,12 +135,12 @@ where
     /// Fills `TokenLink` with `demand`, asserts `expected`, and returns the validated slot.
     fn fill_link<F>(
         &mut self,
-        file: &mut NumberedFile<'_, F>,
+        file: &mut NumberedFile<'_, PointLog, F>,
         demand: &Demand,
         expected: &FactAnswer,
     ) -> T::Validated
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         self.fill_slot(file, Relation::TokenLink, 1_usize, demand, expected)
     }
@@ -148,9 +158,9 @@ where
     }
 
     /// Checks `Function`, `SyntaxError`, and `fixture_tag` rows through borrowed raw column cursors.
-    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, F>)
+    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let fid = self.request.file;
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -190,9 +200,9 @@ where
     }
 
     /// Checks whole, source-keyed, target-keyed, and fallback `TokenLink` fills in independent stores.
-    fn verify_token_link_modes<F>(&mut self, file: &mut NumberedFile<'_, F>)
+    fn verify_token_link_modes<F>(&mut self, file: &mut NumberedFile<'_, PointLog, F>)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let (fid, pivot) = (self.request.file, node_word(self.request.file, 2_u32));
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -220,9 +230,10 @@ impl<T> NumberedConsumer for OrderedRowVerifier<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         assert_eq!(
             file.facts.fills_are_complete(),
@@ -244,9 +255,10 @@ where
 /// No-op consumer for refusal visits that must never invoke `consume`.
 struct NeverConsume;
 impl NumberedConsumer for NeverConsume {
-    fn consume<F>(&mut self, _: NumberedFile<'_, F>, _: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, _: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         panic!("refused walk must not invoke consumer");
     }
@@ -269,9 +281,10 @@ impl<T> NumberedConsumer for PartialCheck<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let complete = file.facts.fills_are_complete();
         assert_eq!(complete, FillCompleteness::Incomplete, "marks incomplete");
@@ -307,7 +320,12 @@ where
 #[test]
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
-    let numbered = NumberedWalk::new(FixtureWalk::new(kit.clone()), kit.clone()).expect("fixture");
+    let numbered = NumberedWalk::new(
+        FixtureWalk::new(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("fixture");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
 
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
@@ -324,7 +342,7 @@ fn numbered_adapter_matches_local_expected_rows() {
         kit: &kit,
         verified: false,
     };
-    visit_walk(&mut reader, req, &mut verifier).expect("visit ok");
+    visit_walk(&kit, &mut reader, req, &mut verifier).expect("visit ok");
     assert!(verifier.verified, "consumer verified all ordered rows");
 }
 
@@ -337,17 +355,26 @@ fn walk_refusals_and_partial_fills() {
         (WalkError::Library, "library propagates intact"),
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
-        let walk = NumberedWalk::new(FixtureWalk::refusing(kit.clone(), error), kit.clone())
-            .expect("refusing walk links");
+        let walk = NumberedWalk::new(
+            FixtureWalk::refusing(kit.clone(), error),
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
+        )
+        .expect("refusing walk links");
         let mut reader = walk.open_typed();
-        let res = visit_walk(&mut reader, req, &mut NeverConsume);
+        let res = visit_walk(&kit, &mut reader, req, &mut NeverConsume);
         assert_eq!(res, Err(error), "{label}");
     }
     let want = vec![outcome_literal(b"library"), outcome_literal(b"unsupported")];
     let got = kit.outcomes(point_literal(b"language.walk"));
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
-    let partial = NumberedWalk::new(FixtureWalk::new(kit.clone()), kit).expect("partial");
+    let partial = NumberedWalk::new(
+        FixtureWalk::new(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("partial");
     let mut store = open_worker(Off);
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let tag = fixture_tag();
@@ -358,6 +385,6 @@ fn walk_refusals_and_partial_fills() {
         shapes: [&fn_shape, &tag_shape],
         saw_partial: false,
     };
-    visit_walk(&mut reader, req, &mut check).expect("partial ok");
+    visit_walk(&kit, &mut reader, req, &mut check).expect("partial ok");
     assert!(check.saw_partial, "partial consumer executed");
 }

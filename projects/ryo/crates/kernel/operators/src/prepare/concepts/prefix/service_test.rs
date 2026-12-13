@@ -9,12 +9,13 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
 use crate::prepare::types::BoundGraph;
 use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::CellWord;
 use ryo_tree::Presence;
 
 #[test]
 fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
-    let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::Off;
     let owner = crate::PrepareService::new(
         crate::KernelsService::new(crate::CompareService::new(kit), kit),

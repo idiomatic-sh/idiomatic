@@ -34,7 +34,7 @@ use std::borrow::Cow;
 
 /// One thing said of the file, recorded in the table.
 fn report(
-    builder: &mut FileTreeWriter<'_>,
+    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     metadata: DiagnosticMetadata,
     said: NameText<'_>,
     at: TextRange,
@@ -48,7 +48,10 @@ fn report(
 }
 
 /// Reports each interval of bytes that is not UTF-8, where the parser received replacement text; answers how many there are.
-fn report_invalid_utf8(builder: &mut FileTreeWriter<'_>, source: ByteSlice<'_>) -> Count {
+fn report_invalid_utf8(
+    builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+    source: ByteSlice<'_>,
+) -> Count {
     let mut at = 0_usize;
     let mut found = 0_usize;
     for chunk in <&[u8]>::from(source).utf8_chunks() {
@@ -162,7 +165,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
     fn module_walker<'b, 'w, 't>(
         &'b self,
-        builder: &'b mut FileTreeWriter<'w>,
+        builder: &'b mut FileTreeWriter<'w, I>,
         parsed: &'t ruff_python_parser::Parsed<Mod>,
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
@@ -221,7 +224,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     fn emit_diagnostics(
         &self,
         source_kind: PythonSourceKind,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         parsed: &ruff_python_parser::Parsed<Mod>,
         future: FutureDirectives,
         refused: &[super::super::types::ParserRefusal],
@@ -300,14 +303,14 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     /// while nested annotations borrow from it.
     fn embedded<'p, F>(
         &self,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         mut tree: WalkedTree<'p>,
         buffers: StringBuffers<'p>,
         emit_fields: FieldRequest,
         read: &mut F,
     ) -> EmbeddedDone
     where
-        F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
+        F: FnMut(Walked<'_, '_, '_, I>, &mut Vec<Position>),
     {
         let StringBuffers {
             mut open_ends,
@@ -383,12 +386,12 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     pub(crate) fn walked<F>(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: WalkBuffers,
         read: &mut F,
     ) -> WalkBuffers
     where
-        F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
+        F: FnMut(Walked<'_, '_, '_, I>, &mut Vec<Position>),
     {
         let Readable(source) = readable(input.text);
         let decoded = super::super::types::DecodedSource(source);
@@ -515,7 +518,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
     fn walk_module(
         &self,
         input: &WalkInput<'_>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
         buffers: WalkBuffers,
         source: &super::super::types::DecodedSource<'_>,
         parsed: &ruff_python_parser::Parsed<Mod>,

@@ -19,13 +19,12 @@ use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageRegistration as _,
-    ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
 use ryo_table::Count;
@@ -43,7 +42,7 @@ struct AllocDemoWalk;
 /// Per-file state lent to `AllocDemoWalk` fillers.
 struct AllocFileState<'f> {
     /// Finished syntax tree.
-    tree: &'f FileTree,
+    tree: &'f FileTree<InstrumentsOff>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -90,6 +89,7 @@ macro_rules! all_but_alloc {
 }
 
 impl Fillers for AllocDemoWalk {
+    type Instruments = InstrumentsOff;
     type File<'f> = AllocFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_alloc);
@@ -97,7 +97,7 @@ impl Fillers for AllocDemoWalk {
     fn function(
         instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<InstrumentsOff>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -209,9 +209,9 @@ impl WalkUseCase for AllocDemoWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, InstrumentsOff>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -310,11 +310,11 @@ impl ProjectEngine for AllocProject {
 fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
     let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
     let _ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            NumberedWalk::new(AllocDemoWalk, InstrumentsOff).expect("walk links"),
-            AllocProject,
+            |_| AllocDemoWalk,
+            |_| AllocProject,
         )
         .expect("unique registration");
     bundle

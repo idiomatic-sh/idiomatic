@@ -33,19 +33,19 @@ struct CapturingRegistrar {
     project_uses: Vec<ProjectUse>,
 }
 
-impl LanguageRegistration for CapturingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
     type Registered = LanguageName;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.names.push(name.clone());
@@ -69,13 +69,22 @@ fn linked_and_linked_with_settings_succeed() {
 #[test]
 fn register_and_register_with_settings_deliver_python_reads_project() {
     let mut registrar = CapturingRegistrar::default();
-    let default_name =
-        crate::register(QuietInstruments, &mut registrar).expect("register() must succeed");
+    let default_name = crate::register(
+        QuietInstruments,
+        ryo_language::DictionaryFactory::new(QuietInstruments),
+        &mut registrar,
+    )
+    .expect("register() must succeed");
     assert_eq!(default_name.as_ref(), "python");
 
     let settings = PythonParserSettings::new(PythonTargetVersion::Py310);
-    let custom_name = crate::register_with_settings(settings, QuietInstruments, &mut registrar)
-        .expect("register_with_settings(Py310) must succeed");
+    let custom_name = crate::register_with_settings(
+        settings,
+        QuietInstruments,
+        ryo_language::DictionaryFactory::new(QuietInstruments),
+        &mut registrar,
+    )
+    .expect("register_with_settings(Py310) must succeed");
     assert_eq!(custom_name.as_ref(), "python");
 
     assert_eq!(registrar.names.len(), 2_usize);

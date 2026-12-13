@@ -77,7 +77,7 @@ ryo_language::fills! {
 
 /// The nearest function or lambda the node `id` is in, or the module, as a table id.
 fn function_owner(
-    file: &crate::domain::node::types::SyntaxFile<'_>,
+    file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
     scope_of: &[ryo_language::Position],
     id: ryo_language::Position,
 ) -> ryo_language::Position {

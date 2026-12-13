@@ -27,9 +27,7 @@ use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
     ShapeColumn, StoredRead as _, TableWrite as _, WorkerShare,
 };
-use ryo_tree::{
-    FileTree, Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, TreeWrite as _,
-};
+use ryo_tree::{Line, LineColumn, Locate as _, LocateService, Place, PlaceBytes, TreeWrite as _};
 
 type TestStore = Store;
 
@@ -56,7 +54,10 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
     );
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     prepare.prepare(&logical, &[], &mut dict).expect("prepare")
 }
 
@@ -204,7 +205,10 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
         },
     ]);
     let plan = prepared_for_shape(shape.clone());
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let zebra = dict.intern(TextBytes::from(&b"zebra"[..]));
     let apple = dict.intern(TextBytes::from(&b"apple"[..]));
@@ -315,7 +319,10 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let words = AnswerWords::new();
     let published = AnswerTable::<TestStore>::publish(
         PublishAnswers {
@@ -348,7 +355,8 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut tree = FileTree::default();
+    let kit = instrumentation::recording::Recorder::default();
+    let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
     {
         let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
@@ -377,7 +385,7 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
         paths: &paths,
         tree: &tree,
     };
-    let kit = instrumentation::recording::Recorder::default();
+
     let publisher = LocationPublisher::new(kit.clone());
     let answers = publisher
         .publish(&words, &mut buffers, &ctx, |span| {

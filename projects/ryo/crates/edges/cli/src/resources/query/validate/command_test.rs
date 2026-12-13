@@ -94,7 +94,6 @@ fn subject(line: Input) -> Result<Value, Failure> {
         WorkerCount::from(1_u32),
         registered,
         quiet,
-        kit.clone(),
     );
     let command = build(&edge);
     let expected = u64::from(!parsed.arguments.text.trim().is_empty());

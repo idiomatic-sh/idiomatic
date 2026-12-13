@@ -39,7 +39,10 @@ fn offset(index: Count) -> Offset {
 }
 
 /// Closes open sections according to `closing`, leaving each section node where its last block ended.
-fn close_sections(writer: &mut NumberedWriter<'_, '_, '_, '_>, closing: Closing) {
+fn close_sections(
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
+    closing: Closing,
+) {
     while let Some(open) = writer.walk.sections.last().copied() {
         let held = match closing {
             Closing::Heading {
@@ -61,7 +64,11 @@ fn close_sections(writer: &mut NumberedWriter<'_, '_, '_, '_>, closing: Closing)
 }
 
 /// Opens the section of a heading `level` deep at `stretch.start`, closing shallower/equal sibling sections first.
-fn open_section(writer: &mut NumberedWriter<'_, '_, '_, '_>, level: Level, stretch: Stretch) {
+fn open_section(
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
+    level: Level,
+    stretch: Stretch,
+) {
     let depth = Count::from(writer.walk.open.len());
     close_sections(writer, Closing::Heading { depth, level });
     writer.enter(Kind::Extra(Extra::Section), offset(stretch.start));
@@ -69,13 +76,20 @@ fn open_section(writer: &mut NumberedWriter<'_, '_, '_, '_>, level: Level, stret
 }
 
 /// Opens a construct node of `kind` at `stretch.start`.
-fn enter_construct(writer: &mut NumberedWriter<'_, '_, '_, '_>, kind: Kind, stretch: Stretch) {
+fn enter_construct(
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
+    kind: Kind,
+    stretch: Stretch,
+) {
     writer.enter(kind, offset(stretch.start));
     writer.walk.open.push(kind);
 }
 
 /// Closes the innermost open construct and any sections inside it.
-fn leave_construct(writer: &mut NumberedWriter<'_, '_, '_, '_>, stretch: Stretch) {
+fn leave_construct(
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
+    stretch: Stretch,
+) {
     let depth = Count::from(writer.walk.open.len());
     close_sections(writer, Closing::Within(depth));
     writer.fill_to(offset(stretch.end));
@@ -87,7 +101,7 @@ fn leave_construct(writer: &mut NumberedWriter<'_, '_, '_, '_>, stretch: Stretch
 
 /// Emits a leaf event token with optional decoded text.
 fn emit_event(
-    writer: &mut NumberedWriter<'_, '_, '_, '_>,
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
     event: &Event<'_>,
     within: Within,
     stretch: Stretch,
@@ -105,7 +119,7 @@ fn emit_event(
 
 /// Dispatches one parser event into `writer`, updating `within` state.
 fn handle_event(
-    writer: &mut NumberedWriter<'_, '_, '_, '_>,
+    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments>,
     within: &mut Within,
     event: &Event<'_>,
     stretch: Stretch,
@@ -180,13 +194,13 @@ fn handle_event(
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxPulldownCmarkAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         decodings: &mut Decodings,
         walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
             .instruments

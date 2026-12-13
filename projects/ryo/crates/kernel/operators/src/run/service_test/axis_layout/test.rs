@@ -11,6 +11,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/axis_layout/test.rs";
@@ -65,7 +66,7 @@ fn prepared(calls: &[Step]) -> Work<Off> {
         .to_vec(),
     );
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let field = u64::from(u32::from(dictionary.intern(b"f".as_slice().into())));
     let physical = [
         [1, 2, 0, field, 0],

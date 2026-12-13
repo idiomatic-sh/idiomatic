@@ -66,21 +66,22 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
 }
 
 struct TestProject;
-impl ProjectTables for TestProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for TestProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
@@ -89,7 +90,7 @@ impl ProjectTables for TestProject {
         _part: Relation,
         _path: SourcePath<'_>,
         _file: FileId,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _output: &mut W,
     ) -> WitnessAvailability
     where
@@ -99,7 +100,7 @@ impl ProjectTables for TestProject {
     }
     fn file_tables<O, W>(
         &self,
-        _request: FileTablesRequest<'_, O, W>,
+        _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
@@ -220,6 +221,7 @@ struct LazyCheckFacts {
 }
 
 impl FactSource for LazyCheckFacts {
+    type Instruments = Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -230,7 +232,7 @@ impl FactSource for LazyCheckFacts {
         &mut self,
         relation: Relation,
         _: &Demand,
-        _: &mut Dictionary,
+        _: &mut Dictionary<Off>,
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         self.fills += 1_usize;
@@ -246,16 +248,16 @@ impl FactSource for LazyCheckFacts {
     }
     fn named(
         &mut self,
-        _: NamedRequest<'_, '_>,
+        _: NamedRequest<'_, '_, Off>,
         _: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         Vec::new()
     }
-    fn notes(&mut self, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes(&mut self, _: &FileTree<Off>, _: ByteSlice<'_>, _: &mut Bytes) {}
     fn render(
         &mut self,
         _: RenderRequest<'_>,
-        _: &mut Dictionary,
+        _: &mut Dictionary<Off>,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -264,7 +266,7 @@ impl FactSource for LazyCheckFacts {
 fn make_lazy_check_group_and_worker(
     rel: Relation,
     factory: &Store,
-) -> (PreparedGroup, GroupWorkerState<Store>) {
+) -> (PreparedGroup, GroupWorkerState<Store, Off>) {
     let bound = ryo_programs::bound_programs(
         PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
@@ -291,9 +293,12 @@ fn make_lazy_check_group_and_worker(
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let worker_group = GroupWorkerState::<Store> {
+    let worker_group = GroupWorkerState::<Store, Off> {
         buffers: ryo_operators::run::service::open(factory, WorkerShare(Count::from(1_usize))),
-        dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        dictionary: ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        ),
         fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
@@ -317,12 +322,18 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = BTreeMap::new();
-    let tree = FileTree::default();
-    let empty_tree = FileTree::default();
+    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let empty_tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
-        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-        ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        ),
+        ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        ),
     );
     let (notes, fields, mut symbols) = (
         Bytes::default(),
@@ -344,7 +355,9 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     };
     let mut lend = FileLend::Lent(LentWalk::from_numbered(&mut num_file, &mut symbols));
     let lend_state = lend_completeness(&lend);
+    let lang = LanguageName::from("test".to_owned());
     let view_inputs = GroupViewInputs {
+        language_name: &lang,
         file_id: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
@@ -358,7 +371,6 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         hosted: &hosted,
         file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
-    let lang = LanguageName::from("test".to_owned());
     let lazy_rows = with_checks_view_for_test(
         &view_inputs,
         &lang,
@@ -379,14 +391,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
 
 #[test]
 fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let absent = dict.reserve(TextBytes::from(&b""[..]));
-    let programs = ryo_programs::programs(
-        ryo_symbols::intern::service::freeze(dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    );
+    let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
@@ -415,15 +420,19 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         hosted: &hosts,
     };
     let visit = FileVisitService::new(
-        Store::default(),
-        StubBind,
-        RecordingScreen {
-            contents_calls: AtomicUsize::new(0_usize),
-            checks_calls: AtomicUsize::new(0_usize),
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: StubBind,
+            prepare_screens: RecordingScreen {
+                contents_calls: AtomicUsize::new(0_usize),
+                checks_calls: AtomicUsize::new(0_usize),
+            },
         },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
     let frozen = visit.share(inputs);
@@ -433,8 +442,8 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
         JobRules(&places),
     );
     let open_counters = core.open_counters;
-    let mut scratch: ScanScratch<'_, _, _, TestHost> =
-        ScanScratch::from_parts(Some(core), open_counters, Vec::new(), ());
+    let mut scratch: ScanScratch<'_, _, _, TestHost, (), Off> =
+        ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let screen = RecordingScreen {
         contents_calls: AtomicUsize::new(0_usize),
         checks_calls: AtomicUsize::new(0_usize),
@@ -488,14 +497,14 @@ fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read(
 fn with_checks_view_for_test<S, F, R>(
     view_inputs: &GroupViewInputs<'_, S>,
     language_name: &LanguageName,
-    empty_tree: &FileTree,
-    lend: &mut FileLend<'_, '_, F>,
-    worker_group: &mut GroupWorkerState<S>,
-    visit: impl FnOnce(&FileInputs<'_, '_, S, F>, &mut ScreenScratch) -> R,
+    empty_tree: &FileTree<Off>,
+    lend: &mut FileLend<'_, '_, F, Off>,
+    worker_group: &mut GroupWorkerState<S, Off>,
+    visit: impl FnOnce(&FileInputs<'_, '_, S, F, Off>, &mut ScreenScratch) -> R,
 ) -> R
 where
     S: ryo_table::Tables,
-    F: FactAccess,
+    F: FactAccess<Off>,
 {
     use ryo_tree::TreeRead as _;
     use std::cell::RefCell;
@@ -523,7 +532,7 @@ where
                 },
                 buffers: &buffers_cell,
             };
-            let view = make_screen_view::<S, F>(
+            let view = make_screen_view::<S, F, Off>(
                 view_inputs,
                 num_file.tree,
                 &worker_group.fact_cache,
@@ -535,7 +544,7 @@ where
             out
         }
         FileLend::NotLent => {
-            let view = make_screen_view::<S, F>(
+            let view = make_screen_view::<S, F, Off>(
                 view_inputs,
                 empty_tree,
                 &worker_group.fact_cache,
@@ -550,7 +559,7 @@ where
 fn run_word_projection(
     tokens: &[Option<&str>],
     mode: WordProjectionMode,
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
 ) -> (
     crate::screen::types::NonAsciiBareWord,
     Vec<ryo_symbols::TextId>,
@@ -578,9 +587,9 @@ fn run_word_projection(
             None => NO_SYMBOL,
         })
         .collect();
-    let tree = FileTree::default();
-    let mut fact_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
+    let mut fact_words = fresh_words();
+    let mut named_words = fresh_words();
     let fields = FieldNames(Vec::new());
     let notes = Bytes::default();
     let mut facts = NoFactSource;
@@ -616,7 +625,7 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
     use crate::screen::types::NonAsciiBareWord;
     use ryo_symbols::{Lookup as _, TextId};
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = fresh_words();
     let _absent = dict.reserve(TextBytes::from(&b""[..]));
     let known = dict.intern(TextBytes::from(&b"eval"[..]));
     let count_before = dict.count();
@@ -697,4 +706,22 @@ fn project_position_words_find_only_avoids_interning_and_flags_non_ascii_bare_wo
         dict.count() > count_before,
         "Intern mode must intern unseen tokens for pattern predicates"
     );
+}
+
+fn fresh_words() -> Dictionary<Off> {
+    ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    )
+}
+
+fn empty_programs() -> Programs {
+    let mut dict = fresh_words();
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::new(),
+    )
 }

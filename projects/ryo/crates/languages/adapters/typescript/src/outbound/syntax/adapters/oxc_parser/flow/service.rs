@@ -256,7 +256,7 @@ fn number(block: BlockNodeId) -> BlockNumber {
 /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
 pub(in super::super) fn finalize_flow_positions(
     input: FlowInput<'_>,
-    tree: &FileTree,
+    tree: &FileTree<impl ryo_language::Instruments>,
     root: NodeIndex,
     node_count: Count,
     scratch: &mut OxcWalkScratch,

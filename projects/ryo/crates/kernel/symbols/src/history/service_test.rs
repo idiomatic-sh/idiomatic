@@ -1,10 +1,8 @@
 //! Visibility, collision and traversal guarantees of the snapshot membership index.
 use super::types::HashShift;
-use crate::intern::{
-    interface::Intern as _,
-    service::{layer, share},
-};
+use crate::intern::{interface::Intern as _, service::share};
 use crate::lookup::types::FrozenDictionary;
+use crate::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
@@ -74,7 +72,8 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
 
 fn empty_membership_history() -> crate::lookup::types::FragmentHistory {
     use crate::lookup::types::{MembershipEdge, SymbolSnapshot};
-    let mut worker = layer(&FrozenDictionary::default());
+    let mut worker =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for ordinal in 0_u32..80 {
         let _id = worker.intern(ordinal.to_le_bytes().as_slice().into());
         drop(share(&worker));
@@ -250,7 +249,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
     use crate::intern::service::{clear, freeze};
     use crate::lookup::{interface::Lookup as _, types::TextLookup};
 
-    let mut owner = layer(&two_packed_segments());
+    let mut owner = DictionaryFactory::new(instrumentation::Off).layer(&two_packed_segments());
     for ordinal in 0_u32..512 {
         let _id = owner.intern(ordinal.to_le_bytes().as_slice().into());
     }
@@ -273,7 +272,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
             let owners = &owners;
             let _worker = scope.spawn(move || {
                 let private = (9_000 + branch).to_le_bytes();
-                let mut worker = layer(parent);
+                let mut worker = DictionaryFactory::new(instrumentation::Off).layer(parent);
                 let _arrival = gate.wait();
                 for _round in 0_u8..4 {
                     let id = worker.intern(private.as_slice().into());
@@ -322,18 +321,18 @@ fn delayed_sibling_keeps_its_own_words_at_reused_ids() {
     use crate::intern::service::freeze;
     use crate::lookup::{interface::Lookup as _, types::TextLookup};
 
-    let mut builder = layer(&two_packed_segments());
+    let mut builder = DictionaryFactory::new(instrumentation::Off).layer(&two_packed_segments());
     for number in 0_u32..64 {
         let _id = builder.intern(number.to_le_bytes().as_slice().into());
     }
     let parent = freeze(builder);
-    let mut first = layer(&parent);
+    let mut first = DictionaryFactory::new(instrumentation::Off).layer(&parent);
     for number in 64_u32..320 {
         let _id = first.intern(number.to_le_bytes().as_slice().into());
         let _published = share(&first);
     }
     let first = freeze(first);
-    let mut late = layer(&parent);
+    let mut late = DictionaryFactory::new(instrumentation::Off).layer(&parent);
     for number in 64_u32..320 {
         let first_word = number.to_le_bytes();
         let late_word = (number + 512).to_le_bytes();
@@ -359,17 +358,17 @@ fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_sam
     use crate::intern::service::freeze;
     use crate::lookup::{interface::Lookup as _, types::TextLookup};
 
-    let mut seed = layer(&two_packed_segments());
+    let mut seed = DictionaryFactory::new(instrumentation::Off).layer(&two_packed_segments());
     let _one = seed.intern(b"one".as_slice().into());
     let _two = seed.intern(b"two".as_slice().into());
     let parent = freeze(seed);
     let spelling = b"private".as_slice();
-    let mut first = layer(&parent);
+    let mut first = DictionaryFactory::new(instrumentation::Off).layer(&parent);
     let ordinary = first.intern(spelling.into());
     let _first_view = share(&first);
     let _first_next = first.intern(b"first next".as_slice().into());
     let indexed = freeze(first);
-    let mut late = layer(&parent);
+    let mut late = DictionaryFactory::new(instrumentation::Off).layer(&parent);
     let reserved = late.reserve(spelling.into());
     let _late_view = share(&late);
     let _late_next = late.intern(b"late next".as_slice().into());
@@ -383,9 +382,10 @@ fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_sam
 /// Start these tests beyond the bounded pair so each exercises a fragmented multiword parent.
 fn two_packed_segments() -> FrozenDictionary {
     use crate::intern::service::freeze;
-    let mut first = layer(&FrozenDictionary::default());
+    let mut first =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let _first_id = first.intern(b"root".as_slice().into());
-    let mut second = layer(&freeze(first));
+    let mut second = DictionaryFactory::new(instrumentation::Off).layer(&freeze(first));
     let _left = second.intern(b"pair left".as_slice().into());
     let _right = second.intern(b"pair right".as_slice().into());
     freeze(second)
@@ -393,9 +393,9 @@ fn two_packed_segments() -> FrozenDictionary {
 
 #[test]
 fn repeated_share_publishes_the_history_once_and_keeps_the_parent_isolated() {
-    use crate::{Dictionary, Lookup as _, TextLookup};
+    use crate::{Lookup as _, TextLookup};
     let recorder = instrumentation::recording::Recorder::default();
-    let mut words = Dictionary::new(&two_packed_segments(), recorder.clone());
+    let mut words = DictionaryFactory::new(recorder.clone()).layer(&two_packed_segments());
     let first = words.intern(b"old-tail-first".as_slice().into());
     let second = words.intern(b"old-tail-second".as_slice().into());
     let parent = words.share();

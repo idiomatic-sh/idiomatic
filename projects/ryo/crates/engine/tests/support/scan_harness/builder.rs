@@ -131,7 +131,7 @@ where
     let service = scan_service(log.clone());
     let (reqs, conn) = (
         ScreenRequirements::for_programs(spec.programs),
-        demo_connection("alpha"),
+        demo_connection("alpha", log.clone()),
     );
     let linked = linked_language("alpha", &KIND_NAMES, spec.supplied_relations);
     let offers: Vec<_> = spec
@@ -206,14 +206,15 @@ impl crate::subject::HostTables for LargeTextHost {
     fn shapes(&self) -> &[ryo_table::Shape] {
         &self.shapes
     }
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         relation: ryo_operators::HostedNumber,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), crate::subject::FileRefusal>
     where
         W: ryo_language::TableFill,
+        K: instrumentation::Instruments,
     {
         use ryo_symbols::{Intern as _, TextBytes};
         use ryo_table::CellWord;
@@ -235,7 +236,11 @@ impl crate::subject::HostTables for LargeTextHost {
 /// Worker driving `DemoWalk` against `HostScanEnv`.
 pub(crate) struct HostWorker<'s> {
     scan: &'s ScanService<HostScanEnv>,
-    walk: &'s ryo_language::NumberedWalk<crate::walk_fixture::DemoWalk, instrumentation::Off>,
+    walk: &'s ryo_language::NumberedWalk<
+        crate::walk_fixture::DemoWalk<instrumentation::Off>,
+        instrumentation::Off,
+        ryo_symbols::DictionaryFactory<instrumentation::Off>,
+    >,
 }
 
 impl
@@ -246,6 +251,7 @@ impl
         DemoProjectTables,
     > for HostWorker<'_>
 {
+    type Instruments = instrumentation::Off;
     fn scan<O>(
         &mut self,
         file: crate::subject::WorkerFile<
@@ -256,6 +262,7 @@ impl
             LargeTextHost,
             DemoProjectTables,
             O,
+            instrumentation::Off,
         >,
     ) -> ScanResult
     where
@@ -269,7 +276,11 @@ impl
 /// Opener spawning `HostWorker` instances for `LargeTextHost` tests.
 pub(crate) struct HostOpeners {
     walk: std::sync::Arc<
-        ryo_language::NumberedWalk<crate::walk_fixture::DemoWalk, instrumentation::Off>,
+        ryo_language::NumberedWalk<
+            crate::walk_fixture::DemoWalk<instrumentation::Off>,
+            instrumentation::Off,
+            ryo_symbols::DictionaryFactory<instrumentation::Off>,
+        >,
     >,
 }
 
@@ -282,6 +293,7 @@ impl
         ScanService<HostScanEnv>,
     > for HostOpeners
 {
+    type Instruments = instrumentation::Off;
     type Worker<'s> = HostWorker<'s>;
 
     fn open<'s>(
@@ -324,6 +336,8 @@ impl crate::subject::ScanEnv for HostScanEnv {
     type Operators = ryo_operators::OperatorCatalogService<instrumentation::Off>;
     type Symbols = ryo_language::SymbolTableService;
     type Instruments = instrumentation::Off;
+    type Trees = ryo_tree::FileTreeFactory<instrumentation::Off>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<instrumentation::Off>;
 }
 
 /// Builds a 320-entry `LargeTextHost` and its 1-column `Symbol` shape.
@@ -359,6 +373,8 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
     use std::sync::Arc;
 
     ScanService::new(ScanParts {
+        trees: ryo_tree::FileTreeFactory::new(Off),
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
         pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
         run: RunService::new(
             KernelsService::new(CompareService::new(Off), Off),
@@ -374,7 +390,10 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         operators: OperatorCatalogService::new(Off),
         symbols: SymbolTableService,
         openers: HostOpeners {
-            walk: Arc::new(NumberedWalk::new(DemoWalk, Off).expect("demo walk links")),
+            walk: Arc::new(
+                NumberedWalk::new(DemoWalk(Off), ryo_symbols::DictionaryFactory::new(Off), Off)
+                    .expect("demo walk links"),
+            ),
         },
         instruments: Off,
     })

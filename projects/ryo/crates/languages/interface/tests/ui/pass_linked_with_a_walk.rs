@@ -29,6 +29,7 @@ macro_rules! no_manifests {
 struct WordsWalk;
 
 impl Fillers for WordsWalk {
+    type Instruments = Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -113,9 +114,9 @@ impl WalkUseCase for WordsWalk {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_>,
+        _: &mut FileTreeWriter<'_, Off>,
         _: &mut Self::Scratch,
-        _: &mut impl FileVisit,
+        _: &mut impl FileVisit<Instruments=Self::Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -154,6 +155,7 @@ fn main() {
         "words",
         walk: WordsWalk,
         project: WordsProject,
+        dictionaries: ryo_language::DictionaryFactory::new(Off),
         instruments: Off,
     )
     .expect("words links");

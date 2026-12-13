@@ -100,7 +100,7 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -115,7 +115,7 @@ where
 pub fn linked_with_settings<I>(
     settings: PythonParserSettings,
     instruments: I,
-) -> Result<LanguageConnection, FixedNamesError>
+) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -180,6 +180,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::PythonManifests,
+        dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
 }
@@ -189,12 +190,21 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+pub fn register<I, R>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
-    register_with_settings(PythonParserSettings::default(), instruments, registrar)
+    register_with_settings(
+        PythonParserSettings::default(),
+        instruments,
+        dictionaries,
+        registrar,
+    )
 }
 
 /// Registers Python's concrete walk and project reader with `registrar` using explicit settings.
@@ -205,11 +215,12 @@ where
 pub fn register_with_settings<I, R>(
     settings: PythonParserSettings,
     instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
@@ -272,6 +283,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::PythonManifests,
+        dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
     )

@@ -8,7 +8,7 @@ pub(crate) trait Resolutions {
     fn resolves_rows(
         &self,
         file: crate::domain::file_view::types::FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::ResolvesRow>,
     );
 

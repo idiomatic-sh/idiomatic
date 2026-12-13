@@ -9,7 +9,6 @@ use crate::catalog::types::{
 use crate::description::types::HostKind;
 
 use crate::catalog::collections::relations;
-use crate::form::interface::Form;
 use ryo_table::{CellKind, Count};
 
 /// Answers catalog lookups from static declarations.
@@ -72,19 +71,53 @@ macro_rules! catalog {
                 match kind { HostKind::Text => CellKind::Symbol, HostKind::Number => CellKind::Number, HostKind::File => CellKind::File }
             }
             #[inline]
-            fn fact_form(&self, relation: Relation) -> FactForm { Form::fact_form(self, relation) }
+            fn fact_form(&self, relation: Relation) -> FactForm {
+                match relation { $($(Relation::$item => crate::$module::$item::FORM,)*)* }
+            }
             #[inline]
-            fn scope_of(&self, relation: Relation) -> RowScope { Form::scope_of(self, relation) }
+            fn scope_of(&self, relation: Relation) -> RowScope {
+                match relation { $($(Relation::$item => crate::$module::$item::SCOPE,)*)* }
+            }
             #[inline]
-            fn key_columns(&self, relation: Relation) -> &'static [Column] { Form::key_columns(self, relation) }
+            fn key_columns(&self, relation: Relation) -> &'static [Column] {
+                match relation { $($(Relation::$item => crate::$module::$item::KEYS,)*)* }
+            }
             #[inline]
-            fn is_key(&self, column: Column) -> ColumnKeyness { Form::is_key(self, column) }
+            fn is_key(&self, column: Column) -> ColumnKeyness {
+                const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::$module::$item::UNIQUE_ORDINAL,)*)*];
+                let relation = crate::Catalog::relation_of(self, column);
+                let index = usize::from(crate::Catalog::number_of(self, relation));
+                let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
+                let ordinal = match column {
+                    $($( Column::$item(typed) => crate::$module::$item::ordinal(typed), )*)*
+                };
+                let unique = key.get() == u32::from(ordinal) + 1;
+                if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
+            }
             #[inline]
-            fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent { Form::effective_extent(self, extent, expansions) }
+            fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent {
+                match expansions { Expansions::Included => extent, Expansions::Excluded => NodeExtent::Own }
+            }
             #[inline]
-            fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage { Form::covers_own_tree_for(self, relation, expansions) }
+            fn covers_own_tree_for(&self,relation: Relation,expansions: Expansions) -> TreeCoverage {
+                match relation {
+                    $($(Relation::$item => match crate::$module::$item::FORM {
+                        FactForm::NodeTable(NodeExtent::Own) => TreeCoverage::OwnTree,
+                        FactForm::NodeTable(NodeExtent::Embedded) if expansions == Expansions::Excluded => TreeCoverage::OwnTree,
+                        FactForm::NodeTable(NodeExtent::Embedded) | FactForm::Filled { .. } => TreeCoverage::NotOwnTree,
+                    },)*)*
+                }
+            }
             #[inline]
-            fn tree_reading(&self, relation: Relation) -> TreeReading { Form::tree_reading(self, relation) }
+            fn tree_reading(&self,relation: Relation) -> TreeReading {
+                match relation {
+                    Relation::SyntaxTree | Relation::SemanticSyntax => TreeReading::Nodes,
+                    Relation::SyntaxChild | Relation::SemanticChild => TreeReading::Edges,
+                    Relation::SourceLocation => TreeReading::Places,
+                    Relation::TokenLink => TreeReading::TokenLinks,
+                    _ => TreeReading::Filled,
+                }
+            }
         }
     };
 }

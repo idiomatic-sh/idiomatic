@@ -490,7 +490,7 @@ pub(crate) trait OrderedMatchKernel {
         arguments: &Self::Arguments,
         left: ShapedInput<'_, T>,
         right: ShapedInput<'_, T>,
-        dictionary: &ryo_symbols::Dictionary,
+        dictionary: &ryo_symbols::Dictionary<impl instrumentation::Instruments>,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
     where

@@ -5,11 +5,11 @@ use crate::domain::syntax_reading::interface::{SyntaxReading as _, WriteNumbers 
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `numeric-literal` rows of one TypeScript file from the numeric properties of its literals.
-pub(crate) struct NumericLiteralItem;
+pub(crate) struct NumericLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `numeric-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    NumericLiteralItem => ryo_language::NumericLiteral, walk(TypeScriptWalk) |file, words, rows, kit| {
+    NumericLiteralItem<I> => ryo_language::NumericLiteral, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         SyntaxReadingService.numbers(kit).numeric_literal_rows(file, words, rows);
     }
 }

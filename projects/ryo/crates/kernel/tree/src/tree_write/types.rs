@@ -5,7 +5,11 @@ use crate::tree_read::types::{ChildOrdinal, EmbeddedMapping, FieldCode, FileTree
 use ryo_table::{ByteSpan, Count, Offset, Position};
 
 /// One parse pass over a worker's reusable tree.
-pub struct FileTreeWriter<'t, I = instrumentation::Off> {
+///
+/// ```compile_fail,E0107
+/// fn parse(_: &mut ryo_tree::FileTreeWriter<'_>) {}
+/// ```
+pub struct FileTreeWriter<'t, I> {
     /// File whose columns this parser exclusively owns.
     pub(crate) tree: &'t mut FileTree<I>,
     /// Size of the grammar vocabulary.

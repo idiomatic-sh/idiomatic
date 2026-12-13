@@ -8,7 +8,9 @@ use crate::run::service::open;
 use crate::run::types::NativeExtent;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::WorkerShare;
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
@@ -22,7 +24,7 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: ryo_tree::FileTree::default(),
+        tree: FileTreeFactory::new(instrumentation::Off).empty(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -30,7 +32,8 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
     };
     let mut resources = builder::Context {
         rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: DictionaryFactory::new(instrumentation::Off)
+            .layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let answer = crate::kernels::service::KernelsService::new(

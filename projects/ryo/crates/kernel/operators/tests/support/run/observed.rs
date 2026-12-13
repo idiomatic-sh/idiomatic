@@ -15,7 +15,8 @@ pub(crate) struct Observed<'a> {
 }
 
 impl crate::PlanInputs<crate::test_tables::Store> for Observed<'_> {
-    type Tree = ryo_tree::FileTree;
+    type Instruments = instrumentation::Off;
+    type Tree = ryo_tree::FileTree<instrumentation::Off>;
     fn facts(
         &self,
         relation: crate::RelationInput,
@@ -31,7 +32,7 @@ impl crate::PlanInputs<crate::test_tables::Store> for Observed<'_> {
         relation: crate::RelationInput,
         demand: &crate::Demand,
         buffers: &mut crate::FileBuffers<crate::test_tables::Store>,
-        symbols: &mut ryo_symbols::Dictionary,
+        symbols: &mut ryo_symbols::Dictionary<instrumentation::Off>,
     ) -> Result<(), OperatorFault> {
         self.fills.push(relation.into());
         self.input.fill(relation, demand, buffers, symbols)

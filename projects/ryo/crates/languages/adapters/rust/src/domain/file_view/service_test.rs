@@ -77,7 +77,10 @@ fn subject(scenario: Scenario) -> &'static str {
         }
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();
-            let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::FrozenDictionary::default(),
+            );
             let out_of_range = FileViewService.cell(
                 Symbol::from(42_u32),
                 &symbols,

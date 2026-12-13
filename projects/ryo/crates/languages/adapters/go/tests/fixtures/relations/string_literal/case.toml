@@ -60,3 +60,9 @@ operation = "literals.decode"
 point = "ryo_go::domain::literals::service::StringDecoder.decode_strings"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 5
+counts = {}

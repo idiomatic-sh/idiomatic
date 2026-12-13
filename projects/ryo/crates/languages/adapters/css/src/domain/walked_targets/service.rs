@@ -18,7 +18,7 @@ use ryo_language::{
 use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Terms as _, TermsService};
 
 /// Read one parent category without making the grammar depend on the file reader.
-fn node_at(syntax: &Syntax<'_>, at: Position) -> Option<Node> {
+fn node_at(syntax: &Syntax<'_, impl ryo_language::Instruments>, at: Position) -> Option<Node> {
     match FileViewService.kind(syntax, at) {
         Kind::Node(node) => Some(node),
         Kind::Token(_) | Kind::Extra(_) => None,
@@ -26,7 +26,7 @@ fn node_at(syntax: &Syntax<'_>, at: Position) -> Option<Node> {
 }
 
 /// Resolve one non-string target's containing rule.
-fn owner(syntax: &Syntax<'_>, at: Position) -> Position {
+fn owner(syntax: &Syntax<'_, impl ryo_language::Instruments>, at: Position) -> Position {
     nodes::owner(
         at,
         |id| FileViewService.parent(syntax, id),
@@ -81,7 +81,11 @@ impl WalkedTargets for WalkedTargetsService {
         TargetWriter { instruments }
     }
 
-    fn import_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
+    fn import_token(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
         if FileViewService.kind(syntax, at) != Kind::Node(Node::AtRule) {
             return None;
         }
@@ -91,7 +95,11 @@ impl WalkedTargets for WalkedTargetsService {
         FileViewService.decoded(syntax, keyword).map(|_| keyword)
     }
 
-    fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
+    fn reference(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
         let mut place = FileViewService.parent(syntax, at);
         while FileViewService.kind(syntax, place) != Kind::Node(Node::AtRule)
             && FileViewService.parent(syntax, place) != place
@@ -112,7 +120,12 @@ impl WalkedTargets for WalkedTargetsService {
         if excluded { None } else { Some(at) }
     }
 
-    fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag {
+    fn specifier(
+        &self,
+        syntax: &Syntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+        rule: Position,
+    ) -> Flag {
         let is_import = self.import_token(syntax, rule).is_some();
         let first = !is_import
             || !syntax
@@ -172,7 +185,11 @@ impl WalkedTargets for WalkedTargetsService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWriter<'_, I> {
-    fn urls<'a>(&self, syntax: &Syntax<'a>, visit: impl FnMut(Position, NameText<'a>)) {
+    fn urls<'a>(
+        &self,
+        syntax: &Syntax<'a, impl ryo_language::Instruments>,
+        visit: impl FnMut(Position, NameText<'a>),
+    ) {
         emit_url_rows(
             &crate::domain::tokens::types::UrlBatch {
                 instruments: self.instruments,
@@ -193,7 +210,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
 
     fn string_owners<'a>(
         &self,
-        syntax: &Syntax<'a>,
+        syntax: &Syntax<'a, impl ryo_language::Instruments>,
         visit: impl FnMut(Position, Position, NameText<'a>),
     ) {
         nodes::emit_owned_string_rows(
@@ -212,8 +229,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
 
     fn reference_rows(
         &self,
-        syntax: Syntax<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: Syntax<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
     ) {
         let start = self
@@ -238,8 +255,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
     }
     fn static_import_rows(
         &self,
-        syntax: Syntax<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: Syntax<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
         let start = self
@@ -272,8 +289,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
     }
     fn string_literal_rows(
         &self,
-        syntax: Syntax<'_>,
-        words: &mut ryo_language::Dictionary,
+        syntax: Syntax<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start = self

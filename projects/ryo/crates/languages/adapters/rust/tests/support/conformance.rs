@@ -12,17 +12,17 @@ use super::relations::{catalog_fixtures, mention_expected};
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
-    FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
-    ManifestFile, ManifestText, NO_SYMBOL, NameText, NamedRequest, NoteRequest, ObservedEntries,
-    Position, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageNaming, ManifestFile,
+    ManifestText, NO_SYMBOL, NameText, NamedRequest, NoteRequest, ObservedEntries, Position,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
     WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
@@ -117,9 +117,9 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 
 /// Borrowed context for projecting tree relations (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`,
 /// `SemanticChild`) from a `FileTree`.
-struct TreeView<'a> {
+struct TreeView<'a, I> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<I>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -150,7 +150,10 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)
@@ -246,7 +249,7 @@ pub(crate) fn validate_fill(
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
 pub(crate) fn read_catalog_fixture(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     relation: Relation,
     shown: &str,
     source: &[u8],
@@ -256,7 +259,7 @@ pub(crate) fn read_catalog_fixture(
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -317,7 +320,7 @@ pub(crate) fn read_catalog_fixture(
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.
 pub(super) fn read_mention_fixture(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     shown: &str,
     source: &[u8],
 ) -> Result<Vec<Vec<Cell>>, String> {
@@ -335,7 +338,7 @@ pub(super) fn read_mention_fixture(
     );
     let col_kinds: Vec<CellKind> = mention_decl.columns.iter().map(|col| col.kind).collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let named = [mention_decl];
     let walk_req = WalkRequest {
@@ -484,7 +487,10 @@ const fn expected_coverage(relation: Relation) -> (Coverage, Coverage) {
 }
 
 /// Checks exact `(walk, project)` coverage verdicts across the entire catalog for Rust.
-fn check_catalog_coverage(linked: &LanguageConnection, covered: &[Relation]) {
+fn check_catalog_coverage(
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+    covered: &[Relation],
+) {
     let walk = linked.walk();
     let project = linked.project();
     let mut answered = 0_usize;
@@ -836,7 +842,7 @@ pub(super) struct LoadedManifestCase {
 /// manifest fixture case.
 fn load_manifest_case<R>(
     reader: &mut R,
-    tree: &mut FileTree,
+    tree: &mut FileTree<R::Instruments>,
     walk_symbols: &mut Symbols,
     case_name: &str,
     root: &Path,
@@ -900,12 +906,12 @@ where
 /// Runs manifest project fixtures (`packages`, `patched`, `invalid-manifest`) through
 /// `linked.project()`, verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut walk_symbols = Symbols::default();
     for expected in manifest_expectations() {
         let case_name = expected.name;
@@ -995,13 +1001,13 @@ fn check_manifest_fixtures(
 /// Walks every `.rs` file in `spelled/`, `suite/`, and `corpus/` to verify zero panics, valid
 /// trees, and spelled-kind coverage.
 fn check_suite_and_corpus(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let vocabulary = linked.walk().vocabulary();
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let mut walked_count = 0_usize;
     for dir_name in ["allocation", "spelled", "suite", "corpus"] {
@@ -1056,8 +1062,8 @@ fn check_suite_and_corpus(
 
 /// Runs the full Rust conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+        .map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
     assert_eq!(
         linked.name().as_ref(),
         "rust",
@@ -1115,6 +1121,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("rust project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
+        linked.tree(),
         SourcePath::from("probe.rs"),
         ByteSlice::from(b"fn main() {}\n".as_slice()),
         ryo_language::RenderSupport::Unsupported,
@@ -1125,7 +1132,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -1134,7 +1141,7 @@ pub(super) fn load_replay_manifest(
         .join(folder);
     load_manifest_case(
         &mut *linked.walk().open(),
-        &mut FileTree::default(),
+        &mut linked.tree(),
         &mut Symbols::default(),
         folder,
         &root,

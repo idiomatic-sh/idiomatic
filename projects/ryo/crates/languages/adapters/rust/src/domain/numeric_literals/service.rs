@@ -33,7 +33,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWrit
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<NumericLiteralRow>,
     ) {
         let start_point = self

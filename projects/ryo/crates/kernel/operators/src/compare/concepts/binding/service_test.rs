@@ -4,17 +4,19 @@ use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Minimal `ScalarWords` implementation for binding unit tests.
-struct TestWords(ryo_symbols::Dictionary);
+struct TestWords(ryo_symbols::Dictionary<instrumentation::Off>);
 
 impl super::interface::ScalarWords for TestWords {
+    type Instruments = instrumentation::Off;
     fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
         b"".as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
         &mut self.0
     }
 }
@@ -27,7 +29,8 @@ fn binds_columns_literals_and_patterns() {
     }]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::Matches,
@@ -84,7 +87,8 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let leaf = |idx: usize| {
@@ -148,7 +152,8 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let ne_text = |name: &str| {
@@ -233,7 +238,8 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(kit.clone());
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let literal = || PlanExpression::Literal(PlanConstant::Text("a*".to_owned().into()));
     let args = SelectArguments {
         sources: vec![],

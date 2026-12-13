@@ -92,12 +92,12 @@ impl<'a> ShardPaths<'a> {
     }
 }
 
-impl<S> JoinedHandovers<S>
+impl<S, I: Instruments> JoinedHandovers<S, I>
 where
     S: Tables,
 {
     /// Constructs an empty joined handover seeded with coordinator dictionary `words`.
-    pub(crate) fn with_words(words: Dictionary) -> Self {
+    pub(crate) fn with_words(words: Dictionary<I>) -> Self {
         Self {
             words,
             paths: Vec::new(),
@@ -277,7 +277,7 @@ where
     }
 }
 
-impl<'a, S> PhaseInputs<'a, S>
+impl<'a, S, I: Instruments> PhaseInputs<'a, S, I>
 where
     S: Tables,
 {
@@ -293,11 +293,12 @@ where
     }
 }
 
-impl<S> PlanInputs<S> for PhaseInputs<'_, S>
+impl<S, I: Instruments> PlanInputs<S> for PhaseInputs<'_, S, I>
 where
     S: Tables,
 {
-    type Tree = FileTree;
+    type Instruments = I;
+    type Tree = FileTree<I>;
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match self.facts.get(&relation) {
@@ -311,7 +312,7 @@ where
         _relation: RelationInput,
         _demand: &Demand,
         _buffers: &mut FileBuffers<S>,
-        _symbols: &mut Dictionary,
+        _symbols: &mut Dictionary<I>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -386,7 +387,7 @@ impl RenderRows for PhaseRender {
     }
 }
 
-impl PhaseResources<'_> {
+impl<I: Instruments> PhaseResources<'_, I> {
     /// Resolves a dense file ordinal across shared base paths and shard-local overlay paths.
     fn resolve_path(&self, file: CellWord) -> Option<&FilePath> {
         let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
@@ -398,7 +399,8 @@ impl PhaseResources<'_> {
     }
 }
 
-impl Resources for PhaseResources<'_> {
+impl<I: Instruments> Resources for PhaseResources<'_, I> {
+    type Instruments = I;
     type Render<'a>
         = PhaseRender
     where
@@ -431,7 +433,7 @@ impl Resources for PhaseResources<'_> {
         OpenFileBytes::from(EMPTY_BYTES)
     }
 
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<I> {
         self.symbols
     }
 }
@@ -443,15 +445,16 @@ impl Resources for PhaseResources<'_> {
 ///
 /// Returns [`FileRefusal::Project`] when a frontier is missing/incomplete or [`FileRefusal::Table`]
 /// on provider/step shape mismatch or row-count overflow.
-pub(crate) fn build_joined_frontiers<S>(
+pub(crate) fn build_joined_frontiers<S, I>(
     cut: &Cut,
     files: &[FileId],
     binding: BindingPlace,
     request: RequestPlace,
-    joined: &JoinedHandovers<S>,
+    joined: &JoinedHandovers<S, I>,
     buffers: &mut FileBuffers<S>,
 ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>
 where
+    I: Instruments,
     S: Tables,
 {
     let crossing_count = cut.crossing.len();
@@ -605,7 +608,7 @@ where
         collected: &CollectedPopulation<S::Packed>,
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         buffers: &mut FileBuffers<S>,
     ) -> Result<S::Table, FileRefusal>
     where
@@ -624,7 +627,7 @@ where
         collected: &CollectedPopulation<S::Packed>,
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         buffers: &mut FileBuffers<S>,
     ) -> Result<S::Table, FileRefusal>
     where

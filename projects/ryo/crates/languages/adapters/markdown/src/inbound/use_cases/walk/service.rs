@@ -26,7 +26,7 @@ macro_rules! written {
             fn $module(
                 instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -48,7 +48,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -63,8 +63,9 @@ where
     P: Send + Sync + 'static,
     I: ryo_language::Instruments,
 {
+    type Instruments = I;
     type File<'f>
-        = MarkdownFile<'f, FileViews<I>>
+        = MarkdownFile<'f, FileViews<I>, I>
     where
         Self: 'f;
 

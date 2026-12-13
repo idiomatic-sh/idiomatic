@@ -21,7 +21,10 @@ use ryo_language::{DeclarationKind, NameText, Offset, ParameterKind, Position, S
 use std::cell::{Ref, RefCell};
 
 /// Looks up the lazily computed semantic reference fact at `at`, if any.
-fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a ReferenceFact> {
+fn reference_fact<'a>(
+    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<&'a ReferenceFact> {
     let refs = &tree.semantics?.references;
     match refs.binary_search_by_key(&at, |entry| entry.at) {
         Ok(idx) => refs.get(idx),
@@ -30,7 +33,10 @@ fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a 
 }
 
 /// Looks up the primary declaration offset for a redeclared binding identifier at `at`, if any.
-fn redeclaration_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Offset> {
+fn redeclaration_of(
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Offset> {
     let redecls = &tree.semantics?.redeclarations;
     match redecls.binary_search_by_key(&at, |entry| entry.at) {
         Ok(idx) => redecls.get(idx).map(|entry| entry.first),
@@ -56,7 +62,7 @@ impl<'i, I> BindingsService<'i, I> {
 impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
     fn definitions<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a {
         let element_kind = SyntaxReadingService.kind(tree, at);
@@ -118,7 +124,7 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
 
     fn indexed<'m>(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         cell: &'m RefCell<BindingIndex>,
     ) -> Ref<'m, BindingIndex> {
         if cell.borrow().state == IndexState::Pending {
@@ -151,7 +157,7 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
 
     fn candidates<'i>(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         index: &'i BindingIndex,
         at: Position,
     ) -> &'i [BoundName] {
@@ -166,7 +172,7 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
 
     fn declaration(
         &self,
-        tree: &TypeScriptFile<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         index: &BindingIndex,
         at: Position,
     ) -> Option<Position> {
@@ -179,8 +185,8 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
 
     fn context(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         let word = reference_fact(tree, at)?.flags;
@@ -189,8 +195,8 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
 
     fn state(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         index: &BindingIndex,
         at: Position,
     ) -> Symbol {
@@ -212,7 +218,11 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
         SyntaxReadingService.derived(symbols, NameText::from(word))
     }
 
-    fn phase(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position {
+    fn phase(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         let mut above = SyntaxReadingService.parent(tree, at);
         while above != SyntaxReadingService.parent(tree, above)
             && !matches!(
@@ -231,7 +241,11 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
         above
     }
 
-    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol {
+    fn certainty(
+        &self,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        candidates: &[BoundName],
+    ) -> Symbol {
         let word = if candidates.len() > 1 {
             ALTERNATIVE
         } else {

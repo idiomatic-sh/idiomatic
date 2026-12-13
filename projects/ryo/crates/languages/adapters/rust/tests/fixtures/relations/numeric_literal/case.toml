@@ -44,3 +44,9 @@ operation = "fill.numeric_literal"
 point = "ryo_rust::domain::numeric_literals::service::NumberWriter.numeric_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "symbols.intern"
+calls = 18
+counts = {}

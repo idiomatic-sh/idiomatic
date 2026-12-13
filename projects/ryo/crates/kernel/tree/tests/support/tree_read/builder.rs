@@ -6,7 +6,7 @@ use ryo_tree::{
 use std::hint::black_box;
 
 /// Write the root and its tokens with the same sequence as the historical allocation observer.
-pub(crate) fn token_file(tree: &mut FileTree, n: u32) {
+pub(crate) fn token_file(tree: &mut FileTree<instrumentation::Off>, n: u32) {
     let mut w = writer(tree, 2.into());
     w.enter_node(0.into(), 0.into(), 0.into());
     for i in 1..n {
@@ -16,7 +16,7 @@ pub(crate) fn token_file(tree: &mut FileTree, n: u32) {
     let _finished = finished(&mut w);
 }
 /// Borrow every element through the seven calls in the pinned reference program.
-pub(crate) fn read(tree: &FileTree, n: u32) {
+pub(crate) fn read(tree: &FileTree<instrumentation::Off>, n: u32) {
     assert_eq!(
         usize::from(tree.element_count()),
         usize::try_from(n).unwrap()

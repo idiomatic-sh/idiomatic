@@ -5,6 +5,8 @@ use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn evaluates_antijoin_and_as_of_keyed_paths() {
@@ -97,7 +99,7 @@ fn prepare_probed_antijoin_plan(
         crate::PreparedProgram,
         crate::PlanNodeId,
         crate::PlanNodeId,
-        ryo_symbols::Dictionary,
+        ryo_symbols::Dictionary<Off>,
     ),
     crate::OperatorFault,
 > {
@@ -144,7 +146,7 @@ fn prepare_probed_antijoin_plan(
     );
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
         &logical,
         &[],
@@ -157,7 +159,7 @@ fn open_probed_work(
     plan: crate::PreparedProgram,
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<Off>,
 ) -> crate::test_worker::Work<Off> {
     let kernels = crate::test_worker::kernels(Off);
     crate::test_worker::Work {
@@ -177,7 +179,7 @@ fn open_probed_work(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: ryo_tree::FileTree::default(),
+            tree: FileTreeFactory::new(Off).empty(),
             grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
             grammar_fields: crate::test_tables::TestTable::vocabulary([]),
             text_policy: Vec::new(),

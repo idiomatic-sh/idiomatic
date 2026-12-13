@@ -25,8 +25,8 @@ pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
 fn base_row(
-    file: &SyntaxFile<'_>,
-    words: &mut ryo_language::Dictionary,
+    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
     name: &mut TextBuffer,
     class: ryo_language::Position,
     expression: &Expr,
@@ -47,7 +47,10 @@ fn base_row(
 
 /// The class whose arguments hold the node `at` directly, with those arguments' bases: none for a node that stands anywhere
 /// else.
-fn bases_above<'f>(file: &SyntaxFile<'f>, at: ryo_language::Position) -> Option<Numbered<'f>> {
+fn bases_above<'f>(
+    file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+    at: ryo_language::Position,
+) -> Option<Numbered<'f>> {
     let arguments = ModelLexicalService.parent_of(file.tree, at);
     let class = ModelLexicalService.parent_of(file.tree, arguments);
     let node = NodeService.node_at(file, class)?;

@@ -38,7 +38,11 @@ fn none(count: Count) -> Holding {
 }
 
 /// Whether the element at `at` is a node of kind `wanted`.
-fn is(tree: &WalkedTree<'_>, at: Position, wanted: Node) -> Holding {
+fn is(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+    wanted: Node,
+) -> Holding {
     if kind(tree, at) == Kind::Node(wanted) {
         Holding::Holds
     } else {
@@ -47,17 +51,26 @@ fn is(tree: &WalkedTree<'_>, at: Position, wanted: Node) -> Holding {
 }
 
 /// Whether no node comes before `at` among its siblings.
-fn leading(tree: &WalkedTree<'_>, at: Position) -> Holding {
+fn leading(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Holding {
     none(SiblingsService.before(tree, at, WantedSibling::Node))
 }
 
 /// Whether no token `wanted` comes before `at` among its siblings.
-fn ahead_of(tree: &WalkedTree<'_>, at: Position, wanted: Token) -> Holding {
+fn ahead_of(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+    wanted: Token,
+) -> Holding {
     none(SiblingsService.before(tree, at, WantedSibling::Token(wanted)))
 }
 
 /// The role of the token `spelled` at `at` under a node of kind `holder`.
-fn token_role(tree: &WalkedTree<'_>, at: Position, holder: Node, spelled: Token) -> AstField {
+fn token_role(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+    holder: Node,
+    spelled: Token,
+) -> AstField {
     let assigns =
         SiblingsService.matching(WantedSibling::Assigning, Kind::Token(spelled)) == Match::Wanted;
     match (holder, spelled) {
@@ -129,7 +142,7 @@ fn token_role(tree: &WalkedTree<'_>, at: Position, holder: Node, spelled: Token)
 }
 
 /// The role of a node of a function type.
-fn signature_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn signature_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     let named =
         usize::from(SiblingsService.among(tree, at, WantedSibling::NodeOf(Node::Ident))) > 0;
     if is(tree, at, Node::Ident) == Holding::Holds {
@@ -165,7 +178,7 @@ fn signature_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a node of a field: its names, then its type, then a tag.
-fn field_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn field_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     let tagged = SiblingsService
         .siblings(tree, at)
         .filter(|each| is_token(tree, *each) == Leaf::Node)
@@ -180,7 +193,11 @@ fn field_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a part of the header of an `if` or a switch.
-fn header_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField {
+fn header_role(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+    then: AstField,
+) -> AstField {
     let parted =
         usize::from(SiblingsService.among(tree, at, WantedSibling::Token(Token::Semicolon))) > 0;
     if parted && ahead_of(tree, at, Token::Semicolon) == Holding::Holds {
@@ -191,7 +208,7 @@ fn header_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField 
 }
 
 /// The role of a node of a `for`.
-fn loop_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn loop_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     if none(SiblingsService.nodes_after(tree, at)) == Holding::Holds {
         return AstField::Body;
     }
@@ -206,7 +223,7 @@ fn loop_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a node of an `if`.
-fn if_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn if_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     if ahead_of(tree, at, Token::Else) == Holding::Fails {
         return AstField::Else;
     }
@@ -226,7 +243,7 @@ fn if_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a node of a slice expression.
-fn slice_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn slice_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     if leading(tree, at) == Holding::Holds {
         return AstField::FieldX;
     }
@@ -238,7 +255,7 @@ fn slice_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a node of a `range` statement.
-fn range_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn range_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     if ahead_of(tree, at, Token::Range) == Holding::Holds {
         either(leading(tree, at), AstField::Key, AstField::Value)
     } else {
@@ -251,7 +268,11 @@ fn range_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
 }
 
 /// The role of a node of a switch or a type switch.
-fn switch_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField {
+fn switch_role(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+    then: AstField,
+) -> AstField {
     either(
         none(SiblingsService.nodes_after(tree, at)),
         AstField::Body,
@@ -260,7 +281,7 @@ fn switch_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField 
 }
 
 /// The role of a node of a type spec.
-fn type_spec_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+fn type_spec_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> AstField {
     match (leading(tree, at), is(tree, at, Node::FieldList)) {
         (Holding::Holds, _) => AstField::Name,
         (Holding::Fails, Holding::Holds) => AstField::TypeParams,
@@ -367,7 +388,11 @@ impl Roles for RolesService {
         AstField::iter()
     }
 
-    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Position> {
+    fn field_type(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        field: Position,
+    ) -> Option<Position> {
         let (mut last, mut before) = (None, None);
         for each in nodes(tree, field) {
             before = last;
@@ -383,7 +408,7 @@ impl Roles for RolesService {
 
     fn field_names<'a>(
         &self,
-        tree: &'a WalkedTree<'_>,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let declared = self.field_type(tree, field);
@@ -394,7 +419,12 @@ impl Roles for RolesService {
 }
 
 impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
-    fn node_role(&self, tree: &WalkedTree<'_>, at: Position, holder: Node) -> AstField {
+    fn node_role(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+        holder: Node,
+    ) -> AstField {
         match holder {
             Node::ArrayType | Node::Ellipsis => either(
                 none(SiblingsService.nodes_after(tree, at)),
@@ -490,7 +520,11 @@ impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
         }
     }
 
-    fn field_of(&self, tree: &WalkedTree<'_>, at: Position) -> AstField {
+    fn field_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> AstField {
         if is_root(tree, at) == Rootness::Root {
             return AstField::None;
         }
@@ -504,12 +538,15 @@ impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
         }
     }
 
-    fn fields_for(
+    fn fields_for<K>(
         &self,
         source: ByteSlice<'_>,
         file: FileId,
         classified: &std::cell::Cell<Count>,
-    ) -> impl Fn(&ryo_language::FileTree, Position) -> FieldCode {
+    ) -> impl Fn(&ryo_language::FileTree<K>, Position) -> FieldCode
+    where
+        K: ryo_language::Instruments,
+    {
         move |table, at| {
             classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
             RolesService.field_bits(self.field_of(
@@ -525,7 +562,7 @@ impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
 
     fn classify(
         &self,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         source: ByteSlice<'_>,
         file: FileId,
     ) -> Count {

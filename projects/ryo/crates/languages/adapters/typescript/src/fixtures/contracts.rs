@@ -17,7 +17,7 @@ use ryo_language::project::interface::ProjectUseCase;
 #[must_use = "caller walks TypeScript files through this use case"]
 pub(crate) fn walk() -> TypeScriptWalk<
     WalkPorts<
-        impl SyntaxPort,
+        impl SyntaxPort<QuietKit>,
         impl crate::inbound::use_cases::walk::use_case::EmbeddedReaders,
         impl NotesPort,
         QuietKit,

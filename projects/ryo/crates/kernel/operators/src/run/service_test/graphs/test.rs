@@ -7,6 +7,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const ORIGINAL: &str =
@@ -272,7 +273,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     .to_vec()
     .into();
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let [valid, driver_fault, edge_fault] = ["f", "(", "["]
         .map(|pattern| u64::from(u32::from(dictionary.intern(pattern.as_bytes().into()))));
     let left_rows: [[u64; 7]; 6] = std::array::from_fn(|row| {

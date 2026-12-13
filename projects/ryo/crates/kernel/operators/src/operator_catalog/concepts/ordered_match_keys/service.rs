@@ -9,7 +9,11 @@ use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
 use std::cmp::Ordering;
 
 /// Borrow the semantic value of an already validated cell.
-pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> Part<'_> {
+pub(crate) fn part(
+    dictionary: &Dictionary<impl instrumentation::Instruments>,
+    kind: CellKind,
+    word: CellWord,
+) -> Part<'_> {
     match kind {
         CellKind::Symbol => Part::Text(Spelling(
             dictionary
@@ -22,12 +26,13 @@ pub(crate) fn part(dictionary: &Dictionary, kind: CellKind, word: CellWord) -> P
 }
 
 /// Every input symbol must be valid, even when no other key requires comparison.
-pub(crate) fn checked_semantic_key<'a, Cursor>(
+pub(crate) fn checked_semantic_key<'a, Cursor, I>(
     key: Key<'a, Cursor>,
-    symbols: &'a Dictionary,
+    symbols: &'a Dictionary<I>,
     kinds: &'a [CellKind],
-) -> Result<SemanticKey<'a, Cursor>, OperatorFault>
+) -> Result<SemanticKey<'a, Cursor, I>, OperatorFault>
 where
+    I: instrumentation::Instruments,
     Cursor: ColumnRead,
 {
     for (&column, &kind) in key.columns.iter().zip(kinds) {
@@ -42,7 +47,7 @@ where
     })
 }
 
-impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
+impl<Cursor: ColumnRead, I: instrumentation::Instruments> Ord for SemanticKey<'_, Cursor, I> {
     fn cmp(&self, other: &Self) -> Ordering {
         let left = self
             .key
@@ -60,19 +65,21 @@ impl<Cursor: ColumnRead> Ord for SemanticKey<'_, Cursor> {
     }
 }
 
-impl<Cursor: ColumnRead> PartialOrd for SemanticKey<'_, Cursor> {
+impl<Cursor: ColumnRead, I: instrumentation::Instruments> PartialOrd
+    for SemanticKey<'_, Cursor, I>
+{
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl<Cursor: ColumnRead> PartialEq for SemanticKey<'_, Cursor> {
+impl<Cursor: ColumnRead, I: instrumentation::Instruments> PartialEq for SemanticKey<'_, Cursor, I> {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
     }
 }
 
-impl<Cursor: ColumnRead> Eq for SemanticKey<'_, Cursor> {}
+impl<Cursor: ColumnRead, I: instrumentation::Instruments> Eq for SemanticKey<'_, Cursor, I> {}
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::OrderedMerge for Owner

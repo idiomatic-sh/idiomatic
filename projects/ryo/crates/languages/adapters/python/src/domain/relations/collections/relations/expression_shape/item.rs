@@ -38,7 +38,7 @@ fn told_whole(
 /// shapes are found whole, once, by the first fill that asks, whole or by key.
 fn shaped(
     file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-    words: &mut ryo_language::Dictionary,
+    words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
     if file.analysed.shapes == PartState::Pending {
         let index = &mut file.buffers.shapes;

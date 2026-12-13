@@ -69,7 +69,6 @@ where
     I: Instruments,
 {
     let kit = edge.kit.clone();
-    let languages = edge.registered.languages();
     let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
     let operators = OperatorCatalogService::new(kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
@@ -97,7 +96,7 @@ where
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
     });
-    let language = LanguagePortService::new(languages, kit.clone());
+    let language = LanguagePortService::new(edge.registered.languages.clone(), kit.clone());
     let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
         ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
     >::new(

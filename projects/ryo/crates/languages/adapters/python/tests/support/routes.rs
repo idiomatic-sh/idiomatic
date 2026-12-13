@@ -129,7 +129,7 @@ fn point_of(text: &[u8], offset: u32) -> Point {
 /// Decodes a `Symbol` cell from a per-file `Dictionary` (handling catalog terms and unknown reasons).
 fn decode_dict_symbol(
     symbol: Symbol,
-    words: &Dictionary,
+    words: &Dictionary<QuietKit>,
     terms: &HashMap<Symbol, &'static str>,
     unknowns: &[UnknownName],
 ) -> Want {
@@ -154,7 +154,7 @@ fn decode_dict_symbol(
 fn decode_cell(
     kind: CellKind,
     bits: CellWord,
-    words: &Dictionary,
+    words: &Dictionary<QuietKit>,
     terms: &HashMap<Symbol, &'static str>,
     shown: &str,
     source: &[u8],
@@ -223,7 +223,7 @@ fn canonicalize_rows(
 /// Shared decoding context for rendering one file's relation columns.
 struct ColumnRenderContext<'a> {
     /// Per-file dictionary for decoding `Symbol` cells.
-    words: &'a Dictionary,
+    words: &'a Dictionary<QuietKit>,
     /// Catalog term symbols mapped to their text spellings.
     terms: &'a HashMap<Symbol, &'static str>,
     /// Logical file path shown in `File` cells.
@@ -487,7 +487,7 @@ const fn representative_column(relation: Relation) -> Option<usize> {
 /// Borrowed metadata for rendering tree and child projection rows.
 struct TreeProjectionContext<'a> {
     /// Walked file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<QuietKit>,
     /// Per-element spelled word symbols.
     file_words: &'a [Symbol],
     /// Field name vocabulary.
@@ -581,8 +581,8 @@ fn tree_and_child_rows(
 /// Extracts node-table projections (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`)
 /// and spelled token `words` digest matching build-139's `adapter.digests`.
 fn adapter_digests(
-    walk: &dyn WalkEngine,
-    tree: &FileTree,
+    walk: &dyn WalkEngine<Instruments = QuietKit>,
+    tree: &FileTree<QuietKit>,
     file_words: &[Symbol],
     fields: &ryo_language::FieldNames,
     symbols: &Symbols,
@@ -660,7 +660,11 @@ fn adapter_digests(
 }
 
 /// Checks spelled-kind coverage against `tests/fixtures/unreachable_kinds.tsv`.
-fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_path: &Path) {
+fn check_spelled_coverage(
+    walk: &dyn WalkEngine<Instruments = QuietKit>,
+    samples: &[Sample],
+    exemptions_path: &Path,
+) {
     let names = walk.vocabulary().kinds;
     let name_of = |code: u16| -> String {
         names
@@ -677,7 +681,7 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
     }
     let mut seen_text: BTreeSet<String> = BTreeSet::new();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     for sample in samples {
         let request = VisitRequest {
@@ -758,7 +762,10 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
 
 /// Builds the frozen `metadata.tsv` lines for `walk` and `samples` and verifies exact
 /// `Answers` / `Elsewhere` / `Absent` catalog relation counts.
-fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
+fn collect_metadata(
+    walk: &dyn WalkEngine<Instruments = QuietKit>,
+    samples: &[Sample],
+) -> Vec<String> {
     let mut actual_metadata: Vec<String> = Vec::new();
     let (mut answered, mut elsewhere, mut absent) = (0_usize, 0_usize, 0_usize);
     for &relation in CatalogService.all() {
@@ -860,7 +867,7 @@ struct SampleRowConfig<'a> {
 
 /// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
 fn collect_indent_region_row(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
     key_of: &impl Fn(u32) -> (u32, u32, u16),
@@ -919,7 +926,7 @@ fn collect_indent_region_row(
 
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
 fn collect_sample_rows(
-    file: &mut ryo_language::NumberedFile<'_>,
+    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
 ) -> Vec<(String, usize, String)> {
@@ -980,7 +987,7 @@ fn collect_sample_rows(
 
 /// Walks every `sample` and records its row, completeness, and adapter digests.
 fn walk_route_samples(
-    walk: &dyn WalkEngine,
+    walk: &dyn WalkEngine<Instruments = QuietKit>,
     samples: &[Sample],
     terms: &HashMap<Symbol, &'static str>,
 ) -> RouteOutputs {
@@ -994,7 +1001,7 @@ fn walk_route_samples(
 
     let mut outputs = RouteOutputs::default();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let unknowns = walk.unknown_reasons();
 

@@ -173,9 +173,9 @@ impl<'i, I: Instruments> DiagnosticRowsService<'i, I> {
 impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
     fn write_diagnostics(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl Instruments>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
         let count = usize::from(tree.syntax_error_count());
@@ -197,15 +197,15 @@ impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
 }
 
 /// Intern one diagnostic spelling in the caller's file dictionary.
-fn intern_symbol(words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
+fn intern_symbol(words: &mut Dictionary<impl Instruments>, text: TextBytes<'_>) -> Symbol {
     Symbol::from(u32::from(words.intern(text)))
 }
 
 /// Shared row projection for the connection API and the worker-bound relation filler.
 pub(crate) fn write_rows(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     file: FileId,
-    words: &mut Dictionary,
+    words: &mut Dictionary<impl Instruments>,
     rows: &mut impl Rows<SyntaxErrorRow>,
 ) {
     for (number, diagnostic) in tree.diagnostics().enumerate() {

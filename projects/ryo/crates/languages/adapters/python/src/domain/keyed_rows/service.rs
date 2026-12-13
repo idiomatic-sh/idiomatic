@@ -33,7 +33,10 @@ use ryo_language::{
 };
 
 /// Borrows the UTF-8 text stored at `key` in `words`, when it names a readable word.
-fn key_text(words: &Dictionary, key: CellWord) -> Option<NameText<'_>> {
+fn key_text(
+    words: &Dictionary<impl ryo_language::Instruments>,
+    key: CellWord,
+) -> Option<NameText<'_>> {
     let Ok(id) = u32::try_from(u64::from(key)) else {
         return None;
     };
@@ -46,7 +49,10 @@ fn key_text(words: &Dictionary, key: CellWord) -> Option<NameText<'_>> {
 
 /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
 /// that state the file's own names have no row on a node of an embedded expression.
-fn own_place(read: ModelRead<'_>, key: CellWord) -> Option<Position> {
+fn own_place(
+    read: ModelRead<'_, impl ryo_language::Instruments>,
+    key: CellWord,
+) -> Option<Position> {
     NodeService
         .keyed_place(read.file, read.tree, key)
         .filter(|at| *at < LexicalFactsService.own_count(read))
@@ -90,7 +96,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
     fn reference_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
@@ -118,7 +124,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
     fn resolves_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
@@ -155,7 +161,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
     fn binding_read_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
@@ -190,7 +196,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
     fn binding_shadow_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
@@ -219,7 +225,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
     fn lookup_scope_rows_of<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where

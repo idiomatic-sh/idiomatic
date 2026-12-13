@@ -9,10 +9,10 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{Comment, CommentRow, Flag, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(CssWalk) |file, words, rows| {
+    CommentItem<I> => Comment, walk(CssWalk<(), I>) |file, words, rows| {
         let syntax = file.syntax;
         for &id in syntax.table.ids_of_kind(kind_bits(Kind::Extra(Extra::Comment))) {
             let Some(text) = FileViewService.decoded(&syntax, id) else {

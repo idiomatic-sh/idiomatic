@@ -158,27 +158,31 @@ pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
 }
 
 /// Minimal `NumberedReader` stub for corpus language connections.
-struct CorpusReader;
+struct CorpusReader<I>(PhantomData<I>);
 
-impl NumberedReader for CorpusReader {
+impl<I: Instruments> NumberedReader for CorpusReader<I> {
+    type Instruments = I;
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
+        _tree: &mut FileTree<Self::Instruments>,
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_, Self::Instruments>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 /// Walk engine stub publishing corpus-declared named relations via `named_declarations()`.
-struct CorpusWalk {
+struct CorpusWalk<I> {
+    /// Worker type of the replay.
+    worker: PhantomData<I>,
     /// Declared named relations loaded from `named-schema.capture`.
     declarations: &'static [FileRelation],
 }
 
-impl WalkEngine for CorpusWalk {
+impl<I: Instruments> WalkEngine for CorpusWalk<I> {
+    type Instruments = I;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -203,8 +207,8 @@ impl WalkEngine for CorpusWalk {
         self.declarations
     }
 
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(CorpusReader)
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
+        Box::new(CorpusReader(PhantomData))
     }
 
     fn projections(&self) -> &'static [Relation] {
@@ -347,14 +351,14 @@ fn intern_file_relations(schemas: &[NamedRelationSchema]) -> &'static [FileRelat
 }
 
 /// Language port carrying one corpus's syntax kind vocabulary and declared named relations.
-pub(crate) struct CorpusLanguage {
+pub(crate) struct CorpusLanguage<I> {
     /// Linked syntax kind vocabulary for the corpus.
     kinds: KindVocabularies,
     /// Linked language connections exposing corpus-declared named relations.
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<I>>,
 }
 
-impl CorpusLanguage {
+impl<I: Instruments> CorpusLanguage<I> {
     /// Wrap `kinds` and optional declared named schemas as a [`LanguagePort`].
     pub(crate) fn new(kinds: KindVocabularies, declared: &[NamedRelationSchema]) -> Self {
         let connections = if declared.is_empty() {
@@ -364,6 +368,7 @@ impl CorpusLanguage {
                 LanguageName::from(String::from("corpus")),
                 LanguageBuild::from(String::from("replay")),
                 CorpusWalk {
+                    worker: PhantomData,
                     declarations: intern_file_relations(declared),
                 },
                 CorpusProject,
@@ -373,12 +378,13 @@ impl CorpusLanguage {
     }
 }
 
-impl LanguagePort for CorpusLanguage {
+impl<I: Instruments> LanguagePort for CorpusLanguage<I> {
+    type Instruments = I;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &self.connections
     }
 
@@ -563,7 +569,7 @@ pub(crate) struct ValidateInput<I: Instruments> {
     /// Concrete plan lowering service handed to `factory::plan` without trait-object boxing.
     lower: Option<LowerService<BenchLowerEnv>>,
     /// Corpus language port supplying kinds and linked named declarations.
-    language: Option<CorpusLanguage>,
+    language: Option<CorpusLanguage<I>>,
     /// Active measurement kit.
     kit: I,
     /// Requests moved into `validate` without cloning inside the timed region.

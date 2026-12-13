@@ -11,18 +11,18 @@ use ryo_tree::FileTree;
 
 /// One walked file lent by `NumberedWalk` to the worker consumer.
 // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub struct NumberedFile<'a, F = dyn FactSource + 'a>
+pub struct NumberedFile<'a, I, F = dyn FactSource<Instruments = I> + 'a>
 where
-    F: FactSource + ?Sized,
+    F: FactSource<Instruments = I> + ?Sized,
 {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
-    pub fact_words: &'a mut Dictionary,
+    pub fact_words: &'a mut Dictionary<I>,
     /// Independent per-file dictionary for named relation rows.
-    pub named_words: &'a mut Dictionary,
+    pub named_words: &'a mut Dictionary<I>,
     /// Field names of the language's tree vocabulary.
     pub fields: &'a FieldNames,
     /// Syntax and lexical completeness of the walk.
@@ -33,9 +33,9 @@ where
     pub facts: &'a mut F,
 }
 
-impl<F> fmt::Debug for NumberedFile<'_, F>
+impl<I, F> fmt::Debug for NumberedFile<'_, I, F>
 where
-    F: FactSource + ?Sized,
+    F: FactSource<Instruments = I> + ?Sized,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(NumberedFile))

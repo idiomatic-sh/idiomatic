@@ -40,3 +40,15 @@ counts = { key_count = 1, key_ordinal = 1 }
 [expected_outputs]
 "fill.inherits.key" = ["decoded-rows"]
 "fill.inherits" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.inherits"
+point = "symbols.intern"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.inherits.key"
+point = "symbols.intern"
+calls = 1
+counts = {}

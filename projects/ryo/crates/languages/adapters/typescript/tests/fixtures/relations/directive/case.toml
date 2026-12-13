@@ -44,3 +44,9 @@ operation = "fill.directive"
 point = "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "symbols.intern"
+calls = 8
+counts = {}

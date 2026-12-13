@@ -92,3 +92,15 @@ operation = "fill.expression_shape"
 point = "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape.key"
+point = "symbols.intern"
+calls = 2
+counts = {}

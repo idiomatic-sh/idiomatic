@@ -8,7 +8,7 @@ use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::FileVisitService;
-use super::concepts::file_visit::types::{ScanScratch, SharedScan};
+use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service::inc_rule;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
@@ -32,7 +32,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Project table provider fixed by the composing edge.
-    type Project: ProjectTables;
+    type Project: ProjectTables<Self::Instruments>;
     /// Table store factory creating one worker store per thread.
     type Stores: StoreFactory + Send + Sync;
     /// Line/column locator cloned once per worker during `open`.
@@ -44,6 +44,7 @@ pub trait ScanEnv: Sized + Send + Sync {
             Self::Host,
             Self::Project,
             ScanService<Self>,
+            Instruments = Self::Instruments,
         > + Send
         + Sync;
     /// Two-pass file screening driver invoked inside each file visit.
@@ -52,6 +53,7 @@ pub trait ScanEnv: Sized + Send + Sync {
             Self::Locate,
             Self::Host,
             Self::Project,
+            Self::Instruments,
         >;
     /// Operator graph runner.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
@@ -69,6 +71,10 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
+    /// Create writable dictionaries for worker groups.
+    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    /// Open worker-local file trees.
+    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
 }
 
 /// Collaborator bundle passed to [`ScanService::new`].
@@ -100,6 +106,10 @@ where
     pub openers: E::Openers,
     /// Measuring adapter.
     pub instruments: E::Instruments,
+    /// Per-group dictionary factory.
+    pub dictionaries: E::Dictionaries,
+    /// Reusable tree factory.
+    pub trees: E::Trees,
 }
 
 impl<E> core::fmt::Debug for ScanParts<E>
@@ -120,6 +130,8 @@ type EnvFileVisitService<E> = FileVisitService<
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Catalog,
     <E as ScanEnv>::Terms,
+    <E as ScanEnv>::Dictionaries,
+    <E as ScanEnv>::Trees,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -180,15 +192,21 @@ where
             symbols,
             openers,
             instruments,
+            dictionaries,
+            trees,
         }: ScanParts<E>,
     ) -> Self {
         let visit = FileVisitService::new(
-            stores,
-            bind,
-            prepare_screens,
+            crate::scan::concepts::file_visit::types::FilePreparation {
+                stores,
+                bind,
+                prepare_screens,
+            },
             locate,
             catalog,
             terms,
+            dictionaries,
+            trees,
             instruments.clone(),
         );
         let lend = FileLendService::new(pass, run, operators, symbols, instruments.clone());
@@ -220,12 +238,18 @@ impl<E> ScanWorkers for ScanService<E>
 where
     E: ScanEnv,
 {
+    type Instruments = E::Instruments;
     type Locate = E::Locate;
     type Store = <E::Stores as StoreFactory>::Store;
     type Host = E::Host;
     type Project = E::Project;
     type Shared<'p>
-        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
+        = SharedScan<
+        'p,
+        E::Host,
+        <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
+        E::Instruments,
+    >
     where
         Self::Host: 'p;
     type Scratch<'s>
@@ -246,7 +270,7 @@ where
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, E::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -297,7 +321,7 @@ where
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let scan_start = self.instruments.enter(ScanPoint::Scan.into());
@@ -348,15 +372,24 @@ where
             };
         }
 
-        let mut sink_fn = |event: SinkEvent<'_, '_, Self::Store>| forward_sink(cross_file, event);
+        let mut sink_fn =
+            |event: SinkEvent<'_, '_, Self::Store, E::Instruments>| forward_sink(cross_file, event);
         let is_available = matches!(file.read, FileRead::Available { .. });
-        let mut pass_scratch = ScanScratch::from_parts(
+        if let Some(core) = split.core.as_mut() {
+            self.visit
+                .ensure_language_groups_opened(core, file.language);
+        }
+        let pass = ScanScratch::from_parts(
             split.core.take(),
             split.open_counters,
             Vec::<Option<()>>::new(),
-            (),
+            self.instruments.clone(),
         );
 
+        let mut loan = PassScratch {
+            slot: split.core,
+            pass,
+        };
         let result = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
                 let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
@@ -365,7 +398,7 @@ where
                         let wf = WorkerFile {
                             file,
                             demand,
-                            scratch: &mut pass_scratch,
+                            scratch: &mut loan.pass,
                             findings,
                             sink: &mut sink_fn,
                         };
@@ -374,7 +407,7 @@ where
                     None => self.lend.evaluate_no_lend(
                         &file,
                         demand,
-                        &mut pass_scratch,
+                        &mut loan.pass,
                         findings,
                         &mut sink_fn,
                     ),
@@ -382,11 +415,11 @@ where
             }
             FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
                 self.lend
-                    .evaluate_no_lend(&file, demand, &mut pass_scratch, findings, &mut sink_fn)
+                    .evaluate_no_lend(&file, demand, &mut loan.pass, findings, &mut sink_fn)
             }
         };
 
-        *split.core = pass_scratch.take_core();
+        drop(loan);
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.lend.leave_scan_window(scan_start, rules_in, added);
         result
@@ -394,13 +427,35 @@ where
 
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            E::Instruments,
+        >,
         reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader,
+        R: TypedReader<Instruments = E::Instruments>,
     {
         self.lend.visit_with_reader(file, reader)
+    }
+}
+
+/// Restores the worker core even when a language reader unwinds during a pass.
+struct PassScratch<'a, 's, S: Tables, L, H, I> {
+    /// Worker slot temporarily emptied while the core is on loan.
+    slot: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
+    /// Active pass, independent of the worker's concrete reader type.
+    pass: ScanScratch<'s, S, L, H, (), I>,
+}
+impl<S: Tables, L, H, I> Drop for PassScratch<'_, '_, S, L, H, I> {
+    fn drop(&mut self) {
+        *self.slot = self.pass.take_core();
     }
 }

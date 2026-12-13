@@ -274,9 +274,10 @@ fn converts_parameter_values_and_classifies_refusals() {
         "unknown kind must map directly to UnknownKind disposition"
     );
 
+    let unlinked: &[ryo_language::LanguageConnection<instrumentation::Off>] = &[];
     let missing_lang = resolve_source_language(
         &SourceLanguage::Named(ryo_relations::LanguageName::from("missing".to_owned())),
-        &[],
+        unlinked,
     );
     assert!(
         matches!(missing_lang, Err(AdmitError::SourceLanguage { .. })),

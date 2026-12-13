@@ -14,10 +14,12 @@ where
     S: Tables,
     L: Locate,
     H: HostTables,
-    P: ProjectTables,
+    P: ProjectTables<Self::Instruments>,
 {
+    /// Kit selected for this worker and its typed reader.
+    type Instruments: instrumentation::Instruments;
     /// Concrete per-worker reader handle retaining its typed walk state across files.
-    type Worker<'s>: WholeFileWorker<S, L, H, P> + 's
+    type Worker<'s>: WholeFileWorker<S, L, H, P, Instruments = Self::Instruments> + 's
     where
         Self: 's,
         C: 's;
@@ -32,10 +34,12 @@ where
     S: Tables,
     L: Locate,
     H: HostTables,
-    P: ProjectTables,
+    P: ProjectTables<Self::Instruments>,
 {
+    /// Kit selected for this worker and its typed reader.
+    type Instruments: instrumentation::Instruments;
     /// Consumes `file` by invoking `Scan::visit_file` with this worker's typed reader.
-    fn scan<O>(&mut self, file: WorkerFile<'_, '_, S, L, H, P, O>) -> ScanResult
+    fn scan<O>(&mut self, file: WorkerFile<'_, '_, S, L, H, P, O, Self::Instruments>) -> ScanResult
     where
         O: FileProject;
 }

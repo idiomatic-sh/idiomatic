@@ -32,8 +32,8 @@ impl<'i, I> CallArgumentReaderService<'i, I> {
 impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderService<'_, I> {
     fn call_argument_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     ) {
         let start = self
@@ -70,7 +70,7 @@ impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderServ
 
     fn arguments_of<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         NameFactsService
@@ -84,8 +84,8 @@ impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderServ
 
     fn passed(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         argument: Position,
     ) -> Symbol {
         let mut current = argument;

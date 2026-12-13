@@ -111,7 +111,11 @@ pub(in super::super) fn onto(raw: &Shape, out: &mut Vec<Shape>) {
 }
 
 /// Our tree at `at` as the standard has it.
-pub(in super::super) fn ours(elements: &FileTree, at: Position, out: &mut Vec<Shape>) {
+pub(in super::super) fn ours(
+    elements: &FileTree<crate::fixtures::contract::QuietKit>,
+    at: Position,
+    out: &mut Vec<Shape>,
+) {
     let kind = kind_of(elements.kind_of(at));
     let mut under = Vec::new();
     for &each in elements.children_of(at) {

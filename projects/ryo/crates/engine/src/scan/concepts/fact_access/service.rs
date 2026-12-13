@@ -16,13 +16,13 @@ use ryo_table::{Count, TableFill};
 use ryo_tree::FileTree;
 
 /// Calls `FactSource::named` with a slice of mutable filler references without naming `dyn TableFill`.
-fn invoke_named_fill<F, W>(
+fn invoke_named_fill<F, W, I>(
     facts: &mut F,
-    request: NamedRequest<'_, '_>,
+    request: NamedRequest<'_, '_, I>,
     fillers: &mut [W],
 ) -> Vec<Result<FileRows, WalkError>>
 where
-    F: FactSource + ?Sized,
+    F: FactSource<Instruments = I> + ?Sized,
     W: TableFill,
 {
     fn with_sinks<S, R>(
@@ -46,7 +46,7 @@ where
     )
 }
 
-impl<F> FactAccess for F
+impl<F> FactAccess<F::Instruments> for F
 where
     F: FactSource,
 {
@@ -58,7 +58,7 @@ where
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<F::Instruments>,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -73,7 +73,7 @@ where
 
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, F::Instruments>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -82,20 +82,23 @@ where
         invoke_named_fill(self, request, fillers)
     }
 
-    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &FileTree<F::Instruments>, bytes: ByteSlice<'_>, out: &mut Bytes) {
         FactSource::notes(self, tree, bytes, out);
     }
 
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<F::Instruments>,
     ) -> Result<RenderOutcome, WalkError> {
         FactSource::render(self, request, words)
     }
 }
 
-impl FactAccess for NoFactSource {
+impl<I> FactAccess<I> for NoFactSource
+where
+    I: instrumentation::Instruments,
+{
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -107,7 +110,7 @@ impl FactAccess for NoFactSource {
         &mut self,
         _relation: Relation,
         _demand: &Demand,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<I>,
         _out: &mut W,
     ) -> FactAnswer
     where
@@ -122,7 +125,7 @@ impl FactAccess for NoFactSource {
 
     fn named<W>(
         &mut self,
-        _request: NamedRequest<'_, '_>,
+        _request: NamedRequest<'_, '_, I>,
         _fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -131,18 +134,21 @@ impl FactAccess for NoFactSource {
         Vec::new()
     }
 
-    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(&mut self, _tree: &FileTree<I>, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
 
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
 }
 
-impl<F: FactAccess> RenderRows for StepRenderer<'_, '_, F> {
+impl<F: FactAccess<I>, I> RenderRows for StepRenderer<'_, '_, F, I>
+where
+    I: instrumentation::Instruments,
+{
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -200,9 +206,9 @@ impl<'a, F, I> BoundFacts<'a, F, I> {
     }
 }
 
-impl<F, I> FactAccess for BoundFacts<'_, F, I>
+impl<F, I> FactAccess<I> for BoundFacts<'_, F, I>
 where
-    F: FactAccess,
+    F: FactAccess<I>,
     I: instrumentation::Instruments,
 {
     fn completeness(&self) -> FileCompleteness {
@@ -213,7 +219,7 @@ where
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -231,7 +237,7 @@ where
 
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, I>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
@@ -240,14 +246,14 @@ where
         self.source.named(request, fillers)
     }
 
-    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
         self.source.notes(tree, bytes, out);
     }
 
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         self.source.render(request, words)
     }

@@ -15,26 +15,38 @@ use super::types::{
 use instrumentation::Instruments;
 use ryo_table::{ColumnIndex, IndexBuilder, IndexKey};
 
-/// Compose file-local storage with only the worker’s index builder.
-/// Use [`FileTree::new`] to measure tree operations with the same worker kit.
-#[must_use = "the tree retains its worker’s reusable index storage"]
+/// Bind file trees and their lazy offset indexes to a single worker kit.
 ///
 /// ```
-/// let builder = ryo_table::IndexBuilder::new(instrumentation::Off);
-/// let tree = ryo_tree::tree_read::service::with_indexes(builder);
-/// assert_eq!(usize::from(ryo_tree::TreeRead::element_count(&tree)), 0);
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _};
+/// let trees = FileTreeFactory::new(instrumentation::Off);
+/// let tree = trees.empty();
+/// assert_eq!(usize::from(tree.element_count()), 0);
 /// ```
-pub fn with_indexes<I>(indexes: IndexBuilder<I>) -> FileTree<I> {
-    FileTree {
-        columns: FileColumns::default(),
-        indexes,
-        instruments: None,
+#[derive(Clone, Debug)]
+pub struct FileTreeFactory<I> {
+    /// Instruments selected by the composition root.
+    instruments: I,
+}
+
+impl<I: Instruments> FileTreeFactory<I> {
+    /// Retain the kit for every tree created by this factory.
+    #[must_use = "supply the factory to the workers that create file trees"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: Default + Instruments> Default for FileTree<I> {
-    fn default() -> Self {
-        Self::new(I::default())
+impl<I: Instruments> FileTrees for FileTreeFactory<I> {
+    type Instruments = I;
+
+    fn empty(&self) -> FileTree<I> {
+        let instruments = self.instruments.clone();
+        FileTree {
+            columns: FileColumns::default(),
+            indexes: IndexBuilder::new(instruments.clone()),
+            instruments,
+        }
     }
 }
 
@@ -42,16 +54,6 @@ impl<I> FileTree<I>
 where
     I: Instruments,
 {
-    /// Compose tree operations and the worker’s offset indexes with a single measurement kit.
-    #[must_use = "Retain the file tree across visits to reuse its storage."]
-    pub fn new(instruments: I) -> Self {
-        Self {
-            columns: FileColumns::default(),
-            indexes: IndexBuilder::new(instruments.clone()),
-            instruments: Some(instruments),
-        }
-    }
-
     /// Build a previously unrequested offset index, reusing this tree's spare capacity.
     fn offset_index(&self, offset: impl Fn(&ByteSpan) -> Offset) -> ColumnIndex {
         let build = || {
@@ -68,10 +70,8 @@ where
                 &mut spare,
             )
         };
-        match &self.instruments {
-            Some(instruments) => instruments.measure(FileTreePoint::OffsetIndex.into(), build),
-            None => build(),
-        }
+        self.instruments
+            .measure(FileTreePoint::OffsetIndex.into(), build)
     }
 }
 
@@ -146,7 +146,7 @@ pub const fn property_id_from_le_bytes(value: EncodedProperty) -> PropertyId {
 }
 
 use super::constants::{EMPTY_CODE, NO_FIELD};
-use super::interface::TreeRead;
+use super::interface::{FileTrees, TreeRead};
 use ryo_table::{ByteSpan, Count, Offset, Position};
 
 /// Decode a parser report's static UTF-8 identifier.
@@ -171,8 +171,8 @@ pub const fn diagnostic_code_literal<const N: usize>(
 #[must_use = "the borrowed kind codes describe the tree's elements"]
 ///
 /// ```
-/// use ryo_tree::{FileTree, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,4.into());
 /// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
 /// assert_eq!(ryo_tree::tree_read::service::kind_codes(finished(&mut sink)), &[3.into()]);
 /// ```
@@ -184,8 +184,8 @@ pub fn kind_codes<I>(tree: &FileTree<I>) -> &[KindBits] {
 #[must_use = "Check presence before slicing tree positions to own_end."]
 ///
 /// ```
-/// use ryo_tree::{FileTree, Presence, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, Presence, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,4.into());
 /// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
 /// assert_eq!(ryo_tree::tree_read::service::has_embedded_segments(finished(&mut sink)), Presence::Absent);
 /// ```

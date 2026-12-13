@@ -11,14 +11,24 @@ use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{
     CellWord, ColumnNumber, Connection as _, ConnectionService, Demand, FactAnswer,
     FactSource as _, FileId, FillCompleteness, FrozenDictionary, NameText, Relation,
-    SyntaxCompleteness, layer,
+    SyntaxCompleteness,
 };
+
+/// Relations requiring flow analysis.
+const FLOW_RELATIONS: [Relation; 6] = [
+    Relation::BindingEvent,
+    Relation::BindingRead,
+    Relation::BindingResolution,
+    Relation::BindingShadow,
+    Relation::BindingUse,
+    Relation::LookupScope,
+];
 
 /// Verifies `fills_are_complete` ignores `FlowState::Incomplete` while flow-dependent fills report `Partial`.
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
     let walk = crate::fixtures::contracts::walk();
-    let mut fixture = ModelFixture::default();
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();
     let mut ran = false;
@@ -70,7 +80,10 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
         }
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &FrozenDictionary::default(),
+        );
         let mut fact_source =
             ConnectionService.file_source::<PythonWalk<QuietKit>, _>(&mut file, &QuietKit);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
@@ -79,15 +92,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             );
         }
 
-        let flow_relations = [
-            Relation::BindingEvent,
-            Relation::BindingRead,
-            Relation::BindingResolution,
-            Relation::BindingShadow,
-            Relation::BindingUse,
-            Relation::LookupScope,
-        ];
-        for rel in flow_relations {
+        for rel in FLOW_RELATIONS {
             let mut sink = ColumnSink::default();
             let answer = fact_source.fill(rel, &Demand::Exists, &mut words, &mut sink);
             if !matches!(answer, FactAnswer::Partial(_)) {

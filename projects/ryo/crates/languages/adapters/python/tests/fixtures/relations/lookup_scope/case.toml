@@ -566,3 +566,45 @@ operation = "fill.lookup_scope.key"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "symbols.intern"
+calls = 1
+counts = {}

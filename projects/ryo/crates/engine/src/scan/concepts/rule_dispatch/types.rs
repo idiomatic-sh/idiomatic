@@ -73,7 +73,7 @@ pub(crate) struct PopulatedLayouts<T> {
 }
 
 /// Disjointly borrowed prepared group, worker state, layout, and binding number for one rule.
-pub(crate) struct ResolvedRuleGroup<'a, 's, S>
+pub(crate) struct ResolvedRuleGroup<'a, 's, S, I>
 where
     S: Tables,
 {
@@ -84,7 +84,7 @@ where
     /// Immutable prepared group.
     pub group: &'s PreparedGroup,
     /// Mutable per-worker group state.
-    pub worker_group: &'a mut GroupWorkerState<S>,
+    pub worker_group: &'a mut GroupWorkerState<S, I>,
     /// Dense per-group binding ordinal.
     pub binding_num: BindingNumber,
 }
@@ -113,7 +113,7 @@ where
 }
 
 /// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
-pub(crate) struct RuleTarget<'a, S, P, O>
+pub(crate) struct RuleTarget<'a, S, P, O, I>
 where
     S: Tables,
 {
@@ -134,7 +134,7 @@ where
     /// Per-file loop context.
     pub loop_ctx: &'a RuleLoopContext<'a, S, P, O>,
     /// Active or empty syntax tree.
-    pub tree_ref: &'a FileTree,
+    pub tree_ref: &'a FileTree<I>,
     /// Run-wide paths slice.
     pub paths: &'a [SourcePath<'a>],
     /// Static catalog snapshot.
@@ -148,12 +148,12 @@ where
 }
 
 /// Mutable per-rule outputs split-borrowed from [`RuleDispatchState`].
-pub(crate) struct RuleMutable<'a, S, Loc>
+pub(crate) struct RuleMutable<'a, S, Loc, I>
 where
     S: Tables,
 {
     /// Mutable per-worker group state.
-    pub worker_group: &'a mut GroupWorkerState<S>,
+    pub worker_group: &'a mut GroupWorkerState<S, I>,
     /// Span-to-line/column callback backed by the worker's locator.
     pub locate: &'a mut Loc,
     /// Staged carry batches keyed by group.
@@ -167,16 +167,16 @@ where
 }
 
 /// Mutable per-file dispatch outputs updated across enabled rule evaluations.
-pub(crate) struct RuleDispatchState<'a, 's, S, H>
+pub(crate) struct RuleDispatchState<'a, 's, S, H, I>
 where
     S: Tables,
 {
     /// Immutable shared scan preparation.
-    pub shared: &'s FrozenScan<'s, H>,
+    pub shared: &'s FrozenScan<'s, H, I>,
     /// Per-group worker state map.
-    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
     /// Empty fallback tree for files without a language lend.
-    pub empty_tree: &'a FileTree,
+    pub empty_tree: &'a FileTree<I>,
     /// Lightweight store handle.
     pub reader_store: &'a S,
     /// Per-group host tables populated at worker open.

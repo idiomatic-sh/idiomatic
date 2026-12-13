@@ -133,14 +133,11 @@ impl<I> Numbering<I> for FileTreeWriter<'_, I> {
         if self.tree.columns.topology.by_kind.state == PostingState::Ready {
             return;
         }
-        let mut build = || build_kind_postings(&mut self.tree.columns);
-        match &self.tree.instruments {
-            Some(kit) => kit.measure(
-                crate::tree_read::types::FileTreePoint::Postings.into(),
-                build,
-            ),
-            None => build(),
-        }
+        let build = || build_kind_postings(&mut self.tree.columns);
+        self.tree.instruments.measure(
+            crate::tree_read::types::FileTreePoint::Postings.into(),
+            build,
+        );
     }
 }
 /// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.

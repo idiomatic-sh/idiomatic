@@ -13,6 +13,8 @@ use ryo_operators::{
     PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 
@@ -41,7 +43,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         },
     );
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -52,7 +54,7 @@ fn publish_request_holds_bound_emit_and_scope() {
     let answer_words = crate::scan::concepts::answers::types::AnswerWords::new();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
-    let req = PublishRequest::<TestStore> {
+    let req = PublishRequest::<TestStore, Off> {
         plan: &plan,
         emit: &emit,
         rows: RowKeeping::EveryRow,

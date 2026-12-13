@@ -1,14 +1,14 @@
 //! Replay the `spread` application service across all four corpora with two real closed groups.
 
-use crate::application::pipeline::{ReplayLanguage, ReplayMissing};
+use crate::application::pipeline::ReplayMissing;
 use crate::fake_store::Store as ReplayStore;
 use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, ScanBinding, UnboundedBudget,
+    Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
+    ScanBinding, UnboundedBudget,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
@@ -98,7 +98,10 @@ fn build_replay_spread_programs() -> Programs {
         KernelsService::new(CompareService::new(InnerOff), InnerOff),
         InnerOff,
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(InnerOff),
+        &FrozenDictionary::default(),
+    );
     let _empty = dict.intern(TextBytes::from(&[][..]));
     let absent = dict.reserve(TextBytes::from(&[][..]));
     let cols: Vec<ShapeColumn> = CatalogService
@@ -214,13 +217,32 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Language = ReplayLanguage;
+    type Trees = ryo_tree::FileTreeFactory<InnerOff>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
+    type Language = ryo_language::LanguagePortService<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff>,
         StopsService<InnerOff>,
@@ -346,13 +368,22 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        // This replay owns the scheduler spread, not its engine caller. The enclosing engine
+        // starts receive before spread and finishes cross_file after it. Keep both outside
+        // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
-            language: ReplayLanguage,
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
+            dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
+            trees: ryo_tree::FileTreeFactory::new(InnerOff),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
             operators: OperatorCatalogService::new(InnerOff),
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(CompareService::new(InnerOff), InnerOff),
@@ -363,6 +394,11 @@ where
             spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
             budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(InnerOff),
+                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                InnerOff,
+            ),
             instruments: InnerOff,
         });
         let root = RootPath::from("/repo".to_owned());
@@ -402,7 +438,7 @@ where
                 hosted: &[],
             })
             .collect();
-        let mut handover = Handover::<ReplayStore>::new(
+        let mut handover = service.handover(
             ryo_programs::symbols(&state.programs),
             AbsentWord::Known(ryo_programs::absent_word(&state.programs)),
             &[],

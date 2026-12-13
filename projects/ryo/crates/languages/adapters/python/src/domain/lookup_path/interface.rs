@@ -20,15 +20,19 @@ pub(crate) trait LookupPath {
     /// Writes the rows of the lookup path of one read: one row per namespace its name is looked up in, nearest first.
     fn path_rows(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         each: &FlowRead,
         rows: &mut impl Rows<LookupScopeRow>,
     );
     /// Walks the scopes consulted when resolving `each`, handing each `(scope, depth)` to `step`.
-    fn stepped<F>(&self, read: ModelRead<'_>, each: &FlowRead, step: &mut F)
-    where
+    fn stepped<F>(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        each: &FlowRead,
+        step: &mut F,
+    ) where
         F: FnMut(Position, Integer);
 }
 
@@ -37,8 +41,8 @@ pub(crate) trait WriteLookupPath {
     /// Emit the complete result of one file request.
     fn paths(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<LookupScopeRow>,
     );
 }

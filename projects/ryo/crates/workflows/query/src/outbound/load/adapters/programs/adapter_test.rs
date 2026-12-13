@@ -104,6 +104,7 @@ impl LowerEnv for RealTestEnv {
 struct RealLoadEnv;
 
 impl LoadEnv for RealLoadEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
     type Parse = ParseService<SyntaxService<RealTestEnv>, Off>;
     type Lower = LowerService<RealTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
@@ -140,7 +141,14 @@ impl CountingRealLoad {
         let calls = Arc::new(AtomicUsize::new(0_usize));
         (
             Self {
-                inner: LoadService::new(parse, lower, prepare, TermsService, Off),
+                inner: LoadService::new(
+                    parse,
+                    lower,
+                    prepare,
+                    TermsService,
+                    ryo_symbols::DictionaryFactory::new(Off),
+                    Off,
+                ),
                 calls: Arc::clone(&calls),
             },
             calls,

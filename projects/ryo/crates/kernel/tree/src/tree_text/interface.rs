@@ -10,8 +10,8 @@ pub trait TreeText {
     /// Explicit decoded text, then an available embedded logical range, otherwise `AsWritten`.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -22,8 +22,8 @@ pub trait TreeText {
     /// A recorded property of a node: `Recorded` with its text, `Unrecorded` when the node has none.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -34,8 +34,8 @@ pub trait TreeText {
     /// Every diagnostic the parser recorded, in order; read by the language's syntax error rows.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -47,8 +47,8 @@ pub trait TreeText {
     /// Every embedded segment (a region parsed as a tree inside its host node), in order.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -59,8 +59,8 @@ pub trait TreeText {
     /// Whether the parser accepted the file; execute reads it for every file.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -71,8 +71,8 @@ pub trait TreeText {
     /// How many diagnostics the parser recorded, of every phase (parse and validation).
     ///
     /// ```
-    /// # use ryo_tree::{FileTree, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _, TreeText as _, TreeWrite as _, tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Rejected); sink.leave_node(1.into());

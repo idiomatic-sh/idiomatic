@@ -73,7 +73,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// The piece at `at` of the adapter's file tree, with everything under it.
-fn tree_piece(tree: &FileTree, at: Position) -> Walked {
+fn tree_piece(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position) -> Walked {
     let span = tree.span_of(at);
     let kind = tree.kind_of(at);
     let leaf = match kind_of(kind) {

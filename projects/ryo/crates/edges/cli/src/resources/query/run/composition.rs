@@ -14,9 +14,7 @@ use ryo_engine::{
     ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts,
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
-use ryo_language::{
-    LanguageConnection, LanguagePortService, Languages, RootPath, SymbolTableService,
-};
+use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -52,8 +50,15 @@ use super::connections::{
 
 /// Concrete store factory backed by `ryo_store`.
 type CliStores<I> = Stores<ColumnPoolService<I>, I>;
+/// Project rows and report partials through the same worker kit.
+type CliProjector<I> = ryo_relations::form::service::FormService<
+    ryo_relations::cells::service::RowEncoder<I>,
+    ryo_relations::row_writer::service::RowWriterService<I>,
+    I,
+>;
 /// Concrete project population shared between scan and cross-file services.
-type CliProjectPopulation<I> = ProjectPopulation<PackedTable, I, SymbolTableService>;
+type CliProjectPopulation<I> =
+    ProjectPopulation<PackedTable, I, SymbolTableService, CliProjector<I>>;
 /// Concrete operator runner shared by scan and cross-file services.
 type CliRun<I> = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
 /// Concrete operator preparer shared by load and bind services.
@@ -179,6 +184,7 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
 struct CliLoad<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> LoadEnv for CliLoad<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
     type Parse = ParseService<SharedSyntax<SyntaxService<CliSyntax<I>>>, I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I>;
@@ -191,6 +197,7 @@ impl<I: Instruments> LoadEnv for CliLoad<I> {
 pub(crate) struct CliBind<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> BindEnv for CliBind<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I>;
     type Catalog = CatalogService;
@@ -227,11 +234,13 @@ impl<I: Instruments> ScreeningPassEnv for CliPassEnv<I> {
 pub(crate) struct CliScanEnv<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> ScanEnv for CliScanEnv<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
     type Project = CliProjectPopulation<I>;
     type Stores = CliStores<I>;
     type Locate = LocateService<I>;
-    type Openers = CliOpeners;
+    type Openers = CliOpeners<LanguagePortService<I>>;
     type ScreeningPass = ScreeningPassService<CliPassEnv<I>>;
     type Run = CliRun<I>;
     type Bind = BindService<CliBind<I>>;
@@ -263,6 +272,20 @@ where
     S: SchedulerPort,
     Co: CorpusPort,
 {
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Stores = CliStores<I>;
@@ -270,6 +293,7 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
+    type Projector = CliProjector<Self::Instruments>;
     type Run = CliRun<I>;
     type Locate = LocateService<I>;
     type Spread = SchedulerCrossFileSpread<SharedScheduler<S>, I>;
@@ -333,7 +357,7 @@ where
 
 /// Pre-computes deduplicated named relation schemas across all linked languages.
 fn collect_named_declarations(
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> Result<Vec<NamedRelationSchema>, Message> {
     let mut declared: Vec<NamedRelationSchema> = Vec::new();
     for connection in connections {
@@ -367,8 +391,8 @@ struct ScanBuildInputs<I>
 where
     I: Instruments,
 {
-    /// Registered linked language connections.
-    linked: Arc<[LanguageConnection]>,
+    /// Language port shared by openers and cross-file execution.
+    port: Arc<LanguagePortService<I>>,
     /// Shared plan lowerer.
     lower: SharedLower<LowerService<CliLower<I>>>,
     /// Prepared operator builder.
@@ -386,12 +410,21 @@ where
 }
 
 /// Composes the per-file [`ScanService`] from shared lower, prepare, compare, and operator tools.
-fn build_scan<I>(inputs: ScanBuildInputs<I>, kit: &I) -> ScanService<CliScanEnv<I>>
+fn build_scan<I>(
+    inputs: ScanBuildInputs<I>,
+    registered: &crate::languages::Registered<I>,
+) -> ScanService<CliScanEnv<I>>
 where
     I: Instruments,
 {
-    let bind =
-        BindService::<CliBind<I>>::new(inputs.lower, inputs.prepare, CatalogService, kit.clone());
+    let kit = &registered.kit;
+    let bind = BindService::<CliBind<I>>::new(
+        inputs.lower,
+        inputs.prepare,
+        CatalogService,
+        registered.dictionaries.clone(),
+        kit.clone(),
+    );
     let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I>>::new(
         ScreenParts {
             price: PriceService::new(kit.clone()),
@@ -418,8 +451,10 @@ where
         operators: inputs.operators,
         symbols: SymbolTableService,
         openers: CliOpeners {
-            registered: inputs.linked,
+            registered: inputs.port,
         },
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
         instruments: kit.clone(),
     })
 }
@@ -499,9 +534,8 @@ where
 /// [`RowsError::Io`] if probing the host memory budget fails.
 pub(crate) fn build_ports<I, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
+    registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
-    kit: I,
 ) -> Result<
     RowsPorts<
         CliRowsEnv<
@@ -523,9 +557,9 @@ where
     I: Instruments,
     S: SchedulerPort + 'static,
 {
-    let linked = registered.shared();
-    let named =
-        collect_named_declarations(&linked).map_err(|reason| RowsError::Query { reason })?;
+    let kit = registered.kit.clone();
+    let named = collect_named_declarations(&registered.languages.0)
+        .map_err(|reason| RowsError::Query { reason })?;
     let ProbedMemory {
         shared: shared_memory,
         budget: captured_budget,
@@ -536,10 +570,8 @@ where
         captured: captured_budget,
     };
 
-    let language = SharedLanguage(Arc::new(LanguagePortService::new(
-        Languages(linked.to_vec()),
-        kit.clone(),
-    )));
+    let languages = registered.languages.clone();
+    let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
     let tools = build_query_tools(&kit);
 
     let loader = LoadService::<CliLoad<I>>::new(
@@ -547,6 +579,7 @@ where
         tools.lower.clone(),
         tools.prepare.clone(),
         TermsService,
+        registered.dictionaries.clone(),
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
@@ -568,7 +601,7 @@ where
     let locate = LocateService::new(kit.clone());
     let scan = build_scan(
         ScanBuildInputs {
-            linked,
+            port: Arc::clone(&language.0),
             lower: tools.lower,
             prepare: tools.prepare,
             run: tools.run.clone(),
@@ -577,11 +610,12 @@ where
             operators: tools.operators.clone(),
             locate: locate.clone(),
         },
-        &kit,
+        registered,
     );
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
     let cross_file = CrossFileService::<CliCrossFileEnv<I, _, S, _>>::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory::default(),
         language: language.clone(),
         stores,
         catalog: CatalogService,
@@ -599,6 +633,13 @@ where
                 ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, instruments)
             },
         },
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
+            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
+            kit.clone(),
+        ),
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
         instruments: kit.clone(),
     });
 
@@ -631,16 +672,20 @@ where
 /// probed.
 pub(crate) fn build<I, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
+    registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
-    kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
     S: SchedulerPort + 'static,
 {
-    let ports = build_ports(settings, registered, pool, kit.clone())?;
-    Ok(ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ports, kit))
+    let ports = build_ports(settings, registered, pool)?;
+    Ok(
+        ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(
+            ports,
+            registered.kit.clone(),
+        ),
+    )
 }
 
 /// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.
@@ -651,14 +696,13 @@ where
 /// probed.
 pub(crate) fn build_rows<I>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
-    kit: I,
+    registered: &crate::languages::Registered<I>,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
 {
-    let worker_pool = build_pool(settings.machine, kit.clone());
-    build(settings, registered, worker_pool, kit)
+    let worker_pool = build_pool(settings.machine, registered.kit.clone());
+    build(settings, registered, worker_pool)
 }
 
 /// Bind query serialization to this invocation's framing, cell codec and instruments.

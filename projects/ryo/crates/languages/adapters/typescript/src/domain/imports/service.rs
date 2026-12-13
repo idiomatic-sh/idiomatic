@@ -34,8 +34,8 @@ impl<'i, I> ImportsService<'i, I> {
 impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
     fn static_import_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
     ) {
         let start = self
@@ -76,7 +76,7 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
 
     fn imports<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let bound = move |child: &Position| {
@@ -98,8 +98,8 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
 
     fn import_name(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
         if matches!(
@@ -120,8 +120,8 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
 
     fn import_source(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::CallExpression) {

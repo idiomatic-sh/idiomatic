@@ -353,11 +353,10 @@ impl<I: instrumentation::Instruments> Lookup for Dictionary<I> {
         self.next
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        let search = || find_in_layer(self, text, hash(text));
-        match &self.instruments {
-            Some(kit) => kit.measure(crate::intern::types::DictionaryPoint::Find.into(), search),
-            None => search(),
-        }
+        self.instruments
+            .measure(crate::intern::types::DictionaryPoint::Find.into(), || {
+                find_in_layer(self, text, hash(text))
+            })
     }
     #[inline]
     fn text(&self, id: TextId) -> TextBytes<'_> {

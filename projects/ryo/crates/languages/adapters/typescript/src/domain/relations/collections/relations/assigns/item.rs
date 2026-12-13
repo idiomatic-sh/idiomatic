@@ -11,11 +11,11 @@ use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `assigns` rows of one TypeScript file from its syntax tree.
-pub(crate) struct AssignsItem;
+pub(crate) struct AssignsItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `assigns` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AssignsItem => ryo_language::Assigns, walk(TypeScriptWalk) |file, _words, rows| {
+    AssignsItem<I> => ryo_language::Assigns, walk(TypeScriptWalk<I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
         let file = &*file;

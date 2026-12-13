@@ -14,8 +14,8 @@ use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, TextCarriage, WalkError, WalkRequest,
+    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
+    SourcePath, TextCarriage, WalkError, WalkRequest,
 };
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -117,7 +117,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     W::spells(kind)
 }
@@ -125,7 +125,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     W::coverage(relation)
 }
@@ -144,7 +144,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.go"),
@@ -153,7 +153,9 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = W::Scratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         unknown,
@@ -195,7 +197,12 @@ fn probe_linked_naming(
     let linked =
         crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
-    let (mut file_tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let (mut file_tree, mut symbols) = (
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+        ryo_language::Symbols::default(),
+    );
     let roles = crate::domain::roles::service::RolesService;
     for (fields, field) in [
         (FieldRequest::Wanted, AstField::Package),
@@ -327,10 +334,15 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 #[test]
 fn succeeds() {
     let answer = crate::fixtures::reading::reading::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            crate::fixtures::contract::QuietKit,
+        >,
     >("package p\nfunc f() {}\n");
     crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            crate::fixtures::contract::QuietKit,
+        >,
+        _,
     >(&answer);
     run(CASES, Word::Succeeds, subject);
 }

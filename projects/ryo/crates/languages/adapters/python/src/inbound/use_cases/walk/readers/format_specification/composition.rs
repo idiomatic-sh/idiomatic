@@ -41,7 +41,7 @@ where
     pub(crate) fn fill_spec(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;

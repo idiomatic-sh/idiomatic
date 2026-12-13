@@ -17,14 +17,14 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete CSS walk wired with its `cssparser` adapter and measuring kit.
-fn build_walk<I>(instruments: I) -> CssWalk<WalkPorts<impl SyntaxPort, I>>
+fn build_walk<I>(instruments: I) -> CssWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
 where
     I: Instruments,
 {
     CssWalk {
+        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            views: FileViewService.opener(instruments.clone()),
             syntax: cssparser(instruments.clone()),
             instruments,
         },
@@ -36,7 +36,7 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -46,6 +46,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
 }
@@ -55,10 +56,14 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+pub fn register<I, R>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
-    R: LanguageRegistration,
+    R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone());
     let project = ProjectContract::new(instruments.clone());
@@ -66,6 +71,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
     )

@@ -5,6 +5,7 @@ use crate::{
     Resources as _, WordsArguments, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -42,8 +43,7 @@ fn output(
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let ids = texts
         .iter()
         .map(|text| [u64::from(u32::from(symbols.intern(text.as_bytes().into())))])

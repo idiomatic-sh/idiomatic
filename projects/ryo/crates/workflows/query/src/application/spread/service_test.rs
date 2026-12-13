@@ -10,9 +10,8 @@ use instrumentation::recording::Recorder;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
     CrossFile as _, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
-    CrossFileService, FileBytes, Handover, Handovers, MissingContribution, ProjectAuthority,
-    ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleBudget, ScanBinding,
-    UnboundedBudget,
+    CrossFileService, FileBytes, Handovers, MissingContribution, ProjectAuthority, ProjectInputs,
+    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleBudget, ScanBinding, UnboundedBudget,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
@@ -52,7 +51,8 @@ use crate::domain::route::service_test::fake_store::Store as MinimalStore;
 struct EmptyLanguage;
 
 impl LanguagePort for EmptyLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -152,6 +152,18 @@ where
     S: SchedulerPort + 'static,
     B: RuleBudget + 'static,
 {
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = EmptyLanguage;
     type Stores = MinimalStore;
     type Host = crate::domain::route::types::RequestHosts;
@@ -159,11 +171,18 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
     type Locate = LocateService<Off>;
     type Spread = SchedulerCrossFileSpread<S, Recorder>;
     type Budget = B;
     type Missing = EmptyMissing;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
     type Instruments = Off;
 }
 
@@ -183,6 +202,9 @@ where
         Off,
     );
     CrossFileService::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory::default(),
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         language: EmptyLanguage,
         stores: MinimalStore,
         catalog: CatalogService,
@@ -194,6 +216,11 @@ where
         spread: SchedulerCrossFileSpread::new(scheduler, recorder),
         budget,
         missing: EmptyMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
         instruments: Off,
     })
 }
@@ -295,7 +322,10 @@ fn build_two_group_programs() -> Programs {
         rec,
     );
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let _empty = dict.intern(TextBytes::from(&[][..]));
     let absent = dict.reserve(TextBytes::from(&[][..]));
     let cols: Vec<ShapeColumn> = CatalogService
@@ -470,7 +500,7 @@ where
             hosted: &[],
         },
     ];
-    let mut handover = Handover::<MinimalStore>::new(
+    let mut handover = service.handover(
         ryo_programs::symbols(loaded),
         AbsentWord::Known(ryo_programs::absent_word(loaded)),
         &[],
@@ -696,7 +726,7 @@ fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u3
     let rec = Recorder::default();
     let sched = rayon_scheduler(WorkersAsked::from(workers), rec.clone());
     let svc = build_service(sched, rec.clone());
-    let mut handover = Handover::<MinimalStore>::new(
+    let mut handover = svc.handover(
         ryo_programs::symbols(loaded),
         AbsentWord::Known(ryo_programs::absent_word(loaded)),
         &[],

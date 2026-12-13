@@ -30,6 +30,8 @@ use ryo_programs::{
     ProgramBase, Programs,
 };
 use ryo_relations::{CatalogService, FileId, RelationName};
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
@@ -51,14 +53,15 @@ impl HostTables for MockHost {
         &self.shapes
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         if let Some(err) = &self.fail {
             return Err(err.clone());
@@ -80,7 +83,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
         kind: CellKind::Number,
@@ -142,14 +145,15 @@ impl HostTables for FileAndNumberHost {
         &self.shapes
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         let mut c0 = fill.take();
         let mut c1 = fill.take();
@@ -173,7 +177,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("path".to_owned()),
@@ -256,14 +260,15 @@ impl HostTables for EmptyHost {
         &[]
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -285,9 +290,9 @@ impl FileProject for StubObs {
     }
 }
 
-fn empty_joined() -> JoinedHandovers<TestStore> {
+fn empty_joined() -> JoinedHandovers<TestStore, Off> {
     JoinedHandovers {
-        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -526,7 +531,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let missing_ids = BTreeSet::new();
     let base_ids = FxHashMap::default();
     let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));

@@ -62,7 +62,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((source, name): Input) -> Value {
     let mut answer = None;
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         source,
         FileId::from(0),
         &mut |view| {
@@ -128,7 +130,9 @@ const NAMESPACES: &[Case<Input, Where, Failure>] = &[
 fn bound_in((source, name): Input) -> Where {
     let mut answer = "";
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         source,
         FileId::from(0),
         &mut |view| {

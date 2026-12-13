@@ -4,6 +4,7 @@ use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -55,7 +56,7 @@ fn work(steps: &[(&OperatorCall, &[PlanInput<'_>])], input: &[(&str, u64)]) -> W
     })
     .to_vec()
     .into();
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     for spelling in ORIGINAL_WORDS {
         let _id = dict.intern(spelling.as_bytes().into());
     }

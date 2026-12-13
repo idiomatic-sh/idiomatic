@@ -51,7 +51,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     let mut answer = None;
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         source,
         ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
         &mut |view| {

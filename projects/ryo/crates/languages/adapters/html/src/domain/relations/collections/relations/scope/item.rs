@@ -6,10 +6,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Scope;
 
 /// The item the engine's fill of the `scope` relation is registered on.
-pub(crate) struct ScopeItem;
+pub(crate) struct ScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem => Scope, walk(HtmlWalk) |file, _words, rows, kit| {
+    ScopeItem<I> => Scope, walk(HtmlWalk<(), I>) |file, _words, rows, kit| {
         WalkedValuesService::new(kit).scope_rows(file, rows);
     }
 }

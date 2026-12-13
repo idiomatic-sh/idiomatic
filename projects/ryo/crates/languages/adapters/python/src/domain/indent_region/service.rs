@@ -37,10 +37,10 @@ impl<I> IndentRegionService<I> {
 impl<I: ryo_language::Instruments> IndentRegion for IndentRegionService<I> {
     fn fill(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         regions: &mut Vec<IndentationRegion>,
         open: &mut Vec<IndentationRegion>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
         let mark = self
@@ -59,9 +59,9 @@ impl<I: ryo_language::Instruments> IndentRegion for IndentRegionService<I> {
 
 /// Both direct file views and linked walks share the same complete and partial row policy.
 fn write_regions(
-    file: &SyntaxFile<'_>,
+    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
     regions: &[IndentationRegion],
-    words: &mut Dictionary,
+    words: &mut Dictionary<impl ryo_language::Instruments>,
     sink: &mut (impl TableFill + ?Sized),
     completeness: SyntaxCompleteness,
 ) -> FileRows {

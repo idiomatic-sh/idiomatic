@@ -15,7 +15,7 @@ impl RustFill for DecoratesItem {
 
     ryo_language::fills! {
         method DecoratesItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<DecoratesRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<DecoratesRow>) {
             ReferencesService.writer(kit).decorates_rows(FileViewService.split(file), words, rows);
         }
     }

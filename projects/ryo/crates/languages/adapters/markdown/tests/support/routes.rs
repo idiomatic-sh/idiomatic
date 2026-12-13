@@ -80,7 +80,7 @@ fn render_row(row: &[Cell]) -> String {
 }
 
 /// Returns the `(start, end, kind)` key of `position` in `tree`.
-fn node_key(tree: &FileTree, pos: u32) -> (u32, u32, u16) {
+fn node_key(tree: &FileTree<QuietKit>, pos: u32) -> (u32, u32, u16) {
     let idx = usize::try_from(pos).unwrap_or(usize::MAX);
     if idx >= usize::from(tree.element_count()) {
         return (u32::MAX, u32::MAX, u16::MAX);
@@ -95,7 +95,7 @@ fn node_key(tree: &FileTree, pos: u32) -> (u32, u32, u16) {
 }
 
 /// Replaces `Cell::Node(pos)` cells with hashed `(start, end, kind)` ids.
-fn canonicalize_rows(tree: &FileTree, rows: Vec<Vec<Cell>>) -> Vec<String> {
+fn canonicalize_rows(tree: &FileTree<QuietKit>, rows: Vec<Vec<Cell>>) -> Vec<String> {
     rows.into_iter()
         .map(|row| {
             let mapped: Vec<Cell> = row
@@ -249,7 +249,7 @@ struct AdapterView<'a> {
     /// Sample path relative to `tests/fixtures/`.
     sample_rel: &'a str,
     /// Finished syntax tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<QuietKit>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena for token spellings.
@@ -385,7 +385,10 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, Stri
 }
 
 /// Checks `tests/frozen/metadata.tsv` against `linked`.
-fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Result<(), String> {
+fn check_frozen_metadata(
+    linked: &LanguageConnection<QuietKit>,
+    frozen_root: &Path,
+) -> Result<(), String> {
     let walk = linked.walk();
     let meta_path = frozen_root.join("metadata.tsv");
     let text =
@@ -473,7 +476,11 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
 
 /// Verifies every frozen row digest entry for one walked sample file.
 fn check_sample_row_digests(
-    file: &mut ryo_language::NumberedFile<'_, dyn ryo_language::FactSource + '_>,
+    file: &mut ryo_language::NumberedFile<
+        '_,
+        QuietKit,
+        dyn ryo_language::FactSource<Instruments = QuietKit> + '_,
+    >,
     sink: &mut ColumnSink,
     sample_rel: &str,
     bytes: &[u8],
@@ -525,7 +532,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let vocab = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
     let mut seen_spelled = BTreeSet::new();

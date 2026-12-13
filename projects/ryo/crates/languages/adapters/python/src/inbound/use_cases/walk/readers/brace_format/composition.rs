@@ -166,7 +166,7 @@ where
     /// Hands `each` every string occurrence of a walked file with its brace-format parse.
     pub(crate) fn parsed_strings<F>(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         joined: &mut TextBuffer,
         each: &mut F,
     ) where
@@ -195,7 +195,7 @@ where
     pub(crate) fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatParseRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;
@@ -237,7 +237,7 @@ where
     pub(crate) fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatFieldRow>,
     ) {
         let memo = &mut file.model.words.get_mut().fixed;

@@ -161,15 +161,16 @@ pub(crate) fn clear_known(
 
 /// Fill a relation on first demand in this file and validate its physical width.
 /// A refused fill leaves the slot open so a kernel can retry after a stop leaf.
-pub(crate) fn fill_and_read_fact<'t, S>(
+pub(crate) fn fill_and_read_fact<'t, S, P>(
     buffers: &mut FileBuffers<S>,
-    inputs: &mut impl PlanInputs<S>,
-    resources: &mut impl Resources,
+    inputs: &mut P,
+    resources: &mut impl Resources<Instruments = P::Instruments>,
     source: FactSource<'_>,
     slot: &'t std::cell::OnceCell<S::Table>,
 ) -> Result<S::Reader<'t>, OperatorFault>
 where
     S: Tables + 't,
+    P: PlanInputs<S>,
 {
     let demand = crate::prepare::service::demands(source.program)
         .iter()
@@ -236,7 +237,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     where
         S: Tables + 't,
         P: PlanInputs<S>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(

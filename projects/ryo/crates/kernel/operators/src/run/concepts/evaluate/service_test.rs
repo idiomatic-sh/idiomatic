@@ -6,6 +6,8 @@ use crate::run::types::{NodeTable, RunPhase};
 use crate::test_operations::workload;
 use crate::{OperatorName, StepScope};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn evaluates_demanded_node_and_records_step_counts() {
@@ -96,7 +98,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
 
     let mut context = Context {
         rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(Off);
@@ -111,7 +113,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: ryo_tree::FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -210,7 +212,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
 
     let mut context = Context {
         rendered: std::collections::BTreeMap::new(),
-        dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        dictionary: DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(Off);
@@ -223,7 +225,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         closed: true,
         file: 0.into(),
         fail_next_fill: false,
-        tree: ryo_tree::FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),

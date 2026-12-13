@@ -44,7 +44,7 @@ fn symbol_groups<'a, Rows>(
     right: &Input<'a, Rows>,
     columns: [ColumnNumber; 2],
     opened: [&mut OpenedColumns<Rows::Cursor<'a>>; 2],
-    dictionary: &Dictionary,
+    dictionary: &Dictionary<impl instrumentation::Instruments>,
     mut emit: impl FnMut(RowNumber, RowNumber),
 ) -> Result<(), OperatorFault>
 where
@@ -231,7 +231,7 @@ fn single_key<'a, 'd, Rows>(
     input: &Input<'a, Rows>,
     column: ColumnNumber,
     kind: CellKind,
-    dictionary: &'d Dictionary,
+    dictionary: &'d Dictionary<impl instrumentation::Instruments>,
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,
 ) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault>
 where
@@ -247,15 +247,19 @@ where
     })
 }
 
+/// Ordered row with a semantic comparison over the worker’s dictionary.
+type CompositeKey<'a, Cursor, I> = OrderedKey<SemanticKey<'a, Cursor, I>>;
+
 /// Composite keys refer to their original row. Key width does not change row storage.
-fn composite_keys<'a, 'b, Rows>(
+fn composite_keys<'a, 'b, Rows, I>(
     input: &Input<'a, Rows>,
     bound: &'b [Rows::Cursor<'a>],
-    dictionary: &'b Dictionary,
+    dictionary: &'b Dictionary<I>,
     kinds: &'b [CellKind],
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-) -> Result<Vec<OrderedKey<SemanticKey<'b, Rows::Cursor<'a>>>>, OperatorFault>
+) -> Result<Vec<CompositeKey<'b, Rows::Cursor<'a>, I>>, OperatorFault>
 where
+    I: instrumentation::Instruments,
     Rows: TableColumns,
 {
     ordered_rows(input, opened, |row| {
@@ -319,7 +323,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         right: &Input<'a, Rows>,
         left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
         right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &Dictionary,
+        dictionary: &Dictionary<impl instrumentation::Instruments>,
         mut emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
@@ -390,7 +394,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: &Input<'_, Rows>,
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
-        pairing: Pairing<'_>,
+        pairing: Pairing<'_, impl instrumentation::Instruments>,
         excluded: Option<&[CellWord]>,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>

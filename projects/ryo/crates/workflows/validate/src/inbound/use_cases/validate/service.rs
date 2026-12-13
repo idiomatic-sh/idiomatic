@@ -17,7 +17,7 @@ pub struct ValidationLanguagesService<L, I> {
     instruments: I,
 }
 
-impl<L: LanguagePort, I: Instruments> ValidationLanguagesService<L, I> {
+impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesService<L, I> {
     /// Bind the linked languages and measurement kit once for this validator.
     #[must_use = "supply the resolver to the validate use case"]
     pub const fn new(language: L, instruments: I) -> Self {
@@ -28,7 +28,9 @@ impl<L: LanguagePort, I: Instruments> ValidationLanguagesService<L, I> {
     }
 }
 
-impl<L: LanguagePort, I: Instruments> ValidationLanguages for ValidationLanguagesService<L, I> {
+impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguages
+    for ValidationLanguagesService<L, I>
+{
     type Instruments = I;
 
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -44,10 +46,13 @@ impl<L: LanguagePort, I: Instruments> ValidationLanguages for ValidationLanguage
 }
 
 /// Merges explicit named relation schemas before linked language declarations, keeping first match per name.
-fn merge_named_declarations(
+fn merge_named_declarations<I>(
     explicit: Vec<NamedRelationSchema>,
-    connections: &[LanguageConnection],
-) -> Vec<NamedRelationSchema> {
+    connections: &[LanguageConnection<I>],
+) -> Vec<NamedRelationSchema>
+where
+    I: Instruments,
+{
     let mut named: Vec<NamedRelationSchema> = Vec::with_capacity(explicit.len());
     for schema in explicit {
         if !named.iter().any(|existing| existing.name == schema.name) {

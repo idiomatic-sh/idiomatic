@@ -92,11 +92,11 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
     /// partial-free empty cut frontiers implicit), and returns its local [`RuleAnswer`].
     pub(crate) fn finish_cut_rule_frontier<S, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         carry_error: Option<FileRefusal>,
         inputs_carried: Option<Vec<CarriedInput>>,
         partials: Vec<PartialRead>,
-        muts: &mut RuleMutable<'_, S, Loc>,
+        muts: &mut RuleMutable<'_, S, Loc, I>,
     ) -> RuleAnswer<S>
     where
         S: Tables,

@@ -10,9 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    ByteSlice, Count, FileId, FileTree, Flag, SourcePath, TreeRead as _, finished, writer,
-};
+use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
 
 /// Scenarios exercising `WalkedTargetsService`.
 #[derive(Clone, Copy)]
@@ -49,7 +47,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `walked_targets` scenario through the cssparser adapter.
 fn subject(scenario: Input) -> Value {
     let adapter = cssparser(crate::fixtures::contract::QuietKit);
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = CssScratch::default();
     match scenario {
         Scenario::ImportSpecifier => {

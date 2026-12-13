@@ -87,12 +87,12 @@ fn assert_all_points_paired(events: &[Event]) {
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.
 fn check_declined_walk_balanced<R>(
     reader: &mut R,
-    tree: &mut FileTree,
+    tree: &mut FileTree<PointLog>,
     symbols: &mut Symbols,
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: ryo_language::NumberedReader + ?Sized,
+    R: ryo_language::NumberedReader<Instruments = PointLog> + ?Sized,
 {
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -140,9 +140,10 @@ fn assert_embedded_blocks(events: &[Event]) {
 fn check_binding_index_lifetime() -> Result<(), String> {
     use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
     let log = PointLog::default();
-    let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+        .map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     let point =
         PointName::from("ryo_typescript::domain::bindings::service::BindingsService.indexed");
@@ -210,11 +211,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_projections()?;
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = ryo_typescript::linked(log.clone())
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     // The project linker binary-searches the inventory. Keep notes in matching path order.
     let sources: [(&str, &[u8]); 4] = [
@@ -487,8 +488,8 @@ fn check_writer_batches<const N: usize>(
 ) -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
-        let linked =
-            ryo_typescript::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+            .map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.ts"),
@@ -505,7 +506,9 @@ fn check_writer_batches<const N: usize>(
             .open()
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    log.clone(),
+                )),
                 &mut Symbols::default(),
                 &mut |file, _| {
                     for ((relation, _), count) in writers.into_iter().zip(expected) {
@@ -563,7 +566,8 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         (Relation::AnalyzedSource, &[demand, link][..]),
     ] {
         let log = PointLog::default();
-        let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+            .map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             ..*request
@@ -601,7 +605,8 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
 /// Each numbered field scan runs only for the corresponding child inside a tree write.
 fn check_field_projections() -> Result<(), String> {
     let log = PointLog::default();
-    let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+        .map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
     let write = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
@@ -634,7 +639,9 @@ fn check_field_projections() -> Result<(), String> {
         reader
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    log.clone(),
+                )),
                 &mut Symbols::default(),
                 &mut |_, _| {},
             )
@@ -714,7 +721,8 @@ fn check_flow_words() -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
+            .map_err(|err| err.to_string())?;
         let rows = super::conformance::read_relation_file(
             &linked,
             relation,

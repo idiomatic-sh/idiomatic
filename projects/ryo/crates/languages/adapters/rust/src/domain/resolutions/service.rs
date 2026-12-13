@@ -139,7 +139,7 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
     fn resolves_rows(
         &self,
         file: FileParts<'_>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ResolvesRow>,
     ) {
         let start_point = self

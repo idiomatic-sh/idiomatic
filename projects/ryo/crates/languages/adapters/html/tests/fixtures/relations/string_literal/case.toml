@@ -26,3 +26,15 @@ counts = {}
 
 [expected_outputs]
 "fill.string_literal" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "tree.text.property"
+calls = 4
+counts = {}

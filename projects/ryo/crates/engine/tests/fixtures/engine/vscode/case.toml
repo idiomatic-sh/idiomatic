@@ -808,6 +808,105 @@ point = "screen.checks.fact_words"
 calls = 1
 counts = { rows_out = 0 }
 
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.columns.submit"
+calls = 24
+counts = { rows = 196 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.consume"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.fill.function"
+calls = 12
+counts = { rows = 146 }
+outcomes = { written = 12 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.fill.token_link"
+calls = 12
+counts = { rows = 50 }
+outcomes = { written = 12 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.open"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.open.layer"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.token_words"
+calls = 12
+counts = { elements = 222 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk"
+calls = 12
+counts = { elements = 222 }
+outcomes = { walked = 12 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk.clear"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "language.walk.writer"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "symbols.find"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "symbols.intern"
+calls = 337
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.numbering.postings"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "tree.write.present"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "symbols.find"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "engine.scan.demand" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]

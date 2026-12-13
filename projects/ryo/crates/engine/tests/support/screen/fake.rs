@@ -19,6 +19,7 @@ use ryo_table::{
     WorkerShare,
 };
 use ryo_tree::{FieldCode, FileTree, KindBits, NO_FIELD, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -131,8 +132,8 @@ pub(crate) fn build_tree(
     root_kind: u16,
     source_len: u32,
     tokens: &[(u16, Option<u16>, u32, u32)],
-) -> FileTree {
-    let mut tree = FileTree::default();
+) -> FileTree<Off> {
+    let mut tree = FileTreeFactory::new(Off).empty();
     {
         let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
         writer.enter_node(KindBits::from(root_kind), NO_FIELD, Offset::from(0_u32));
@@ -156,7 +157,7 @@ pub(crate) struct FakeScreenFile<C = NoCount>
 where
     C: CrossingCounter,
 {
-    pub tree: FileTree,
+    pub tree: FileTree<Off>,
     pub source: Vec<u8>,
     pub path: String,
     pub parse: ParseRecovery,
@@ -167,7 +168,7 @@ where
     pub empty_table: TestTable<C>,
     pub tables: HashMap<Relation, TestTable<C>>,
     pub rows_known: HashMap<Relation, RowsKnown>,
-    pub dict: Dictionary,
+    pub dict: Dictionary<Off>,
     pub field_words: Cow<'static, [CellWord]>,
     pub domain_demand: DomainDemand,
     pub text_probes: std::cell::Cell<usize>,
@@ -176,10 +177,10 @@ where
 impl FakeScreenFile<NoCount> {
     /// Creates a complete `FakeScreenFile` with `tree`, `source`, `path`, and `dict`.
     pub(crate) fn new(
-        tree: FileTree,
+        tree: FileTree<Off>,
         source: &[u8],
         path: &str,
-        dict: Dictionary,
+        dict: Dictionary<Off>,
         words: Option<Vec<TextId>>,
     ) -> Self {
         Self::with_counter(tree, source, path, dict, words, NoCount)
@@ -192,10 +193,10 @@ where
 {
     /// Creates a complete `FakeScreenFile` backed by a local store observing `counter`.
     pub(crate) fn with_counter(
-        tree: FileTree,
+        tree: FileTree<Off>,
         source: &[u8],
         path: &str,
-        dict: Dictionary,
+        dict: Dictionary<Off>,
         words: Option<Vec<TextId>>,
         counter: C,
     ) -> Self {
@@ -264,7 +265,7 @@ impl<C> ScreenFile for FakeScreenFile<C>
 where
     C: CrossingCounter,
 {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r>
         = <Store<C> as ryo_table::Tables>::Reader<'r>
     where
@@ -359,7 +360,7 @@ where
 
 /// Projects token spellings into `dict` aligned with tree positions `(root + tokens)`.
 pub(crate) fn project_words(
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
     source: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> Vec<TextId> {

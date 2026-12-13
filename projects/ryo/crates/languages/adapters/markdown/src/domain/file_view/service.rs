@@ -31,32 +31,53 @@ impl FileView for FileViewService {
         FileViews { instruments }
     }
 
-    fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind {
+    fn kind(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
 
     fn children<'f>(
         &self,
-        syntax: &MarkdownSyntax<'f>,
+        syntax: &MarkdownSyntax<'f, impl ryo_language::Instruments>,
         at: Position,
     ) -> std::iter::Copied<std::slice::Iter<'f, Position>> {
         syntax.table.children_of(at).iter().copied()
     }
 
-    fn parent(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Position {
+    fn parent(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
         syntax.table.parent_of(at)
     }
 
-    fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
+    fn between<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f> {
         syntax.text.row_text(start, end)
     }
 
-    fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {
+    fn written<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NameText<'f> {
         let span = syntax.table.span_of(at);
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn decoded<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<NameText<'f>> {
         let span = syntax.table.span_of(at);
         let slice = *syntax.decodings.places.get(&TokenSpan {
             start: span.start,
@@ -70,14 +91,22 @@ impl FileView for FileViewService {
             .map(NameText::from)
     }
 
-    fn named_by<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> Option<NameText<'f>> {
+    fn named_by<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<NameText<'f>> {
         let marker = self
             .children(syntax, at)
             .find(|child| self.kind(syntax, *child) == Kind::Extra(Extra::Markup))?;
         self.decoded(syntax, marker)
     }
 
-    fn level_of(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Option<Level> {
+    fn level_of(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Level> {
         if self.kind(syntax, at) != Kind::Node(Node::Heading) {
             return None;
         }
@@ -88,15 +117,27 @@ impl FileView for FileViewService {
         }
     }
 
-    fn span_at(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> ByteSpan {
+    fn span_at(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan {
         syntax.table.span_of(at)
     }
 
-    fn node_cell(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> NodeId {
+    fn node_cell(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NodeId {
         CellsService.node_id(syntax.file, at)
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
@@ -191,13 +232,13 @@ impl FileView for FileViewService {
 #[path = "service_test.rs"]
 mod tests;
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &'f self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
-    ) -> MarkdownFile<'f, Self> {
+    ) -> MarkdownFile<'f, Self, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::MarkdownPoint::WalkFinished,
         ));

@@ -4,7 +4,8 @@ use instrumentation::Instruments;
 use ryo_replay::{Capture, ReplayError};
 use ryo_table::{Count, Position};
 use ryo_tree::{
-    ElementForm, EmbeddedMapping, EmbeddedText, FileTree, Implied, SyntaxAcceptance, TreeRead,
+    ElementForm, EmbeddedMapping, EmbeddedText, FileTree, FileTreeFactory, FileTrees as _, Implied,
+    SyntaxAcceptance, TreeRead,
     tree_write::service::{finished, writer},
 };
 use serde::Deserialize;
@@ -151,7 +152,7 @@ pub(crate) fn restored<I>(trace: &Trace, kit: I) -> FileTree<I>
 where
     I: Instruments,
 {
-    let mut tree = FileTree::new(kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
     walk(&mut tree, trace.vocabulary, &trace.events);
     tree
 }

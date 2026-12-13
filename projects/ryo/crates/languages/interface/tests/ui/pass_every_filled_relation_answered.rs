@@ -48,6 +48,7 @@ ryo_language::fills! {
 }
 
 impl Fillers for CompleteLanguage {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -56,7 +57,7 @@ impl Fillers for CompleteLanguage {
     fn function(
         instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<instrumentation::Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -146,9 +147,9 @@ impl WalkUseCase for CompleteLanguage {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_>,
+        _: &mut FileTreeWriter<'_, instrumentation::Off>,
         _: &mut Self::Scratch,
-        _: &mut impl FileVisit,
+        _: &mut impl FileVisit<Instruments=Self::Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }

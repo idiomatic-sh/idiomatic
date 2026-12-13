@@ -44,3 +44,9 @@ operation = "fill.annotation_evaluation"
 point = "ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.annotation_evaluation"
+point = "tree.text.property"
+calls = 1
+counts = {}

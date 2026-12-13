@@ -248,3 +248,21 @@ operation = "fill.binding_read.key"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_read.aiter.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.py"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.key"
+point = "symbols.intern"
+calls = 1
+counts = {}

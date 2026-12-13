@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, FieldRequest, FileTree, Position, TreeRead as _, finished, writer};
+use ryo_language::{Count, FieldRequest, Position, TreeRead as _, finished, writer};
 use strum::EnumCount as _;
 
 /// Python source text fed into the syntax port contract.
@@ -37,13 +37,19 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Reads `source` through `adapter` and returns the sequence of `(Kind, slice)` elements written.
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
-    let mut tree = FileTree::default();
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    source: &str,
+) -> Vec<(Kind, String)> {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let buffers = WalkBuffers::default();
     let mut collected = Vec::new();
-    let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
+    let mut consume = |walked: Walked<'_, '_, '_, crate::fixtures::contract::QuietKit>,
+                       hosts: &mut Vec<Position>| match walked {
         Walked::Strings(_) => hosts.clear(),
         Walked::Whole(written, _walked_tree) => {
             let finalized = finished(written);
@@ -74,7 +80,7 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
 }
 
 /// Runs the shared `SyntaxPort` contract rows on `adapter`.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);
         let ok = if source.is_empty() {

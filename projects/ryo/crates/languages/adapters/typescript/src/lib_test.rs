@@ -31,19 +31,19 @@ struct RootCapturingRegistrar {
     project_uses: Vec<ProjectUse>,
 }
 
-impl LanguageRegistration for RootCapturingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
     type Registered = LanguageName;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.names.push(name.clone());
@@ -61,8 +61,12 @@ fn linked_succeeds() {
 #[test]
 fn register_delivers_typescript_walk() {
     let mut registrar = RootCapturingRegistrar::default();
-    let registered =
-        crate::register(RootQuietInstruments, &mut registrar).expect("register() must succeed");
+    let registered = crate::register(
+        RootQuietInstruments,
+        ryo_language::DictionaryFactory::new(RootQuietInstruments),
+        &mut registrar,
+    )
+    .expect("register() must succeed");
     assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
@@ -116,12 +120,16 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
     let read = crate::fixtures::reading::reading::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            crate::fixtures::contract::QuietKit,
+        >,
     >(sample);
     assert_eq!(read.rows, 1_usize);
     assert!(read.columns > 0_usize);
     crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            crate::fixtures::contract::QuietKit,
+        >,
     >();
     let walked = crate::outbound::syntax::fixtures::library::walk()(sample);
     assert_ne!(walked.len(), 0_usize);

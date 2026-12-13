@@ -1,8 +1,6 @@
 //! Replay the `rows` inbound use case across all four corpora and measure paired N/4N growth.
 
-use crate::application::pipeline::{
-    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
-};
+use crate::application::pipeline::{ReplayCrossFile, ReplayProgramsLoad, ReplayScan};
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, expected_lines, load_corpus, make_query, matches_rows,
     materialize_corpus,
@@ -64,9 +62,9 @@ where
     H: QueryHeadingsPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
+    type Scan = ReplayScan<I>;
+    type CrossFile = ReplayCrossFile<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -93,8 +91,11 @@ where
     RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
         RowsPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(kit.clone()),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -265,8 +266,11 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     let uc = RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
         RowsPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(InnerOff),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: ignore_corpus(
                 RootPath::from(root_str),

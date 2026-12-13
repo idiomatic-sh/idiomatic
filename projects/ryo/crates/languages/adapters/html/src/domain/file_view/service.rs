@@ -24,42 +24,57 @@ impl FileView for FileViewService {
         FileViews { instruments }
     }
 
-    fn kind(&self, tree: &FileTree, at: Position) -> Kind {
+    fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(tree.kind_of(at))
     }
 
-    fn children<'t>(
+    fn children<'t, K>(
         &self,
-        tree: &'t FileTree,
+        tree: &'t FileTree<K>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t> {
+    ) -> impl Iterator<Item = Position> + use<'t, K>
+    where
+        K: ryo_language::Instruments,
+    {
         tree.children_of(at).iter().copied()
     }
 
-    fn parent(&self, tree: &FileTree, at: Position) -> Position {
+    fn parent(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Position {
         tree.parent_of(at)
     }
 
-    fn elements(&self, tree: &FileTree) -> impl Iterator<Item = Position> {
+    fn elements(
+        &self,
+        tree: &FileTree<impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = Position> {
         let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
         (0_u32..count).map(Position::from)
     }
 
-    fn property<'t>(&self, tree: &'t FileTree, at: Position, property: Property) -> NameText<'t> {
+    fn property<'t>(
+        &self,
+        tree: &'t FileTree<impl ryo_language::Instruments>,
+        at: Position,
+        property: Property,
+    ) -> NameText<'t> {
         match tree.property_of(at, property_id(property)) {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
         }
     }
 
-    fn target<'t>(&self, tree: &'t FileTree, at: Position) -> NameText<'t> {
+    fn target<'t>(
+        &self,
+        tree: &'t FileTree<impl ryo_language::Instruments>,
+        at: Position,
+    ) -> NameText<'t> {
         match tree.property_of(at, TARGET_PROPERTY) {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
         }
     }
 
-    fn span_at(&self, tree: &FileTree, at: Position) -> ByteSpan {
+    fn span_at(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> ByteSpan {
         tree.span_of(at)
     }
 
@@ -67,19 +82,23 @@ impl FileView for FileViewService {
         CellsService.node_id(file, at)
     }
 
-    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f> {
+    ) -> HtmlFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::HtmlPoint::WalkFinished,
         ));

@@ -32,8 +32,8 @@ pub(in super::super) fn check_uses_project() -> String {
 
 /// Checks unsupported-render reason 24 against `semantics/unsupported.py`.
 fn check_unsupported_render_reason(
-    reader: &mut dyn ryo_language::NumberedReader,
-    tree: &mut FileTree,
+    reader: &mut dyn ryo_language::NumberedReader<Instruments = QuietKit>,
+    tree: &mut FileTree<QuietKit>,
     symbols: &mut ryo_language::Symbols,
     faults: &mut Vec<String>,
 ) -> Result<(), WalkError> {
@@ -59,7 +59,10 @@ fn check_unsupported_render_reason(
                 span.start == Offset::from(9_u32) && span.end == Offset::from(21_u32)
             })
             .unwrap_or(ryo_language::Position::from(0_u32));
-        let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
         match file.facts.render(
             RenderRequest {
                 node: target_pos,
@@ -89,7 +92,7 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
     };
     let source = b"def f(a):\n    return (a + 1).real\n";
     let mut reader = connection.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let visit_request = VisitRequest {
         request: WalkRequest {
@@ -127,7 +130,10 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
                     context: &RenderContext::from("attribute-receiver".to_owned()),
                 },
             ];
-            let mut render_words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
+            let mut render_words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(QuietKit),
+                &ryo_language::FrozenDictionary::default(),
+            );
             let mut outcomes = Vec::with_capacity(requests.len());
             for req in requests {
                 match file.facts.render(req, &mut render_words) {
@@ -185,8 +191,8 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
 /// Verifies named-fill schema mismatch (wrong columns) and short `out` slice return one result per
 /// requested relation without truncating.
 fn check_named_schema_mismatch(
-    file: &mut ryo_language::NumberedFile<'_>,
-    named_words: &mut ryo_language::Dictionary,
+    file: &mut ryo_language::NumberedFile<'_, QuietKit>,
+    named_words: &mut ryo_language::Dictionary<QuietKit>,
     path: &str,
     faults: &mut Vec<String>,
 ) {
@@ -219,7 +225,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
     let mut reader = connection.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let unknown_decl = ryo_language::FileRelation {
         name: name_ref_literal(b"no-such-named-relation"),
@@ -260,8 +266,10 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
                 if cat_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
                     faults.push(format!("missing Function rows for {path}"));
                 }
-                let mut named_words =
-                    ryo_language::layer(&ryo_language::FrozenDictionary::default());
+                let mut named_words = ryo_language::Dictionaries::layer(
+                    &ryo_language::DictionaryFactory::new(QuietKit),
+                    &ryo_language::FrozenDictionary::default(),
+                );
                 let mut indent_sink = ColumnSink::default();
                 let mut unknown_sink = ColumnSink::default();
                 let mut sinks: [&mut dyn TableFill; 2] = [&mut indent_sink, &mut unknown_sink];

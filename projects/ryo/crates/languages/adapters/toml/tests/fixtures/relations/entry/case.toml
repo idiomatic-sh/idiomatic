@@ -66,3 +66,9 @@ operation = "fill.entry"
 point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.entry"
+point = "symbols.intern"
+calls = 42
+counts = {}

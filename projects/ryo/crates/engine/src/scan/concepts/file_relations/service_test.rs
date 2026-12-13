@@ -36,14 +36,15 @@ impl HostTables for StaticHost {
         &self.shapes
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         if u32::from(relation) == 1_u32 && self.fail_second {
             return Err(FileRefusal::Project("bad host".to_owned().into()));
@@ -61,6 +62,7 @@ struct MockFacts {
 }
 
 impl FactSource for MockFacts {
+    type Instruments = instrumentation::Off;
     fn completeness(&self) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
@@ -71,7 +73,7 @@ impl FactSource for MockFacts {
         &mut self,
         _relation: Relation,
         _demand: &Demand,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<instrumentation::Off>,
         _out: &mut dyn TableFill,
     ) -> FactAnswer {
         FactAnswer::Answered(ryo_language::FillExtent::Whole)
@@ -81,7 +83,7 @@ impl FactSource for MockFacts {
     }
     fn named(
         &mut self,
-        _request: NamedRequest<'_, '_>,
+        _request: NamedRequest<'_, '_, instrumentation::Off>,
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         if self.wrong_count {
@@ -94,11 +96,17 @@ impl FactSource for MockFacts {
         }
         vec![Ok(FileRows::Complete)]
     }
-    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+    fn notes(
+        &mut self,
+        _tree: &FileTree<instrumentation::Off>,
+        _bytes: ByteSlice<'_>,
+        _out: &mut Bytes,
+    ) {
+    }
     fn render(
         &mut self,
         _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<instrumentation::Off>,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(RenderOutcome::NotApplicable)
     }
@@ -158,7 +166,10 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let missing_err = InputReadFailure::from("gone".to_owned());
 
     for (rel, kind) in found {
@@ -228,7 +239,10 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
 
     let cases: &[(&[u8], &[ExpectedLine])] = &[
         (b"", &[]),
@@ -403,7 +417,10 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("word".to_owned()),
         kind: CellKind::Symbol,
@@ -434,7 +451,10 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         "host error message must be non-empty"
     );
 
-    let mut named_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut named_dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
     let lang = LanguageName::from("mock-lang".to_owned());

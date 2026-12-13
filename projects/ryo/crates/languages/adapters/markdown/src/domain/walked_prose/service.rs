@@ -40,8 +40,8 @@ impl<'i, I> WalkedProseService<'i, I> {
 impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
     fn defines_rows(
         &self,
-        document: SectionedFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        document: SectionedFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<DefinesRow>,
     ) {
         let start = self
@@ -110,8 +110,8 @@ impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
     }
     fn prose_rows(
         &self,
-        document: SectionedFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        document: SectionedFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ProseRow>,
     ) {
         let start = self
@@ -140,9 +140,9 @@ impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
     }
     fn string_literal_rows(
         &self,
-        syntax: MarkdownSyntax<'_>,
+        syntax: MarkdownSyntax<'_, impl ryo_language::Instruments>,
         text: &mut RowText,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start = self
@@ -167,7 +167,12 @@ impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
         }
         self.instruments.leave(start, &[]);
     }
-    fn code_text(&self, syntax: &MarkdownSyntax<'_>, at: Position, out: &mut RowText) {
+    fn code_text(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+        out: &mut RowText,
+    ) {
         out.0.clear();
         if FileViewService.kind(syntax, at) == Kind::Node(Node::InlineCode) {
             if let Some(text) = FileViewService.decoded(syntax, at) {

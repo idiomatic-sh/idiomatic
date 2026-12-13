@@ -12,14 +12,24 @@ use std::sync::OnceLock;
 
 /// Reusable columns and lazily initialized probes for one parsed file.
 ///
+/// The factory must bind the worker kit even when the kit type implements `Default`.
+///
+/// ```compile_fail,E0277
+/// let _: ryo_tree::FileTree<instrumentation::Off> = Default::default();
+/// ```
+///
+/// ```compile_fail,E0107
+/// fn read(_: &ryo_tree::FileTree) {}
+/// ```
+///
 /// ```compile_fail,E0603
 /// use ryo_tree::tree_read::schema::Topology;
 /// ```
-pub struct FileTree<I = instrumentation::Off> {
+pub struct FileTree<I> {
     /// Reusable storage and derived indexes for one file.
     pub(crate) columns: FileColumns,
-    /// Tree measurements when composed with a worker kit. The index-only constructor retains its own builder.
-    pub(crate) instruments: Option<I>,
+    /// Worker kit shared with the offset index builder.
+    pub(crate) instruments: I,
     /// The index service chosen when the worker is composed.
     pub(crate) indexes: ryo_table::IndexBuilder<I>,
 }

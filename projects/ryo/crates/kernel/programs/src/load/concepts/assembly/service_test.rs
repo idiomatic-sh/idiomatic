@@ -70,6 +70,7 @@ impl Terms for SampleTerms {
 /// Production [`LoadEnv`] wired with [`SampleTerms`], [`MockLower`], and [`MockPrepare`].
 struct AssemblyTestEnv;
 impl LoadEnv for AssemblyTestEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
@@ -89,6 +90,7 @@ fn load_with_specs(
         MockLower::with_plan(plan_data),
         prepare,
         SampleTerms,
+        ryo_symbols::DictionaryFactory::new(Off),
         Off,
     );
     let catalog = empty_catalog();
@@ -172,9 +174,12 @@ fn adm_unplanned(
 
 #[test]
 fn seed_words_are_the_declared_words() {
-    let seeded = seed_dictionary(SampleTerms.declared_terms());
-    let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
-    assert_eq!(frozen.text(seeded.absent), TextBytes::from(&b""[..]));
+    use ryo_symbols::Dictionaries as _;
+    let mut words =
+        ryo_symbols::DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
+    let sentinel = seed_dictionary(&mut words, SampleTerms.declared_terms());
+    let frozen = ryo_symbols::intern::service::freeze(words);
+    assert_eq!(frozen.text(sentinel), TextBytes::from(&b""[..]));
     let empty = make_plan(Vec::new(), Vec::new(), Vec::new());
     let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
     let (dict, absent) = (symbols(&loaded), absent_word(&loaded));
@@ -454,6 +459,7 @@ fn build_reports_empty_lowering_and_assembly_once() {
         MockLower::empty(),
         MockPrepare::default(),
         SampleTerms,
+        ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     );
     let loaded = owner.build(
@@ -471,6 +477,7 @@ fn build_reports_empty_lowering_and_assembly_once() {
     assert_eq!(loaded.refused.len(), 0);
     let recording = kit.snapshot().unwrap();
     let points = &recording.threads[&std::thread::current().id()].points;
+    assert!(points["symbols.intern"].calls > 0);
     for name in ["programs.load.lower", "programs.load.assemble"] {
         assert_eq!(points[name].calls, 1);
         assert_eq!(points[name].counts["rows_in"], 0);

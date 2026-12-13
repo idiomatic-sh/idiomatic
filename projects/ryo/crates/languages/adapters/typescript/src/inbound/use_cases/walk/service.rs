@@ -37,7 +37,7 @@ enum CarrierPresence {
 
 /// Returns the decoded text of `token_pos` from `decoded`, if present.
 fn decoded_token_text<'a>(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     decoded: &'a TokenSpellings,
     token_pos: Position,
 ) -> Option<NameText<'a>> {
@@ -66,7 +66,7 @@ fn decoded_token_text<'a>(
 
 /// Checks whether `tree` contains any `RegExp(...)` or `new RegExp(...)` call expression.
 fn has_regexp_constructor(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     script: ByteSlice<'_>,
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
@@ -115,7 +115,7 @@ fn has_regexp_constructor(
 
 /// Checks whether `tree` carries any regex literal (`/.../`) or `RegExp(...)` call.
 fn has_pattern_carriers(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     script: ByteSlice<'_>,
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
@@ -129,9 +129,9 @@ fn has_pattern_carriers(
     has_regexp_constructor(tree, script, decoded)
 }
 
-impl<S, N> TypeScriptWalkFile<'_, S, S::Scratch, N>
+impl<S, N, I: Instruments> TypeScriptWalkFile<'_, S, S::Scratch, N, I>
 where
-    S: SyntaxPort,
+    S: SyntaxPort<I>,
 {
     /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
     fn ensure_semantics(&mut self) {
@@ -227,7 +227,7 @@ where
     }
 
     /// Ensures `semantics_buf` is populated and borrows a `TypeScriptFile` exposing `semantics`.
-    fn with_semantics<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+    fn with_semantics<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
         self.ensure_semantics();
         let mut view = TypeScriptFile {
             table: self.table,
@@ -243,19 +243,19 @@ where
     }
 
     /// Ensures CFG blocks and edges are populated and borrows a `TypeScriptFile` exposing `flow`.
-    fn with_flow_graph<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+    fn with_flow_graph<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
         self.ensure_flow_graph();
         with_flow_view(self, run)
     }
 
     /// Ensures node-positioned CFG steps and memberships are populated and borrows a `TypeScriptFile`.
-    fn with_flow_nodes<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+    fn with_flow_nodes<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
         self.ensure_flow_nodes();
         with_flow_view(self, run)
     }
 
     /// Ensures `patterns_buf` is populated and borrows a `TypeScriptFile` exposing `patterns`.
-    fn with_patterns<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+    fn with_patterns<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
         self.ensure_patterns();
         let mut view = TypeScriptFile {
             table: self.table,
@@ -271,7 +271,7 @@ where
     }
 
     /// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
-    fn with_source_location<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+    fn with_source_location<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
         if has_pattern_carriers(self.table, self.script, self.decoded) == CarrierPresence::Present {
             self.ensure_patterns();
         }
@@ -294,10 +294,13 @@ where
 }
 
 /// Borrows a pure syntax-only `TypeScriptFile` view without triggering any lazy pass.
-fn with_syntax_only<S, P, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, P, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R {
+fn with_syntax_only<S, P, N, R, I>(
+    file: &mut TypeScriptWalkFile<'_, S, P, N, I>,
+    run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
+) -> R
+where
+    I: Instruments,
+{
     let mut view = TypeScriptFile {
         table: file.table,
         source: file.source,
@@ -312,10 +315,13 @@ fn with_syntax_only<S, P, N, R>(
 }
 
 /// Borrows a `TypeScriptFile` exposing `file.flow_buf`.
-fn with_flow_view<S, P, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, P, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R {
+fn with_flow_view<S, P, N, R, I>(
+    file: &mut TypeScriptWalkFile<'_, S, P, N, I>,
+    run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
+) -> R
+where
+    I: Instruments,
+{
     let mut view = TypeScriptFile {
         table: file.table,
         source: file.source,
@@ -330,10 +336,13 @@ fn with_flow_view<S, P, N, R>(
 }
 
 /// Direct pass-through helper for `TypeScriptWalk<()>`.
-fn with_direct<R>(
-    file: &mut TypeScriptFile<'_>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R {
+fn with_direct<R, I>(
+    file: &mut TypeScriptFile<'_, I>,
+    run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
+) -> R
+where
+    I: Instruments,
+{
     run(file)
 }
 
@@ -344,7 +353,7 @@ macro_rules! written {
             fn $module(
                 instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -368,7 +377,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -445,57 +454,57 @@ macro_rules! typescript_fillers_body {
     ) => {
         written! {
             $syntax_with;
-            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem;
-            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
-            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
-            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem;
-            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
-            function: Function => crate::domain::relations::collections::relations::function::item::FunctionItem;
-            compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem;
-            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
-            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
-            defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem;
-            reference: Reference => crate::domain::relations::collections::relations::reference::item::ReferenceItem;
-            scope: Scope => crate::domain::relations::collections::relations::scope::item::ScopeItem;
-            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
-            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem;
-            directive: Directive => crate::domain::relations::collections::relations::directive::item::DirectiveItem;
-            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
-            visibility: Visibility => crate::domain::relations::collections::relations::visibility::item::VisibilityItem;
-            inherits: Inherits => crate::domain::relations::collections::relations::inherits::item::InheritsItem;
-            expression_shape: ExpressionShape => crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem;
+            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem<I>;
+            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem<I>;
+            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem<I>;
+            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem<I>;
+            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem<I>;
+            function: Function => crate::domain::relations::collections::relations::function::item::FunctionItem<I>;
+            compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem<I>;
+            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem<I>;
+            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem<I>;
+            defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem<I>;
+            reference: Reference => crate::domain::relations::collections::relations::reference::item::ReferenceItem<I>;
+            scope: Scope => crate::domain::relations::collections::relations::scope::item::ScopeItem<I>;
+            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem<I>;
+            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem<I>;
+            directive: Directive => crate::domain::relations::collections::relations::directive::item::DirectiveItem<I>;
+            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem<I>;
+            visibility: Visibility => crate::domain::relations::collections::relations::visibility::item::VisibilityItem<I>;
+            inherits: Inherits => crate::domain::relations::collections::relations::inherits::item::InheritsItem<I>;
+            expression_shape: ExpressionShape => crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem<I>;
         }
 
         written! {
             $sem_with;
-            resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
-            binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
-            binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem;
-            syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
+            resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem<I>;
+            binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem<I>;
+            binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem<I>;
+            syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem<I>;
         }
 
         written! {
             $flow_graph_with;
-            flow_block: FlowBlock => crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem;
-            flow_edge: FlowEdge => crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem;
+            flow_block: FlowBlock => crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem<I>;
+            flow_edge: FlowEdge => crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem<I>;
         }
 
         written! {
             $flow_nodes_with;
-            flow_member: FlowMember => crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem;
-            flow_step: FlowStep => crate::domain::relations::collections::relations::flow_step::item::FlowStepItem;
+            flow_member: FlowMember => crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem<I>;
+            flow_step: FlowStep => crate::domain::relations::collections::relations::flow_step::item::FlowStepItem<I>;
         }
 
         written! {
             $pat_with;
-            pattern_syntax: PatternSyntax => crate::domain::relations::collections::relations::pattern_syntax::item::PatternSyntaxItem;
-            pattern_child: PatternChild => crate::domain::relations::collections::relations::pattern_child::item::PatternChildItem;
-            pattern_parse: PatternParse => crate::domain::relations::collections::relations::pattern_parse::item::PatternParseItem;
+            pattern_syntax: PatternSyntax => crate::domain::relations::collections::relations::pattern_syntax::item::PatternSyntaxItem<I>;
+            pattern_child: PatternChild => crate::domain::relations::collections::relations::pattern_child::item::PatternChildItem<I>;
+            pattern_parse: PatternParse => crate::domain::relations::collections::relations::pattern_parse::item::PatternParseItem<I>;
         }
 
         written! {
             $loc_with;
-            source_location: SourceLocation => SourceLocationItem;
+            source_location: SourceLocation => SourceLocationItem<I>;
         }
 
         each_absent!(absent);
@@ -597,7 +606,7 @@ const fn coverage_of(relation: Relation) -> Coverage {
 }
 
 /// Shared completeness calculation from a finalized `FileTree`.
-fn completeness_of(table: &FileTree) -> FileCompleteness {
+fn completeness_of(table: &FileTree<impl Instruments>) -> FileCompleteness {
     let whole = if usize::from(table.syntax_error_count()) == 0 {
         SyntaxCompleteness::Complete
     } else {
@@ -610,7 +619,7 @@ fn completeness_of(table: &FileTree) -> FileCompleteness {
 }
 
 /// Shared fill-completeness calculation from a finalized `FileTree`.
-fn fills_are_complete_of(table: &FileTree) -> FillCompleteness {
+fn fills_are_complete_of(table: &FileTree<impl Instruments>) -> FillCompleteness {
     if usize::from(table.syntax_error_count()) == 0 {
         FillCompleteness::Complete
     } else {
@@ -635,9 +644,10 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl Fillers for TypeScriptWalk<()> {
+impl<I: Instruments> Fillers for TypeScriptWalk<I> {
+    type Instruments = I;
     type File<'f>
-        = TypeScriptFile<'f>
+        = TypeScriptFile<'f, I>
     where
         Self: 'f;
 
@@ -689,13 +699,14 @@ impl Fillers for TypeScriptWalk<()> {
 
 impl<S, E, N, I> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I>>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,
 {
+    type Instruments = I;
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, I>>
+        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, I>, I>
     where
         Self: 'f;
 

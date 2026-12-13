@@ -24,12 +24,13 @@ use std::sync::Mutex;
 type TestStore = Store;
 
 struct DummyInputs {
-    tree: FileTree,
+    tree: FileTree<Off>,
     after_last_file: bool,
 }
 
 impl PlanInputs<TestStore> for DummyInputs {
-    type Tree = FileTree;
+    type Instruments = Off;
+    type Tree = FileTree<Off>;
     fn facts(&self, _relation: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::MissingInput)
     }
@@ -38,7 +39,7 @@ impl PlanInputs<TestStore> for DummyInputs {
         _relation: RelationInput,
         _demand: &Demand,
         _buffers: &mut FileBuffers<TestStore>,
-        _symbols: &mut Dictionary,
+        _symbols: &mut Dictionary<Off>,
     ) -> Result<(), OperatorFault> {
         Err(OperatorFault::MissingInput)
     }
@@ -90,11 +91,12 @@ impl RenderRows for DummyRender {
 }
 
 struct DummyResources {
-    dict: Dictionary,
+    dict: Dictionary<Off>,
     absent: TextId,
 }
 
 impl Resources for DummyResources {
+    type Instruments = Off;
     type Render<'a> = DummyRender;
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
         TextBytes::from(&b""[..])
@@ -111,7 +113,7 @@ impl Resources for DummyResources {
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(&b""[..])
     }
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Off> {
         &mut self.dict
     }
 }
@@ -122,14 +124,17 @@ struct RecordingRunner {
 }
 
 impl Run<TestStore> for RecordingRunner {
-    fn run(
+    fn run<K>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         let shape = ryo_operators::prepare::service::shape(program, node);
         let prepared = ryo_operators::run::service::prepare(buffers, shape);
         let mut writer = ryo_operators::run::service::write(
@@ -144,15 +149,18 @@ impl Run<TestStore> for RecordingRunner {
         Ok(())
     }
 
-    fn as_of_excluding(
+    fn as_of_excluding<K>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
+        _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _resources: &mut impl Resources<Instruments = K>,
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         self.excluded_seen
             .lock()
             .expect("lock")
@@ -229,7 +237,10 @@ fn two_input_program(
     );
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, left, right, top)
 }
@@ -255,7 +266,10 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
     };
     let mut resources = DummyResources {
-        dict: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        dict: ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        ),
         absent: TextId::from(0_u32),
     };
     let incomplete = [IncompleteRead {
@@ -265,7 +279,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In per-file phase, antijoin is withheld completely (0 rows).
     let mut file_inputs = DummyInputs {
-        tree: FileTree::default(),
+        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: false,
     };
     let completeness =
@@ -289,7 +303,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
     let mut cross_inputs = DummyInputs {
-        tree: FileTree::default(),
+        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: true,
     };
     completeness
@@ -347,7 +361,10 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         output: Vec::new(),
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
-    let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
@@ -356,7 +373,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         run_rows: Vec::new(),
     };
     let mut inputs = DummyInputs {
-        tree: FileTree::default(),
+        tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: true,
     };
     let mut resources = DummyResources {

@@ -3,6 +3,7 @@ use super::interface::DemandCollection as _;
 use crate::prepare::service::logical_program;
 use crate::prepare::types::PreparedProgram;
 use rustc_hash::FxHashMap;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn collects_empty_demands_for_empty_program() {
@@ -60,7 +61,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
         RowComparison, SourceAlias,
     };
-    use ryo_symbols::{FrozenDictionary, Lookup as _, intern::service::layer};
+    use ryo_symbols::{FrozenDictionary, Lookup as _};
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -85,7 +86,8 @@ fn extracts_wildcard_free_equal_and_in_tests() {
             )),
         })
     };
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let expr = PlanExpression::And(ExpressionPair {
         left: Box::new(PlanExpression::And(ExpressionPair {
             left: Box::new(eq(col("kind"), lit("function_definition"))),
@@ -138,7 +140,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
         Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
         SourceAlias,
     };
-    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    use ryo_symbols::FrozenDictionary;
 
     let (shape, select) = test_select_fixture();
     let col = |name: &str| {
@@ -163,7 +165,8 @@ fn skips_wildcard_literals_in_equal_and_in() {
             )),
         })
     };
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
         let mut rejected = Vec::new();
         tests(

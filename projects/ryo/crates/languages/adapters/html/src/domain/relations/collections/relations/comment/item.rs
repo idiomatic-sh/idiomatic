@@ -8,10 +8,10 @@ use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{Comment, CommentRow, Flag};
 
 /// The item the engine's fill of the `comment` relation is registered on.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(HtmlWalk) |file, words, rows| {
+    CommentItem<I> => Comment, walk(HtmlWalk<(), I>) |file, words, rows| {
         let tree = file.tree;
         for at in FileViewService.elements(tree) {
             if FileViewService.kind(tree, at) == Kind::Node(Node::Comment) {

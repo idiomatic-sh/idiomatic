@@ -32,7 +32,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a parent among the elements.
-fn well_formed(table: &FileTree) -> bool {
+fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
     (0_u32..count).map(Position::from).all(|at| {
         let parent = table.parent_of(at);
@@ -49,7 +49,7 @@ fn well_formed(table: &FileTree) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(adapter, text, well_formed))
     });
@@ -57,8 +57,14 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
-fn with_table<T>(adapter: &impl SyntaxPort, text: &str, look: impl FnOnce(&FileTree) -> T) -> T {
-    let mut table = FileTree::default();
+fn with_table<T>(
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    text: &str,
+    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
+) -> T {
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
     adapter.read(
@@ -72,7 +78,10 @@ fn with_table<T>(adapter: &impl SyntaxPort, text: &str, look: impl FnOnce(&FileT
 
 /// Every element of the tree the adapter walks `source` into, in preorder: its kind and the text it spans.
 #[must_use = "discarding the collected elements drops test assertions"]
-pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind, String)> {
+pub(crate) fn elements_of(
+    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    source: &str,
+) -> Vec<(Kind, String)> {
     with_table(adapter, source, |table| {
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];

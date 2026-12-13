@@ -6,7 +6,7 @@ use crate::domain::file_view::types::HtmlWalk;
 use ryo_language::{ByteSlice, Integer, Offset, SourceLocation, SourceLocationRow};
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 /// One-based line number and zero-based byte column within that line.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +49,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(HtmlWalk) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, walk(HtmlWalk<(), I>) |file, _words, rows| {
         let tree = file.tree;
         let bytes = <&[u8]>::from(file.source);
         let starts = &mut *file.line_starts;

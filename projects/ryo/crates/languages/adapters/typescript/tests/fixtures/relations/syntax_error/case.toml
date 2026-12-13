@@ -50,3 +50,9 @@ operation = "fill.syntax_error"
 point = "ryo_typescript::domain::file_view::service::DiagnosticWriter.syntax_error_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "symbols.intern"
+calls = 4
+counts = {}

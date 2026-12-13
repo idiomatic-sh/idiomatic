@@ -47,6 +47,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, LanguageName, RelationName,
     RowWriter,
 };
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill};
 use ryo_tree::LocateService;
@@ -62,17 +63,24 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(&self, _: HostedNumber, _: &mut Dictionary, _: &mut W) -> Result<(), FileRefusal>
+    fn fill<W, K>(
+        &self,
+        _: HostedNumber,
+        _: &mut Dictionary<K>,
+        _: &mut W,
+    ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
 }
 
-struct TestLang;
+struct TestLang(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl LanguagePort for TestLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -145,12 +153,73 @@ impl RuleBudget for RefusingBudget {
     }
 }
 
+struct RecordingBuilder<T> {
+    inner: T,
+    builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl<B, F, C, D, S, I, P, W> From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>
+    for RecordingBuilder<B>
+where
+    B: From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>,
+{
+    fn from(parts: crate::PopulationParts<TestLang, F, C, D, S, I, P, W>) -> Self {
+        Self {
+            builds: std::sync::Arc::clone(&parts.language.0),
+            inner: B::from(parts),
+        }
+    }
+}
+
+impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
+    type Population = T::Population;
+    type Instruments = T::Instruments;
+
+    fn build_project_population<O>(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: &ProjectInputs<'_, O>,
+    ) -> Self::Population
+    where
+        O: FileProject,
+    {
+        let _previous = self
+            .builds
+            .fetch_add(1_usize, std::sync::atomic::Ordering::Relaxed);
+        self.inner
+            .build_project_population(programs, selected, inputs)
+    }
+
+    fn supports_in_visit(
+        &self,
+        inventory: &[FilePath],
+        in_visit: &[ryo_relations::Relation],
+    ) -> ryo_tree::Presence {
+        self.inner.supports_in_visit(inventory, in_visit)
+    }
+}
+
 struct TestEnv<Sp, B>(PhantomData<(Sp, B)>);
 impl<Sp, B> CrossFileEnv for TestEnv<Sp, B>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
+    type Populations = crate::ProjectPopulationFactory<
+        RecordingBuilder<
+            crate::ProjectPopulationService<
+                Self::Language,
+                Self::Stores,
+                Self::Catalog,
+                Self::Description,
+                Self::Symbols,
+                Self::Instruments,
+                Self::Projector,
+                Self::Dictionaries,
+            >,
+        >,
+    >;
     type Language = TestLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -158,12 +227,19 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = TestRunService;
     type Locate = LocateService<Off>;
     type Spread = Sp;
     type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
+    type Dictionaries = DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
 struct TestObs(ProjectSearchScope);
@@ -215,13 +291,20 @@ fn make_binding(rule: u32) -> ScanBinding {
     }
 }
 
-fn make_service<Sp, B>(spread: Sp, budget: B) -> CrossFileService<TestEnv<Sp, B>>
+fn make_service<Sp, B>(
+    spread: Sp,
+    budget: B,
+    populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> CrossFileService<TestEnv<Sp, B>>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
     CrossFileService::new(CrossFileParts {
-        language: TestLang,
+        populations: crate::ProjectPopulationFactory::default(),
+        dictionaries: DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
+        language: TestLang(populations),
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,
@@ -236,6 +319,11 @@ where
         spread,
         budget,
         missing: TestMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
         instruments: Off,
     })
 }
@@ -307,9 +395,36 @@ fn make_programs(rule_count: u32) -> Programs {
     )
 }
 
+fn handover_with_empty_frontier() -> Handover<TestStore, Off> {
+    let mut handover = Handover::<TestStore, Off>::new(
+        &FrozenDictionary::default(),
+        AbsentWord::Missing,
+        &[],
+        &DictionaryFactory::new(Off),
+    );
+    {
+        let mut sink = handover.file();
+        sink.frontier(
+            FileId::from(0_u32),
+            BindingPlace(Count::from(0_usize)),
+            RequestPlace::from(5_u32),
+            CutFrontier::Rows {
+                inputs: &[CarriedInput::Empty],
+                partial: &[],
+            },
+        );
+    }
+    handover
+}
+
 #[test]
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
-    let svc = make_service(SerialSpread::new(Off), UnboundedBudget::new(Off));
+    let populations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
+    let svc = make_service(
+        SerialSpread::new(Off),
+        UnboundedBudget::new(Off),
+        std::sync::Arc::clone(&populations),
+    );
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
@@ -326,6 +441,10 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         given_inventory: &given,
         observe: &obs,
     };
+    assert_eq!(
+        populations.load(std::sync::atomic::Ordering::Relaxed),
+        0_usize
+    );
     let pop = svc.project_population(
         &progs,
         &[RuleOrdinal::from(0_u32)],
@@ -334,24 +453,15 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ))),
     );
     assert_eq!(
+        populations.load(std::sync::atomic::Ordering::Relaxed),
+        1_usize
+    );
+    assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
 
-    let mut handover =
-        Handover::<TestStore>::new(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
-    {
-        let mut sink = handover.file();
-        sink.frontier(
-            FileId::from(0_u32),
-            BindingPlace(Count::from(0_usize)),
-            RequestPlace::from(5_u32),
-            CutFrontier::Rows {
-                inputs: &[CarriedInput::Empty],
-                partial: &[],
-            },
-        );
-    }
+    let mut handover = handover_with_empty_frontier();
     svc.receive(&mut handover);
 
     let bindings = [make_binding(0_u32), make_binding(1_u32)];
@@ -390,7 +500,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     assert_eq!(answers.unread.len(), 1_usize);
 
     // Multi-shard spread restores original rule order; budget refuses only rule 0.
-    let sharded = make_service(TwoShardSpread, RefusingBudget);
+    let sharded = make_service(TwoShardSpread, RefusingBudget, std::sync::Arc::default());
     let b_ans = sharded
         .cross_file(
             CrossFileRun {
@@ -417,7 +527,8 @@ struct CountingLang {
 }
 
 impl LanguagePort for CountingLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -467,6 +578,18 @@ impl LanguagePort for CountingLang {
 
 struct CountingEnv;
 impl CrossFileEnv for CountingEnv {
+    type Populations = crate::ProjectPopulationFactory<
+        crate::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = CountingLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -474,12 +597,19 @@ impl CrossFileEnv for CountingEnv {
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = TestRunService;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<Off>;
     type Budget = UnboundedBudget<Off>;
     type Missing = TestMissing;
     type Instruments = Off;
+    type Dictionaries = DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
 fn make_programs_with_bases(base_names: &[&str]) -> Programs {
@@ -557,6 +687,9 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
+        populations: crate::ProjectPopulationFactory::default(),
+        dictionaries: DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),
             refuse_relation,
@@ -575,6 +708,11 @@ fn make_counting_service(
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: TestMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
         instruments: Off,
     });
     (svc, calls)

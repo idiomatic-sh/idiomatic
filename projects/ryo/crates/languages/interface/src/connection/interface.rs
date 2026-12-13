@@ -21,9 +21,9 @@ pub trait Connection {
         &self,
         file: &'a mut W::File<'f>,
         instruments: &'a I,
-    ) -> impl FactSource + 'a
+    ) -> impl FactSource<Instruments = I> + 'a
     where
-        W: Fillers,
+        W: Fillers<Instruments = I>,
         I: Instruments,
         'f: 'a;
 
@@ -33,9 +33,9 @@ pub trait Connection {
     /// Emits `syntax-error` rows for every diagnostic recorded on `tree`.
     fn syntax_error_rows(
         &self,
-        tree: &FileTree,
+        tree: &FileTree<impl Instruments>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     );
 
@@ -44,7 +44,7 @@ pub trait Connection {
         &self,
         instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
         demand: &Demand,
         rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
     ) -> Fill
@@ -57,7 +57,7 @@ pub trait Connection {
         &self,
         instruments: &impl Instruments,
         file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
         demand: &Demand,
         rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
     ) -> Fill
@@ -90,7 +90,7 @@ pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
     fn render(
         file: &mut W::File<'_>,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<W::Instruments>,
     ) -> Result<RenderOutcome, WalkError>;
 }
 
@@ -105,7 +105,7 @@ pub struct NoSyntaxRenderer;
 /// Writes the requested relations in order and returns one answer per relation.
 pub type NamedWriter<W, Sink> = fn(
     &mut <W as Fillers>::File<'_>,
-    NamedRequest<'_, '_>,
+    NamedRequest<'_, '_, <W as Fillers>::Instruments>,
     &mut [&mut Sink],
 ) -> Vec<Result<FileRows, WalkError>>;
 
@@ -123,8 +123,12 @@ pub enum NamedFills<W: Fillers + ?Sized, Sink: TableFill + ?Sized> {
 pub type ParsedNoteWriter<W> = fn(&mut <W as Fillers>::File<'_>, &mut Bytes);
 
 /// Project notes computed from the file and the original source and tree.
-pub type SourceNoteWriter<W> =
-    fn(&mut <W as Fillers>::File<'_>, &FileTree, ByteSlice<'_>, &mut Bytes);
+pub type SourceNoteWriter<W> = fn(
+    &mut <W as Fillers>::File<'_>,
+    &FileTree<<W as Fillers>::Instruments>,
+    ByteSlice<'_>,
+    &mut Bytes,
+);
 
 /// A walk declares the inputs its project note writer consumes.
 #[derive(Debug)]
@@ -139,6 +143,8 @@ pub enum FileNotes<W: Fillers + ?Sized> {
 
 /// Per-relation fills and per-file metadata implemented by every language walk.
 pub trait Fillers: Send + Sync + 'static {
+    /// Instruments selected for the worker’s tree and dictionary layers.
+    type Instruments: Instruments;
     /// Language's per-file state lent for the duration of a file visit.
     type File<'f>: Send
     where
@@ -179,6 +185,8 @@ pub trait Fillers: Send + Sync + 'static {
 
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
 pub trait FactSource {
+    /// Instruments selected for the worker’s tree and dictionary layers.
+    type Instruments: Instruments;
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 
@@ -187,7 +195,7 @@ pub trait FactSource {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<Self::Instruments>,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn TableFill,
     ) -> FactAnswer;
@@ -200,13 +208,13 @@ pub trait FactSource {
     /// Writes each requested named relation into its matching sink.
     fn named(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, Self::Instruments>,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>>;
 
     /// Writes per-file notes into `out`.
-    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+    fn notes(&mut self, tree: &FileTree<Self::Instruments>, bytes: ByteSlice<'_>, out: &mut Bytes);
 
     /// Renders one requested node into `words`.
     ///
@@ -216,7 +224,7 @@ pub trait FactSource {
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<Self::Instruments>,
     ) -> Result<RenderOutcome, WalkError>;
 }
 
@@ -235,7 +243,7 @@ where
     fn fill(
         instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
     );
 }
@@ -252,7 +260,7 @@ where
     fn fill_key(
         instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
         column: Column,
         key: CellWord,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,

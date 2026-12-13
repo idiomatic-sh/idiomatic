@@ -107,10 +107,16 @@ impl FakeScan {
 }
 
 impl ScanWorkers for FakeScan {
+    type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
+    type Project = ProjectPopulation<
+        FakeAnswers,
+        Recorder,
+        SymbolTableService,
+        <FakeCrossFile as CrossFile>::Projector,
+    >;
     type Shared<'p>
         = ()
     where
@@ -120,7 +126,7 @@ impl ScanWorkers for FakeScan {
     where
         Self: 's;
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -148,7 +154,7 @@ impl Scan for FakeScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
@@ -199,12 +205,13 @@ impl Scan for FakeScan {
             Self::Host,
             Self::Project,
             O,
+            Self::Instruments,
         >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -214,12 +221,91 @@ impl Scan for FakeScan {
 }
 
 /// Self-contained fake [`CrossFile`] emitting scripted cross-file answers when called.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct FakeCrossFile {
+    /// Shared with the query under test.
+    pub(crate) recorder: Recorder,
     /// Total cross-file calls observed.
     pub(crate) calls: Arc<AtomicUsize>,
     /// Optional row value emitted for each cross-file rule.
     pub(crate) emit_word: Option<CellWord>,
+}
+
+struct FakeCrossFileEnv;
+impl ryo_engine::CrossFileEnv for FakeCrossFileEnv {
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
+    type Trees = ryo_tree::FileTreeFactory<Recorder>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
+    type Language = FakeLanguage;
+    type Stores = FakeStoreFactory;
+    type Host = RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Recorder>;
+    type Symbols = SymbolTableService;
+    type Projector = <FakeCrossFile as CrossFile>::Projector;
+    type Run = RunService<
+        KernelsService<CompareService<Recorder>, Recorder>,
+        StopsService<Recorder>,
+        Recorder,
+    >;
+    type Locate = LocateService<Recorder>;
+    type Spread = ryo_engine::SerialSpread<Recorder>;
+    type Budget = ryo_engine::UnboundedBudget<Recorder>;
+    type Missing = DummyMissing;
+    type Instruments = Recorder;
+}
+
+impl FakeCrossFile {
+    /// Keep the caller's recorder for project population and handover.
+    pub(crate) fn new(recorder: Recorder) -> Self {
+        Self {
+            recorder,
+            calls: Arc::default(),
+            emit_word: None,
+        }
+    }
+
+    fn backend(&self) -> ryo_engine::CrossFileService<FakeCrossFileEnv> {
+        let rec = self.recorder.clone();
+        ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<FakeCrossFileEnv> {
+            populations: ryo_engine::ProjectPopulationFactory::default(),
+            language: FakeLanguage,
+            stores: FakeStoreFactory,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(rec.clone()),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+                StopsService::new(rec.clone()),
+                rec.clone(),
+            ),
+            locate: LocateService::new(rec.clone()),
+            spread: ryo_engine::SerialSpread::new(rec.clone()),
+            budget: ryo_engine::UnboundedBudget::new(rec.clone()),
+            missing: DummyMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
+                rec.clone(),
+            ),
+            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            trees: ryo_tree::FileTreeFactory::new(rec.clone()),
+            instruments: rec,
+        })
+    }
 }
 
 impl CrossFile for FakeCrossFile {
@@ -227,56 +313,22 @@ impl CrossFile for FakeCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
+    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService, Self::Projector>
     where
         O: FileProject,
     {
-        struct FakeCrossFileEnv;
-        impl ryo_engine::CrossFileEnv for FakeCrossFileEnv {
-            type Language = FakeLanguage;
-            type Stores = FakeStoreFactory;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<Recorder>;
-            type Symbols = SymbolTableService;
-            type Run = RunService<
-                KernelsService<CompareService<Recorder>, Recorder>,
-                StopsService<Recorder>,
-                Recorder,
-            >;
-            type Locate = LocateService<Recorder>;
-            type Spread = ryo_engine::SerialSpread<Recorder>;
-            type Budget = ryo_engine::UnboundedBudget<Recorder>;
-            type Missing = DummyMissing;
-            type Instruments = Recorder;
-        }
-        let rec = Recorder::default();
-        let service =
-            ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<FakeCrossFileEnv> {
-                language: FakeLanguage,
-                stores: FakeStoreFactory,
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators: OperatorCatalogService::new(rec.clone()),
-                symbols: SymbolTableService,
-                run: RunService::new(
-                    KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                    StopsService::new(rec.clone()),
-                    rec.clone(),
-                ),
-                locate: LocateService::new(rec.clone()),
-                spread: ryo_engine::SerialSpread::new(rec.clone()),
-                budget: ryo_engine::UnboundedBudget::new(rec.clone()),
-                missing: DummyMissing,
-                instruments: rec,
-            });
+        let service = self.backend();
         let dummy_programs = programs(
             FrozenDictionary::default(),
             ryo_symbols::TextId::from(0_u32),
@@ -286,12 +338,21 @@ impl CrossFile for FakeCrossFile {
         service.project_population(&dummy_programs, &[], inputs)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        self.backend().handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
+        _handed: Handovers<Self::Store, Self::Instruments>,
         _retained: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -366,7 +427,8 @@ impl ryo_engine::MissingContribution for DummyMissing {
 pub(crate) struct FakeLanguage;
 
 impl LanguagePort for FakeLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Recorder;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -461,7 +523,10 @@ fn load_one_fixture_group(
     lower: &LowerService<FixtureLowerEnv>,
     prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
 ) -> LoadedRules {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dictionary = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let _empty = dictionary.intern(TextBytes::from(&[][..]));
     let absent = dictionary.reserve(TextBytes::from(&[][..]));
     let mut planned_rules = Vec::new();
@@ -675,10 +740,11 @@ pub(crate) fn build_use_case(
     let scans = Arc::clone(&scan.scans);
     let load = CountingKernelLoad::new();
     let loads = Arc::clone(&load.calls);
+    let rec = Recorder::default();
     let use_case = QueryUseCaseImpl::<TestQueryEnv>::new(
         QueryPorts {
             scan,
-            cross_file: FakeCrossFile::default(),
+            cross_file: FakeCrossFile::new(rec.clone()),
             language: FakeLanguage,
             load,
             corpus: CorpusFake::from_files(Vec::new()),
@@ -688,7 +754,7 @@ pub(crate) fn build_use_case(
             refusal,
             scheduler: SchedulerFake::with_workers(workers),
         },
-        Recorder::default(),
+        rec,
     );
     QueryHarness {
         use_case,

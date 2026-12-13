@@ -2,7 +2,7 @@
 
 use crate::lookup::{
     interface::Lookup,
-    types::{TextBytes, TextId},
+    types::{FrozenDictionary, TextBytes, TextId},
 };
 
 /// Allocates contiguous IDs, retaining earlier assignments.
@@ -28,4 +28,21 @@ pub trait Intern: Lookup {
     ) -> Result<(), E>
     where
         B: AsRef<[u8]>;
+}
+
+/// Opens independent file and worker dictionaries with the composition root's instruments.
+pub trait Dictionaries: Clone + Send + Sync + 'static
+where
+    super::types::Dictionary<Self::Instruments>: Intern,
+{
+    /// Measures every dictionary opened by this factory.
+    type Instruments: instrumentation::Instruments;
+
+    /// Open a writable file suffix. Clearing the suffix retains the supplied base.
+    #[must_use = "use the writable layer to intern file words"]
+    fn layer(&self, base: &FrozenDictionary) -> super::types::Dictionary<Self::Instruments>;
+
+    /// Open an independent worker suffix. Clearing it also removes the seed.
+    #[must_use = "use the returned dictionary for independent worker writes"]
+    fn seeded(&self, words: &FrozenDictionary) -> super::types::Dictionary<Self::Instruments>;
 }

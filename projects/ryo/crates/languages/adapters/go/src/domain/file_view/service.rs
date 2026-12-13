@@ -32,11 +32,14 @@ impl FileView for FileViewService {
         FileViews { instruments }
     }
 
-    fn words<'w>(
+    fn words<'w, K>(
         &self,
-        dictionary: &'w mut Dictionary,
+        dictionary: &'w mut Dictionary<K>,
         scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w> {
+    ) -> WalkWords<'w, K>
+    where
+        K: ryo_language::Instruments,
+    {
         WalkWords {
             dictionary: RefCell::new(dictionary),
             dotted: RefCell::new(&mut scratch.dotted),
@@ -44,14 +47,14 @@ impl FileView for FileViewService {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f> {
+    ) -> GoFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::GoPoint::WalkFinished,
         ));
@@ -99,7 +102,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourceCoordinate {
 impl<I: ryo_language::Instruments> super::interface::Locations for LocationWriter<'_, I> {
     fn source_location_rows(
         &self,
-        tree: &WalkedTree<'_>,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         starts: &mut Vec<Offset>,
         rows: &mut impl ryo_language::Rows<SourceLocationRow>,
     ) {

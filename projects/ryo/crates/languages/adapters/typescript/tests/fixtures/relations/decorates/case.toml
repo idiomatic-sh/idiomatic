@@ -44,3 +44,9 @@ operation = "fill.decorates"
 point = "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "symbols.intern"
+calls = 22
+counts = {}

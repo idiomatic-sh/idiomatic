@@ -79,14 +79,14 @@ pub(crate) struct WorkPlan {
 }
 
 /// Shared immutable run data borrowed by every interleaved shard during `CrossFileSpread::spread`.
-pub(crate) struct ShardData<'r, S, H, O>
+pub(crate) struct ShardData<'r, S, H, O, I>
 where
     S: Tables,
 {
     /// Original cross-file run with requests and canonical bindings.
     pub run: &'r CrossFileRun<'r, H, O>,
     /// Coordinator-joined handovers (interior-mutable for immediate last-reader release across shards).
-    pub joined: &'r JoinedHandovers<S>,
+    pub joined: &'r JoinedHandovers<S, I>,
     /// Shared frozen dictionary snapshot of `joined.words`.
     pub shared_words: &'r FrozenDictionary,
     /// Active run's collected closed project populations indexed by [`ProjectPopulationSlot::Active`].
@@ -177,7 +177,7 @@ where
     /// Operator execution buffers reused across entries via `request_ended` / `ended`.
     pub buffers: FileBuffers<S>,
     /// Worker-local symbol dictionary seeded from the coordinator's shared dictionary.
-    pub words: Dictionary,
+    pub words: Dictionary<I>,
     /// Shard path table borrowing the coordinator's read-only joined paths with a small overlay.
     pub paths: ShardPaths<'a>,
     /// Shared answer-side symbol table.
@@ -229,12 +229,12 @@ where
 }
 
 /// Pure request inputs for framing one ready cross-file entry before operator execution.
-pub(crate) struct FrameEntryInput<'a, S, H, O>
+pub(crate) struct FrameEntryInput<'a, S, H, O, I>
 where
     S: Tables,
 {
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S>,
+    pub joined: &'a JoinedHandovers<S, I>,
     /// Work entry being framed.
     pub entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.

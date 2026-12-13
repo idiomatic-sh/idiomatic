@@ -24,7 +24,7 @@ macro_rules! written {
             fn $module(
                 instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -46,7 +46,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -56,24 +56,25 @@ macro_rules! absent {
     };
 }
 
-impl<P> Fillers for CssWalk<P>
+impl<P, I: ryo_language::Instruments> Fillers for CssWalk<P, I>
 where
     P: Send + Sync + 'static,
 {
+    type Instruments = I;
     type File<'f>
-        = CssFile<'f>
+        = CssFile<'f, I>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        comment: Comment => CommentItem;
-        reference: Reference => ReferenceItem;
-        source_location: SourceLocation => SourceLocationItem;
-        static_import: StaticImport => StaticImportItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        comment: Comment => CommentItem<I>;
+        reference: Reference => ReferenceItem<I>;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        static_import: StaticImport => StaticImportItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     absent! {

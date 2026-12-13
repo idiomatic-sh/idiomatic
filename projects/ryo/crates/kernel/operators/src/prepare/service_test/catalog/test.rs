@@ -4,6 +4,7 @@ use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply, admit, call, held_
 use crate::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _, test_worker};
 use instrumentation::Off;
 use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{Shape, ShapeColumn};
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
@@ -187,7 +188,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
     for (rule, node) in [(0, good_node), (1, bad_node), (2, child)] {
         service::emit(&mut logical, rule.into(), node, 0.into());
     }
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut words)
         .unwrap();

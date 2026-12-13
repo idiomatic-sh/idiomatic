@@ -530,11 +530,11 @@ where
     }
 
     /// Appends project-scope partials read by `coverage` into `partial` and `incomplete_names`.
-    fn collect_project_partials<S>(
+    fn collect_project_partials<S, I>(
         &self,
         coverage: &RuleCoverage,
         population: Option<&CollectedPopulation<S::Packed>>,
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, I>,
         partial: &mut Vec<CrossFilePartial>,
         incomplete_names: &mut Vec<IncompleteNamed>,
     ) where
@@ -567,12 +567,12 @@ where
     }
 
     /// Records per-file cut frontier partials and syntax-rejected files for a cut rule.
-    fn collect_frontier_readiness<S>(
+    fn collect_frontier_readiness<S, I>(
         &self,
         binding: BindingPlace,
         request: RequestPlace,
         files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, I>,
         partial: &mut Vec<CrossFilePartial>,
         incomplete_names: &mut Vec<IncompleteNamed>,
     ) -> Result<FrontierReadiness, FileRefusal>
@@ -677,9 +677,9 @@ where
     /// # Errors
     ///
     /// Propagates any per-file [`FileRefusal`] carried in a cut frontier.
-    pub(crate) fn prepare_request_readiness<S>(
+    pub(crate) fn prepare_request_readiness<S, I>(
         &self,
-        req: &ReadinessRequest<'_, S>,
+        req: &ReadinessRequest<'_, S, I>,
     ) -> Result<ReadinessVerdict, FileRefusal>
     where
         S: Tables,

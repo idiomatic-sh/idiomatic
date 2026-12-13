@@ -11,6 +11,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const PREPARED: &str =
     "crates/ryo/crates/operators/src/domain/patterns/types/prepared/value_test.rs";
@@ -118,7 +119,7 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let build = |function: Function, pattern: &str| {
         let (words, ids) = dictionary(&["é\u{2003}雪", "a.rs"]);
         let base = ryo_symbols::intern::service::freeze(words);
-        let layered = ryo_symbols::intern::service::layer(&base);
+        let layered = DictionaryFactory::new(Off).layer(&base);
         let shape = Shape::from(vec![ShapeColumn {
             name: String::from("text").into(),
             kind: CellKind::Symbol,

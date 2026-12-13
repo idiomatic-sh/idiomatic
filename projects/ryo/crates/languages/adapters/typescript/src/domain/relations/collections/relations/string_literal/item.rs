@@ -16,11 +16,11 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `string-literal` rows of one TypeScript file from its syntax tree.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `string-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StringLiteralItem => ryo_language::StringLiteral, walk(TypeScriptWalk) |file, words, rows| {
+    StringLiteralItem<I> => ryo_language::StringLiteral, walk(TypeScriptWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StringLiteral as ryo_language::RelationsItem>::Row;
         let file = &*file;

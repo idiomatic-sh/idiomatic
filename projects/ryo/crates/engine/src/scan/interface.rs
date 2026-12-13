@@ -23,22 +23,20 @@ pub trait Scan: ScanWorkers + Send + Sync {
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject;
 
     /// Drives one claimed file through the worker's retained `TypedReader`.
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
-        reader: &mut R,
-    ) -> ScanResult
+    fn visit_file<O, R>(&self, file: ScanWorkerFile<'_, '_, Self, O>, reader: &mut R) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader;
+        R: TypedReader<Instruments = Self::Instruments>;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
 pub trait ScanWorkers {
+    /// Instruments retained on dictionaries and trees throughout the scan.
+    type Instruments: instrumentation::Instruments;
     /// Concrete mutable placement cache retained on each worker.
     type Locate: Locate + Clone + Send + Sync;
     /// Worker table store fixed by the injected factory.
@@ -46,7 +44,7 @@ pub trait ScanWorkers {
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Project table provider fixed by the composing edge.
-    type Project: ProjectTables;
+    type Project: ProjectTables<Self::Instruments>;
     /// Shared immutable call preparation read by every worker.
     type Shared<'p>: Sync
     where
@@ -57,7 +55,7 @@ pub trait ScanWorkers {
         Self: 's;
 
     /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p;
 
@@ -82,7 +80,7 @@ pub trait WorkerState {
 }
 
 /// Receives packed cross-file contributions, cut frontiers, project notes, and manifests.
-pub trait CrossFileSink<S: Tables> {
+pub trait CrossFileSink<S: Tables, I: instrumentation::Instruments> {
     /// Consumes one source's lazy crossing tables in order, packing each completed block.
     ///
     /// # Errors
@@ -90,7 +88,7 @@ pub trait CrossFileSink<S: Tables> {
     /// Returns a [`TableError`] if packing or transferring a block fails.
     fn carry<'t>(
         &mut self,
-        source: CarrySource<'_>,
+        source: CarrySource<'_, I>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
@@ -113,3 +111,15 @@ pub trait CrossFileSink<S: Tables> {
     /// Records a manifest file's text when requested.
     fn manifest(&mut self, file: FileId, text: ManifestText);
 }
+
+/// File lent to a scan with its worker's associated types.
+type ScanWorkerFile<'a, 's, C, O> = WorkerFile<
+    'a,
+    's,
+    <C as ScanWorkers>::Store,
+    <C as ScanWorkers>::Locate,
+    <C as ScanWorkers>::Host,
+    <C as ScanWorkers>::Project,
+    O,
+    <C as ScanWorkers>::Instruments,
+>;

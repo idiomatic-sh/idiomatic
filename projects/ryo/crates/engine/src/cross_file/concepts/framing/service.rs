@@ -351,7 +351,7 @@ where
         &self,
         run: &CrossFileRun<'_, H, O>,
         request_pop_slots: &[ProjectPopulationSlot],
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, I>,
     ) -> WorkPlan
     where
         S: Tables,
@@ -470,7 +470,7 @@ where
         &self,
         req: &HostBindRequest<'_, H>,
         buffers: &mut FileBuffers<S>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
     where
@@ -562,7 +562,7 @@ where
         &self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         buffers: &mut FileBuffers<S>,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
@@ -684,7 +684,7 @@ where
     /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
     pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
         &self,
-        input: &FrameEntryInput<'a, S, H, O>,
+        input: &FrameEntryInput<'a, S, H, O, I>,
         scratch: &mut ShardScratch<'_, S, L, I>,
     ) -> Result<FramedEval<'a, S>, FileRefusal>
     where

@@ -4,6 +4,7 @@ use crate::operator_catalog::collections::operators::interface::OperatorsItem as
 use crate::test_worker;
 use crate::{ConstantRow, NodeTable, OperatorCall, OperatorFault, Resources as _};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Lookup as _, TextLookup};
 
 fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
@@ -22,8 +23,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 #[test]
 fn literal_width_before_intern() {
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let result = Rows::prepare(&arguments, &[], &mut symbols);
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(

@@ -16,6 +16,6 @@ pub(crate) trait SyntaxPort: Send + Sync {
         &self,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) -> Result<(), WalkError>;
 }

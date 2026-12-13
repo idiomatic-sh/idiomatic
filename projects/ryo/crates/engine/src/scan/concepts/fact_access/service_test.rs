@@ -9,21 +9,26 @@ use ryo_language::{
 use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::Relation;
 use ryo_symbols::FrozenDictionary;
-use ryo_symbols::intern::service::layer;
+
 use ryo_table::{Position, Shape, Tables};
-use ryo_tree::FileTree;
 
 #[test]
 fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     let mut source = NoFactSource;
-    let comp = source.completeness();
+    let comp = super::interface::FactAccess::<instrumentation::Off>::completeness(&source);
     assert_eq!(comp.syntax, SyntaxCompleteness::Complete);
     assert_eq!(comp.lexical, SyntaxCompleteness::Complete);
-    assert_eq!(source.fills_are_complete(), FillCompleteness::Complete);
+    assert_eq!(
+        super::interface::FactAccess::<instrumentation::Off>::fills_are_complete(&source),
+        FillCompleteness::Complete
+    );
 
     let mut store: Store = Store::default();
     let frozen = FrozenDictionary::default();
-    let mut dict = layer(&frozen);
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &frozen,
+    );
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
     let ans = source.fill(
@@ -34,7 +39,7 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     );
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
-    let tree = FileTree::default();
+    let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(instrumentation::Off));
     let mut fillers = [filler];
     let named = source.named(
         NamedRequest {
@@ -69,7 +74,10 @@ fn bound_facts_preserves_provider_refusal() {
     let mut store = Store::default();
     let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
     let mut filler = Tables::write_filled(&mut store, &prepared);
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+        &FrozenDictionary::default(),
+    );
     let answer = bound.fill(
         Relation::SyntaxTree,
         &Demand::Exists,

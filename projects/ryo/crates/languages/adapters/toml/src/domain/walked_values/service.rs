@@ -37,8 +37,8 @@ impl<'i, I> WalkedValuesService<'i, I> {
 impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
     fn entry_rows(
         &self,
-        document: ModelledFile<'_>,
-        words: &mut Dictionary,
+        document: ModelledFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<EntryRow>,
     ) {
         let start = self
@@ -76,8 +76,8 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
     }
     fn sequence_element_rows(
         &self,
-        document: ModelledFile<'_>,
-        words: &mut Dictionary,
+        document: ModelledFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<SequenceElementRow>,
     ) {
         let start = self
@@ -110,8 +110,8 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
     }
     fn string_literal_rows(
         &self,
-        syntax: TomlSyntax<'_>,
-        words: &mut Dictionary,
+        syntax: TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
         let start = self
@@ -147,21 +147,31 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
         }
         self.instruments.leave(start, &[]);
     }
-    fn key_name(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn key_name(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Symbol {
         FileViewService.word(
             words,
             NameText::from(WalkedDocumentsService.key_text(syntax, at).0),
         )
     }
 
-    fn spanned(&self, syntax: &TomlSyntax<'_>, words: &mut Dictionary, at: Position) -> Symbol {
+    fn spanned(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Symbol {
         FileViewService.word(words, NameText::from(FileViewService.written(syntax, at).0))
     }
 
     fn decoded_name(
         &self,
-        syntax: &TomlSyntax<'_>,
-        words: &mut Dictionary,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         FileViewService
@@ -171,8 +181,8 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
 
     fn said(
         &self,
-        syntax: &TomlSyntax<'_>,
-        words: &mut Dictionary,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         at: Option<Position>,
     ) -> Symbol {
         at.filter(|each| value_kind(FileViewService.kind(syntax, *each)) == Some(ValueKind::String))
@@ -180,7 +190,11 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
             .unwrap_or(NO_SYMBOL)
     }
 
-    fn boolean(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Flag {
+    fn boolean(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        at: Option<Position>,
+    ) -> Flag {
         let raised = at
             .filter(|each| {
                 value_kind(FileViewService.kind(syntax, *each)) == Some(ValueKind::Boolean)
@@ -191,7 +205,11 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
         if raised { Flag::Raised } else { Flag::Lowered }
     }
 
-    fn integer(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
+    fn integer(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        at: Option<Position>,
+    ) -> Integer {
         let parsed = at
             .filter(|each| {
                 value_kind(FileViewService.kind(syntax, *each)) == Some(ValueKind::Integer)
@@ -206,8 +224,8 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
 
     fn decoded_as(
         &self,
-        syntax: &TomlSyntax<'_>,
-        words: &mut Dictionary,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         at: Option<Position>,
         wanted: ValueKind,
     ) -> Symbol {
@@ -216,7 +234,11 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
             .unwrap_or(NO_SYMBOL)
     }
 
-    fn radix(&self, syntax: &TomlSyntax<'_>, at: Option<Position>) -> Integer {
+    fn radix(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        at: Option<Position>,
+    ) -> Integer {
         Integer::from(
             at.filter(|each| {
                 value_kind(FileViewService.kind(syntax, *each)) == Some(ValueKind::Integer)
@@ -231,7 +253,11 @@ impl<I: ryo_language::Instruments> WalkedValues for WalkedValuesService<'_, I> {
         )
     }
 
-    fn stringness(&self, syntax: &TomlSyntax<'_>, at: Position) -> Stringness {
+    fn stringness(
+        &self,
+        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Stringness {
         if FileViewService.kind(syntax, FileViewService.parent(syntax, at)) != Kind::Node(Node::Key)
             && value_kind(FileViewService.kind(syntax, at)) == Some(ValueKind::String)
         {

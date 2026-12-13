@@ -57,7 +57,7 @@ where
     /// Collects string tokens of `node` and parses each token body with the injected port.
     fn raw_segments(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         node: AnyNodeRef<'_>,
         tokens: &mut Vec<ryo_language::Position>,
         parses: &mut Vec<Option<FormatParseResult>>,
@@ -81,8 +81,8 @@ where
     /// Writes `raw-format-segment` rows for one string node.
     fn segment_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         read: &mut SegmentRead<'_>,
         Numbered { id, node }: Numbered<'_>,
         rows: &mut impl Rows<RawFormatSegmentRow>,
@@ -133,7 +133,7 @@ where
     pub(crate) fn fill_segment(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         demand: &Demand,
         rows: &mut impl Rows<RawFormatSegmentRow>,
     ) -> Fill {
@@ -196,11 +196,11 @@ where
 }
 
 /// Each step borrows the buffers until the consumer requests the next literal.
-struct RawStrings<'a, 'f, F, N> {
+struct RawStrings<'a, 'f, F, N, I> {
     /// Parser chosen when the provider was assembled.
     reader: RawFormatReader<'a, F>,
     /// Walked source whose token spellings the parser receives.
-    syntax: &'a SyntaxFile<'f>,
+    syntax: &'a SyntaxFile<'f, I>,
     /// Unconsumed constants in semantic order.
     nodes: N,
     /// Scratch storage for the current literal.
@@ -209,7 +209,7 @@ struct RawStrings<'a, 'f, F, N> {
     parses: &'a mut Vec<Option<FormatParseResult>>,
 }
 
-impl<'f, F, N> SegmentStream for RawStrings<'_, 'f, F, N>
+impl<'f, F, N, I: ryo_language::Instruments> SegmentStream for RawStrings<'_, 'f, F, N, I>
 where
     F: FormatSyntaxPort,
     N: Iterator<Item = Numbered<'f>>,
@@ -245,7 +245,7 @@ where
     pub(crate) fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
         let syntax = file.syntax;

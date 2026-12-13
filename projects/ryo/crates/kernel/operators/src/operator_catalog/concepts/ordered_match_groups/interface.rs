@@ -15,7 +15,7 @@ pub(crate) trait OrderedPairing {
         left: &Input<'_, Rows>,
         right: &Input<'_, Rows>,
         output: &[OutputColumn],
-        pairing: Pairing<'_>,
+        pairing: Pairing<'_, impl instrumentation::Instruments>,
         excluded: Option<&[CellWord]>,
         writer: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
@@ -28,7 +28,7 @@ pub(crate) trait OrderedPairing {
         right: &Input<'a, Rows>,
         left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
         right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        dictionary: &Dictionary,
+        dictionary: &Dictionary<impl instrumentation::Instruments>,
         emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where

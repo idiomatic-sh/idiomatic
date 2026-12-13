@@ -1,0 +1,39 @@
+format = 1
+corpus = "Retained scratch after warmup, a 150000-byte file and a six-byte file"
+corpus_revision = "cf7e20f927eeed6ffb55f6185b036b6e484506ab"
+engine_revision = "cf7e20f927eeed6ffb55f6185b036b6e484506ab"
+workload = "Retained scratch after warmup, a 150000-byte file and a six-byte file"
+producer = "Handwritten memory request with independent expected answers."
+
+[components]
+"language.walk.scratch_shrink" = "src/walk/concepts/parse_memory/service.rs"
+
+[entry_clocks]
+"language.walk.scratch_shrink" = "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink"
+
+[operations]
+"language.walk.scratch_shrink" = 1
+
+[expected_outputs]
+"language.walk.scratch_shrink" = ["scratch-report"]
+
+[[points]]
+operation = "language.walk.scratch_shrink"
+point = "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink"
+calls = 1
+counts = {}
+
+[[files]]
+path = "line.txt"
+roles = ["input"]
+sha256 = "e078cb80a315c1545d5396567810bf94dc360f30bfdaae14ca6aad6cf9fe768d"
+
+[[files]]
+path = "request.txt.capture"
+roles = ["input"]
+sha256 = "3bfaa5a425efc92543ca24186bc2e51c7610fc8e7c351f58a5b77804e8fbf89d"
+
+[[files]]
+path = "report.txt.capture"
+roles = ["expected"]
+sha256 = "8c368f5913617760e7b43ebc556a436ee01a6693926db18a13a4a390e9b63744"

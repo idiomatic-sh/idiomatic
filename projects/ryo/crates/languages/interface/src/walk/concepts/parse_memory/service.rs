@@ -5,6 +5,7 @@ use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
+use super::interface::ParseMemory;
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
     ScratchShrinkSample,
@@ -28,46 +29,26 @@ use crate::connection::types::{
     RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
 use core::hint::black_box;
+use instrumentation::Instruments;
 use ryo_operators::{RenderContext, RenderOutcome, RenderRequest};
 use ryo_relations::{FileId, Missing, Relation, ReportText, Rows};
 use ryo_table::{Count, Position};
-use ryo_tree::{FileTree, TreeRead as _};
+use ryo_tree::{FileTree, FileTrees, TreeRead as _};
 
 /// Checks syntax-only parse budgets on the adapter's worker.
 #[derive(Debug)]
-pub struct ParseMemoryService<'i, I: instrumentation::Instruments> {
+pub struct ParseMemoryService<'i, I: Instruments, T> {
+    /// Factory for the fresh tree used for each measured visit.
+    trees: T,
     /// Worker used for the parse request.
     instruments: &'i I,
 }
 
-impl<'i, I: instrumentation::Instruments> ParseMemoryService<'i, I> {
+impl<'i, I: Instruments, T: FileTrees<Instruments = I>> ParseMemoryService<'i, I, T> {
     /// Bind the checker to the adapter worker.
     #[must_use = "use the bound checker to verify a parse budget"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-
-    /// Check the larger of the in-visit and post-visit heap peaks against the source size.
-    ///
-    /// # Errors
-    /// Returns the sample, walk, completeness or budget error from [`check_parse_memory_multiplier`].
-    pub fn check_multiplier<P>(
-        &self,
-        linked: &LanguageConnection,
-        sample: ParseMemorySample<'_>,
-        peak_heap_bytes: P,
-    ) -> Result<ParseMemoryReport, ParseMemoryError>
-    where
-        P: FnMut() -> HeapBytes,
-    {
-        self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ParseMemoryService.check_multiplier)
-            )),
-            || check_parse_memory_multiplier(linked, sample, peak_heap_bytes),
-        )
+    pub const fn new(trees: T, instruments: &'i I) -> Self {
+        Self { trees, instruments }
     }
 }
 
@@ -105,13 +86,15 @@ impl ParseMemoryReport {
 /// Returns [`ParseMemoryError`] if the sample is smaller than [`MIN_PARSE_MEMORY_SAMPLE_BYTES`],
 /// the walk fails, syntax or fill completeness is incomplete, the resulting tree is empty, or
 /// peak heap bytes exceed `sample.max_multiplier * sample.source.len()`.
-pub fn check_parse_memory_multiplier<P>(
-    linked: &LanguageConnection,
+pub fn check_parse_memory_multiplier<P, I>(
+    linked: &LanguageConnection<I>,
+    mut tree: FileTree<I>,
     sample: ParseMemorySample<'_>,
     mut peak_heap_bytes: P,
 ) -> Result<ParseMemoryReport, ParseMemoryError>
 where
     P: FnMut() -> HeapBytes,
+    I: Instruments,
 {
     let source_bytes = <&[u8]>::from(sample.source).len();
     if source_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
@@ -122,7 +105,6 @@ where
     }
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let visit = VisitRequest {
         request: WalkRequest {
@@ -188,6 +170,7 @@ where
 /// Runs one shrink-contract file visit with fresh `FileTree` and `Symbols` that drop on return.
 fn run_shrink_visit<R>(
     reader: &mut R,
+    mut tree: FileTree<R::Instruments>,
     path: SourcePath<'_>,
     file_id: FileId,
     source: ByteSlice<'_>,
@@ -195,7 +178,6 @@ fn run_shrink_visit<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut elements = Count::from(0_usize);
     let visit = VisitRequest {
@@ -220,86 +202,110 @@ where
     Ok(elements)
 }
 
-/// Runs a large file (`>= MIN_PARSE_MEMORY_SAMPLE_BYTES`) followed by a tiny file through a single
-/// reused worker reader (`notes = Wanted`, `words = Wanted`, `fields = Wanted`) and verifies that
-/// retained reader scratch heap bytes (`live_heap_bytes`) shrink back below `sample.max_retained_bytes`.
-///
-/// An initial warm-up walk of `sample.tiny_source` establishes the baseline so one-time lazy parser
-/// initialization is excluded. Per-visit `FileTree` and `Symbols` are dropped before sampling so the
-/// delta isolates retained reader/adapter scratch.
-///
-/// # Errors
-///
-/// Returns [`ScratchShrinkError`] if the samples are invalid, any walk fails or produces an empty
-/// tree, or retained reader heap bytes exceed `sample.max_retained_bytes`.
-pub fn check_scratch_high_water_shrink<L>(
-    linked: &LanguageConnection,
-    sample: ScratchShrinkSample<'_>,
-    mut live_heap_bytes: L,
-) -> Result<ScratchShrinkReport, ScratchShrinkError>
-where
-    L: FnMut() -> HeapBytes,
+impl<I: Instruments, T: FileTrees<Instruments = I>> ParseMemory<I>
+    for ParseMemoryService<'_, I, T>
 {
-    let large_bytes = <&[u8]>::from(sample.large_source).len();
-    if large_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
-        return Err(ScratchShrinkError::SampleTooSmall {
-            source_bytes: Count::from(large_bytes),
-            min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
-        });
-    }
-    if <&[u8]>::from(sample.tiny_source).is_empty() {
-        return Err(ScratchShrinkError::EmptyTinySample);
-    }
-
-    let mut reader = linked.walk().open();
-    let _warmup = run_shrink_visit(
-        reader.as_mut(),
-        sample.path,
-        FileId::from(0_u32),
-        sample.tiny_source,
-    )?;
-    let baseline = usize::from(live_heap_bytes());
-
-    let large_elements = run_shrink_visit(
-        reader.as_mut(),
-        sample.path,
-        FileId::from(1_u32),
-        sample.large_source,
-    )?;
-    let retained_after_large =
-        HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
-
-    let _tiny = run_shrink_visit(
-        reader.as_mut(),
-        sample.path,
-        FileId::from(2_u32),
-        sample.tiny_source,
-    )?;
-    let retained_after_tiny =
-        HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
-
-    let peak_retained = if retained_after_large > retained_after_tiny {
-        retained_after_large
-    } else {
-        retained_after_tiny
-    };
-    if peak_retained > sample.max_retained_bytes {
-        return Err(ScratchShrinkError::RetainedExceeded {
-            large_source_bytes: Count::from(large_bytes),
-            retained_after_large,
-            retained_after_tiny,
-            max_retained_bytes: sample.max_retained_bytes,
-            retained_bytes: peak_retained,
-        });
+    fn check_multiplier<P>(
+        &self,
+        linked: &LanguageConnection<I>,
+        sample: ParseMemorySample<'_>,
+        peak_heap_bytes: P,
+    ) -> Result<ParseMemoryReport, ParseMemoryError>
+    where
+        P: FnMut() -> HeapBytes,
+    {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.check_multiplier)
+            )),
+            || check_parse_memory_multiplier(linked, self.trees.empty(), sample, peak_heap_bytes),
+        )
     }
 
-    Ok(ScratchShrinkReport {
-        large_source_bytes: Count::from(large_bytes),
-        large_elements,
-        retained_after_large,
-        retained_after_tiny,
-        max_retained_bytes: sample.max_retained_bytes,
-    })
+    fn check_scratch_high_water_shrink<L>(
+        &self,
+        linked: &LanguageConnection<I>,
+        sample: ScratchShrinkSample<'_>,
+        mut live_heap_bytes: L,
+    ) -> Result<ScratchShrinkReport, ScratchShrinkError>
+    where
+        L: FnMut() -> HeapBytes,
+    {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.check_scratch_high_water_shrink)
+            )),
+            || {
+                let large_bytes = <&[u8]>::from(sample.large_source).len();
+                if large_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
+                    return Err(ScratchShrinkError::SampleTooSmall {
+                        source_bytes: Count::from(large_bytes),
+                        min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
+                    });
+                }
+                if <&[u8]>::from(sample.tiny_source).is_empty() {
+                    return Err(ScratchShrinkError::EmptyTinySample);
+                }
+
+                let mut reader = linked.walk().open();
+                let _warmup = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(0_u32),
+                    sample.tiny_source,
+                )?;
+                let baseline = usize::from(live_heap_bytes());
+
+                let large_elements = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(1_u32),
+                    sample.large_source,
+                )?;
+                let retained_after_large =
+                    HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+
+                let _tiny = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(2_u32),
+                    sample.tiny_source,
+                )?;
+                let retained_after_tiny =
+                    HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+
+                let peak_retained = if retained_after_large > retained_after_tiny {
+                    retained_after_large
+                } else {
+                    retained_after_tiny
+                };
+                if peak_retained > sample.max_retained_bytes {
+                    return Err(ScratchShrinkError::RetainedExceeded {
+                        large_source_bytes: Count::from(large_bytes),
+                        retained_after_large,
+                        retained_after_tiny,
+                        max_retained_bytes: sample.max_retained_bytes,
+                        retained_bytes: peak_retained,
+                    });
+                }
+
+                Ok(ScratchShrinkReport {
+                    large_source_bytes: Count::from(large_bytes),
+                    large_elements,
+                    retained_after_large,
+                    retained_after_tiny,
+                    max_retained_bytes: sample.max_retained_bytes,
+                })
+            },
+        )
+    }
 }
 
 /// Summary returned by one naming-routing walk check.
@@ -320,12 +326,16 @@ struct ObservedWalk {
 /// # Errors
 ///
 /// Returns [`NamingContractError`] if any routing or parity invariant fails.
-pub fn check_naming_routing(
-    linked: &LanguageConnection,
+pub fn check_naming_routing<I>(
+    linked: &LanguageConnection<I>,
+    mut tree: FileTree<I>,
     recognized_path: SourcePath<'_>,
     unrecognized_path: SourcePath<'_>,
     source: ByteSlice<'_>,
-) -> Result<(), NamingContractError> {
+) -> Result<(), NamingContractError>
+where
+    I: Instruments,
+{
     if linked.walk().recognizes(recognized_path) != Recognition::Reads {
         return Err(NamingContractError::RecognizedPathDeclined);
     }
@@ -334,7 +344,6 @@ pub fn check_naming_routing(
     }
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
 
     let mut walk_with = |path: SourcePath<'_>,
@@ -441,7 +450,7 @@ ryo_relations::each_relation!(count_all_rows);
 ///
 /// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
 pub fn check_project_wanted_gate(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl Instruments>,
     broken_manifest: BrokenManifestProbe<'_>,
     expected_per_file: PerFileSupport,
 ) -> Result<(), ProjectContractError> {
@@ -534,12 +543,16 @@ pub fn check_project_wanted_gate(
 /// # Errors
 ///
 /// Returns [`RenderContractError`] if any H3 contract invariant is violated.
-pub fn check_render_capability(
-    linked: &LanguageConnection,
+pub fn check_render_capability<I>(
+    linked: &LanguageConnection<I>,
+    mut tree: FileTree<I>,
     recognized_path: SourcePath<'_>,
     source: ByteSlice<'_>,
     expected_render: RenderSupport,
-) -> Result<(), RenderContractError> {
+) -> Result<(), RenderContractError>
+where
+    I: Instruments,
+{
     let actual = linked.walk().render_support();
     if actual != expected_render {
         return Err(RenderContractError::RenderSupportMismatch {
@@ -549,7 +562,6 @@ pub fn check_render_capability(
     }
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
     let mut outcome: Option<Result<RenderOutcome, WalkError>> = None;

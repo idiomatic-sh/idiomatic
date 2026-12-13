@@ -14,17 +14,16 @@ use super::relations::catalog_fixtures;
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
-    FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
-    ManifestFile, ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest, WordRequest,
+    FilePath, FileTree, GivenProjectInventory, Integer, LanguageNaming, ManifestFile, ManifestText,
+    NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position, ProjectRequest,
+    ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree) -> Vec<u32> {
+fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let mut map = vec![0_u32; total];
     let mut next = 0_u32;
@@ -116,9 +115,9 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
 }
 
 /// Borrowed context for projecting native tree relations from a `FileTree`.
-struct TreeView<'a> {
+struct TreeView<'a, I> {
     /// Finished file tree.
-    tree: &'a FileTree,
+    tree: &'a FileTree<I>,
     /// Numbered token words slice.
     words: &'a [Symbol],
     /// Symbol arena holding numbered token spellings.
@@ -149,7 +148,10 @@ enum TreeRelation {
 }
 
 /// Projects one of the four native tree relations into sorted `Cell` rows.
-fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
+fn project_tree_relation(
+    relation: TreeRelation,
+    view: &TreeView<'_, impl ryo_language::Instruments>,
+) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
         .unwrap_or(total)
@@ -226,23 +228,23 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
 }
 
 /// Mutable reader and column buffers retained across conformance inputs.
-pub(super) struct FixtureReader<'a> {
+pub(super) struct FixtureReader<'a, I> {
     /// Provider-owned numbered reader.
-    reader: Box<dyn ryo_language::NumberedReader + 'a>,
+    reader: Box<dyn ryo_language::NumberedReader<Instruments = I> + 'a>,
     /// Reusable syntax tree.
-    tree: FileTree,
+    tree: FileTree<I>,
     /// Per-reader syntax symbols.
     symbols: Symbols,
     /// Recycled column buffers.
     sink: ColumnSink,
 }
 
-impl<'a> FixtureReader<'a> {
+impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
     /// Open the production walk port for this group of fixture inputs.
-    pub(super) fn new(linked: &'a LanguageConnection) -> Self {
+    pub(super) fn new(linked: &'a crate::support::contract::FixtureLanguage<I>) -> Self {
         Self {
             reader: linked.walk().open(),
-            tree: FileTree::default(),
+            tree: linked.tree(),
             symbols: Symbols::default(),
             sink: ColumnSink::default(),
         }
@@ -251,7 +253,7 @@ impl<'a> FixtureReader<'a> {
     /// Decode one selected relation through the same walk and fact ports used in conformance.
     pub(super) fn read(
         &mut self,
-        linked: &LanguageConnection,
+        linked: &crate::support::contract::FixtureLanguage<I>,
         relation: Relation,
         shown: &str,
         bytes: &[u8],
@@ -332,7 +334,7 @@ impl<'a> FixtureReader<'a> {
 
 /// Checks all 23 catalog relation fixtures in `tests/fixtures/relations/<name>/`.
 fn check_relation_fixtures(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -364,7 +366,9 @@ fn check_relation_fixtures(
 }
 
 /// Verifies exact `(walk.coverage, project.coverage)` for every catalog relation.
-fn check_catalog_coverage(linked: &LanguageConnection) {
+fn check_catalog_coverage(
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
+) {
     let walk = linked.walk();
     let project = linked.project();
     let mut walk_answered = 0_usize;
@@ -642,7 +646,7 @@ pub(super) struct LoadedManifestCase {
 /// Loads files, manifests, raw bytes, and `.go` notes for one manifest fixture case.
 fn load_manifest_case<R>(
     reader: &mut R,
-    tree: &mut FileTree,
+    tree: &mut FileTree<R::Instruments>,
     walk_symbols: &mut Symbols,
     case_name: &str,
     root: &Path,
@@ -709,12 +713,12 @@ where
 /// Runs manifest project fixtures (`workspace`, `invalid-module`) through `linked.project()`,
 /// verifying exact decoded rows for all 6 manifest relations.
 fn check_manifest_fixtures(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
 ) -> Result<(), String> {
     let manifests_root = fixtures_root.join("manifests");
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut walk_symbols = Symbols::default();
     for expected in [workspace_expectation(), invalid_module_expectation()] {
         let case_name = expected.name;
@@ -804,7 +808,7 @@ fn check_manifest_fixtures(
 /// Walks every `.go` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`, and
 /// `tests/fixtures/spelled/`, checking that every walk succeeds and fills every non-tree relation.
 fn check_corpus_suite_and_spelled(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     fixtures_root: &Path,
     seen_spelled: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -826,7 +830,7 @@ fn check_corpus_suite_and_spelled(
         })
         .collect();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
 
@@ -885,7 +889,8 @@ fn check_corpus_suite_and_spelled(
 
 /// Runs the complete Go conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
+        .map_err(|err| format!("ryo_go::linked failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let mut seen_spelled = BTreeSet::new();
     check_catalog_coverage(&linked);
@@ -905,6 +910,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     .map_err(|err| format!("go project wanted-gate contract failed: {err}"))?;
     ryo_language::check_render_capability(
         &linked,
+        linked.tree(),
         SourcePath::from("probe.go"),
         ByteSlice::from(b"package main\n".as_slice()),
         ryo_language::RenderSupport::Unsupported,
@@ -915,7 +921,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Prepare the same input inventory and walk notes used by the project's conformance cases.
 pub(super) fn load_replay_manifest(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<impl ryo_language::Instruments>,
     capture: &ryo_replay::Capture,
     folder: &str,
 ) -> Result<LoadedManifestCase, String> {
@@ -924,7 +930,7 @@ pub(super) fn load_replay_manifest(
         .join(folder);
     load_manifest_case(
         &mut *linked.walk().open(),
-        &mut FileTree::default(),
+        &mut linked.tree(),
         &mut Symbols::default(),
         folder,
         &root,

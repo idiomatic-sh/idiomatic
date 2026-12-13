@@ -1,7 +1,8 @@
 //! A caller can supply either the production implementation or a private fake.
 
 use crate::support::intern::fake::LocalWords;
-use ryo_symbols::{FrozenDictionary, Intern, TextLookup, intern::service::layer};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{FrozenDictionary, Intern, TextLookup};
 
 /// Compare reserved slots and first occurrence guarantees through the public port.
 fn exercise(words: &mut impl Intern) {
@@ -49,7 +50,7 @@ fn exercise(words: &mut impl Intern) {
 
 #[test]
 fn generic_dictionary_contract() {
-    exercise(&mut layer(&FrozenDictionary::default()));
+    exercise(&mut DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default()));
     exercise(&mut LocalWords::default());
 }
 
@@ -77,14 +78,14 @@ fn django_spellings_retain_recorded_ids() {
 fn django_workers_preserve_snapshot_hits_and_misses() {
     use crate::support::intern::builder::{MANIFEST, restore};
     use ryo_symbols::Lookup as _;
-    use ryo_symbols::intern::service::{seeded, share};
+    use ryo_symbols::intern::service::share;
 
     let capture =
         ryo_replay::Capture::load(std::path::Path::new(MANIFEST)).expect("pinned Django fixture");
     let input = restore(&capture).expect("captured starting dictionary");
     let seed = share(&input.words);
-    let mut left = seeded(&seed);
-    let mut right = layer(&seed);
+    let mut left = DictionaryFactory::new(instrumentation::Off).seeded(&seed);
+    let mut right = DictionaryFactory::new(instrumentation::Off).layer(&seed);
     // RYS1 declares 306 base slots and 1,170 worker slots at entry.
     let mut next = 1_476_u32;
     assert_eq!(input.initial, u64::from(next));
@@ -132,7 +133,7 @@ fn django_workers_preserve_snapshot_hits_and_misses() {
 /// Existing immutable bytes stay at the same address across a worker fork.
 #[test]
 fn shared_spelling_bytes_survive_independent_workers() {
-    use ryo_symbols::intern::service::{base, clear, freeze, seeded, share};
+    use ryo_symbols::intern::service::{base, clear, freeze, share};
     use ryo_symbols::{Lookup, TextBytes, TextId};
 
     fn address(words: &impl Lookup, id: TextId) -> *const u8 {
@@ -141,11 +142,12 @@ fn shared_spelling_bytes_survive_independent_workers() {
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
-    let mut initial = layer(&FrozenDictionary::default());
+    let mut initial =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let first = initial.intern(common);
     let absent = initial.reserve(reserved);
     let declared = freeze(initial);
-    let mut left = seeded(&declared);
+    let mut left = DictionaryFactory::new(instrumentation::Off).seeded(&declared);
     assert_eq!(u64::from(base(&left).count()), 0);
     let own = left.intern(b"left".as_slice().into());
     let snapshot = share(&left);
@@ -153,7 +155,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
         assert_eq!(address(&left, id), address(&snapshot, id));
     }
     assert_eq!(address(&declared, first), address(&snapshot, first));
-    let mut right = seeded(&snapshot);
+    let mut right = DictionaryFactory::new(instrumentation::Off).seeded(&snapshot);
     let added = left.intern(b"left tail".as_slice().into());
     assert_eq!(
         right.find(b"left tail".as_slice().into()),
@@ -170,7 +172,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
 
     let mut generation = freeze(right);
     for number in 0_u32..32 {
-        let mut file = layer(&generation);
+        let mut file = DictionaryFactory::new(instrumentation::Off).layer(&generation);
         let bytes = number.to_le_bytes();
         let slot = file.intern(bytes.as_slice().into());
         let original = address(&file, slot);

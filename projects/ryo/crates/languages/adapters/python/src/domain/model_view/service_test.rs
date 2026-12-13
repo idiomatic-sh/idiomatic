@@ -118,7 +118,9 @@ fn subject(parts: Input) -> Value {
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
-        &mut ModelFixture::default(),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
         "x = y\n",
         FileId::from(0),
         &mut |view| {

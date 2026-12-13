@@ -33,11 +33,13 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_relations::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn, WorkerShare,
 };
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::sync::Arc;
 
 /// Deterministic xorshift64 seed for Wave C3c multi-hop differential fuzzing.
@@ -95,12 +97,13 @@ impl RenderRows for NoopRender {
 /// Synthetic `Resources` holding source bytes and a worker dictionary layer.
 struct MultiResources {
     source: Vec<u8>,
-    symbols: Dictionary,
+    symbols: Dictionary<Off>,
 }
 
 impl Resources for MultiResources {
+    type Instruments = Off;
     type Render<'a> = NoopRender;
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
         &mut self.symbols
     }
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
@@ -135,6 +138,7 @@ struct MultiInputs<'a> {
 }
 
 impl PlanInputs<Store> for MultiInputs<'_> {
+    type Instruments = Off;
     type Tree = FileTree<Off>;
     fn tree(&self) -> &Self::Tree {
         self.tree
@@ -163,7 +167,7 @@ impl PlanInputs<Store> for MultiInputs<'_> {
         _relation: crate::RelationInput,
         _demand: &crate::Demand,
         _buffers: &mut crate::FileBuffers<Store>,
-        _symbols: &mut Dictionary,
+        _symbols: &mut Dictionary<Off>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -261,7 +265,7 @@ impl<'a> OwnedPlan<'a> {
         &self,
         emits: &[PlanNodeId],
         kind_words: &[CellWord],
-        dict: &mut Dictionary,
+        dict: &mut Dictionary<Off>,
     ) -> PreparedProgram {
         let mut logical = preparing::logical_program();
         preparing::input(&mut logical, self.elem_in, elements_shape());
@@ -391,7 +395,7 @@ fn sel_item(expr: PlanExpression, name: &str) -> SelectItem {
     }
 }
 
-fn intern_vocab(dict: &mut Dictionary, names: &[&str]) -> TestTable {
+fn intern_vocab(dict: &mut Dictionary<Off>, names: &[&str]) -> TestTable {
     TestTable::vocabulary(
         names
             .iter()
@@ -403,7 +407,7 @@ fn intern_vocab(dict: &mut Dictionary, names: &[&str]) -> TestTable {
 fn extract_canonical_rows(
     table_val: NodeTable<TestTable>,
     shape: &Shape,
-    dict: &Dictionary,
+    dict: &Dictionary<Off>,
 ) -> Vec<Vec<String>> {
     let NodeTable::Materialized(tbl) = table_val else {
         return Vec::new();
@@ -466,7 +470,7 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_on = open(&store, WorkerShare(1_usize.into()));
     let mut res_on = MultiResources {
         source: run.source.to_vec(),
-        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
     };
     let mut in_on = MultiInputs {
         tree: run.tree,
@@ -503,7 +507,7 @@ fn assert_multihop_parity_with_instruments(
     let mut buf_off = open(&store, WorkerShare(1_usize.into()));
     let mut res_off = MultiResources {
         source: run.source.to_vec(),
-        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
     };
     let mut in_off = MultiInputs {
         tree: run.tree,
@@ -555,7 +559,7 @@ fn build_multihop_tree(rng: &mut Rng, add_embedded: bool) -> (FileTree<Off>, Vec
         }
     };
 
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(48_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     let blocks = 2 + rng.pick(3);
@@ -1107,7 +1111,7 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
     ];
 
     for case_idx in 0..300_usize {
-        let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let (kv, fv) = (
             intern_vocab(&mut dict, &KINDS),
             intern_vocab(&mut dict, &FIELDS),
@@ -1170,7 +1174,7 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
 }
 
 fn build_two_ident_call_tree(second_end: u32) -> FileTree<Off> {
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
@@ -1189,7 +1193,7 @@ fn build_two_ident_call_tree(second_end: u32) -> FileTree<Off> {
 
 #[test]
 fn multihop_root_self_parenting_and_no_field_exact_parity() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1200,7 +1204,7 @@ fn multihop_root_self_parenting_and_no_field_exact_parity() {
 
     // Root node 0 has `kind = "block"` (self-parented!), child 1 has `NO_FIELD`, child 2 has `field = "func"`.
     let source = b"ab".to_vec();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     sink.enter_node(1_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(
@@ -1334,7 +1338,7 @@ fn run_own_parity(
 }
 
 fn build_call_eval_tree(extra_bad_end: Option<u32>) -> FileTree<Off> {
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
@@ -1355,7 +1359,7 @@ fn build_call_eval_tree(extra_bad_end: Option<u32>) -> FileTree<Off> {
 
 #[test]
 fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_parity() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1454,7 +1458,7 @@ fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_par
 
 #[test]
 fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1554,7 +1558,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
 
 #[test]
 fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1638,7 +1642,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
 }
 
 fn build_axis_oob_call_tree() -> FileTree<Off> {
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
@@ -1662,7 +1666,7 @@ fn build_axis_oob_call_tree() -> FileTree<Off> {
 
 #[test]
 fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1813,7 +1817,7 @@ fn assert_bound_and_call_oob_invalid_span(
 
 #[test]
 fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1880,7 +1884,7 @@ fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
 
 #[test]
 fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -1947,7 +1951,7 @@ fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
 
 #[test]
 fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2015,7 +2019,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
 
     // Tree has `ident` and `block` as siblings (so `StopsService` does not short-circuit, yet
     // `heavy_axis` produces 0 rows) plus a `call` with OOB span (light probed faults first!).
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
@@ -2220,7 +2224,7 @@ fn wave_c3d_extend_and_union_parity() {
             PlanInput::Node(union_node),
         ],
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2298,7 +2302,7 @@ fn wave_c3d_child_count_group_count_parity() {
     );
     let cnt_eq_1 = filter_cnt_eq(&mut plan, call_with_cnt, 1_i64);
     let cnt_eq_0 = filter_cnt_eq(&mut plan, call_with_cnt, 0_i64);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2397,7 +2401,7 @@ fn wave_c3d_six_reg_chain_and_source_matches_parity() {
         }),
         vec![PlanInput::Node(sm)],
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2424,7 +2428,7 @@ fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
     use crate::operator_catalog::collections::operators::union::item::UnionArguments;
     use crate::operator_catalog::concepts::arguments::types::CountedRows;
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2507,7 +2511,7 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
     use crate::operator_catalog::collections::operators::union::item::UnionArguments;
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2601,7 +2605,7 @@ fn push_source_matches_step(
 
 #[test]
 fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let (kv, fv) = (
         intern_vocab(&mut dict, &KINDS),
         intern_vocab(&mut dict, &FIELDS),
@@ -2673,7 +2677,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
     let sm2_out = push_proj(&mut plan, sm2, &["a_id"]);
     let program = plan.prepare(&[sm2_out], kind_words, &mut dict);
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));

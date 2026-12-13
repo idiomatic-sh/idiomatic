@@ -133,7 +133,7 @@ pub(super) struct Walker<'b, 'w, 't, I> {
     /// The same worker observes field projections in both module and embedded trees.
     pub node_fields: crate::domain::node_fields::service::NodeFieldsService<'b, I>,
     /// The table's builder.
-    pub builder: &'b mut ryo_language::FileTreeWriter<'w>,
+    pub builder: &'b mut ryo_language::FileTreeWriter<'w, I>,
     /// The library's tokens, in the order of the file.
     pub tokens: &'t [RuffToken],
     /// The first token not written yet.

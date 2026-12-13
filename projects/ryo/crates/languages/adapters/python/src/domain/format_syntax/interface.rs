@@ -47,18 +47,18 @@ pub(crate) trait WriteFormats {
     /// Stream all `FormatParse` rows.
     fn parse_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     );
     /// Stream all `FormatField` rows.
     fn field_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         outcomes: impl Iterator<Item = PercentOutcome>,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     );

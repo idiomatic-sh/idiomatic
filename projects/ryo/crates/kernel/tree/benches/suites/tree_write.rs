@@ -3,7 +3,9 @@ use crate::builder::{Event, Trace, check, parse_acceptance, walk};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
-use ryo_tree::{FileTree, SyntaxAcceptance, TreeRead as _, TreeText as _};
+use ryo_tree::{
+    FileTree, FileTreeFactory, FileTrees as _, SyntaxAcceptance, TreeRead as _, TreeText as _,
+};
 
 /// Replay original parser calls against a fresh writer.
 pub(crate) struct WalkReplay;
@@ -25,7 +27,11 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         }
         let acceptance = parse_acceptance(&trace.acceptance)?;
         Ok(Preparation {
-            prepared: (FileTree::new(kit), trace.vocabulary, trace.events),
+            prepared: (
+                FileTreeFactory::new(kit).empty(),
+                trace.vocabulary,
+                trace.events,
+            ),
             expected: (trace.elements.len(), trace.nodes, trace.errors, acceptance),
         })
     }
@@ -57,13 +63,13 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
 }
 
 /// Initial worker storage for a root with one token per successive byte.
-pub(crate) fn token_tree(size: u32) -> FileTree {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+pub(crate) fn token_tree(size: u32) -> FileTree<instrumentation::Off> {
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     write_tokens(&mut tree, size);
     tree
 }
 /// Build a single-root file with one token per successive byte.
-pub(crate) fn write_tokens(tree: &mut FileTree, size: u32) {
+pub(crate) fn write_tokens(tree: &mut FileTree<instrumentation::Off>, size: u32) {
     use ryo_tree::{
         TreeWrite as _,
         tree_write::service::{finished, writer},
@@ -281,7 +287,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PresentReplay {
         let expected = super::numbering::kind_positions(&trace)?;
         Ok(Preparation {
             prepared: (
-                FileTree::new(kit.at_point("tree.write.present")),
+                FileTreeFactory::new(kit.at_point("tree.write.present")).empty(),
                 trace.vocabulary,
                 trace.events,
             ),

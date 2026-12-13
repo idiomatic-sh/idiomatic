@@ -30,7 +30,10 @@ impl<'i, I> ProloguesService<'i, I> {
 }
 
 /// String literal node that forms the entirety of expression statement `at`.
-fn literal_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
+fn literal_of(
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<Position> {
     if SyntaxReadingService.kind(tree, at) != Kind::Node(Node::ExpressionStatement) {
         return None;
     }
@@ -46,8 +49,8 @@ fn literal_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Position> {
 
 /// Text between the quotes of string literal `literal`, as written.
 fn written(
-    tree: &TypeScriptFile<'_>,
-    symbols: &mut WordSink<'_>,
+    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
     literal: Position,
 ) -> Option<Symbol> {
     let token = SyntaxReadingService
@@ -61,8 +64,8 @@ fn written(
 impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
     fn directive_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     ) {
         let start = self
@@ -92,8 +95,8 @@ impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
 
     fn directive(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
         let literal = literal_of(tree, at)?;
@@ -123,7 +126,7 @@ impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
         written(tree, symbols, literal)
     }
 
-    fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
+    fn argument(&self, symbols: &mut WordSink<'_, impl ryo_language::Instruments>) -> Symbol {
         SyntaxReadingService.derived(symbols, NameText::from(NO_ARGUMENT))
     }
 }

@@ -21,6 +21,7 @@ use ryo_relations::{
     NodeExtent, Relation, RelationLookup, RelationName, RowScope, TreeCoverage, TreeReading,
 };
 use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Count};
 use std::collections::BTreeMap;
 
@@ -95,6 +96,7 @@ impl Catalog for ScopeOverrideCatalog {
 struct OverrideBindEnv;
 
 impl BindEnv for OverrideBindEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Catalog = ScopeOverrideCatalog;
@@ -135,6 +137,7 @@ fn reads_unclaimed() {
         MockLower::empty(),
         MockPrepare::default(),
         catalog,
+        DictionaryFactory::new(Off),
         Off,
     );
     let workers = [
@@ -143,7 +146,7 @@ fn reads_unclaimed() {
         ordinary_worker(o2, b2),
         ordinary_worker(o3, b3),
     ];
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let bound = binder.bind(
         &loaded,
         BindRequest {
@@ -532,7 +535,7 @@ fn classify_bindings_retains_missing_rules_without_submitting_workers() {
         RuleOrdinal::from(42_u32),
         BindingNumber(0.into()),
     )];
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let classified = owner.classify_bindings(
         &programs,
         &BindRequest {

@@ -6,6 +6,7 @@ use super::intern::{
 use divan::Bencher;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{
     Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextId, TextLookup, intern::service,
 };
@@ -17,7 +18,7 @@ pub(crate) struct HistoryReplay;
 /// Capture and buffers for a single pair of independent workers.
 pub(crate) struct Input {
     /// Two independent writes for each original intern call.
-    workers: [Dictionary; 2],
+    workers: [Dictionary<instrumentation::Off>; 2],
     /// Original ordered byte inputs.
     calls: Vec<Box<[u8]>>,
     /// Read-before-write and assigned ID for each sibling.
@@ -78,7 +79,10 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
         }
         Ok(Preparation {
             prepared: Input {
-                workers: [service::layer(&source), service::seeded(&source)],
+                workers: [
+                    DictionaryFactory::new(instrumentation::Off).layer(&source),
+                    DictionaryFactory::new(instrumentation::Off).seeded(&source),
+                ],
                 answers: Vec::with_capacity(captured.calls.len()),
                 views: Vec::with_capacity(captured.calls.len().div_ceil(512)),
                 calls: captured
@@ -235,7 +239,7 @@ pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
     bench
         .with_inputs(|| {
             (
-                service::layer(&FrozenDictionary::default()),
+                DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default()),
                 Vec::with_capacity(needed),
             )
         })
@@ -272,7 +276,8 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
     let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
     bench
         .with_inputs(|| {
-            let mut worker = service::layer(&FrozenDictionary::default());
+            let mut worker =
+                DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
             for word in seed_input {
                 let _id = worker.intern(word.as_ref().into());
                 let _snapshot = service::share(&worker);
@@ -281,7 +286,7 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
         })
         .bench_local_refs(|(seed, results)| {
             for calls in edits.as_chunks::<EDITS>().0 {
-                let mut worker = service::layer(seed);
+                let mut worker = DictionaryFactory::new(instrumentation::Off).layer(seed);
                 for call in calls {
                     let _id = black_box(worker.intern(call.as_ref().into()));
                     results.push(black_box(service::share(&worker)));
@@ -299,7 +304,7 @@ pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
         .with_inputs(|| (root.clone(), Vec::with_capacity(additions.len())))
         .bench_local_refs(|(parent, held)| {
             for text in additions {
-                let mut worker = service::layer(parent);
+                let mut worker = DictionaryFactory::new(instrumentation::Off).layer(parent);
                 let _id = black_box(worker.intern(text.as_ref().into()));
                 let child = black_box(service::freeze(worker));
                 held.push(std::mem::replace(parent, child));
@@ -322,10 +327,8 @@ impl ReplayCase<ryo_replay::RecordingKit> for PublishReplay {
             return Err(ReplayError::new("expected one history publication"));
         }
         let captured = restore(capture)?;
-        let mut words = Dictionary::new(
-            &service::freeze(captured.words),
-            kit.at_point("symbols.history.publish"),
-        );
+        let mut words = DictionaryFactory::new(kit.at_point("symbols.history.publish"))
+            .layer(&service::freeze(captured.words));
         let mut next = captured.initial;
         let mut inserted = Vec::new();
         for call in captured.calls {

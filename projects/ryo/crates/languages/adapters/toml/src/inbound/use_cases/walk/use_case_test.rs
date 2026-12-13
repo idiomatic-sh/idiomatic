@@ -2,8 +2,8 @@
 //! demand handling (`Columns` and `Exists`), and unsupported named relations.
 
 use super::fixtures::{
-    CountingKit, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
-    failing_walk_with, fill_with,
+    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
+    failing_walk_with,
 };
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::extras::types::Extra;
@@ -17,8 +17,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, TextCarriage, WalkError, WalkRequest,
+    FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
+    SourcePath, TextCarriage, WalkError, WalkRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -121,7 +121,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     W::spells(kind)
 }
@@ -129,7 +129,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase + Fillers,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     W::coverage(relation)
 }
@@ -148,7 +148,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Scratch = TomlScratch>,
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit, Scratch = TomlScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("Cargo.toml"),
@@ -157,7 +157,9 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = TomlScratch::default();
-    let mut file_tree = FileTree::default();
+    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         unknown,
@@ -187,8 +189,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 fn probe_error_closes_span() -> &'static str {
     let kit = CountingKit::default();
     let bad = failing_walk_with(kit.clone());
-    let result = fill_with(
-        &bad,
+    let result = FillProbe::new(&bad, kit.clone()).fill(
         SourcePath::from("Cargo.toml"),
         SyntaxSource(b"a = 1\n"),
         Relation::Entry,
@@ -226,13 +227,8 @@ fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
-        Given::KindCount => {
-            if kind_count_of(&instance) == 32 && kinds().count() == 32 {
-                Ok("32")
-            } else {
-                Ok("mismatch")
-            }
-        }
+        Given::KindCount if kind_count_of(&instance) == 32 && kinds().count() == 32 => Ok("32"),
+        Given::KindCount => Ok("mismatch"),
         Given::Spells => {
             let tok = spells_for(&instance, kind_bits(Kind::Token(Token::UnquotedKey)));
             let err = spells_for(&instance, kind_bits(Kind::Extra(Extra::Error)));
@@ -259,8 +255,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.toml"),
                 SyntaxSource(b"alpha = 1\n"),
                 Relation::Entry,
@@ -269,8 +264,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.toml"),
                 SyntaxSource(b"alpha = 1\n"),
                 Relation::Entry,
@@ -289,7 +283,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let linked = crate::linked(crate::fixtures::contract::QuietKit)
                 .map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
-            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            let (mut tree, mut symbols) = (
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    crate::fixtures::contract::QuietKit,
+                )),
+                ryo_language::Symbols::default(),
+            );
             reader.visit(
                 ryo_language::VisitRequest {
                     request: WalkRequest {
@@ -310,13 +309,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::LibraryError => {
             let bad = failing_walk();
-            drop(fill_with(
-                &bad,
-                SourcePath::from("Cargo.toml"),
-                SyntaxSource(b"a = 1\n"),
-                Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?);
+            drop(
+                FillProbe::new(&bad, crate::fixtures::contract::QuietKit).fill(
+                    SourcePath::from("Cargo.toml"),
+                    SyntaxSource(b"a = 1\n"),
+                    Relation::Entry,
+                    all_columns(Count::from(14_usize)),
+                )?,
+            );
             Ok("unexpected")
         }
         Given::ErrorClosesSpan => Ok(probe_error_closes_span()),

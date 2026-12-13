@@ -9,23 +9,23 @@ pub(crate) trait CallArgumentReader {
     /// Stream all call argument rows for the requested file.
     fn call_argument_rows(
         &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut ryo_language::Dictionary,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
     );
 
     /// Iterates argument nodes of the call or `new` expression at `call`.
     fn arguments_of<'a>(
         &self,
-        tree: &'a TypeScriptFile<'_>,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// Identifier passed by `argument` (unwrapping spreads), or `NO_SYMBOL` otherwise.
     fn passed(
         &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         argument: Position,
     ) -> Symbol;
 }

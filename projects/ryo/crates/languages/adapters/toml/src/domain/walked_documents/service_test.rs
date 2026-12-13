@@ -14,7 +14,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, TreeWrite as _, ValueKind};
+use ryo_language::{ByteSlice, Count, FileId, Offset, TreeWrite as _, ValueKind};
 
 /// A one-key source, its value token, end offset and parser-provided decodings.
 type Input = (&'static [u8], Token, u32, Decodings);
@@ -56,7 +56,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Build one key-value tree with the same token and decoding contract as the parser.
 fn subject((text, token, end, decodings): Input) -> Value {
-    let mut file_tree = FileTree::default();
+    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
@@ -149,7 +151,7 @@ struct CountedReader<R> {
 impl<R: crate::domain::walked_documents::interface::BuildDocument>
     crate::domain::walked_documents::interface::BuildDocument for CountedReader<R>
 {
-    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
+    fn build(&self, tree: &TomlSyntax<'_, impl ryo_language::Instruments>, model: &mut TomlModel) {
         self.calls.set(self.calls.get() + 1);
         self.reader.build(tree, model);
     }

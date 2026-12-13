@@ -66,6 +66,7 @@ fn refuses() {
 /// Model the same source-only worker capability that an empty operator sees.
 struct InvalidDocument;
 impl crate::Resources for InvalidDocument {
+    type Instruments = instrumentation::Off;
     type Render<'a> = Self;
     fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
         panic!("empty input cannot read paths")
@@ -85,7 +86,7 @@ impl crate::Resources for InvalidDocument {
     fn source(&self) -> crate::OpenFileBytes<'_> {
         [0xff].as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
         panic!("empty input cannot read row words")
     }
 }

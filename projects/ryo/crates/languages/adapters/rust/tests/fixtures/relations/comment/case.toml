@@ -68,3 +68,9 @@ counts = {}
 "walk.syntax" = ["decoded-rows"]
 "file_view.fill_relation" = ["decoded-rows"]
 "fill.comment" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 7
+counts = {}

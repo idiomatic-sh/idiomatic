@@ -21,25 +21,33 @@ pub(crate) trait LexicalFacts {
         I: ryo_language::Instruments;
 
     /// The bytes of the node `at`.
-    fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan;
+    fn span_at(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ByteSpan;
 
     /// The node cell of the node `at` of the file being read.
-    fn node(&self, read: ModelRead<'_>, at: Position) -> NodeId;
+    fn node(&self, read: ModelRead<'_, impl ryo_language::Instruments>, at: Position) -> NodeId;
 
     /// How many nodes the file's own tree has: the relations that state the file's own names leave the nodes of embedded
     /// expressions out, which follow them.
-    fn own_count(&self, read: ModelRead<'_>) -> Position;
+    fn own_count(&self, read: ModelRead<'_, impl ryo_language::Instruments>) -> Position;
 
     /// The row of the scope `at`: the scope and the scope it is evaluated in (the module is in itself); none when `at` opens no
     /// namespace.
-    fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow>;
+    fn scope_row(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<ScopeRow>;
 
     /// The row of the name or attribute expression `at`, when it is read or deleted and is not the object of an attribute that is
     /// read: the dotted name it writes, left in `path`.
     fn reference_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         path: &mut QualifiedPath,
         at: Position,
     ) -> Option<ReferenceRow>;
@@ -48,8 +56,8 @@ pub(crate) trait LexicalFacts {
     /// resolution part for every name, or the static rule asked of this name alone.
     fn resolves_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         at: Position,
         resolved: impl FnOnce(NameCode) -> Option<Position>,
@@ -76,7 +84,7 @@ pub(crate) trait WriteLexicalFacts {
     fn defines_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         V: SemanticsAccess;
@@ -85,7 +93,7 @@ pub(crate) trait WriteLexicalFacts {
     fn reference_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         V: SemanticsAccess;
@@ -94,7 +102,7 @@ pub(crate) trait WriteLexicalFacts {
     fn resolves_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess;
@@ -103,8 +111,8 @@ pub(crate) trait WriteLexicalFacts {
     /// one.
     fn qualified_name_row(
         &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         labels: ProvenanceWords,
         path: &mut QualifiedPath,
         at: Position,
@@ -114,7 +122,7 @@ pub(crate) trait WriteLexicalFacts {
     fn qualified_name_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         V: SemanticsAccess;
@@ -123,7 +131,7 @@ pub(crate) trait WriteLexicalFacts {
     fn implicit_symbol_rows<V>(
         &self,
         file: &mut V,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         V: SemanticsAccess;

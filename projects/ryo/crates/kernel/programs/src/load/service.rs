@@ -36,6 +36,8 @@ pub trait LoadEnv: Send + Sync {
     type Prepare: Prepare + Send + Sync;
     /// The declared terms used to seed ordinary public words.
     type Terms: Terms + Send + Sync;
+    /// Opens writable symbol layers with the worker kit.
+    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
     /// The measuring adapter.
     type Instruments: Instruments;
 }
@@ -46,7 +48,7 @@ pub struct LoadService<E: LoadEnv> {
     /// Parser collaborator.
     parse: CatalogParser<E::Parse, E::Instruments>,
     /// Lowers compatible packs and assembles the shared prepared program.
-    assembly: LoadAssembly<E::Lower, E::Prepare, E::Terms, E::Instruments>,
+    assembly: LoadAssembly<E::Lower, E::Prepare, E::Terms, E::Dictionaries>,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
@@ -59,11 +61,12 @@ impl<E: LoadEnv> LoadService<E> {
         lower: E::Lower,
         prepare: E::Prepare,
         terms: E::Terms,
+        dictionaries: E::Dictionaries,
         instruments: E::Instruments,
     ) -> Self {
         Self {
             parse: CatalogParser::new(parse, instruments.clone()),
-            assembly: LoadAssembly::new(lower, prepare, terms, instruments.clone()),
+            assembly: LoadAssembly::new(lower, prepare, terms, dictionaries, instruments.clone()),
             instruments,
         }
     }

@@ -45,15 +45,15 @@ impl AsRef<[ScreenedRule]> for ScreenedFile {
 }
 
 /// Borrowed fields of a walked file lent into [`super::interface::ScreeningPass::pass`].
-pub struct LentWalk<'l, 'a, F> {
+pub struct LentWalk<'l, 'a, F, I> {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
-    pub fact_words: &'l mut Dictionary,
+    pub fact_words: &'l mut Dictionary<I>,
     /// Independent per-file dictionary for named relation rows.
-    pub named_words: &'l mut Dictionary,
+    pub named_words: &'l mut Dictionary<I>,
     /// Field names of the language's tree vocabulary.
     pub fields: &'a FieldNames,
     /// Syntax and lexical completeness of the walk.
@@ -66,7 +66,10 @@ pub struct LentWalk<'l, 'a, F> {
     pub symbols: &'l mut Symbols,
 }
 
-impl<F> fmt::Debug for LentWalk<'_, '_, F> {
+impl<F, I> fmt::Debug for LentWalk<'_, '_, F, I>
+where
+    I: instrumentation::Instruments,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LentWalk))
             .field(stringify!(fields), &self.fields)
@@ -76,14 +79,17 @@ impl<F> fmt::Debug for LentWalk<'_, '_, F> {
 }
 
 /// Language lend passed into [`super::interface::ScreeningPass::pass`].
-pub enum FileLend<'l, 'a, F> {
+pub enum FileLend<'l, 'a, F, I> {
     /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
-    Lent(LentWalk<'l, 'a, F>),
+    Lent(LentWalk<'l, 'a, F, I>),
     /// No language lend (unclaimed file, failed read, or notes-only path).
     NotLent,
 }
 
-impl<F> fmt::Debug for FileLend<'_, '_, F> {
+impl<F, I> fmt::Debug for FileLend<'_, '_, F, I>
+where
+    I: instrumentation::Instruments,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),
@@ -131,13 +137,13 @@ pub(crate) struct LendState {
 }
 
 /// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.
-pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
+pub(crate) struct LazyScreenHandles<'a, 'f, S, F, I>
 where
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Lent language provider for first-use catalog fills.
-    pub provider: LentProvider<'a, 'f, F>,
+    pub provider: LentProvider<'a, 'f, F, I>,
     /// Mutable group buffers handle for first-use catalog fills.
     pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
 }
@@ -159,6 +165,8 @@ pub(crate) struct GroupViewInputs<'a, S>
 where
     S: Tables,
 {
+    /// Language used to resolve lazy facts.
+    pub language_name: &'a LanguageName,
     /// Visited file ID.
     pub file_id: FileId,
     /// Visited repository path.

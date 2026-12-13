@@ -22,12 +22,12 @@ use ryo_language::{
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
     Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
-    LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    LanguageName, ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -573,10 +573,9 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     assert_eq!(with_kit.workers(), WorkerCount::from(1_u32));
 
     let linter = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(kit.clone()),
         pool,
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let answers = linter.lint(Vec::new());
@@ -606,10 +605,9 @@ fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
     let kit = RecordingKit::default();
     let pool = WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero")));
     let linter = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(kit.clone()),
         pool,
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let answers = linter.lint(vec![empty_request(
@@ -632,20 +630,10 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("one.mini"), "fn_one").expect("write sample");
     let kit = RecordingKit::default();
-    let mut languages = LanguageRegistrations::default();
-    let _ordinal = languages
-        .register_walk(
-            LanguageName::from(String::from("mini")),
-            LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(MiniWalk, kit.clone()).expect("valid walk"),
-            MiniProjectEngine,
-        )
-        .expect("unique registration");
     let linter = Linter::instrumented(
-        languages,
+        mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let mut request = empty_request(
@@ -954,13 +942,23 @@ fn check_headings_spec_parity() -> RunVerdict {
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
+        NumberedWalk::new(
+            NamedWalkA,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk a"),
         MiniProjectEngine,
     );
     let conn_b = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkB, InstrumentsOff).expect("walk b"),
+        NumberedWalk::new(
+            NamedWalkB,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk b"),
         MiniProjectEngine,
     );
     let conflicting_named_refused = matches!(
@@ -1010,12 +1008,15 @@ fn check_worker_pool_over() -> RunVerdict {
 /// Minimal real `WalkUseCase` recognizing `.mini` files and emitting one `FunctionRow` per
 /// whitespace-delimited token.
 #[derive(Clone, Copy, Default)]
-struct MiniWalk;
+struct MiniWalk<K> {
+    /// Measurement kit shared with the runner and worker dictionaries.
+    kit: K,
+}
 
 /// Per-file state lent to `MiniWalk`'s fillers.
-struct MiniFileState<'f> {
+struct MiniFileState<'f, K> {
     /// Finished syntax tree for this file.
-    tree: &'f FileTree,
+    tree: &'f FileTree<K>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -1023,10 +1024,10 @@ struct MiniFileState<'f> {
 }
 
 /// Filler writing `FunctionRow`s from every token of kind `2`.
-struct MiniFunctionItem;
+struct MiniFunctionItem<K>(core::marker::PhantomData<K>);
 
 ryo_language::fills! {
-    MiniFunctionItem => Function, walk(MiniWalk) |file, words, rows| {
+    MiniFunctionItem<K> => Function, walk(MiniWalk<K>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -1061,19 +1062,20 @@ macro_rules! all_but_mini {
     };
 }
 
-impl Fillers for MiniWalk {
-    type File<'f> = MiniFileState<'f>;
+impl<K: Instruments> Fillers for MiniWalk<K> {
+    type Instruments = K;
+    type File<'f> = MiniFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<MiniFunctionItem<K>>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -1131,7 +1133,7 @@ impl Fillers for MiniWalk {
     }
 }
 
-impl WalkUseCase for MiniWalk {
+impl<K: Instruments> WalkUseCase for MiniWalk<K> {
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -1181,9 +1183,9 @@ impl WalkUseCase for MiniWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, K>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = K>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -1215,8 +1217,7 @@ impl WalkUseCase for MiniWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, InstrumentsOff>(&mut state, &InstrumentsOff);
+        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -1266,6 +1267,7 @@ struct NamedWalkB;
 macro_rules! impl_named_stub_walk {
     ($ty:ident, $named:ident) => {
         impl Fillers for $ty {
+            type Instruments = InstrumentsOff;
             type File<'f> = ();
             type Renderer = ryo_language::NoSyntaxRenderer;
             ryo_language::each_relation!(ryo_language::no_fillers);
@@ -1337,9 +1339,9 @@ macro_rules! impl_named_stub_walk {
             fn walk(
                 &self,
                 _request: WalkRequest<'_>,
-                _tree: &mut FileTreeWriter<'_>,
+                _tree: &mut FileTreeWriter<'_, InstrumentsOff>,
                 _scratch: &mut Self::Scratch,
-                _visit: &mut impl FileVisit,
+                _visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
             ) -> Result<(), WalkError> {
                 Ok(())
             }
@@ -1407,6 +1409,33 @@ impl ProjectEngine for MiniProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
+/// Registers the disk fixture with the caller's measurement kit.
+fn mini_languages<K>(kit: K) -> LanguageRegistrations<K>
+where
+    K: Instruments,
+{
+    let mut languages = LanguageRegistrations::instrumented(kit);
+    let _ordinal = languages
+        .register_provider(|worker, dictionaries, registrar| {
+            let numbered = NumberedWalk::new(
+                MiniWalk {
+                    kit: worker.clone(),
+                },
+                dictionaries,
+                worker,
+            )?;
+            Ok(ryo_language::LanguageRegistration::register(
+                registrar,
+                LanguageName::from(String::from("mini")),
+                LanguageBuild::from(String::from("mini-test")),
+                numbered,
+                MiniProjectEngine,
+            ))
+        })
+        .expect("unique registration");
+    languages
+}
+
 /// Checks `query::run` and `query::run_instrumented` over a real temporary disk repository.
 fn check_run_over_disk_repo() -> RunVerdict {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1416,17 +1445,11 @@ fn check_run_over_disk_repo() -> RunVerdict {
         "let fns = select name, file, span from \"function\";\nemit fns subject \"file\" key(\"span\");",
     )))
     .expect("valid query");
-    let mut languages = LanguageRegistrations::<InstrumentsOff>::default();
-    let _ordinal = languages
-        .register_walk(
-            LanguageName::from(String::from("mini")),
-            LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(MiniWalk, InstrumentsOff).expect("valid walk"),
-            MiniProjectEngine,
-        )
-        .expect("unique registration");
-    let pool = WorkerPool::current_thread(InstrumentsOff);
-    let runner = Runner::new(languages.clone(), pool.clone(), MemoryBudget::Unbounded);
+    let runner = Runner::new(
+        mini_languages(InstrumentsOff),
+        WorkerPool::current_thread(InstrumentsOff),
+        MemoryBudget::Unbounded,
+    );
     let report = runner
         .run(RunRequest {
             root: dir.path().to_path_buf(),
@@ -1436,7 +1459,11 @@ fn check_run_over_disk_repo() -> RunVerdict {
         .expect("Runner::run succeeds");
 
     let kit = RecordingKit::default();
-    let inst_runner = Runner::instrumented(languages, pool, MemoryBudget::Unbounded, kit.clone());
+    let inst_runner = Runner::instrumented(
+        mini_languages(kit.clone()),
+        WorkerPool::current_thread(kit.clone()),
+        MemoryBudget::Unbounded,
+    );
     let inst_report = inst_runner
         .run(RunRequest {
             root: dir.path().to_path_buf(),
@@ -1445,12 +1472,19 @@ fn check_run_over_disk_repo() -> RunVerdict {
         })
         .expect("Runner::instrumented succeeds");
     assert_eq!(inst_report.rows, report.rows);
-    let instrumented_saw_rows = kit
-        .log
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .any(|entry| entry.name == "query.rows");
+    let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
+    for point in [
+        "language.connection.register",
+        "language.walk",
+        "symbols.intern",
+        "tree.numbering.postings",
+    ] {
+        assert!(
+            events.iter().any(|entry| entry.name == point),
+            "missing {point}"
+        );
+    }
+    let instrumented_saw_rows = events.iter().any(|entry| entry.name == "query.rows");
 
     let cols: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
     RunVerdict::DiskRun {
@@ -1483,7 +1517,6 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         LanguageRegistrations::<InstrumentsOff>::default(),
         pool,
         memory_double,
-        InstrumentsOff,
     );
     let result = runner.run(RunRequest {
         root: dir.path().to_path_buf(),
@@ -1509,33 +1542,40 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
 /// Checks duplicate language and conflicting named-relation rejection in `LanguageRegistrations`.
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
-    let first = bundle.register(
+    let invalid = ryo_language::FixedNamesError::Empty {
+        place: ryo_language::FixedWord::from(0_u32),
+    };
+    assert_eq!(
+        bundle.register_provider(|_, _, _| Err(invalid)),
+        Err(RegistrationError::FixedNames(invalid))
+    );
+    let first = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
-        MiniProjectEngine,
+        |_| NamedWalkA,
+        |_| MiniProjectEngine,
     );
     assert!(
         matches!(first, Ok(number) if u32::from(number) == 0_u32),
         "first registration must yield ordinal 0"
     );
 
-    let duplicate = bundle.register(
+    let duplicate = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
-        MiniProjectEngine,
+        |_| NamedWalkA,
+        |_| MiniProjectEngine,
     );
     let duplicate_rejected = matches!(
         &duplicate,
         Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "lang-a"
     );
 
-    let conflict = bundle.register(
+    let conflict = bundle.register_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkB, InstrumentsOff).expect("walk b"),
-        MiniProjectEngine,
+        |_| NamedWalkB,
+        |_| MiniProjectEngine,
     );
     let conflict_rejected = matches!(
         &conflict,

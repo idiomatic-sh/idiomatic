@@ -390,26 +390,32 @@ macro_rules! evaluate_demanded {
 impl<Store: Tables, K: Kernels<Store>, T: Stops<Store>, I: Instruments> Run<Store>
     for crate::run::service::RunService<K, T, I>
 {
-    fn run(
+    fn run<Worker>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
+        inputs: &mut impl PlanInputs<Store, Instruments = Worker>,
+        resources: &mut impl Resources<Instruments = Worker>,
+    ) -> Result<(), OperatorFault>
+    where
+        Worker: Instruments,
+    {
         evaluate_demanded!(self, program, node, buffers, inputs, resources, None)
     }
 
-    fn as_of_excluding(
+    fn as_of_excluding<Worker>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[CellWord],
         buffers: &mut FileBuffers<Store>,
-        inputs: &mut impl PlanInputs<Store>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
+        inputs: &mut impl PlanInputs<Store, Instruments = Worker>,
+        resources: &mut impl Resources<Instruments = Worker>,
+    ) -> Result<(), OperatorFault>
+    where
+        Worker: Instruments,
+    {
         if !matches!(
             crate::prepare::service::call(program, node),
             crate::operator_catalog::types::OperatorCall::AsOf(_)

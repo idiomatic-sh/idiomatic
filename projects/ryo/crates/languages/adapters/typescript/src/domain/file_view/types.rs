@@ -200,9 +200,9 @@ pub(crate) struct PatternFacts {
 /// semantics, flow, patterns, and decoded token buffers are borrowed from the walk scratch so
 /// repeated files do not reallocate them.
 #[derive(Debug)]
-pub(crate) struct TypeScriptFile<'f> {
+pub(crate) struct TypeScriptFile<'f, I> {
     /// The file's finished tree.
-    pub table: &'f FileTree,
+    pub table: &'f FileTree<I>,
     /// The file's bytes.
     pub source: ByteSlice<'f>,
     /// The file's number.
@@ -223,9 +223,9 @@ pub(crate) struct TypeScriptFile<'f> {
 /// `oxc_semantic` bindings, CFG flow facts, and regex pattern facts only when a surviving rule
 /// actually requests them.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
+pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
     /// Finalized engine file tree (syntax-only walk output).
-    pub table: &'f FileTree,
+    pub table: &'f FileTree<I>,
     /// Original file bytes handed to `WalkRequest`.
     pub source: ByteSlice<'f>,
     /// Effective TypeScript/JavaScript bytes (identical to `source` for native files; extracted
@@ -270,9 +270,9 @@ pub(crate) struct FileViews<I> {
 
 /// Finalized tree and the number of elements available to the lazy file views.
 #[derive(Debug)]
-pub(crate) struct OpenedTree<'f> {
+pub(crate) struct OpenedTree<'f, I> {
     /// Numbered tree with the writer's pending nodes and postings completed.
-    pub table: &'f FileTree,
+    pub table: &'f FileTree<I>,
     /// Count recorded for the enclosing syntax operation.
     pub elements: ryo_language::Count,
 }

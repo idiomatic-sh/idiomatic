@@ -23,7 +23,7 @@ impl RustFill for SyntaxErrorItem {
 
     ryo_language::fills! {
         method SyntaxErrorItem;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
+        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<SyntaxErrorRow>) {
             let FileParts { tree, symbols, .. } = FileViewService.split(file);
             let root_kind = kind_bits(Kind::Node(Node::SourceFile));
             for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {

@@ -48,3 +48,9 @@ operation = "oxc.read_flow"
 point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.flow_edge"
+point = "symbols.intern"
+calls = 63
+counts = {}

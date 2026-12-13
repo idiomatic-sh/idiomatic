@@ -65,17 +65,17 @@ pub(crate) struct ManifestExpected;
 pub(crate) struct Unfilled;
 
 /// Configured Python connection produced by fixture target selection.
-pub(crate) struct ConfiguredFixture {
+pub(crate) struct ConfiguredFixture<I> {
     /// Linked Python language connection under the selected parser settings.
-    pub(crate) language: LanguageConnection,
+    pub(crate) language: LanguageConnection<I>,
 }
 
 /// Outcome of inspecting a fixture source for `# parse_options`.
-pub(crate) enum SelectedFixture {
+pub(crate) enum SelectedFixture<I> {
     /// No target-version option was declared; retain the caller's default.
     Inherit,
     /// Explicit target-version option was declared and linked.
-    Configured(ConfiguredFixture),
+    Configured(ConfiguredFixture<I>),
 }
 
 /// Fixture bundle gathered by `crate::fixtures::expected`.
@@ -149,7 +149,7 @@ pub(crate) struct Reading {
 ///
 /// Returns `WalkError` if walking `source` fails.
 pub(crate) fn reading<Item>(
-    language: &LanguageConnection,
+    language: &LanguageConnection<QuietKit>,
     path: ryo_language::SourcePath<'_>,
     source: SampleText,
 ) -> Result<Reading, ryo_language::WalkError>
@@ -160,7 +160,7 @@ where
     use ryo_language::Catalog as _;
     let walk = language.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
     let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
     let width = ryo_language::CatalogService.kinds(relation).len();

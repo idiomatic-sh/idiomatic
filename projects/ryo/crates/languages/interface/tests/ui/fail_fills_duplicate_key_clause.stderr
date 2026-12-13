@@ -1,11 +1,11 @@
 error[E0080]: evaluation panicked: fills! key clause names the same column more than once
-  --> tests/ui/fail_fills_duplicate_key_clause.rs:53:1
+  --> tests/ui/fail_fills_duplicate_key_clause.rs:54:1
    |
-53 | / ryo_language::fills! {
-54 | |     DuplicateKeyItem => TokenLink, walk(DuplicateKeyWalk) |_file, _words, _rows| {}
-55 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
+54 | / ryo_language::fills! {
+55 | |     DuplicateKeyItem => TokenLink, walk(DuplicateKeyWalk) |_file, _words, _rows| {}
 56 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
-57 | | }
+57 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
+58 | | }
    | |_^ evaluation of `_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)

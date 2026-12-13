@@ -5,6 +5,7 @@ use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[derive(Clone, Copy)]
@@ -144,8 +145,7 @@ use crate::test_streams::relational;
 fn succeeds() -> Result<(), crate::OperatorFault> {
     use crate::test_streams::{equals, join, node, project, relation};
     use ryo_symbols::Intern as _;
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"]
         .map(|name| u64::from(u32::from(symbols.intern(name.as_bytes().into()))));
     let anti = OperatorCall::Antijoin(crate::AntijoinArguments {

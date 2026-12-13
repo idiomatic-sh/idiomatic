@@ -78,3 +78,9 @@ operation = "fill.defines"
 point = "ryo_python::domain::lexical_facts::service::LexicalWriter.defines_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 33
+counts = {}

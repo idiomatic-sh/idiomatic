@@ -2,9 +2,9 @@
 //! a Python file read through it is lent as a numbered tree.
 
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
+    OutcomeName, PointName, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    WordRequest,
 };
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
@@ -33,7 +33,7 @@ pub(crate) fn run() {
         return;
     };
     let mut reader = language.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
     let mut observed_elements = 0_usize;

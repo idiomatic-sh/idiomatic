@@ -61,12 +61,12 @@ pub(crate) enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
-pub(crate) struct ReadyEntryInput<'a, S, H, O>
+pub(crate) struct ReadyEntryInput<'a, S, H, O, I>
 where
     S: Tables,
 {
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S>,
+    pub joined: &'a JoinedHandovers<S, I>,
     /// Work entry being evaluated.
     pub entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
@@ -87,7 +87,7 @@ where
 
 /// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
 /// memoizing, and publishing one rule's emit table.
-pub(crate) struct PublishRequest<'a, S>
+pub(crate) struct PublishRequest<'a, S, I>
 where
     S: Tables,
 {
@@ -116,7 +116,17 @@ where
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
     /// Worker symbol dictionary used to decode emitted words.
-    pub words: &'a Dictionary,
+    pub words: &'a Dictionary<I>,
     /// Shared answer-side word table reused across published answers.
     pub answer_words: &'a AnswerWords,
+}
+
+/// Shared inputs for constructing a [`EvaluateService`](super::service::EvaluateService).
+pub(crate) struct EvaluationSources<F, Cat, Op> {
+    /// Worker table factory.
+    pub(crate) stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub(crate) catalog: Arc<Cat>,
+    /// Operator catalog for cross-file evaluation.
+    pub(crate) operators: Arc<Op>,
 }

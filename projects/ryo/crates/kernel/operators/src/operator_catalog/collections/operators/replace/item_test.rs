@@ -4,6 +4,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -29,7 +30,7 @@ fn replace_input(
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
     }]);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let original = words.reserve(text.into());
     let original_word = input_cell(original);
     let source = TestTable::from_rows(&shape, &[&[original_word]]);

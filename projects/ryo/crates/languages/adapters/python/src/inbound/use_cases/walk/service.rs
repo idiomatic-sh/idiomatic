@@ -13,9 +13,7 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
-use crate::domain::rendering::constants::UNRENDERED;
 use crate::domain::rendering::interface::Rendering as _;
-use crate::domain::rendering::types::{RenderRead, RenderRole};
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
 use crate::domain::standard_format_spec::service::StandardFormatSpecService;
 use crate::domain::standard_library::interface::StandardLibrary as _;
@@ -38,13 +36,14 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
-    FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Flag, Instruments, Intern as _,
-    KindBits, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest, Rows,
-    SyntaxCompleteness, TextBytes, TextCarriage, WalkError, WalkVocabulary,
+    FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Instruments, KindBits, Relation,
+    RelationsItem, RenderOutcome, RenderRequest, Rows, SyntaxCompleteness, TextCarriage, WalkError,
+    WalkVocabulary,
 };
 
 impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
+    type Instruments = I;
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, Self::Instruments> {
         let tree = self.syntax.tree;
         self.builder.built(self.model, &mut self.built, part, tree);
         ModelRead {
@@ -128,7 +127,7 @@ macro_rules! written {
             fn $module(
                 instruments: &impl Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -152,7 +151,7 @@ macro_rules! keyed {
             fn $module(
                 instruments: &impl Instruments,
                 file: &mut Self::File<'_>,
-                words: &mut Dictionary,
+                words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -176,7 +175,7 @@ macro_rules! absent {
             fn $module(
                 _instruments: &impl Instruments,
                 _file: &mut Self::File<'_>,
-                _words: &mut Dictionary,
+                _words: &mut Dictionary<I>,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
@@ -337,33 +336,6 @@ const fn coverage_without_ports(relation: Relation) -> Coverage {
     }
 }
 
-/// Shared scalar rendering body for `PythonFile`.
-pub(super) fn render_file(
-    file: &mut PythonFile<'_, impl Instruments>,
-    request: &RenderRequest<'_>,
-    words: &mut Dictionary,
-) -> RenderOutcome {
-    let RenderRead::Role(role) = RenderRead::from(request.context) else {
-        return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
-    };
-    let place = usize::try_from(u32::from(request.node)).unwrap_or(usize::MAX);
-    let Some(expr) = file
-        .syntax
-        .nodes
-        .get(place)
-        .and_then(|node| node.as_expr_ref())
-    else {
-        return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
-    };
-    if role == RenderRole::AssignmentTarget && file.renderer.target(expr) == Flag::Lowered {
-        return RenderOutcome::NotApplicable;
-    }
-    match file.renderer.render(expr, role, file.syntax.text) {
-        Some(text) => RenderOutcome::Rendered(words.intern(TextBytes::from(text.0.as_bytes()))),
-        None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
-    }
-}
-
 /// Shared completeness body.
 pub(super) fn completeness_of(completeness: Wholeness) -> FileCompleteness {
     FileCompleteness {
@@ -490,13 +462,14 @@ impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<
     fn render(
         file: &mut PythonFile<'_, I>,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
-        Ok(render_file(file, &request, words))
+        Ok(file.renderer.render_file(&file.syntax, &request, words))
     }
 }
 
 impl<I: Instruments> Fillers for PythonWalk<I> {
+    type Instruments = I;
     type File<'f>
         = PythonFile<'f, I>
     where
@@ -575,7 +548,7 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
 impl<S, N, I, B, F, L> ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L>>>
     for PythonWalk<WalkPorts<S, N, I, B, F, L>>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -587,23 +560,24 @@ where
     fn render(
         file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L, I>,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         Ok(with_python_file(file, |target| {
-            render_file(target, &request, words)
+            target.renderer.render_file(&target.syntax, &request, words)
         }))
     }
 }
 
 impl<S, N, I, B, F, L> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L>>
 where
-    S: SyntaxPort + 'static,
+    S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
 {
+    type Instruments = I;
     type File<'f>
         = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L, I>
     where
@@ -616,7 +590,7 @@ where
     fn brace_format_parse(
         _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatParse as RelationsItem>::Row>,
     ) -> Fill {
@@ -630,7 +604,7 @@ where
     fn brace_format_field(
         _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::BraceFormatField as RelationsItem>::Row>,
     ) -> Fill {
@@ -644,7 +618,7 @@ where
     fn format_parse(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatParse as RelationsItem>::Row>,
     ) -> Fill {
@@ -658,7 +632,7 @@ where
     fn format_field(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatField as RelationsItem>::Row>,
     ) -> Fill {
@@ -672,7 +646,7 @@ where
     fn format_specification(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
@@ -690,7 +664,7 @@ where
     fn literal_expression_parse(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::LiteralExpressionParse as RelationsItem>::Row>,
     ) -> Fill {
@@ -704,7 +678,7 @@ where
     fn raw_format_segment(
         _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatSegment as RelationsItem>::Row>,
     ) -> Fill {
@@ -717,7 +691,7 @@ where
     fn raw_format_field(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         _demand: &Demand,
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {

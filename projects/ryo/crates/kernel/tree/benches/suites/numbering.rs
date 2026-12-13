@@ -2,7 +2,7 @@
 use crate::builder::{Trace, check, restored};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_tree::{FileTree, TreeRead as _};
+use ryo_tree::{FileTree, FileTreeFactory, FileTrees as _, TreeRead as _};
 /// Read parser node ordinals and parents.
 pub(crate) struct NumberingReplay;
 impl<I: Instruments> ReplayCase<I> for NumberingReplay {
@@ -71,7 +71,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PostingsReplay {
         let expected = kind_positions(&trace)?;
         Ok(Preparation {
             prepared: (
-                FileTree::new(kit.at_point("tree.numbering.postings")),
+                FileTreeFactory::new(kit.at_point("tree.numbering.postings")).empty(),
                 trace.vocabulary,
                 trace.events,
             ),

@@ -45,6 +45,7 @@ where
     type Lower = LowerService<BenchLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Catalog = CatalogService;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
     type Instruments = I;
 }
 
@@ -72,7 +73,13 @@ where
     I: Instruments,
 {
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    BindService::new(build_lower(), prepare, CatalogService, kit)
+    BindService::new(
+        build_lower(),
+        prepare,
+        CatalogService,
+        ryo_symbols::DictionaryFactory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Builds the production [`RunService`].

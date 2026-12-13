@@ -8,9 +8,9 @@ use super::{
 };
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, FileTree, Intern as _,
-    LanguageConnection, LanguageNaming, NoteRequest, Position, Relation, SourcePath, Symbols,
-    TextBytes, VisitRequest, WalkRequest, WordRequest,
+    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, Intern as _, LanguageNaming,
+    NoteRequest, Position, Relation, SourcePath, Symbols, TextBytes, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -51,7 +51,11 @@ struct KeyFill<K>(PhantomData<K>);
 
 impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
     const OPERATION: OperationId = K::OPERATION;
-    type Prepared = (LanguageConnection, Vec<u8>, Key);
+    type Prepared = (
+        crate::support::contract::FixtureLanguage<ComponentKit>,
+        Vec<u8>,
+        Key,
+    );
     type Expected = Vec<Vec<Cell>>;
     type Output<'a> = Result<Vec<Vec<Cell>>, ReplayError>;
 
@@ -128,7 +132,7 @@ impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
 
 /// Register the typed key, its independent value, its source and the actual coded oracle.
 macro_rules! keyed {
-    (@component $kit:ident) => { $kit.component() };
+    (@component $kit:ident) => { $kit.lending() };
     (@component $kit:ident, $point:literal) => { $kit.at_point($point) };
     ($suite:ident, $root:ident; $( $case:ident $(at $point:literal)? => ($op:literal, $rel:ident, $col:ident::$field:ident, $folder:literal, $input:literal, $shown:literal, $key_file:literal) ),+ $(,)?) => {
         $(
@@ -167,7 +171,7 @@ fn field_request<'a>(shown: &'a str, bytes: &'a [u8], file_id: FileId) -> VisitR
 
 /// Decode native syntax children or invoke one public fill port with the requested demand.
 fn read_fill(
-    linked: &LanguageConnection,
+    linked: &crate::support::contract::FixtureLanguage<ComponentKit>,
     relation: Relation,
     shown: &str,
     bytes: &[u8],
@@ -175,7 +179,7 @@ fn read_fill(
 ) -> Result<Vec<Vec<Cell>>, ReplayError> {
     let walk = linked.walk();
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = linked.tree();
     let mut symbols = Symbols::default();
     let file_id = FileId::from(0_u32);
     let visit = field_request(shown, bytes, file_id);
@@ -272,10 +276,11 @@ fn read_fill(
 pub(crate) struct Provider;
 impl RowProvider for Provider {
     type Selection = Relation;
-    type Port = LanguageConnection;
+    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        ryo_python::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
+        crate::support::contract::FixtureLanguage::linked(kit)
+            .map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if (selection, file) == (Relation::FormatParse, Some("percent/malformed.py")) {
@@ -341,7 +346,7 @@ impl RowProvider for Provider {
         Ok(rows)
     }
     fn read(
-        port: &LanguageConnection,
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -359,7 +364,7 @@ enum Named {
 
 impl RowProvider for Named {
     type Selection = Self;
-    type Port = LanguageConnection;
+    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
     type Cell = Cell;
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
         Provider::open(kit)
@@ -374,7 +379,7 @@ impl RowProvider for Named {
         Ok(super::relations::indent_region_expected().rows)
     }
     fn read(
-        port: &LanguageConnection,
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
         Self::IndentRegion: Self,
         shown: &str,
         bytes: &[u8],
@@ -388,7 +393,7 @@ pub(crate) struct Python37;
 
 impl RowProvider for Python37 {
     type Selection = Relation;
-    type Port = LanguageConnection;
+    type Port = crate::support::contract::FixtureLanguage<ComponentKit>;
     type Cell = Cell;
 
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
@@ -396,8 +401,10 @@ impl RowProvider for Python37 {
             parser_settings::value::PythonParserSettings, types::PythonTargetVersion,
         };
         let settings = PythonParserSettings::new(PythonTargetVersion::Py37);
-        ryo_python::linked_with_settings(settings, kit)
-            .map_err(|error| ReplayError::new(error.to_string()))
+        crate::support::contract::FixtureLanguage::with(kit, |kit| {
+            ryo_python::linked_with_settings(settings, kit)
+        })
+        .map_err(|error| ReplayError::new(error.to_string()))
     }
 
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
@@ -408,7 +415,7 @@ impl RowProvider for Python37 {
     }
 
     fn read(
-        port: &LanguageConnection,
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -627,7 +634,10 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
     const POINT: &'static str =
         "ryo_python::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &LanguageConnection, path: &str) -> &'static str {
+    fn classify(
+        port: &crate::support::contract::FixtureLanguage<ComponentKit>,
+        path: &str,
+    ) -> &'static str {
         match port.project().primary_role(SourcePath::from(path)) {
             ryo_language::PrimaryFileRole::Configuration => "configuration",
             ryo_language::PrimaryFileRole::Source => "source",

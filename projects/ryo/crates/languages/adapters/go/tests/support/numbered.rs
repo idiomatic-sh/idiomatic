@@ -5,27 +5,27 @@
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath,
-    Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
+    LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath, Symbols,
+    TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
 struct CaptureRegistration;
 
-impl LanguageRegistration for CaptureRegistration {
+impl<I: Instruments> LanguageRegistration<I> for CaptureRegistration {
     type Registered = (LanguageName, usize);
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         _build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         (name, usize::from(walk.kind_count()))
@@ -35,8 +35,12 @@ impl LanguageRegistration for CaptureRegistration {
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_go::register(QuietKit, &mut registrar)
-        .map_err(|err| format!("ryo_go::register failed: {err}"))?;
+    let (reg_name, reg_kinds) = ryo_go::register(
+        QuietKit,
+        ryo_language::DictionaryFactory::new(QuietKit),
+        &mut registrar,
+    )
+    .map_err(|err| format!("ryo_go::register failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "go",
@@ -68,7 +72,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
 
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
     let samples: [(&str, &[u8]); 2] = [
         ("cmd/app/main.go", b"package main\nfunc main() {}\n"),

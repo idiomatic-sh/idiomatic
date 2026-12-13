@@ -24,7 +24,7 @@ impl ExpressionShapes for ExpressionShapesService {
 
     fn shape_row(
         &self,
-        file: &SyntaxFile<'_>,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: ryo_language::Position,
         class: ryo_language::Position,
     ) -> Option<ryo_language::ExpressionShapeRow> {
@@ -72,7 +72,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteExpressionShapes
 {
     fn expression_shape_rows(
         &self,
-        syntax: &SyntaxFile<'_>,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         classes: &[Option<ryo_language::Position>],
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
     ) {

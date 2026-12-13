@@ -2,9 +2,8 @@
 //! every CSS point (`css.walk.syntax`, `css.walk.finished`) in strict LIFO pairs.
 
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
-    WordRequest,
+    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
+    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -107,7 +106,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         ryo_css::linked(log.clone()).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
 
     let mut reader = linked.walk().open();
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 2] = [
         (
@@ -204,7 +203,9 @@ fn check_writer_rounds() -> Result<(), String> {
             .open()
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                    log.clone(),
+                )),
                 &mut Symbols::default(),
                 &mut |file, _| {
                     for ((relation, _), count) in writers.into_iter().zip(expected) {

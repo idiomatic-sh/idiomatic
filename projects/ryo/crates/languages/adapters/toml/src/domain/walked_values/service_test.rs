@@ -10,7 +10,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Flag, Offset, Position, TreeWrite as _};
+use ryo_language::{ByteSlice, Count, FileId, Flag, Offset, Position, TreeWrite as _};
 
 /// Case input type.
 type Input = (Token, &'static str, &'static str);
@@ -49,7 +49,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
 fn subject((token, raw, decoded): Input) -> Value {
-    let mut file_tree = FileTree::default();
+    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(

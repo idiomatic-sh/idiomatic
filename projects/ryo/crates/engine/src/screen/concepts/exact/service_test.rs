@@ -15,6 +15,7 @@ use ryo_operators::{
 };
 use ryo_relations::{CatalogService, Relation};
 use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::KindBits;
 
@@ -240,7 +241,7 @@ fn build_b4_propagation_plan() -> (
         },
     );
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, n_proj, n_anti, n_diff, n_sel)
 }
@@ -449,7 +450,7 @@ fn build_clause_extraction_plan() -> (
         },
     );
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (
@@ -515,7 +516,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     use ryo_language::{SegmentSeparator, Spelling};
     use ryo_symbols::Intern as _;
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
     let pat_star_dot = dict.reserve(ryo_symbols::TextBytes::from(b"*.system".as_slice()));
     let pat_star_colon = dict.reserve(ryo_symbols::TextBytes::from(b"*::unwrap".as_slice()));

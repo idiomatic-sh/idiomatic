@@ -951,10 +951,11 @@ fn step_select_inner(
 }
 
 impl<R: crate::run::concepts::resources::interface::Resources> super::interface::ScalarWords for R {
+    type Instruments = R::Instruments;
     fn path(&self, file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
         crate::run::concepts::resources::interface::Resources::path(self, file)
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
         crate::run::concepts::resources::interface::Resources::symbols(self)
     }
 }

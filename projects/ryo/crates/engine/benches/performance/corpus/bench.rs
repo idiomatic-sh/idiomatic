@@ -154,7 +154,10 @@ pub(crate) fn check_all(checks: &mut OracleChecks, names: &[&str], exp: &[u64], 
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[TreeEvent]) {
+pub(crate) fn write_file_tree<I>(writer: &mut FileTreeWriter<'_, I>, events: &[TreeEvent])
+where
+    I: instrumentation::Instruments,
+{
     let meta = DiagnosticMetadata {
         phase: DiagnosticPhase::Parse,
         impact: TreeImpact::Incomplete,

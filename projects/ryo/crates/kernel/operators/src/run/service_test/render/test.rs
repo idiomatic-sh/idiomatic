@@ -61,6 +61,7 @@ impl RenderRows for &mut File<'_> {
     }
 }
 impl Resources for File<'_> {
+    type Instruments = Off;
     type Render<'a>
         = &'a mut Self
     where
@@ -81,7 +82,7 @@ impl Resources for File<'_> {
     fn source(&self) -> OpenFileBytes<'_> {
         self.context.source()
     }
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
         self.context.symbols()
     }
 }

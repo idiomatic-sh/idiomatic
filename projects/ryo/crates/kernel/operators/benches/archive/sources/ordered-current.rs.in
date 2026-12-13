@@ -9,13 +9,13 @@ use instrumentation::Off;
 use ryo_operators::{
     NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
 };
-use ryo_symbols::{Dictionary, Intern as _};
+use ryo_symbols::{Dictionaries as _, Dictionary, DictionaryFactory, Intern as _};
 use ryo_table::StoredRead as _;
 use std::io;
 
 /// Restore the same three exact byte strings in both runs.
-fn dictionary() -> (Dictionary, [u64; 3]) {
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+fn dictionary() -> (Dictionary<Off>, [u64; 3]) {
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let ids = SPELLINGS.map(|spelling| u64::from(u32::from(words.intern(spelling.into()))));
     (words, ids)
 }

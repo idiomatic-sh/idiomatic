@@ -142,6 +142,10 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/parse_memory/case.toml"),
     )?;
+    suite.run::<walk_requests::ScratchReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/walk/scratch_shrink/case.toml"),
+    )?;
     suite.run_corpus_matrix::<walk::TokenWordsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;

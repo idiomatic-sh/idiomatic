@@ -47,7 +47,7 @@ impl StandardFormatSpec for StandardFormatSpecService {
 
     fn conversion_word(
         &self,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         conversion: Option<FormatCharacter>,
     ) -> ryo_language::Symbol {
         let mut buffer = [0_u8; 4];
@@ -61,7 +61,7 @@ impl StandardFormatSpec for StandardFormatSpecService {
 
     fn invalid_type_word(
         &self,
-        words: &mut ryo_language::Dictionary,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         outcome: StandardSpecOutcome,
     ) -> ryo_language::Symbol {
         let mut buffer = [0_u8; 4];
@@ -164,8 +164,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteFString
 {
     fn fstring_rows(
         &self,
-        input: super::types::FStringInput<'_, '_>,
-        words: &mut ryo_language::Dictionary,
+        input: super::types::FStringInput<'_, '_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,
     ) {
         let mark = self

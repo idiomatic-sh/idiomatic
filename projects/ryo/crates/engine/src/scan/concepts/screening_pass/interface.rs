@@ -9,15 +9,15 @@ use ryo_table::Tables;
 use ryo_tree::Locate;
 
 /// Screens enabled bindings once per file using the lent file and worker scratch.
-pub trait ScreeningPass<S: Tables, L: Locate, H, P>: Send + Sync {
+pub trait ScreeningPass<S: Tables, L: Locate, H, P, I>: Send + Sync {
     /// Drives pre-fill contents screening, up-front filling, and post-fill witness checks.
     fn pass<O, F>(
         &self,
         file: &ScanFile<'_, P, O>,
-        lend: FileLend<'_, '_, F>,
-        scratch: &mut ScanScratch<'_, S, L, H>,
+        lend: FileLend<'_, '_, F, I>,
+        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
     ) -> ScreenedFile
     where
         O: FileProject,
-        F: FactAccess;
+        F: FactAccess<I>;
 }

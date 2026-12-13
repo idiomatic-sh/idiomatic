@@ -5,6 +5,7 @@ use crate::test_streams::{
     all_selected, column, defines_shape, file, literal, output, relation, select,
 };
 use instrumentation::{Off, recording::Recorder};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 const COUNTS: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value_test.rs";
 const RULE: &str =
@@ -129,7 +130,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
 #[test]
 fn kind_presence_from_written_tree() {
     use ryo_tree::{
-        FileTree, Presence, TreeRead as _, TreeWrite as _,
+        Presence, TreeRead as _, TreeWrite as _,
         tree_read::service::presence_of,
         tree_write::service::{finished, writer},
     };
@@ -171,7 +172,7 @@ fn kind_presence_from_written_tree() {
         ),
     ];
     for (source, input, queries) in cases {
-        let mut tree = FileTree::<Off>::default();
+        let mut tree = FileTreeFactory::new(Off).empty();
         let mut builder = writer(
             &mut tree,
             usize::from(input.iter().max().copied().unwrap() + 1).into(),

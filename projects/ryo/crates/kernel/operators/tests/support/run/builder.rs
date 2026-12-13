@@ -2,7 +2,9 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, Shape, WorkerShare};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I>(
@@ -29,7 +31,7 @@ pub(crate) struct Inputs<const COUNTED: bool = false> {
     /// Request one refused fill from the relation provider.
     pub fail_next_fill: bool,
     /// Native tree for the current file.
-    pub tree: ryo_tree::FileTree,
+    pub tree: ryo_tree::FileTree<instrumentation::Off>,
     /// Interned tree-syntax kind names.
     pub grammar_kinds: TestTable,
     /// Interned tree-syntax field names.
@@ -69,7 +71,8 @@ impl From<Inputs> for Inputs<true> {
     }
 }
 impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
-    type Tree = ryo_tree::FileTree;
+    type Instruments = instrumentation::Off;
+    type Tree = ryo_tree::FileTree<instrumentation::Off>;
     fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
         match usize::try_from(u32::from(relation))
             .ok()
@@ -84,7 +87,7 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
         relation: ops::RelationInput,
         _: &ops::Demand,
         _: &mut ops::FileBuffers<Store<COUNTED>>,
-        _: &mut ryo_symbols::Dictionary,
+        _: &mut ryo_symbols::Dictionary<instrumentation::Off>,
     ) -> Result<(), ops::OperatorFault> {
         if std::mem::take(&mut self.fail_next_fill) {
             return Err(ops::OperatorFault::Fill(
@@ -144,7 +147,7 @@ pub(crate) struct Context {
     /// Captured renderer spellings by syntax context and requested node.
     pub rendered: std::collections::BTreeMap<String, Vec<Option<String>>>,
     /// Per-worker interned text.
-    pub dictionary: ryo_symbols::Dictionary,
+    pub dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
     /// Contents of the open source file.
     pub bytes: Vec<u8>,
 }
@@ -170,6 +173,7 @@ impl ops::RenderRows for &mut Context {
     }
 }
 impl Resources for Context {
+    type Instruments = instrumentation::Off;
     type Render<'a> = &'a mut Self;
     fn path(&self, _: CellWord) -> ryo_symbols::TextBytes<'_> {
         b"django/input.py".as_slice().into()
@@ -188,7 +192,7 @@ impl Resources for Context {
     fn source(&self) -> ops::OpenFileBytes<'_> {
         self.bytes.as_slice().into()
     }
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
         &mut self.dictionary
     }
 }
@@ -221,7 +225,8 @@ where
         shapes,
         tables,
         kit,
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        DictionaryFactory::new(instrumentation::Off)
+            .layer(&ryo_symbols::FrozenDictionary::default()),
     )
 }
 /// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
@@ -230,7 +235,7 @@ pub(crate) fn using_dictionary<'plan, I>(
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
 ) -> Result<Work<I>, ops::OperatorFault>
 where
     I: Instruments,
@@ -311,7 +316,7 @@ where
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: ryo_tree::FileTree::default(),
+            tree: FileTreeFactory::new(instrumentation::Off).empty(),
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),

@@ -26,7 +26,10 @@ impl<I> FactNotesService<I> {
 }
 
 /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
-fn import_of(tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
+fn import_of(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    at: Position,
+) -> Option<ImportNote> {
     let path = nodes(tree, at).last()?;
     let decoded = decoded_at(tree, GoNamesService.string_token(tree, path)?)?;
     if decoded.0.contains(LINE_END) {
@@ -42,7 +45,11 @@ fn import_of(tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
 }
 
 /// The text from `start` to `end` as the file writes it, its whitespace left out.
-fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling {
+fn spelled(
+    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+    start: Offset,
+    end: Offset,
+) -> ImportSpelling {
     let source = <&[u8]>::from(tree.source);
     let text = source
         .get(
@@ -55,7 +62,7 @@ fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling 
 }
 
 impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
-    fn noted(&self, tree: &WalkedTree<'_>) -> Note {
+    fn noted(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>) -> Note {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

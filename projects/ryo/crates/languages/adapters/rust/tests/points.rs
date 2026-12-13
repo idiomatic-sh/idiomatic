@@ -15,7 +15,10 @@ fn rust_enters_every_point() {
 /// Each production member receives the root kit and returns its independently specified rows.
 #[test]
 fn relation_item_contracts() -> Result<(), String> {
-    check_item_contracts(support::relations::item_fixtures(), ryo_rust::linked)
+    check_item_contracts(
+        support::relations::item_fixtures(),
+        support::contract::FixtureLanguage::linked,
+    )
 }
 
 /// Runs the shared behavioral assertions for every typed member against the chosen provider.
@@ -23,7 +26,10 @@ fn check_item_contracts(
     fixtures: Vec<support::relations::RelationFixture>,
     link: impl Fn(
         ryo_replay::ComponentKit,
-    ) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>,
+    ) -> Result<
+        support::contract::FixtureLanguage<ryo_replay::ComponentKit>,
+        ryo_language::FixedNamesError,
+    >,
 ) -> Result<(), String> {
     use ryo_replay::rows::RowProvider as _;
     ryo_replay::rows::check_item_contracts(
@@ -42,8 +48,8 @@ fn check_item_contracts(
 fn missing_registration_fails() {
     let mut cases = support::relations::item_fixtures();
     cases.retain(|case| case.relation != ryo_language::Relation::Function);
-    let failure =
-        check_item_contracts(cases, ryo_rust::linked).expect_err("missing production case");
+    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
+        .expect_err("missing production case");
     assert_eq!(
         failure,
         "production items without a unit contract: {\"function\"}"
@@ -59,7 +65,8 @@ fn changed_reference_fails() {
         .find(|case| case.relation == ryo_language::Relation::Function)
         .expect("function fixture");
     case.expected.rows[0][1] = support::contract::Cell::Name("wrong reference".to_owned());
-    let failure = check_item_contracts(cases, ryo_rust::linked).expect_err("corrupt oracle");
+    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
+        .expect_err("corrupt oracle");
     assert!(failure.starts_with("function: decoded rows"), "{failure}");
 }
 
@@ -67,7 +74,7 @@ fn changed_reference_fails() {
 #[test]
 fn substituted_recorder_fails() {
     let failure = check_item_contracts(support::relations::item_fixtures(), |_| {
-        ryo_rust::linked(ryo_replay::RecordingKit::default().component())
+        support::contract::FixtureLanguage::linked(ryo_replay::RecordingKit::default().component())
     })
     .expect_err("substituted recorder");
     assert!(
@@ -121,7 +128,8 @@ fn malformed_columns_fail() {
 fn missing_implementation_fails() {
     let mut cases = support::relations::item_fixtures();
     cases[0].expected.relation = "missing_member";
-    let failure = check_item_contracts(cases, ryo_rust::linked).expect_err("absent implementation");
+    let failure = check_item_contracts(cases, support::contract::FixtureLanguage::linked)
+        .expect_err("absent implementation");
     assert_eq!(
         failure,
         "missing_member: duplicate case or missing production item"

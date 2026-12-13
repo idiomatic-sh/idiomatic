@@ -9,14 +9,14 @@ use std::cell::RefCell;
 pub struct NoFactSource;
 
 /// Step-scoped syntax renderer returned by `FileResources::renderer`.
-pub(crate) struct StepRenderer<'a, 'f, F>
+pub(crate) struct StepRenderer<'a, 'f, F, I>
 where
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Disjoint mutable borrow of the run dictionary for spelling translation.
-    pub run_words: &'a mut Dictionary,
+    pub run_words: &'a mut Dictionary<I>,
     /// Scoped borrow of the concrete `FactSource`.
     pub facts: Option<&'a RefCell<&'f mut F>>,
     /// Scoped borrow of the file dictionary used by `FactSource::render`.
-    pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
+    pub file_words: Option<&'a RefCell<&'f mut Dictionary<I>>>,
 }

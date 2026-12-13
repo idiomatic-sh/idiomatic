@@ -12,13 +12,13 @@ use ryo_language::{FileTreeWriter, Offset, TreeWrite as _};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl SyntaxPort for SyntaxFake {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         _decodings: &mut Decodings,
         _walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_>,
+        builder: &mut FileTreeWriter<'_, I>,
     ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);

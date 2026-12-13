@@ -39,13 +39,14 @@ use ryo_table::{
 use ryo_tree::{FileTree, Line, LineColumn, Presence, TreeRead as _};
 use std::cell::RefCell;
 
-impl<'a, F> LentFile<'a, F>
+impl<'a, F, I> LentFile<'a, F, I>
 where
-    F: FactAccess,
+    I: Instruments,
+    F: FactAccess<I>,
 {
     /// Re-borrows this lent file as a [`LentWalk`] for `ScreeningPass::pass`.
     #[must_use = "Pass LentWalk into FileLend::Lent."]
-    pub(crate) fn as_walk(&mut self) -> LentWalk<'_, 'a, F> {
+    pub(crate) fn as_walk(&mut self) -> LentWalk<'_, 'a, F, I> {
         LentWalk {
             tree: self.tree,
             words: self.words,
@@ -94,14 +95,15 @@ struct LocationColumnSpec {
 /// Locates every row of `table` by reading its first valid `Span` or `Node` column through column
 /// cursors (`reader.column(col).at(row)`), incurring zero scalar `owned_cell` crossings.
 #[must_use = "Pass the located AnswerPlace slice into AnswerTable::publish."]
-pub(crate) fn locate_answer_rows<S>(
+pub(crate) fn locate_answer_rows<S, I>(
     buffers: &mut FileBuffers<S>,
     table: &S::Table,
     shape: &Shape,
-    tree: &FileTree,
+    tree: &FileTree<I>,
     mut place_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Vec<AnswerPlace>
 where
+    I: Instruments,
     S: Tables,
 {
     let columns = ryo_table::table::service::columns(shape);
@@ -159,16 +161,16 @@ where
 }
 
 /// Builds a [`FileInputs`] view for operator evaluation with an optional lent provider.
-fn build_eval_inputs<'a, 'f, S, F>(
-    ctx: &'a NodeEvalContext<'a, S>,
+fn build_eval_inputs<'a, 'f, S, F, I>(
+    ctx: &'a NodeEvalContext<'a, S, I>,
     cache: &'a FileFactCache<S>,
-    view_dict: &'a Dictionary,
-    provider: Option<LentProvider<'a, 'f, F>>,
+    view_dict: &'a ryo_symbols::FrozenDictionary,
+    provider: Option<LentProvider<'a, 'f, F, I>>,
     refusal_out: &'a RefCell<Option<FileRefusal>>,
-) -> FileInputs<'a, 'f, S, F>
+) -> FileInputs<'a, 'f, S, F, I>
 where
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     let parse = if ctx.syntax_rejected == Presence::Present {
         ParseRecovery::Recovered
@@ -205,7 +207,7 @@ where
         named_tables: ctx.named_tables,
         named_errors: ctx.named_errors,
         project_tables: ctx.project_tables,
-        run_words_view: RunWordsView::Borrowed(view_dict),
+        run_words_view: RunWordsView::Frozen(view_dict),
         lazy_buffers: None,
         refusal_out: Some(refusal_out),
         walk: ctx.walk,
@@ -361,16 +363,16 @@ where
     /// Preserves typed [`FileRefusal`] from fill/provider failures, or wraps other [`OperatorFault`]s.
     pub(crate) fn run_node_with_optional_restriction<S, F, T>(
         &self,
-        req: &NodeRunRequest<'_, S>,
+        req: &NodeRunRequest<'_, S, I>,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
-        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary<I>, &[PartialRead]) -> T,
     ) -> Result<T, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let NodeRunRequest { plan, node, ctx } = *req;
         let incomplete = self.build_incomplete_reads(
@@ -387,7 +389,7 @@ where
         };
         let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
         let refusal_cell = RefCell::new(None);
-        let view_dict = ryo_symbols::intern::service::seeded(&ctx.group.dictionary);
+        let view_dict = &ctx.group.dictionary;
         let spec = EvalNodeSpec {
             plan,
             node,
@@ -410,7 +412,7 @@ where
             let mut inputs = build_eval_inputs(
                 ctx,
                 &worker_group.fact_cache,
-                &view_dict,
+                view_dict,
                 Some(provider),
                 &refusal_cell,
             );
@@ -431,14 +433,14 @@ where
                 after,
             )
         } else {
-            let mut inputs = build_eval_inputs::<S, F>(
+            let mut inputs = build_eval_inputs::<S, F, I>(
                 ctx,
                 &worker_group.fact_cache,
-                &view_dict,
+                view_dict,
                 None,
                 &refusal_cell,
             );
-            let mut resources = FileResources::<F> {
+            let mut resources = FileResources::<F, I> {
                 symbols: &mut worker_group.dictionary,
                 paths: ctx.paths,
                 absent: absent_id,
@@ -488,17 +490,17 @@ where
     /// invoking `after` while the resulting table is live in `buffers`.
     fn eval_and_consume<S, F, T>(
         &self,
-        spec: &EvalNodeSpec<'_, S>,
+        spec: &EvalNodeSpec<'_, S, I>,
         partials: &mut Vec<PartialRead>,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut FileInputs<'_, '_, S, F>,
-        resources: &mut FileResources<'_, '_, F>,
-        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+        inputs: &mut FileInputs<'_, '_, S, F, I>,
+        resources: &mut FileResources<'_, '_, F, I>,
+        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary<I>, &[PartialRead]) -> T,
     ) -> Result<T, OperatorFault>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let mut active_incomplete: Vec<IncompleteRead> = if spec.incomplete.is_empty() {
             self.completeness
@@ -572,19 +574,19 @@ where
         run: &RestrictedRun<'_>,
         partials: &mut Vec<PartialRead>,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut FileInputs<'_, '_, S, F>,
-        resources: &mut FileResources<'_, '_, F>,
+        inputs: &mut FileInputs<'_, '_, S, F, I>,
+        resources: &mut FileResources<'_, '_, F, I>,
         after: impl FnOnce(
             &mut FileBuffers<S>,
-            &Dictionary,
+            &Dictionary<I>,
             &mut Vec<PartialRead>,
-            &FileInputs<'_, '_, S, F>,
+            &FileInputs<'_, '_, S, F, I>,
         ) -> T,
     ) -> Result<T, OperatorFault>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         // Note: `with_restricted_frame` runs synchronously inside this method.
         let completeness = &self.completeness;
@@ -609,15 +611,15 @@ where
     /// Propagates any [`FileRefusal`] from operator or lazy-fill execution.
     pub(crate) fn evaluate_cut_step<S, F>(
         &self,
-        req: &NodeRunRequest<'_, S>,
+        req: &NodeRunRequest<'_, S, I>,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
     ) -> Result<Option<MaterializedCut<S::Table>>, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let node = req.node;
         if partials.is_empty() && req.ctx.syntax_rejected == Presence::Absent {
@@ -648,15 +650,15 @@ where
     /// Propagates any [`FileRefusal`] from operator or lazy-fill execution.
     pub(crate) fn evaluate_local_emit<S, F>(
         &self,
-        mut req: LocalEmitRequest<'_, S>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
+        mut req: LocalEmitRequest<'_, S, I>,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
         place_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> Result<RuleAnswer<S>, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let answer_words = worker_group.answer_words.clone();
         let mut partials = core::mem::take(&mut req.partials);
@@ -701,9 +703,9 @@ where
     /// Publishes one evaluated file-local emit node into a [`RuleAnswer`].
     fn publish_local_emit<S>(
         &self,
-        req: LocalEmitRequest<'_, S>,
+        req: LocalEmitRequest<'_, S, I>,
         buffers: &mut FileBuffers<S>,
-        dictionary: &Dictionary,
+        dictionary: &Dictionary<I>,
         answer_words: &AnswerWords,
         place_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> RuleAnswer<S>

@@ -27,21 +27,27 @@ pub(crate) struct GoFillScratch {
 }
 
 /// A walked file's syntax: its finished file tree in place, and its bytes.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct WalkedTree<'f> {
+#[derive(Debug)]
+pub(crate) struct WalkedTree<'f, I> {
     /// The file tree, finished.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The bytes of the file.
     pub(crate) source: ByteSlice<'f>,
     /// The number the run gave the file.
     pub(crate) file: FileId,
 }
+impl<I> Copy for WalkedTree<'_, I> {}
+impl<I> Clone for WalkedTree<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 /// One walked file as the fillers read it: its syntax in place and its reusable fill buffers.
 #[derive(Debug)]
-pub(crate) struct GoFile<'f> {
+pub(crate) struct GoFile<'f, I> {
     /// The file tree and the text.
-    pub(crate) tree: WalkedTree<'f>,
+    pub(crate) tree: WalkedTree<'f, I>,
     /// Whether the file is a Go source or a module's `go.mod`.
     pub(crate) file_kind: GoFileKind,
     /// Per-worker reusable fill buffers.
@@ -50,18 +56,18 @@ pub(crate) struct GoFile<'f> {
 
 /// Walked file lent to `Fillers` for the configured walk, pairing `GoFile` with the injected notes codec.
 #[derive(Debug)]
-pub(crate) struct GoWalkFile<'f, N> {
+pub(crate) struct GoWalkFile<'f, N, I> {
     /// Domain view over the walked file tree and reusable fill buffers.
-    pub(crate) file: GoFile<'f>,
+    pub(crate) file: GoFile<'f, I>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
 }
 
 /// The names of a walked file: a text becomes a word of the file, the cell a row holds. Shared, so a lazy answer that holds the file's
 /// names does not stop another from naming a text.
-pub(crate) struct WalkWords<'w> {
+pub(crate) struct WalkWords<'w, I> {
     /// Per-file dictionary for interning names.
-    pub(crate) dictionary: RefCell<&'w mut Dictionary>,
+    pub(crate) dictionary: RefCell<&'w mut Dictionary<I>>,
     /// Reusable buffer for assembling dotted names without per-call heap allocation.
     pub(crate) dotted: RefCell<&'w mut DottedBuffer>,
 }

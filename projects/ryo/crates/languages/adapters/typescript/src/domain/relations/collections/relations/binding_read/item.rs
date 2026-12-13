@@ -17,11 +17,11 @@ use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::Integer;
 
 /// Reads the `binding_read` rows of one TypeScript file from its syntax tree.
-pub(crate) struct BindingReadItem;
+pub(crate) struct BindingReadItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `binding-read` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingReadItem => ryo_language::BindingRead, walk(TypeScriptWalk) |file, words, rows, kit| {
+    BindingReadItem<I> => ryo_language::BindingRead, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingRead as ryo_language::RelationsItem>::Row;
         let file = &*file;

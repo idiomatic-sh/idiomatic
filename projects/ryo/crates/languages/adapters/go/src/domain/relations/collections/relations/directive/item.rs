@@ -9,10 +9,10 @@ use crate::domain::file_view::types::GoWalk;
 use ryo_language::Directive;
 
 /// The reader the `parse` contract hands the `directive` relation to, which reads its rows from a file's tree.
-pub(crate) struct DirectiveItem;
+pub(crate) struct DirectiveItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DirectiveItem => Directive, walk(GoWalk) |file, words, rows, kit| {
+    DirectiveItem<I> => Directive, walk(GoWalk<I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         ConstraintsService.writer(kit).directive_rows(&file.tree, &words, rows);
     }

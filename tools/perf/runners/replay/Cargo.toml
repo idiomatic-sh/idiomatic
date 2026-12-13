@@ -24,6 +24,9 @@ serde_json.workspace = true
 toml = "=1.1.4"
 cpu-time.workspace = true
 
+[dev-dependencies]
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../../../../projects/ryo/crates/kernel/symbols" }
+
 [[bench]]
 name = "archive"
 path = "benches/archive/main.rs"

@@ -101,9 +101,9 @@ impl std::fmt::Display for PresentationCharacter {
 }
 
 /// F-string output over the current file and its existing scratch space.
-pub(crate) struct FStringInput<'b, 'f> {
+pub(crate) struct FStringInput<'b, 'f, I> {
     /// Borrow the current syntax.
-    pub(crate) syntax: &'b crate::domain::node::types::SyntaxFile<'f>,
+    pub(crate) syntax: &'b crate::domain::node::types::SyntaxFile<'f, I>,
     /// Version of the format grammar.
     pub(crate) target: StandardFormatTarget,
     /// Interpolation order scratch space.

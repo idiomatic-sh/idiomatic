@@ -30,6 +30,8 @@ use crate::connection::types::{
 };
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
+use crate::{Dictionaries as _, DictionaryFactory};
+use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{Demand, TextCarriage};
 use ryo_relations::syntax_error::SyntaxErrorRow;
@@ -44,13 +46,13 @@ use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tre
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct CountingWalk {
+struct CountingWalk<I> {
     parses: Arc<AtomicUsize>,
-    instruments: Off,
+    instruments: I,
 }
 
-struct CountingState<'f> {
-    tree: &'f FileTree,
+struct CountingState<'f, I> {
+    tree: &'f FileTree<I>,
     file: FileId,
 }
 
@@ -71,15 +73,16 @@ macro_rules! compact_methods {
     };
 }
 
-impl Fillers for CountingWalk {
-    type File<'f> = CountingState<'f>;
+impl<I: Instruments> Fillers for CountingWalk<I> {
+    type Instruments = I;
+    type File<'f> = CountingState<'f, I>;
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
 
     fn syntax_error(
         _instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) -> Fill {
@@ -124,7 +127,7 @@ impl Fillers for CountingWalk {
     }
 }
 
-impl WalkUseCase for CountingWalk {
+impl<I: Instruments> WalkUseCase for CountingWalk<I> {
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -143,9 +146,9 @@ impl WalkUseCase for CountingWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut (),
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         let _prev = self.parses.fetch_add(1_usize, Ordering::SeqCst);
         let len =
@@ -159,7 +162,7 @@ impl WalkUseCase for CountingWalk {
             tree: finished,
             file: request.file,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &self.instruments);
+        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,
@@ -204,19 +207,19 @@ impl ProjectUseCase for StubProjectUseCase {
 }
 
 struct RecordingRegistrar;
-impl LanguageRegistration for RecordingRegistrar {
+impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Registered = (LanguageName, LanguageBuild);
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        _walk: NumberedWalk<W, I>,
+        _walk: NumberedWalk<W, I, D>,
         _project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: crate::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         (name, build)
@@ -250,6 +253,7 @@ fn visit_parses_once_per_file() {
             parses: Arc::clone(&parses),
             instruments: Off,
         },
+        DictionaryFactory::new(Off),
         Off,
     );
     let Ok(walk) = walk else {
@@ -263,7 +267,7 @@ fn visit_parses_once_per_file() {
     let mut store = open_worker(Off);
     let prepared = store.prepare(&syntax_error_shape());
     let mut reader = walk.open();
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
     let request = WalkRequest {
         path: SourcePath::from("file.src"),
         file: FileId::from(1_u32),
@@ -343,12 +347,13 @@ fn word_request_controls_token_word_population() {
             parses,
             instruments: Off,
         },
+        DictionaryFactory::new(Off),
         Off,
     ) else {
         panic!("CountingWalk constructs NumberedWalk");
     };
     let mut reader = walk.open();
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
     let request = WalkRequest {
         path: SourcePath::from("file.src"),
         file: FileId::from(2_u32),
@@ -397,6 +402,7 @@ fn link_macro_and_unavailable_capability_constant() {
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
         register: &mut RecordingRegistrar,
     )
@@ -411,9 +417,10 @@ fn link_macro_and_unavailable_capability_constant() {
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
     )
-    .expect("link! builds ordinary LanguageConnection");
+    .expect("link! builds ordinary LanguageConnection<Off>");
     assert_eq!(ordinary.name().as_ref(), "sample");
     assert!(
         !<&str>::from(UNAVAILABLE_CAPABILITY).is_empty(),
@@ -424,7 +431,7 @@ fn link_macro_and_unavailable_capability_constant() {
 struct CountingDiagnostics;
 
 crate::fills! {
-    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk) |file,words,rows,kit| {
+    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk<Off>) |file,words,rows,kit| {
         use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
         crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
             .write_diagnostics(file.tree,file.file,words,rows);
@@ -436,7 +443,7 @@ struct MethodDiagnostics;
 impl MethodDiagnostics {
     crate::fills! {
         method MethodDiagnostics, kit;
-        fn fill(file: &mut CountingState<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
+        fn fill(file: &mut CountingState<'_,Off>, words: &mut Dictionary<Off>, rows: &mut impl Rows<SyntaxErrorRow>) {
             use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
             crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
                 .write_diagnostics(file.tree, file.file, words, rows);
@@ -486,7 +493,7 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
             "::CountingDiagnostics.fill"
         )),
     };
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(2));
     writer.enter_node(KindBits::from(1), NO_FIELD, Offset::from(0));
     writer.diagnose(Offset::from(0), Offset::from(1), NameText::from("bad"));
@@ -495,7 +502,7 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         tree: tree_write::service::finished(&mut writer),
         file: FileId::from(3),
     };
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
     let answer = ConnectionService.filled::<CountingDiagnostics>(
         &kit,
@@ -551,12 +558,36 @@ impl Instruments for RegistrationProbe {
     fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
 }
 
+#[derive(Clone)]
+struct RegistrationDictionaries {
+    factory: DictionaryFactory<RegistrationProbe>,
+    layers: Arc<AtomicUsize>,
+}
+
+impl crate::Dictionaries for RegistrationDictionaries {
+    type Instruments = RegistrationProbe;
+
+    fn layer(&self, base: &ryo_symbols::FrozenDictionary) -> Dictionary<Self::Instruments> {
+        let _previous = self.layers.fetch_add(1, Ordering::SeqCst);
+        self.factory.layer(base)
+    }
+
+    fn seeded(&self, words: &ryo_symbols::FrozenDictionary) -> Dictionary<Self::Instruments> {
+        self.factory.seeded(words)
+    }
+}
+
 #[test]
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
+    let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:Off},
+        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
         project:StubProjectUseCase,
+        dictionaries: RegistrationDictionaries {
+            factory: DictionaryFactory::new(kit.clone()),
+            layers: Arc::clone(&layers),
+        },
         instruments:kit.clone(),
     )
     .expect("valid registration");
@@ -568,6 +599,9 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     assert!(std::ptr::eq(original.walk(), linked.walk()));
     assert!(std::ptr::eq(original.project(), linked.project()));
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+    assert_eq!(layers.load(Ordering::SeqCst), 1, "fixed vocabulary");
+    let _reader = linked.walk().open();
+    assert_eq!(layers.load(Ordering::SeqCst), 3, "fact and named layers");
 }
 
 #[test]
@@ -591,7 +625,7 @@ fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
 struct MultiArmLinks;
 
 crate::fills! {
-    MultiArmLinks => crate::TokenLink, walk(CountingWalk) |_file, _words, _rows| {}
+    MultiArmLinks => crate::TokenLink, walk(CountingWalk<Off>) |_file, _words, _rows| {}
     key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
         assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
         file.file = FileId::from(1_u32);
@@ -655,8 +689,8 @@ impl Instruments for KeyDispatchProbe {
 #[test]
 fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
     use crate::{CellWord, Column, KeyedFillItem as _, TokenLinkColumn};
-    let tree = FileTree::default();
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let tree = FileTreeFactory::new(Off).empty();
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
     for (column, ordinal) in [
         (TokenLinkColumn::Source, 1_u32),
@@ -693,12 +727,16 @@ pub(super) struct WalkLeafLog(pub(super) Arc<std::sync::Mutex<Vec<instrumentatio
 
 impl Instruments for WalkLeafLog {
     type Start = ();
-    fn enter(&self, _point: instrumentation::PointName) {
-        panic!("unexpected unconditional walk clock")
+    fn enter(&self, point: instrumentation::PointName) {
+        assert_ne!(
+            point,
+            instrumentation::PointName::from(
+                "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier"
+            ),
+            "the multiplier is a leaf, even when the linked worker records its own spans"
+        );
     }
-    fn leave(&self, (): Self::Start, _counts: &[instrumentation::MeasurementCount]) {
-        panic!("unexpected unconditional walk completion")
-    }
+    fn leave(&self, (): Self::Start, _counts: &[instrumentation::MeasurementCount]) {}
     fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
     fn measure_leaf<T>(
         &self,

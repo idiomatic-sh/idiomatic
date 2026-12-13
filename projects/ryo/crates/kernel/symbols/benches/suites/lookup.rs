@@ -3,6 +3,7 @@
 use super::intern::builder::restore;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextLookup};
 
 /// Consecutive ordinary hits on the reference dictionary.
@@ -11,7 +12,7 @@ pub(crate) struct LookupReplay;
 /// Reconstructed dictionary and its hit sequence.
 pub(crate) struct Input {
     /// Restored subject of the measured operation.
-    words: Dictionary,
+    words: Dictionary<instrumentation::Off>,
     /// The actual ordered probe sequence.
     calls: Vec<Box<[u8]>>,
     /// Result buffer allocated during preparation.
@@ -143,7 +144,8 @@ impl ReplayCase<ryo_replay::RecordingKit> for FindReplay {
             return Err(ReplayError::new("expected one lookup"));
         }
         let captured = restore(capture)?;
-        let mut words = Dictionary::new(&freeze(captured.words), kit.at_point("symbols.find"));
+        let mut words =
+            DictionaryFactory::new(kit.at_point("symbols.find")).layer(&freeze(captured.words));
         let mut calls = captured.calls.into_iter();
         for call in calls.by_ref().take(captured.hits.start) {
             if words.intern(call.spelling.as_ref().into()) != call.expected {

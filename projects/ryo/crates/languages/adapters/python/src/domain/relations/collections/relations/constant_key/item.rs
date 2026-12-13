@@ -33,7 +33,7 @@ fn told_incomplete(
 
 /// The row of the constant `id`, whose value's class is `class`.
 fn key_row(
-    file: &SyntaxFile<'_>,
+    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
     id: ryo_language::Position,
     class: KeyClass,
 ) -> ryo_language::ConstantKeyRow {
@@ -53,7 +53,7 @@ fn key_row(
 /// constants are keyed whole, once, by the first fill that asks, whole or by key.
 pub(crate) fn keyed_constants(
     file: &mut PythonFile<'_, impl ryo_language::Instruments>,
-    words: &mut ryo_language::Dictionary,
+    words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
     if file.analysed.keys == PartState::Pending {
         let index = &mut file.buffers.keys;

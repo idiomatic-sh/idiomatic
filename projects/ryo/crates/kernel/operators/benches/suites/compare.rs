@@ -2,6 +2,7 @@
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_operators::{Compare as _, CompareService, Function, compare::service::holds};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
 
 /// Construct a scalar comparison service with instrumentation off.
@@ -266,7 +267,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
     type Prepared = (builder::Work<ProjectionKit>, ProjectionKit);
     type Expected = String;
     type Output<'a> = (
-        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>,
+        Result<(op::NodeTable<TestTable>, &'a ryo_symbols::Dictionary<Off>), op::OperatorFault>,
         &'a ProjectionKit,
     );
     fn prepare(
@@ -278,7 +279,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for TextReplay<T> {
         let expected: String =
             serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?;
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let mut columns = Vec::new();
         let mut row = Vec::new();
         let mut arguments = Vec::new();

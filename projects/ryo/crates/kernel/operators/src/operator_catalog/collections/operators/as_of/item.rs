@@ -75,7 +75,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         order: &arguments.right_order,
                     },
                     &arguments.output,
-                    super::super::ordered_match::types::Pairing::Nearest(arguments.bound),
+                    super::super::ordered_match::types::Pairing::<Owner::Kit>::Nearest(
+                        arguments.bound,
+                    ),
                     excluded,
                     out,
                 )

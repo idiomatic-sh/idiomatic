@@ -37,14 +37,15 @@ impl HostTables for NoopHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<K>,
         _fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         Ok(())
     }
@@ -141,7 +142,7 @@ impl Instruments for RecordingInstruments {
 
 #[test]
 fn compute_file_demand_records_out_of_range_binding_as_unbound() {
-    let frozen = FrozenScan::<()> {
+    let frozen = FrozenScan::<(), Off> {
         bindings: &[],
         languages: &[],
         paths: &[],
@@ -158,7 +159,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let demand = compute_file_demand::<()>(
+    let demand = compute_file_demand::<(), Off>(
         &frozen,
         &BTreeMap::new(),
         FileLanguage::Unclaimed,
@@ -175,11 +176,12 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
     ));
 }
 
-fn assert_interned_demand_borrows_without_cloning<S, L, H>(
-    core: &super::types::ScanScratchCore<'_, S, L, H>,
+fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
+    core: &super::types::ScanScratchCore<'_, S, L, H, I>,
     enabled: &[EnabledRule],
 ) where
     S: ryo_table::Tables,
+    I: Instruments,
 {
     let common_rules = EnabledRules {
         selection: SelectionNumber::from(7_u32),
@@ -229,7 +231,10 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
 
 #[test]
 fn prepare_open_common_vs_individual_demand_and_close_point() {
-    let mut seed_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut seed_dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = seed_dict.reserve(TextBytes::from(&b""[..]));
     let programs = ryo_programs::programs(
         ryo_symbols::intern::service::freeze(seed_dict),
@@ -267,12 +272,16 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 
     let recorder = RecordingInstruments::default();
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(recorder.clone()),
+        ryo_tree::FileTreeFactory::new(recorder.clone()),
         recorder.clone(),
     );
     let frozen = visit.share(inputs);
@@ -322,7 +331,10 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 )]
 #[test]
 fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
-    let mut dict_a = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict_a = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent_a = dict_a.reserve(TextBytes::from(&b""[..]));
     let word_a = dict_a.intern(TextBytes::from(&b"alpha"[..]));
     let prog_a = ryo_programs::programs(
@@ -332,7 +344,10 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         Vec::new(),
     );
 
-    let mut dict_b = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict_b = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent_b = dict_b.reserve(TextBytes::from(&b""[..]));
     let word_b = dict_b.intern(TextBytes::from(&b"beta"[..]));
     let prog_b = ryo_programs::programs(
@@ -392,12 +407,16 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     };
 
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
     let frozen = visit.share(inputs);
@@ -460,14 +479,15 @@ impl HostTables for CountingHost {
         &self.shapes
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         let _prev = self.fills.fetch_add(1_usize, Ordering::SeqCst);
         let word = words.intern(TextBytes::from(&b"shared_host_token"[..]));
@@ -479,7 +499,10 @@ impl HostTables for CountingHost {
 }
 
 fn empty_test_programs() -> Programs {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &FrozenDictionary::default(),
+    );
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     ryo_programs::programs(
         ryo_symbols::intern::service::freeze(dict),
@@ -500,22 +523,30 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
-fn counting_host_visit_service() -> FileVisitService<
+type TestVisitService = FileVisitService<
     Store,
     RefusingBind,
     EmptyScreen,
     LocateService<Off>,
     CatalogService,
     TermsService,
+    ryo_symbols::DictionaryFactory<Off>,
+    ryo_tree::FileTreeFactory<Off>,
     Off,
-> {
+>;
+
+fn counting_host_visit_service() -> TestVisitService {
     FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     )
 }
@@ -582,7 +613,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             JobRules(&places),
         );
         assert!(core.groups.is_empty());
-        core.ensure_language_groups_opened(FileLanguage::Unclaimed);
+        visit.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
         for load_idx in 0_usize..2_usize {
             let key = GroupKey {
                 load: Count::from(load_idx),
@@ -653,12 +684,16 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         fills: AtomicUsize::new(0_usize),
     }];
     let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
+        crate::scan::concepts::file_visit::types::FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
         LocateService::new(Off),
         CatalogService,
         TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
         Off,
     );
     let shared = visit.share_with_hosts(ScanInputs {
@@ -681,8 +716,8 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         "group without host references must never poison host_refusals for sibling language groups"
     );
     let claimed_lang = FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32));
-    core.ensure_language_groups_opened(claimed_lang);
-    core.ensure_language_groups_opened(FileLanguage::Unclaimed);
+    visit.ensure_language_groups_opened(&mut core, claimed_lang);
+    visit.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
     let claimed_key = GroupKey {
         load: Count::from(0_usize),
         language: claimed_lang,
@@ -772,7 +807,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
         shared.host_tables.groups.get(&k1).expect("k1 hosts"),
     ));
 
-    let core = visit.open_core_with_hosts(
+    let mut core = visit.open_core_with_hosts(
         &shared,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
@@ -788,6 +823,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
             rules: &[],
         },
     );
+    visit.ensure_language_groups_opened(&mut core, lang1);
     let counters = core.open_counters;
     let mut scratch: ScanScratch<'_, _, _, _, (), Off> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);

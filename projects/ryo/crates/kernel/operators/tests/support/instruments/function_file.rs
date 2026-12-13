@@ -4,6 +4,7 @@ use instrumentation::Instruments;
 use ryo_operators as ops;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError, Suite};
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 /// Register the historical profile under its original operation name.
@@ -83,7 +84,7 @@ pub(crate) struct FunctionFacts {
     /// One row for each source function.
     source: TestTable,
     /// Function spellings in encounter order.
-    symbols: ryo_symbols::Dictionary,
+    symbols: ryo_symbols::Dictionary<instrumentation::Off>,
 }
 
 /// Reconstruct the historical facts from the authenticated file.
@@ -116,8 +117,8 @@ pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, ops::OperatorFault> {
         u64::try_from(prefix.iter().map(|prior| prior.len()).sum::<usize>() + column - 1)
             .map_err(|_overflow| ops::OperatorFault::InvalidSpan)
     };
-    let mut symbols =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let rows = [
         (1, "outer", 1, 1, 29),
         (14, "inner", 1, 14, 27),

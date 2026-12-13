@@ -45,7 +45,10 @@ impl RawFormat for RawFormatService {
     }
 
     /// Whether the file was read whole by its parser and lexer.
-    fn source_whole(&self, file: &SyntaxFile<'_>) -> SyntaxCompleteness {
+    fn source_whole(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    ) -> SyntaxCompleteness {
         if file.completeness.syntax == SyntaxCompleteness::Incomplete {
             SyntaxCompleteness::Incomplete
         } else {
@@ -92,8 +95,8 @@ where
 {
     fn field_rows(
         &mut self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {

@@ -15,7 +15,11 @@ fn broken(found: &mut Vec<String>, law: &str, at: Position) {
 
 /// Checks that Python's own-file tokens cover `0..length` contiguously with no gaps or overlaps.
 #[must_use = "caller asserts the returned list of broken laws is empty"]
-pub(crate) fn broken_laws(table: &FileTree, _kinds: Count, length: Offset) -> Vec<String> {
+pub(crate) fn broken_laws(
+    table: &FileTree<crate::fixtures::contract::QuietKit>,
+    _kinds: Count,
+    length: Offset,
+) -> Vec<String> {
     let mut found = Vec::new();
     let nodes = usize::from(table.node_count());
     let count = super::walking::walked_own_count(table);

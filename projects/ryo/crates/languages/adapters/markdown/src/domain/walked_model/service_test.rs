@@ -42,7 +42,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Walks `text` and summarizes its root scope and settled sections.
 fn subject(text: Input) -> Value {
-    let mut tree = FileTree::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut decodings = Decodings::default();
     let mut walk = WalkBuffers::default();
     {
@@ -53,7 +55,7 @@ fn subject(text: Input) -> Value {
             &mut walk,
             &mut builder,
         );
-        let _: &FileTree = finished(&mut builder);
+        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }
     let syntax = MarkdownSyntax {
         table: &tree,
@@ -117,7 +119,11 @@ struct CountedReader<R> {
 impl<R: crate::domain::walked_model::interface::SettleSections>
     crate::domain::walked_model::interface::SettleSections for CountedReader<R>
 {
-    fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
+    fn settle(
+        &self,
+        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        sections: &mut Sections,
+    ) {
         self.calls.set(self.calls.get() + 1);
         self.reader.settle(syntax, sections);
     }

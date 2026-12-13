@@ -44,3 +44,9 @@ operation = "fill.function"
 point = "ryo_typescript::domain::scopes::service::ScopeWriter.function_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.function"
+point = "symbols.intern"
+calls = 3
+counts = {}

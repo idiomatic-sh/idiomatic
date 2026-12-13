@@ -463,7 +463,7 @@ pub(crate) fn load_unreachable_kinds(
 
 /// Records every spelled kind seen with a present token word in `tree` into `seen_spelled`.
 pub(crate) fn record_spelled_kinds(
-    tree: &FileTree,
+    tree: &FileTree<impl Instruments>,
     words: &[Symbol],
     kinds: &[ryo_language::NameText<'static>],
     seen_spelled: &mut BTreeSet<String>,
@@ -485,7 +485,7 @@ pub(crate) fn record_spelled_kinds(
 /// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` is either seen in
 /// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl Instruments>,
     seen_spelled: &BTreeSet<String>,
     unreachable: &BTreeMap<String, String>,
 ) -> Result<(), String> {
@@ -522,3 +522,5 @@ pub(crate) fn verify_spelled_kind_coverage(
     }
     Ok(())
 }
+
+ryo_replay::provider_fixture!(ryo_css::linked);

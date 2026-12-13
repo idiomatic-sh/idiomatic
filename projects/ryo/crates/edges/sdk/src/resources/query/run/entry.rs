@@ -35,14 +35,13 @@ impl Linter {
         build_silent_linter(connect(), languages, pool, cache)
     }
 
-    /// Builds and wires every part of the linter once with the caller's measuring `kit` and
+    /// Builds and wires every part of the linter once with the registration bundle's instruments and
     /// session `report` sink.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn instrumented<C, K, R, S>(
         languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         cache: C,
-        kit: K,
         report: R,
     ) -> Self
     where
@@ -51,7 +50,7 @@ impl Linter {
         R: SessionReportPort + 'static,
         S: SchedulerPort + 'static,
     {
-        build_linter(connect(), languages, pool, cache, kit, report)
+        build_linter(connect(), languages, pool, cache, report)
     }
 
     /// Executes every request in one round and returns one report or refusal per request in
@@ -78,20 +77,18 @@ impl Runner {
     }
 
     /// Builds and wires a tabular query runner once over `languages`, `pool`, and `memory` while
-    /// recording instrumentation points on `kit`.
+    /// recording instrumentation points on the registration bundle's kit.
     #[must_use = "invoke run() on the constructed Runner"]
-    pub fn instrumented<L, K, S>(
-        languages: LanguageRegistrations<L>,
+    pub fn instrumented<K, S>(
+        languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
-        kit: K,
     ) -> Self
     where
-        L: Instruments,
         K: Instruments,
         S: SchedulerPort + 'static,
     {
-        build_runner(connect(), languages, pool, memory, kit)
+        build_runner(connect(), languages, pool, memory)
     }
 
     /// Runs one or more RyoQL queries over a repository held to the configured memory budget and

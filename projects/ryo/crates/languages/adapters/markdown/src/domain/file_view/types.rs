@@ -85,10 +85,10 @@ pub(crate) struct DefinitionRecord {
 }
 
 /// A walked file's syntax: its file tree in place, its bytes, its file id, its path, and decoded token texts.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MarkdownSyntax<'f> {
+#[derive(Debug)]
+pub(crate) struct MarkdownSyntax<'f, I> {
     /// The finished file tree.
-    pub(crate) table: &'f FileTree,
+    pub(crate) table: &'f FileTree<I>,
     /// The bytes of the file.
     pub(crate) text: ByteSlice<'f>,
     /// The number the run gave the file.
@@ -98,15 +98,21 @@ pub(crate) struct MarkdownSyntax<'f> {
     /// What the library decoded of the file's tokens.
     pub(crate) decodings: &'f Decodings,
 }
+impl<I> Copy for MarkdownSyntax<'_, I> {}
+impl<I> Clone for MarkdownSyntax<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
 
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.
 #[derive(Debug)]
-pub(crate) struct MarkdownFile<'f, V> {
+pub(crate) struct MarkdownFile<'f, V, I> {
     /// Borrowed file operations for computing the model on first demand.
     pub(crate) views: &'f V,
     /// The file tree and the text.
-    pub(crate) syntax: MarkdownSyntax<'f>,
+    pub(crate) syntax: MarkdownSyntax<'f, I>,
     /// The sections, lent from the worker's buffers.
     pub(crate) sections: &'f mut Sections,
     /// The text a filler builds for one row, lent from the worker's buffers.
@@ -181,11 +187,11 @@ pub(crate) struct Decodings {
 
 /// Split borrows of a sectioned Markdown file: settled sections, syntax view, and reusable row buffers.
 #[derive(Debug)]
-pub(crate) struct SectionedFile<'a> {
+pub(crate) struct SectionedFile<'a, I> {
     /// Settled document sections.
     pub(crate) sections: &'a Sections,
     /// Walked file syntax view.
-    pub(crate) syntax: MarkdownSyntax<'a>,
+    pub(crate) syntax: MarkdownSyntax<'a, I>,
     /// Reusable text buffer for row formatting.
     pub(crate) text: &'a mut RowText,
     /// Reusable joined path buffer for relative target normalization.

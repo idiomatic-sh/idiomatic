@@ -38,7 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
 #[must_use = "pass prepared languages into key derivation and scan setup"]
-pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLanguage> {
+pub fn prepare_languages(
+    connections: &[LanguageConnection<impl instrumentation::Instruments>],
+) -> Vec<PreparedLanguage> {
     let mut prepared = Vec::with_capacity(connections.len());
     for connection in connections {
         let walk = connection.walk();
@@ -143,7 +145,7 @@ pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLang
 pub fn file_language_for(
     path: SourcePath<'_>,
     source_language: ResolvedSourceLanguage,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl instrumentation::Instruments>],
 ) -> FileLanguage {
     match source_language {
         ResolvedSourceLanguage::Fixed(number) => FileLanguage::Claimed(number),
@@ -501,7 +503,7 @@ fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
 /// Builds per-language [`ScreenLanguage`] views for `Scan::share`.
 #[must_use = "pass screen languages into ScanInputs"]
 pub fn build_screen_languages<'a>(
-    connections: &'a [LanguageConnection],
+    connections: &'a [LanguageConnection<impl instrumentation::Instruments>],
     prepared_languages: &'a [PreparedLanguage],
 ) -> Vec<ScreenLanguage<'a>> {
     connections

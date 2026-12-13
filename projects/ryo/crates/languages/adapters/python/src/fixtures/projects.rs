@@ -5,7 +5,7 @@ use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, Bytes, FileId, FilePath, FileTree, Flag, ManifestFile, ManifestInput, ManifestItem,
+    ByteSlice, Bytes, FileId, FilePath, Flag, ManifestFile, ManifestInput, ManifestItem,
     ManifestText, Missing, ProjectRequest, RelationsItem, ReportText, Repository, RootPath, Rows,
     SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
 };
@@ -159,9 +159,12 @@ impl<Row> Rows<Row> for Sink<Row> {
 struct NotesCollector<'a>(&'a mut Bytes);
 
 impl ryo_language::FileVisit for NotesCollector<'_> {
-    fn visit<F>(&mut self, file: ryo_language::FileFacts<'_, F>)
-    where
-        F: ryo_language::FactSource,
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn visit<F>(
+        &mut self,
+        file: ryo_language::FileFacts<'_, crate::fixtures::contract::QuietKit, F>,
+    ) where
+        F: ryo_language::FactSource<Instruments = crate::fixtures::contract::QuietKit>,
     {
         file.facts.notes(file.tree, file.source, self.0);
     }
@@ -178,7 +181,9 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     if walk.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
         return Bytes::default();
     }
-    let mut table = FileTree::default();
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
     let mut out = Bytes::default();
     let mut collector = NotesCollector(&mut out);

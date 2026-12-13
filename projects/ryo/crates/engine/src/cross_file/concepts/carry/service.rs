@@ -32,18 +32,16 @@ use ryo_table::{
     WordRenumbering,
 };
 
-impl<S> Handover<S>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments> Handover<S, I> {
     /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
     #[must_use = "Pass FileHandover from Handover::file to Scan::scan and finalize with CrossFile::receive."]
-    pub fn new(
+    pub(crate) fn new(
         prefix: &FrozenDictionary,
         absent: AbsentWord,
         vocabularies: &[TransferVocabulary<'_>],
+        dictionaries: &impl ryo_symbols::Dictionaries<Instruments = I>,
     ) -> Self {
-        let mut words = ryo_symbols::intern::service::seeded(prefix);
+        let mut words = dictionaries.seeded(prefix);
         let mut reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>> = FxHashMap::default();
         for vocab in vocabularies {
             let mut ids = Vec::with_capacity(vocab.reasons.len());
@@ -75,7 +73,7 @@ where
     /// If this handover has already been finalized by `CrossFile::receive`, the returned intake
     /// refuses `carry` calls and commits nothing on drop.
     #[must_use = "Pass FileHandover to Scan::scan; a silent intake commits nothing on drop."]
-    pub fn file(&mut self) -> FileHandover<'_, S> {
+    pub fn file(&mut self) -> FileHandover<'_, S, I> {
         let intake = match self.finalized {
             FinalizeState::Open => IntakeState::Open,
             FinalizeState::Finalized => IntakeState::Finalized,
@@ -112,10 +110,7 @@ where
     }
 }
 
-impl<S> Drop for FileHandover<'_, S>
-where
-    S: Tables,
-{
+impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
     fn drop(&mut self) {
         if self.intake == IntakeState::Finalized {
             return;
@@ -247,10 +242,10 @@ where
 ///
 /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
 /// reserved vocabulary for `source.language` differ in length.
-pub(crate) fn source_numbers<'a, S>(
-    source: CarrySource<'a>,
-    handover: &'a mut Handover<S>,
-) -> Result<SourceNumbers<'a, S>, TableError>
+pub(crate) fn source_numbers<'a, S, I>(
+    source: CarrySource<'a, I>,
+    handover: &'a mut Handover<S, I>,
+) -> Result<SourceNumbers<'a, S, I>, TableError>
 where
     S: Tables,
 {
@@ -284,10 +279,7 @@ where
     })
 }
 
-impl<S> CarryNumbers for SourceNumbers<'_, S>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments> CarryNumbers for SourceNumbers<'_, S, I> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
@@ -331,13 +323,10 @@ where
     }
 }
 
-impl<S> CrossFileSink<S> for FileHandover<'_, S>
-where
-    S: Tables,
-{
+impl<S: Tables, I: Instruments> CrossFileSink<S, I> for FileHandover<'_, S, I> {
     fn carry<'t>(
         &mut self,
-        source: CarrySource<'_>,
+        source: CarrySource<'_, I>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
@@ -433,7 +422,7 @@ where
 
 impl PackedSuffix {
     /// Captures all word spellings in `start..end` from `words` into one contiguous buffer.
-    fn capture_range(words: &Dictionary, start: WordSlot, end: WordSlot) -> Self {
+    fn capture_range(words: &Dictionary<impl Instruments>, start: WordSlot, end: WordSlot) -> Self {
         if end.0 <= start.0 {
             return Self::default();
         }
@@ -477,37 +466,15 @@ impl PackedSuffix {
     }
 }
 
-/// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
-fn seed_joined_words<S>(
-    handed: &[Handover<S>],
-    base_prefix: Option<&FrozenDictionary>,
-) -> Dictionary
-where
-    S: Tables,
-{
-    match handed.first() {
-        Some(first) => {
-            let mut words = ryo_symbols::intern::service::seeded(&first.prefix);
-            for reserved_bytes in first.reserved_prefix.iter() {
-                let _id = words.reserve(reserved_bytes);
-            }
-            words
-        }
-        None => match base_prefix {
-            Some(prefix) => ryo_symbols::intern::service::seeded(prefix),
-            None => ryo_symbols::intern::service::seeded(&FrozenDictionary::default()),
-        },
-    }
-}
-
 /// Interns all distinct suffix words and paths across every worker handover in deterministic
 /// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
-fn intern_canonical_vocabulary<S>(
-    handed: &[Handover<S>],
-    joined: &mut JoinedHandovers<S>,
+fn intern_canonical_vocabulary<S, I>(
+    handed: &[Handover<S, I>],
+    joined: &mut JoinedHandovers<S, I>,
 ) -> Result<(), TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let total_words: usize = handed
         .iter()
@@ -536,51 +503,16 @@ where
     Ok(())
 }
 
-/// Extracts reserved prefix and suffix word spellings past `handover.prefix_count`, drops
-/// transfer-time dictionaries and lookup maps immediately, and marks the handover finalized.
-/// Idempotent when `handover` is already finalized.
-fn freeze_suffix<S>(handover: &mut Handover<S>)
-where
-    S: Tables,
-{
-    if handover.finalized == FinalizeState::Finalized {
-        return;
-    }
-    let frozen_count = WordSlot(u64::from(handover.prefix.count()));
-    let total_words = WordSlot(u64::from(handover.words.count()));
-    handover.reserved_prefix =
-        PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
-    handover.finalized_suffix =
-        PackedSuffix::capture_range(&handover.words, handover.prefix_count, total_words);
-    // Drop per-worker transfer dictionary, reverse path map, and reserved reason map immediately
-    // once finalized so idle worker handovers do not retain hash tables until coordinator join.
-    handover.words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    handover.path_ids = FxHashMap::default();
-    handover.reserved_reasons = FxHashMap::default();
-    handover.paths.shrink_to_fit();
-    handover.records.shrink_to_fit();
-    handover.finalized = FinalizeState::Finalized;
-}
-
-/// Ensures `handover` has a finalized suffix even if a caller omitted an explicit `receive` call.
-fn ensure_suffix<S>(handover: &mut Handover<S>)
-where
-    S: Tables,
-{
-    if handover.finalized == FinalizeState::Open {
-        freeze_suffix(handover);
-    }
-}
-
 /// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
-fn fill_worker_maps<S>(
-    handover: &Handover<S>,
-    joined: &JoinedHandovers<S>,
+fn fill_worker_maps<S, I>(
+    handover: &Handover<S, I>,
+    joined: &JoinedHandovers<S, I>,
     wmap: &mut Vec<Half>,
     fmap: &mut Vec<Half>,
 ) -> Result<(), TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let prefix = handover.prefix_count.0;
     let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
@@ -615,13 +547,14 @@ where
 
 /// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
 /// blocks immediately as its records are renumbered and folded into `joined`.
-fn consume_renumbered_handovers<S>(
-    handed: Handovers<S>,
+fn consume_renumbered_handovers<S, I>(
+    handed: Handovers<S, I>,
     store: &mut S,
-    joined: &mut JoinedHandovers<S>,
+    joined: &mut JoinedHandovers<S, I>,
 ) -> Result<BlockCount, TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
     let (mut total_blocks, mut total_frontiers, mut total_dispatched) = (0_usize, 0_usize, 0_usize);
@@ -718,27 +651,88 @@ where
 
 /// Sub-service owning instrumentation for handover suffix finalization and coordinator join.
 #[derive(Clone, Debug)]
-pub(crate) struct CarryService<I> {
+pub(crate) struct CarryService<I, D> {
+    /// Creates coordinator dictionaries using the worker kit.
+    dictionaries: D,
     /// Measuring adapter for `cross_file.receive` and `cross_file.carry.join`.
     instruments: I,
 }
 
-impl<I> CarryService<I>
-where
-    I: Instruments,
-{
+impl<I: Instruments, D: ryo_symbols::Dictionaries<Instruments = I>> CarryService<I, D> {
     /// Constructs a carry service instrumented with `instruments`.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: I, dictionaries: D) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+        }
     }
 
+    /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
+    fn seed_joined_words<S>(
+        &self,
+        handed: &[Handover<S, I>],
+        base_prefix: Option<&FrozenDictionary>,
+    ) -> Dictionary<I>
+    where
+        S: Tables,
+    {
+        match handed.first() {
+            Some(first) => {
+                let mut words = self.dictionaries.seeded(&first.prefix);
+                for reserved_bytes in first.reserved_prefix.iter() {
+                    let _id = words.reserve(reserved_bytes);
+                }
+                words
+            }
+            None => match base_prefix {
+                Some(prefix) => self.dictionaries.seeded(prefix),
+                None => self.dictionaries.seeded(&FrozenDictionary::default()),
+            },
+        }
+    }
+
+    /// Extracts reserved prefix and suffix word spellings past `handover.prefix_count`, drops
+    /// transfer-time dictionaries and lookup maps immediately, and marks the handover finalized.
+    /// Idempotent when `handover` is already finalized.
+    fn freeze_suffix<S>(&self, handover: &mut Handover<S, I>)
+    where
+        S: Tables,
+    {
+        if handover.finalized == FinalizeState::Finalized {
+            return;
+        }
+        let frozen_count = WordSlot(u64::from(handover.prefix.count()));
+        let total_words = WordSlot(u64::from(handover.words.count()));
+        handover.reserved_prefix =
+            PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
+        handover.finalized_suffix =
+            PackedSuffix::capture_range(&handover.words, handover.prefix_count, total_words);
+        // Drop per-worker transfer dictionary, reverse path map, and reserved reason map immediately
+        // once finalized so idle worker handovers do not retain hash tables until coordinator join.
+        handover.words = self.dictionaries.layer(&FrozenDictionary::default());
+        handover.path_ids = FxHashMap::default();
+        handover.reserved_reasons = FxHashMap::default();
+        handover.paths.shrink_to_fit();
+        handover.records.shrink_to_fit();
+        handover.finalized = FinalizeState::Finalized;
+    }
+
+    /// Ensures `handover` has a finalized suffix even if a caller omitted an explicit `receive` call.
+    fn ensure_suffix<S>(&self, handover: &mut Handover<S, I>)
+    where
+        S: Tables,
+    {
+        if handover.finalized == FinalizeState::Open {
+            self.freeze_suffix(handover);
+        }
+    }
     /// Finalizes one shard's transfer-world suffix once after all file sinks have dropped.
-    pub(crate) fn finalize_handover<S>(&self, handover: &mut Handover<S>)
+    pub(crate) fn finalize_handover<S>(&self, handover: &mut Handover<S, I>)
     where
         S: Tables,
     {
         let start = self.instruments.enter(CrossFilePoint::Receive.into());
-        freeze_suffix(handover);
+        self.freeze_suffix(handover);
         let blocks_in: u64 = handover
             .records
             .iter()
@@ -760,19 +754,20 @@ where
     /// Returns [`TableError::TooManyRows`] if combined distinct paths exceed `u32::MAX`.
     pub(crate) fn join_handovers<S>(
         &self,
-        mut handed: Handovers<S>,
+        mut handed: Handovers<S, I>,
         base_prefix: Option<&FrozenDictionary>,
         store: &mut S,
-    ) -> Result<JoinedHandovers<S>, TableError>
+    ) -> Result<JoinedHandovers<S, I>, TableError>
     where
         S: Tables,
     {
         let start = self.instruments.enter(CrossFilePoint::CarryJoin.into());
         for handover in &mut handed.0 {
-            ensure_suffix(handover);
+            self.ensure_suffix(handover);
         }
 
-        let mut joined = JoinedHandovers::with_words(seed_joined_words(&handed.0, base_prefix));
+        let mut joined =
+            JoinedHandovers::with_words(self.seed_joined_words(&handed.0, base_prefix));
 
         if let Err(err) = intern_canonical_vocabulary(&handed.0, &mut joined) {
             self.instruments.leave(start, &[]);

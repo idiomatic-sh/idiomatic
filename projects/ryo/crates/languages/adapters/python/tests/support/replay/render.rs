@@ -1,8 +1,8 @@
 //! Verify one public render request using the linked Python walk.
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileTree, LanguageConnection, LanguageNaming, Lookup as _,
-    NoteRequest, Offset, Position, RenderContext, RenderOutcome, RenderRequest, SourcePath,
-    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, Lookup as _, NoteRequest, Offset, Position,
+    RenderContext, RenderOutcome, RenderRequest, SourcePath, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -13,7 +13,10 @@ pub(super) struct Receiver;
 
 impl ReplayCase<RecordingKit> for Receiver {
     const OPERATION: OperationId = OperationId::new("render.receiver");
-    type Prepared = (LanguageConnection, Vec<u8>);
+    type Prepared = (
+        crate::support::contract::FixtureLanguage<ryo_replay::ComponentKit>,
+        Vec<u8>,
+    );
     type Expected = String;
     type Output<'a> = Result<String, ReplayError>;
 
@@ -21,7 +24,7 @@ impl ReplayCase<RecordingKit> for Receiver {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let language = ryo_python::linked(
+        let language = crate::support::contract::FixtureLanguage::linked(
             kit.at_point("ryo_python::domain::rendering::service::RenderingService.render"),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -51,7 +54,7 @@ impl ReplayCase<RecordingKit> for Receiver {
             .open()
             .visit(
                 request,
-                &mut FileTree::default(),
+                &mut language.tree(),
                 &mut Symbols::default(),
                 &mut |file, _| {
                     // The tuple occupies bytes 9..29, excluding the assignment and newline.

@@ -1,7 +1,7 @@
 //! Reading a source with the language's own walk, for tests of relation items.
 
 use crate::fixtures::contracts::walk;
-use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     AbsenceCause, CatalogMembership, Count, FactAnswer, FillItem, RelationsItem, SourcePath,
@@ -20,8 +20,7 @@ where
     let relation = <Item::Relation as RelationsItem>::relation();
     let instance = walk();
     let count = Count::from(<Item::Relation as RelationsItem>::columns().len());
-    match fill_with(
-        &instance,
+    match FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
         SourcePath::from(SHOWN),
         SyntaxSource(source.as_bytes()),
         relation,

@@ -3,6 +3,7 @@ use super::item::{WorkQueue, WorklistArguments, run, shape};
 use crate::cases::check;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorFault, StepInputs};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _, TextLookup};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -142,7 +143,8 @@ fn domain_physical_plan_collections_kernels_queued_walk_item_test_succeeds() {
 
 #[test]
 fn canonical_text_state_joins_with_its_original_name() {
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let least = u64::from(u32::from(dict.intern(b"least".as_slice().into())));
     let made = dict.intern(b"made".as_slice().into());
     let TextLookup::Found(name) = dict.find(dict.text(made)) else {

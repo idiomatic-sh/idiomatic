@@ -98,7 +98,7 @@ fn generated(count: usize) -> String {
 }
 
 /// Returns all non-tree catalog relations answered by `linked` paired with their prebuilt full-column demands.
-fn answered_demands(linked: &LanguageConnection) -> (Vec<Relation>, Vec<Demand>) {
+fn answered_demands(linked: &LanguageConnection<QuietKit>) -> (Vec<Relation>, Vec<Demand>) {
     let walk = linked.walk();
     let relations: Vec<Relation> = CatalogService
         .all()
@@ -136,11 +136,11 @@ fn read<R>(
     workload: &BenchWorkload<'_>,
     path: &str,
     text: &str,
-    tree: &mut FileTree,
+    tree: &mut FileTree<QuietKit>,
     symbols: &mut Symbols,
     out: &mut BenchSink,
 ) where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader<Instruments = QuietKit> + ?Sized,
 {
     let walk_req = WalkRequest {
         path: SourcePath::from(path),
@@ -188,7 +188,7 @@ fn timed(text: &str) -> std::time::Duration {
     };
     let mut reader = linked.walk().open();
     let (mut tree, mut symbols, mut out) = (
-        FileTree::default(),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         Symbols::default(),
         BenchSink::default(),
     );
@@ -241,7 +241,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     };
     let mut reader = linked.walk().open();
     let (mut tree, mut symbols, mut out) = (
-        FileTree::default(),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         Symbols::default(),
         BenchSink::default(),
     );
@@ -352,7 +352,7 @@ fn corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
     };
     let mut reader = linked.walk().open();
     let (mut tree, mut symbols, mut out) = (
-        FileTree::default(),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         Symbols::default(),
         BenchSink::default(),
     );

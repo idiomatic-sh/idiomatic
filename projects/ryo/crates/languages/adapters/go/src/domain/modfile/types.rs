@@ -40,7 +40,7 @@ pub(super) enum Opened {
 
 /// The walk's file tree writer, written through `Output`: every element with no field; the fields are given to the tree when it is
 /// written, by `classify_written_fields`, which reads each element's role from the finished siblings.
-pub(crate) struct GoTreeWriter<'b, 'w> {
+pub(crate) struct GoTreeWriter<'b, 'w, I> {
     /// What it is written through.
-    pub builder: &'b mut FileTreeWriter<'w>,
+    pub builder: &'b mut FileTreeWriter<'w, I>,
 }

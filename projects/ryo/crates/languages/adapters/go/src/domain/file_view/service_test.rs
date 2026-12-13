@@ -4,7 +4,7 @@ use super::interface::FileView as _;
 use super::service::FileViewService;
 use super::types::GoFillScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{FrozenDictionary, Intern as _, TextBytes, layer};
+use ryo_language::{FrozenDictionary, Intern as _, TextBytes};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -28,7 +28,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::WordsReuse => {
             let base = FrozenDictionary::default();
-            let mut dictionary = layer(&base);
+            let mut dictionary = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &base,
+            );
             let mut scratch = GoFillScratch::default();
             let words = FileViewService.words(&mut dictionary, &mut scratch);
             let first = words

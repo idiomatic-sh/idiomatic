@@ -11,7 +11,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real `pulldown_cmark` adapter.
 #[must_use = "builds the concrete Markdown walk for crate unit tests"]
-pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit> {
+pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>, QuietKit> {
     MarkdownWalk {
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
