@@ -1,10 +1,9 @@
 //! Tests for `GoNamesService`.
 
 use super::interface::GoNames as _;
-use super::service::GoNamesService;
 use super::types::Unresolved;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{NameText, Symbols};
+use ryo_language::{NameText, SymbolTable as _, Symbols};
 
 type Input = Unresolved;
 type Value = bool;
@@ -27,10 +26,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(reason: Input) -> Value {
     let mut symbols = Symbols::default();
-    let first = GoNamesService.named_symbol(&mut symbols, NameText::from("example.com/app"));
-    let second = GoNamesService.named_symbol(&mut symbols, NameText::from("example.com/app"));
-    let unknown_a = GoNamesService.unknown(reason);
-    let unknown_b = GoNamesService.unknown(Unresolved::Unnamed);
+    let first = ryo_language::SymbolTableService.intern_derived(
+        &mut symbols,
+        ryo_language::ByteSlice::from(&[][..]),
+        NameText::from("example.com/app"),
+    );
+    let second = ryo_language::SymbolTableService.intern_derived(
+        &mut symbols,
+        ryo_language::ByteSlice::from(&[][..]),
+        NameText::from("example.com/app"),
+    );
+    let unknown_a = crate::fixtures::contracts::readers().names.unknown(reason);
+    let unknown_b = crate::fixtures::contracts::readers()
+        .names
+        .unknown(Unresolved::Unnamed);
     first == second && unknown_a != unknown_b
 }
 

@@ -5,13 +5,12 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modules::interface::Modules as _;
-use crate::domain::modules::service::ModulesService;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of, written};
+use crate::domain::relations::interface::ReadViewsNamesModules;
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     Entry, Flag, Integer, NO_SYMBOL, NameText, RelationsItem, TreeRead as _, ValueKind,
@@ -21,35 +20,35 @@ use ryo_language::{
 pub(crate) struct EntryItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, file('f, GoFile<'f, I>) |file, words, rows| {
+    EntryItem<I> => Entry, file('f, GoFile<'f, I>) readers(readers: ReadViewsNamesModules) |file, words, rows| {
         /// One row of the relation.
         type Row = <Entry as RelationsItem>::Row;
         let tree = file.tree;
-        let words = FileViewService.words(words, file.scratch);
+        let words = readers.views().words(words, file.scratch);
         for &at in tree.table.ids_of_kind(kind_bits(Kind::Extra(Extra::ModLine))) {
-            let Some(line) = ModulesService.required_at(&tree, at) else { continue };
-            let key = GoNamesService.named(
+            let Some(line) = readers.modules().required_at(&tree, at) else { continue };
+            let key = readers.names().named(
                 &words,
-                NameText::from(ModulesService.word_text(&tree, line.path).0.as_ref()),
+                NameText::from(readers.modules().word_text(&tree, line.path).0.as_ref()),
             );
             let version = line.version.map_or(NO_SYMBOL, |ver| {
-                GoNamesService.named(
+                readers.names().named(
                     &words,
-                    NameText::from(ModulesService.word_text(&tree, ver).0.as_ref()),
+                    NameText::from(readers.modules().word_text(&tree, ver).0.as_ref()),
                 )
             });
             let spelled = line.version.map_or(NO_SYMBOL, |ver| {
-                GoNamesService.named(&words, NameText::from(written(&tree, ver).0))
+                readers.names().named(&words, NameText::from(tree.written(ver).0))
             });
             rows.write(Row {
                 decoded: version,
                 key,
                 kind: ValueKind::String,
-                occurrence: node_cell(&tree, line.path),
+                occurrence: readers.views().node_id(tree.file,line.path),
                 ordinal: line.ordinal,
-                owner: node_cell(&tree, line.owner),
+                owner: readers.views().node_id(tree.file,line.owner),
                 file: tree.file,
-                span: span_of(&tree, line.path),
+                span: tree.span_of(line.path),
                 text: spelled,
                 boolean: Flag::Lowered,
                 integer: Integer::from(0),

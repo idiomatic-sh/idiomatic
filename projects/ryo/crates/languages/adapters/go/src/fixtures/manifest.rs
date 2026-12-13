@@ -1,7 +1,7 @@
 //! Compare a single requested manifest relation with the independently authored project examples.
 use super::projects::{Reading, Show, WITH_A_BROKEN_MANIFEST, read_requested};
 use crate::cases::{Case, Expect, Word};
-use crate::domain::links::types::Linked;
+use crate::domain::manifests::types::ProjectData;
 use ryo_language::{CatalogMembership, ManifestItem, Relation, RelationsItem};
 
 type Repository = &'static [(&'static str, &'static str)];
@@ -12,7 +12,7 @@ pub(crate) fn check<Item>(
     relation: Relation,
     cases: &[Case<Repository, Reading, ()>],
 ) where
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectData>,
     CatalogMembership: From<[Item::Relation; 0]>,
     <Item::Relation as RelationsItem>::Row: Show,
 {

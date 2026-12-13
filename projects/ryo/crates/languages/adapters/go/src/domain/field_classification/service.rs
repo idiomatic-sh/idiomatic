@@ -7,7 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::roles::{interface::WriteFields, types::AstField};
 use crate::domain::siblings::interface::Siblings;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
-use crate::domain::syntax::service::{is_root, is_token, kind, parent};
+use crate::domain::syntax::interface::ReadSyntax as _;
+
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileId, FileTreeWriter, Position};
@@ -46,7 +47,7 @@ fn is(
     at: Position,
     wanted: Node,
 ) -> Holding {
-    if kind(tree, at) == Kind::Node(wanted) {
+    if tree.kind(at) == Kind::Node(wanted) {
         Holding::Holds
     } else {
         Holding::Fails
@@ -192,7 +193,7 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
             return AstField::TypeParams;
         }
         let unbracketed = |each: &Position| {
-            kind(tree, *each) == Kind::Node(Node::FieldList)
+            tree.kind(*each) == Kind::Node(Node::FieldList)
                 && self.siblings.opening(tree, *each) != Some(Token::Lbrack)
         };
         let lists = self
@@ -204,7 +205,7 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
         let receivers = self
             .siblings
             .siblings(tree, at)
-            .take_while(|each| named && kind(tree, *each) != Kind::Node(Node::Ident))
+            .take_while(|each| named && tree.kind(*each) != Kind::Node(Node::Ident))
             .filter(unbracketed)
             .count();
         if lists <= receivers {
@@ -223,9 +224,9 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
         let tagged = self
             .siblings
             .siblings(tree, at)
-            .filter(|each| is_token(tree, *each) == Leaf::Node)
+            .filter(|each| tree.is_token(*each) == Leaf::Node)
             .last()
-            .is_some_and(|each| kind(tree, each) == Kind::Node(Node::BasicLit))
+            .is_some_and(|each| tree.kind(each) == Kind::Node(Node::BasicLit))
             && usize::from(self.siblings.among(tree, at, WantedSibling::Node)) > 1;
         match (usize::from(self.siblings.nodes_after(tree, at)), tagged) {
             (0, true) => AstField::Tag,
@@ -294,9 +295,9 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
             .skip_while(|each| *each != at)
             .skip(1)
             .find(|each| {
-                is_token(tree, *each) == Leaf::Node || kind(tree, *each) == Kind::Token(Token::Else)
+                tree.is_token(*each) == Leaf::Node || tree.kind(*each) == Kind::Token(Token::Else)
             })
-            .is_none_or(|each| kind(tree, each) == Kind::Token(Token::Else));
+            .is_none_or(|each| tree.kind(each) == Kind::Token(Token::Else));
         if body {
             AstField::Body
         } else {
@@ -476,13 +477,13 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields> FieldClassificat
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> AstField {
-        if is_root(tree, at) == Rootness::Root {
+        if tree.is_root(at) == Rootness::Root {
             return AstField::None;
         }
-        let Kind::Node(holder) = kind(tree, parent(tree, at)) else {
+        let Kind::Node(holder) = tree.kind(tree.parent(at)) else {
             return AstField::None;
         };
-        match kind(tree, at) {
+        match tree.kind(at) {
             Kind::Token(Token::Comment) | Kind::Extra(_) => AstField::None,
             Kind::Token(spelled) => self.token_role(tree, at, holder, spelled),
             Kind::Node(_) => self.node_role(tree, at, holder),

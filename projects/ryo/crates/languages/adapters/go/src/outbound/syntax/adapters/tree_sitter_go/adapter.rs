@@ -68,7 +68,7 @@ fn link_of(at: Index) -> Option<NodeLink> {
 /// # Errors
 ///
 /// What the library says when the grammar and the library disagree on their versions.
-pub(super) fn parser() -> Result<Parser, tree_sitter::LanguageError> {
+fn parser() -> Result<Parser, tree_sitter::LanguageError> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_go::LANGUAGE.into())?;
     Ok(parser)
@@ -161,15 +161,14 @@ fn records<'a>(
 
 /// The library's tree of a file as plain data in the words of Go, and what the library says of it, in the order it meets the nodes.
 #[cfg(test)]
-pub(super) fn concrete<'t>(
-    tree: &tree_sitter::Tree,
-    text: GoText<'t>,
-    reports: &mut Vec<Report>,
-) -> crate::domain::grammar::types::Concrete<'t> {
+pub(super) fn concrete(text: GoText<'_>) -> Option<crate::domain::grammar::types::Concrete<'_>> {
+    let tree = parser().ok()?.parse(text.0, None)?;
     let mut nodes = Vec::new();
     let mut open = Vec::new();
-    crate::domain::grammar::service::GrammarService::new(crate::fixtures::contract::QuietKit)
-        .assemble(text, &mut nodes, records(tree, &mut open, reports))
+    Some(
+        crate::domain::grammar::service::GrammarService::new(crate::fixtures::contract::QuietKit)
+            .assemble(text, &mut nodes, records(&tree, &mut open, &mut Vec::new())),
+    )
 }
 
 /// Writes the text between two tokens: white space, or text the library could not read, as the tokens it is made of.

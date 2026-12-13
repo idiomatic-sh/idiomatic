@@ -11,10 +11,3 @@ pub(crate) struct Operator {
     /// Which operator it is.
     pub token: Token,
 }
-
-/// A worker-bound projection of assignment statements.
-#[derive(Debug)]
-pub(crate) struct StatementWriter<'i, I> {
-    /// Instruments supplied by the enclosing definition stream.
-    pub(crate) instruments: &'i I,
-}

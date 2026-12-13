@@ -1,7 +1,6 @@
 //! Tests for `DefinitionsService`.
 
 use super::interface::Definitions as _;
-use super::service::DefinitionsService;
 use super::types::DeclarationShape;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -53,7 +52,8 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
-    DefinitionsService::new(&crate::fixtures::contract::QuietKit)
+    crate::fixtures::contracts::readers()
+        .definitions
         .shape(&tree, Position::from(0_u32))
 }
 

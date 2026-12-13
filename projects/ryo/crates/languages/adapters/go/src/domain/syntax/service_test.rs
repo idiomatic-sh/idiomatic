@@ -1,11 +1,12 @@
 //! The `syntax` service's cases.
 
-use super::service::{before, is_root, kind, kind_bits, kind_name, kind_of, kinds};
+use super::service::{kind_bits, kind_name, kind_of, kinds};
 use super::types::{Kind, Rootness, SiblingOrder};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
@@ -183,9 +184,9 @@ fn subject(question: Input) -> Value {
             let root = Position::from(0_u32);
             let first = Position::from(1_u32);
             let second = Position::from(2_u32);
-            let ok = kind(&tree, root) == Kind::Node(Node::File)
-                && is_root(&tree, root) == Rootness::Root
-                && before(&tree, first, second) == SiblingOrder::Before;
+            let ok = tree.kind(root) == Kind::Node(Node::File)
+                && tree.is_root(root) == Rootness::Root
+                && tree.before(first, second) == SiblingOrder::Before;
             ok.to_string()
         }
     };

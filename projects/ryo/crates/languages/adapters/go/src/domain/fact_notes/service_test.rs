@@ -50,7 +50,7 @@ fn subject((): Input) -> Result<Value, Failure> {
     };
     let note = FactNotesService::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::go_names::service::GoNamesService,
+        crate::fixtures::contracts::readers().names,
     )
     .noted(&tree);
     let first = note

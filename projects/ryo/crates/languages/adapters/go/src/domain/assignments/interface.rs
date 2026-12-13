@@ -6,13 +6,6 @@ use ryo_language::Position;
 
 /// Operations for reading the operator and left/right sides of Go assignment and range statements.
 pub(crate) trait Assignments {
-    /// Stream of direct string assignments in this file.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteStatements;
-    /// Borrow the worker's kit for the file's assignment statements.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Returns the assignment operator token and its position, if present.
     fn operator(
         &self,
@@ -31,10 +24,6 @@ pub(crate) trait Assignments {
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
-}
-
-/// The statement part of the assignments relation.
-pub(crate) trait WriteStatements {
     /// Zip each assignment's targets with its right-hand values, retaining direct strings.
     fn statement_rows(
         &self,

@@ -2,41 +2,57 @@
 
 use super::constants::{BLANK, DOT};
 use super::interface::GoNames;
-use super::types::NameWriter;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
-use crate::domain::literals::interface::{DecodeStrings as _, Literals as _};
-use crate::domain::literals::service::LiteralsService;
+use crate::domain::literals::interface::Literals;
 use crate::domain::literals::types::{StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::syntax::service::{
-    child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
-    token, word, written,
-};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+use crate::domain::scopes::interface::Scopes;
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::interface::ReadWords as _;
+
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, LINE_COMMENT};
 use crate::domain::tokens::types::Token;
 use ryo_language::Integer;
 use ryo_language::TreeRead as _;
-use ryo_language::{
-    ByteSlice, Flag, NO_SYMBOL, NameText, Position, Symbol, SymbolTable as _, SymbolTableService,
-    Symbols, Terms as _, TermsService, UnknownReason,
-};
+use ryo_language::{Flag, NO_SYMBOL, NameText, Position, Symbol, UnknownReason};
 
-/// Stateless service implementing `GoNames`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GoNamesService;
+/// Name and literal operations for Go.
+#[derive(Clone, Debug)]
+pub(crate) struct GoNamesService<I, S, L, T> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected scopes for this provider.
+    scopes: S,
+    /// Selected literals for this provider.
+    literals: L,
+    /// Selected terms for this provider.
+    terms: T,
+}
+
+impl<I: ryo_language::Instruments, S: Scopes, L: Literals, T: ryo_language::Terms>
+    GoNamesService<I, S, L, T>
+{
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, scopes: S, literals: L, terms: T) -> Self {
+        Self {
+            instruments,
+            scopes,
+            literals,
+            terms,
+        }
+    }
+}
 
 /// The node an expression is a selection or an instantiation of: its operand.
 fn operand(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     at: Position,
 ) -> Option<Position> {
-    nodes(tree, at).next()
+    tree.nodes(at).next()
 }
 
 /// The identifier a selection selects: its last node.
@@ -44,9 +60,9 @@ fn selected(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     at: Position,
 ) -> Option<Position> {
-    nodes(tree, at)
+    tree.nodes(at)
         .last()
-        .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+        .filter(|each| tree.kind(*each) == Kind::Node(Node::Ident))
 }
 
 /// The first token among the children of the element at `of`.
@@ -54,7 +70,8 @@ fn first_token(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     of: Position,
 ) -> Option<Position> {
-    children(tree, of).find(|each| is_token(tree, *each) == Leaf::Token)
+    tree.children(of)
+        .find(|each| tree.is_token(*each) == Leaf::Token)
 }
 
 /// Adds the dotted name the expression at `at` writes to the reusable buffer.
@@ -63,10 +80,10 @@ fn push_dotted(
     name: &mut DottedBuffer,
     at: Position,
 ) {
-    match kind(tree, at) {
+    match tree.kind(at) {
         Kind::Node(Node::Ident) => {
             if let Some(tok) = first_token(tree, at) {
-                name.0.push_str(written(tree, tok).0);
+                name.0.push_str(tree.written(tok).0);
             }
         }
         Kind::Node(Node::SelectorExpr) => {
@@ -91,17 +108,17 @@ fn push_dotted(
 fn base(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Option<Position> {
     let mut at = at;
     while matches!(
-        kind(tree, at),
+        tree.kind(at),
         Kind::Node(Node::StarExpr | Node::ParenExpr | Node::IndexExpr | Node::IndexListExpr)
     ) {
-        at = nodes(tree, at).next()?;
+        at = tree.nodes(at).next()?;
     }
     Some(at)
 }
 
 /// Whether nothing but blank space is written before the element at `at` on its line.
 fn placement(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Placement {
-    let start = usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX);
+    let start = usize::try_from(u32::from(tree.start_at(at))).unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
     let before = source.get(..start).unwrap_or_default();
     let line = before
@@ -123,8 +140,8 @@ fn adjacency(
     last: Position,
     next: Position,
 ) -> NameAdjacency {
-    let from = usize::try_from(u32::from(end_at(tree, last))).unwrap_or(usize::MAX);
-    let to = usize::try_from(u32::from(start_at(tree, next))).unwrap_or(usize::MAX);
+    let from = usize::try_from(u32::from(tree.end_at(last))).unwrap_or(usize::MAX);
+    let to = usize::try_from(u32::from(tree.start_at(next))).unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
     let gap = source.get(from..to).unwrap_or_default();
     if gap.iter().all(u8::is_ascii_whitespace) && gap.split(|byte| *byte == b'\n').count() == 2 {
@@ -134,17 +151,18 @@ fn adjacency(
     }
 }
 
-impl GoNames for GoNamesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = NameWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NameWriter { instruments }
-    }
-
-    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-        SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), text)
+impl<I: ryo_language::Instruments, S: Scopes, L: Literals, T: ryo_language::Terms> GoNames
+    for GoNamesService<I, S, L, T>
+{
+    fn decoded_at<'f>(
+        &self,
+        tree: &WalkedTree<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<crate::domain::literals::types::Unquoted<'f>> {
+        if tree.kind(at) != Kind::Token(Token::String) {
+            return None;
+        }
+        self.literals.unquoted(Written(tree.written(at).0))
     }
 
     fn unknown(&self, reason: Unresolved) -> Symbol {
@@ -156,7 +174,7 @@ impl GoNames for GoNamesService {
             Unresolved::Unnamed => 36_u8,
             Unresolved::AmbiguousKey => 37_u8,
         };
-        TermsService.unknown_symbol(UnknownReason::from(code))
+        self.terms.unknown_symbol(UnknownReason::from(code))
     }
 
     fn dottedness(
@@ -166,7 +184,7 @@ impl GoNames for GoNamesService {
     ) -> Dottedness {
         let mut at = at;
         loop {
-            match kind(tree, at) {
+            match tree.kind(at) {
                 Kind::Node(Node::Ident) => return Dottedness::Dotted,
                 Kind::Node(Node::SelectorExpr) if selected(tree, at).is_some() => {
                     match operand(tree, at) {
@@ -192,13 +210,13 @@ impl GoNames for GoNamesService {
         if self.dottedness(tree, at) == Dottedness::Other {
             return None;
         }
-        if kind(tree, at) == Kind::Node(Node::Ident) {
-            return first_token_text(tree, symbols, at);
+        if tree.kind(at) == Kind::Node(Node::Ident) {
+            return tree.first_token_text(symbols, at);
         }
         let mut name = symbols.dotted.borrow_mut();
         name.0.clear();
         push_dotted(tree, &mut name, at);
-        Some(word(symbols, NameText::from(name.0.as_str())))
+        Some(symbols.word(NameText::from(name.0.as_str())))
     }
 
     fn string_token(
@@ -206,7 +224,7 @@ impl GoNames for GoNamesService {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Position> {
-        child(tree, at, Kind::Token(Token::String))
+        tree.child(at, Kind::Token(Token::String))
     }
 
     fn string_or_unknown(
@@ -216,7 +234,7 @@ impl GoNames for GoNamesService {
     ) -> Symbol {
         decoded.map_or_else(
             || self.unknown(Unresolved::NotText),
-            |decoded| word(symbols, NameText::from(decoded.0.as_ref())),
+            |decoded| symbols.word(NameText::from(decoded.0.as_ref())),
         )
     }
 
@@ -225,7 +243,7 @@ impl GoNames for GoNamesService {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Flag {
-        if kind(tree, parent(tree, at)) == Kind::Node(Node::ImportSpec) {
+        if tree.kind(tree.parent(at)) == Kind::Node(Node::ImportSpec) {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -238,14 +256,14 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let mut written_nodes = nodes(tree, at);
+        let mut written_nodes = tree.nodes(at);
         let (first, second) = (written_nodes.next(), written_nodes.next());
         match (first, second) {
             (Some(alias), Some(_)) => {
-                if child(tree, alias, Kind::Token(Token::Period)).is_some() {
+                if tree.child(alias, Kind::Token(Token::Period)).is_some() {
                     self.unknown(Unresolved::DotImport)
                 } else {
-                    first_token_text(tree, symbols, alias)
+                    tree.first_token_text(symbols, alias)
                         .unwrap_or_else(|| self.unknown(Unresolved::DeclaredByPackage))
                 }
             }
@@ -259,10 +277,10 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
-        let path = nodes(tree, at).last()?;
+        let path = tree.nodes(at).last()?;
         let decoded = self
             .string_token(tree, path)
-            .and_then(|tok| decoded_at(tree, tok));
+            .and_then(|tok| self.decoded_at(tree, tok));
         Some(self.string_or_unknown(symbols, decoded))
     }
 
@@ -272,8 +290,8 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         ident: Position,
     ) -> Option<Symbol> {
-        (kind(tree, ident) == Kind::Node(Node::Ident))
-            .then(|| first_token_text(tree, symbols, ident))
+        (tree.kind(ident) == Kind::Node(Node::Ident))
+            .then(|| tree.first_token_text(symbols, ident))
             .flatten()
     }
 
@@ -282,7 +300,7 @@ impl GoNames for GoNamesService {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         ident: Position,
     ) -> Blankness {
-        if written(tree, ident).0 == BLANK {
+        if tree.written(ident).0 == BLANK {
             Blankness::Blank
         } else {
             Blankness::Named
@@ -296,8 +314,8 @@ impl GoNames for GoNamesService {
         at: Position,
     ) -> Option<Symbol> {
         let at = base(tree, at)?;
-        if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
-            let each = nodes(tree, at).last()?;
+        if tree.kind(at) == Kind::Node(Node::SelectorExpr) {
+            let each = tree.nodes(at).last()?;
             self.name_of(tree, symbols, each)
         } else {
             self.name_of(tree, symbols, at)
@@ -320,7 +338,7 @@ impl GoNames for GoNamesService {
         callee: Position,
     ) -> Callee {
         if matches!(
-            kind(tree, callee),
+            tree.kind(callee),
             Kind::Node(
                 Node::ArrayType
                     | Node::MapType
@@ -344,13 +362,13 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let text = written(tree, at).0;
+        let text = tree.written(at).0;
         let inner = text.strip_prefix(LINE_COMMENT).unwrap_or_else(|| {
             text.strip_prefix(BLOCK_COMMENT_OPEN).map_or(text, |rest| {
                 rest.strip_suffix(BLOCK_COMMENT_CLOSE).unwrap_or(rest)
             })
         });
-        word(symbols, NameText::from(inner))
+        symbols.word(NameText::from(inner))
     }
 
     fn documentation(
@@ -362,17 +380,18 @@ impl GoNames for GoNamesService {
             return Flag::Lowered;
         }
         let mut last = at;
-        for next in children(tree, parent(tree, at))
+        for next in tree
+            .children(tree.parent(at))
             .skip_while(|each| *each != at)
             .skip(1)
         {
-            if kind(tree, next) == Kind::Extra(Extra::Whitespace) {
+            if tree.kind(next) == Kind::Extra(Extra::Whitespace) {
                 continue;
             }
             if adjacency(tree, last, next) == NameAdjacency::Apart {
                 return Flag::Lowered;
             }
-            match kind(tree, next) {
+            match tree.kind(next) {
                 Kind::Token(Token::Comment) => last = next,
                 Kind::Node(
                     Node::FuncDecl
@@ -394,7 +413,7 @@ impl GoNames for GoNamesService {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         text: NameText<'_>,
     ) -> Symbol {
-        word(symbols, text)
+        symbols.word(text)
     }
 
     fn arguments_of<'a>(
@@ -402,7 +421,7 @@ impl GoNames for GoNamesService {
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        nodes(tree, call).skip(1)
+        tree.nodes(call).skip(1)
     }
 
     fn passed(
@@ -413,23 +432,21 @@ impl GoNames for GoNamesService {
     ) -> Symbol {
         let mut current = argument;
         loop {
-            match kind(tree, current) {
+            match tree.kind(current) {
                 Kind::Node(Node::Ident) => {
                     return self.name_of(tree, symbols, current).unwrap_or(NO_SYMBOL);
                 }
                 Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
-                Kind::Node(Node::UnaryExpr) if token(tree, current, Token::And).is_some() => {}
+                Kind::Node(Node::UnaryExpr) if tree.token(current, Token::And).is_some() => {}
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return NO_SYMBOL,
             }
-            match nodes(tree, current).next() {
+            match tree.nodes(current).next() {
                 Some(inner) => current = inner,
                 None => return NO_SYMBOL,
             }
         }
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'_, I> {
     fn static_import_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -447,16 +464,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::ImportSpec)))
         {
-            let Some(target) = GoNamesService.import_target(tree, words, at) else {
+            let Some(target) = self.import_target(tree, words, at) else {
                 continue;
             };
             rows.write(ryo_language::StaticImportRow {
-                occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
-                binding: GoNamesService.import_binding(tree, words, at),
+                occurrence: self.scopes.node_id(tree.file, at),
+                owner: self.scopes.owner(tree, at),
+                binding: self.import_binding(tree, words, at),
                 target,
                 file: tree.file,
-                span: span_of(tree, at),
+                span: tree.span_of(at),
             });
         }
         self.instruments.leave(start, &[]);
@@ -478,25 +495,25 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
         {
-            let Some(callee) = nodes(tree, at).next() else {
+            let Some(callee) = tree.nodes(at).next() else {
                 continue;
             };
-            let target = match GoNamesService.callee_of(tree, callee) {
+            let target = match self.callee_of(tree, callee) {
                 Callee::Named => {
-                    let Some(target) = GoNamesService.dotted(tree, words, callee) else {
+                    let Some(target) = self.dotted(tree, words, callee) else {
                         continue;
                     };
                     target
                 }
-                Callee::Dynamic => GoNamesService.unknown(Unresolved::DynamicCallee),
+                Callee::Dynamic => self.unknown(Unresolved::DynamicCallee),
                 Callee::Conversion => continue,
             };
             rows.write(ryo_language::StaticCallRow {
-                occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
+                occurrence: self.scopes.node_id(tree.file, at),
+                owner: self.scopes.owner(tree, at),
                 target,
                 file: tree.file,
-                span: span_of(tree, callee),
+                span: tree.span_of(callee),
             });
         }
         self.instruments.leave(start, &[]);
@@ -518,20 +535,20 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
         {
-            let Some(callee) = nodes(tree, at).next() else {
+            let Some(callee) = tree.nodes(at).next() else {
                 continue;
             };
-            if GoNamesService.callee_of(tree, callee) == Callee::Conversion {
+            if self.callee_of(tree, callee) == Callee::Conversion {
                 continue;
             }
-            for (position, argument) in GoNamesService.arguments_of(tree, at).enumerate() {
+            for (position, argument) in self.arguments_of(tree, at).enumerate() {
                 rows.write(ryo_language::CallArgumentRow {
-                    call: node_cell(tree, at),
+                    call: self.scopes.node_id(tree.file, at),
                     position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                    expression: node_cell(tree, argument),
-                    passes: GoNamesService.passed(tree, words, argument),
+                    expression: self.scopes.node_id(tree.file, argument),
+                    passes: self.passed(tree, words, argument),
                     file: tree.file,
-                    span: span_of(tree, argument),
+                    span: tree.span_of(argument),
                 });
             }
         }
@@ -555,24 +572,22 @@ impl<I: ryo_language::Instruments> super::interface::WriteNames for NameWriter<'
             .ids_of_kind(kind_bits(Kind::Node(Node::BasicLit)))
             .iter()
             .filter_map(|&at| {
-                let token = GoNamesService.string_token(tree, at)?;
+                let token = self.string_token(tree, at)?;
                 Some(StringOccurrence {
                     at,
-                    literal: Written(written(tree, token).0),
+                    literal: Written(tree.written(token).0),
                 })
             });
-        LiteralsService
-            .decoder(self.instruments)
-            .decode_strings(strings, |at, decoded| {
-                rows.write(ryo_language::StringLiteralRow {
-                    occurrence: node_cell(tree, at),
-                    owner: ScopesService.owner(tree, at),
-                    value: GoNamesService.string_or_unknown(words, decoded),
-                    file: tree.file,
-                    span: span_of(tree, at),
-                    import: GoNamesService.specifier(tree, at),
-                });
+        self.literals.decode_strings(strings, |at, decoded| {
+            rows.write(ryo_language::StringLiteralRow {
+                occurrence: self.scopes.node_id(tree.file, at),
+                owner: self.scopes.owner(tree, at),
+                value: self.string_or_unknown(words, decoded),
+                file: tree.file,
+                span: tree.span_of(at),
+                import: self.specifier(tree, at),
             });
+        });
         self.instruments.leave(start, &[]);
     }
 }

@@ -2,34 +2,51 @@
 
 use super::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
 use super::interface::Signatures;
-use super::types::SignatureWriter;
 use super::types::{Callable, Listing, Signature, SignatureParam};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::word;
-use crate::domain::syntax::service::{child, children, first_token_text, kind, nodes, parent};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::interface::ReadWords as _;
+
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 use ryo_language::TreeRead as _;
 use ryo_language::{Count, Integer, ParameterKind, Position};
 
-/// Stateless service implementing `Signatures`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SignaturesService;
+/// Provider-bound Signatures operations.
+#[derive(Clone, Debug)]
+pub(crate) struct SignaturesService<I, N, C> {
+    /// Node identifiers for relation rows.
+    cells: C,
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected names for this provider.
+    names: N,
+}
+
+impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N, C> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(cells: C, instruments: I, names: N) -> Self {
+        Self {
+            cells,
+            instruments,
+            names,
+        }
+    }
+}
 
 /// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
 fn bracketed(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     list: Position,
 ) -> Option<Position> {
-    children(tree, list)
+    tree.children(list)
         .next()
-        .filter(|first| kind(tree, *first) == Kind::Token(Token::Lbrack))
+        .filter(|first| tree.kind(*first) == Kind::Token(Token::Lbrack))
 }
 
 /// The parts of the function type at `function_type`.
@@ -37,16 +54,18 @@ fn of_type(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     function_type: Position,
 ) -> Signature {
-    let named = nodes(tree, function_type).any(|each| kind(tree, each) == Kind::Node(Node::Ident));
+    let named = tree
+        .nodes(function_type)
+        .any(|each| tree.kind(each) == Kind::Node(Node::Ident));
     let mut found = Signature::default();
     let mut passed = false;
-    for each in nodes(tree, function_type) {
-        if kind(tree, each) == Kind::Node(Node::Ident) {
+    for each in tree.nodes(function_type) {
+        if tree.kind(each) == Kind::Node(Node::Ident) {
             found.name = Some(each);
             passed = true;
             continue;
         }
-        if kind(tree, each) == Kind::Node(Node::FieldList) {
+        if tree.kind(each) == Kind::Node(Node::FieldList) {
             if named && !passed {
                 found.receiver = Some(each);
             } else if bracketed(tree, each).is_some() {
@@ -63,7 +82,7 @@ fn of_type(
 
 /// How many nodes a field holds: all its names, and then their type.
 fn held(tree: &WalkedTree<'_, impl ryo_language::Instruments>, field: Position) -> Count {
-    Count::from(nodes(tree, field).count())
+    Count::from(tree.nodes(field).count())
 }
 
 /// How many names a field declares: all its nodes but the last, unless it has only one, which is a type.
@@ -81,27 +100,22 @@ fn place(before: Count, offset: Count) -> Integer {
     Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
 }
 
-impl Signatures for SignaturesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = SignatureWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        SignatureWriter { instruments }
-    }
-
+impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> Signatures
+    for SignaturesService<I, N, C>
+{
     fn signature(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         function: Position,
     ) -> Signature {
-        let Some(function_type) =
-            nodes(tree, function).find(|each| kind(tree, *each) == Kind::Node(Node::FuncType))
+        let Some(function_type) = tree
+            .nodes(function)
+            .find(|each| tree.kind(*each) == Kind::Node(Node::FuncType))
         else {
             return Signature::default();
         };
         let mut found = of_type(tree, function_type);
-        found.body = child(tree, function, Kind::Node(Node::BlockStmt));
+        found.body = tree.child(function, Kind::Node(Node::BlockStmt));
         found
     }
 
@@ -110,8 +124,8 @@ impl Signatures for SignaturesService {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         list: Position,
     ) -> Option<Listing> {
-        let holder = parent(tree, list);
-        match kind(tree, holder) {
+        let holder = tree.parent(list);
+        match tree.kind(holder) {
             Kind::Node(Node::StructType) => Some(Listing::Members),
             Kind::Node(Node::InterfaceType) => Some(Listing::Methods),
             Kind::Node(Node::TypeSpec) => Some(Listing::TypeParameters),
@@ -136,15 +150,15 @@ impl Signatures for SignaturesService {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         list: Position,
     ) -> Option<Callable> {
-        let function_type = parent(tree, list);
-        if kind(tree, function_type) != Kind::Node(Node::FuncType) {
+        let function_type = tree.parent(list);
+        if tree.kind(function_type) != Kind::Node(Node::FuncType) {
             return None;
         }
-        let holder = parent(tree, function_type);
-        match kind(tree, holder) {
+        let holder = tree.parent(function_type);
+        match tree.kind(holder) {
             Kind::Node(Node::FuncDecl | Node::FuncLit) => Some(Callable { callable: holder }),
             Kind::Node(Node::Field)
-                if self.listing(tree, parent(tree, holder)) == Some(Listing::Methods) =>
+                if self.listing(tree, tree.parent(holder)) == Some(Listing::Methods) =>
             {
                 Some(Callable { callable: holder })
             }
@@ -153,12 +167,12 @@ impl Signatures for SignaturesService {
     }
 
     fn parameters<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         symbols: &'a WalkWords<'_, impl ryo_language::Instruments>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
-        let list = parent(tree, field);
+        let list = tree.parent(field);
         let listed = self.listing(tree, list).zip(self.callable(tree, list));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
@@ -172,13 +186,16 @@ impl Signatures for SignaturesService {
                 Count::from(0_usize)
             }
         };
-        let before = nodes(tree, list)
+        let before = tree
+            .nodes(list)
             .take_while(|each| *each != field)
             .fold(Count::from(0_usize), |total, each| {
                 Count::from(usize::from(total) + usize::from(width(tree, each)))
             });
-        let variadic = child(tree, field, Kind::Node(Node::Ellipsis)).is_some()
-            || nodes(tree, field).any(|each| kind(tree, each) == Kind::Node(Node::Ellipsis));
+        let variadic = tree.child(field, Kind::Node(Node::Ellipsis)).is_some()
+            || tree
+                .nodes(field)
+                .any(|each| tree.kind(each) == Kind::Node(Node::Ellipsis));
         (0..usize::from(rows)).filter_map(move |offset| {
             let (listing, callable) = listed?;
             let (kind, word) = match listing {
@@ -190,12 +207,12 @@ impl Signatures for SignaturesService {
             };
             let (element, name) = if declared_len == 0 {
                 (
-                    nodes(tree, field).next()?,
-                    GoNamesService.unknown(Unresolved::Unnamed),
+                    tree.nodes(field).next()?,
+                    self.names.unknown(Unresolved::Unnamed),
                 )
             } else {
-                let element = nodes(tree, field).nth(offset)?;
-                (element, first_token_text(tree, symbols, element)?)
+                let element = tree.nodes(field).nth(offset)?;
+                (element, tree.first_token_text(symbols, element)?)
             };
             Some(SignatureParam {
                 kind,
@@ -207,9 +224,7 @@ impl Signatures for SignaturesService {
             })
         })
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteSignatures for SignatureWriter<'_, I> {
     fn function_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -227,17 +242,17 @@ impl<I: ryo_language::Instruments> super::interface::WriteSignatures for Signatu
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
         {
-            let Some(identifier) = SignaturesService.signature(tree, at).name else {
+            let Some(identifier) = self.signature(tree, at).name else {
                 continue;
             };
-            let Some(name) = GoNamesService.name_of(tree, words, identifier) else {
+            let Some(name) = self.names.name_of(tree, words, identifier) else {
                 continue;
             };
             rows.write(ryo_language::FunctionRow {
-                id: node_cell(tree, at),
+                id: self.cells.node_id(tree.file, at),
                 name,
                 file: tree.file,
-                span: span_of(tree, at),
+                span: tree.span_of(at),
             });
         }
         self.instruments.leave(start, &[]);
@@ -256,17 +271,17 @@ impl<I: ryo_language::Instruments> super::interface::WriteSignatures for Signatu
                 stringify!(SignatureWriter.parameter_rows)
             )));
         for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
-            for parameter in SignaturesService.parameters(tree, words, at) {
-                let refinement = word(words, NameText::from(parameter.word.0));
+            for parameter in self.parameters(tree, words, at) {
+                let refinement = words.word(NameText::from(parameter.word.0));
                 rows.write(ryo_language::ParameterRow {
-                    id: node_cell(tree, parameter.named),
+                    id: self.cells.node_id(tree.file, parameter.named),
                     kind: parameter.kind,
                     refinement,
                     name: parameter.name,
                     ordinal: parameter.ordinal,
-                    owner: node_cell(tree, parameter.callable),
+                    owner: self.cells.node_id(tree.file, parameter.callable),
                     file: tree.file,
-                    span: span_of(tree, parameter.named),
+                    span: tree.span_of(parameter.named),
                 });
             }
         }

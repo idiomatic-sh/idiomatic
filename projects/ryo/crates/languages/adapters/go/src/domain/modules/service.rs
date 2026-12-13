@@ -1,29 +1,56 @@
 //! Implementation of `Modules`: repository module/workspace resolution and `go.mod` tree reading.
 
+use crate::domain::syntax::interface::ReadSyntax as _;
 use std::borrow::Cow;
 
 use super::constants::{
     ABOVE, CAUSE_SEPARATOR, EMPTY, HERE, JOINER, MODULE_FILE, QUOTES, REQUIRE_VERB, ROOT,
     SEPARATOR, WORKSPACE_FILE,
 };
-use super::interface::Modules;
+use super::interface::{ModuleProjection, Modules};
 use super::types::{
     Cause, Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
-    ManifestRefusal, Manifestness, ModuleAssembler, ModuleMapping, Part, Relative, Replacement,
-    Replacing, RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
+    ManifestRefusal, Manifestness, ModuleMapping, Part, Relative, Replacement, Replacing,
+    RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
+use crate::domain::literals::interface::Literals;
 use crate::domain::literals::types::{Unquoted, Written as LiteralText};
-use crate::domain::syntax::service::{children, kind, parent, written};
+
 use crate::domain::syntax::types::Kind;
 use ryo_language::{DependencyOrigin, FileId, FilePath, Integer, MappingKind, NO_FILE, Position};
 
-/// Stateless service implementing `Modules`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModulesService;
+/// Provider-bound Modules operations.
+#[derive(Clone, Debug)]
+pub(crate) struct ModulesService<I, L> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected literals for this provider.
+    literals: L,
+}
+
+impl<I: ryo_language::Instruments, L: Literals> ModulesService<I, L> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, literals: L) -> Self {
+        Self {
+            instruments,
+            literals,
+        }
+    }
+
+    /// Whether the `go.mod` element at `at` starts with the verb that requires a module.
+    fn verb_of(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Verb {
+        if words(tree, at)
+            .next()
+            .is_some_and(|verb| self.word_text(tree, verb).0 == REQUIRE_VERB)
+        {
+            Verb::Require
+        } else {
+            Verb::Other
+        }
+    }
+}
 
 /// The directory above `directory`; the root's is the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {
@@ -57,51 +84,140 @@ fn words<'a>(
     tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
     at: Position,
 ) -> impl Iterator<Item = Position> + 'a {
-    children(tree, at).filter(move |each| kind(tree, *each) == Kind::Extra(Extra::ModWord))
+    tree.children(at)
+        .filter(move |each| tree.kind(*each) == Kind::Extra(Extra::ModWord))
 }
 
-impl ModulesService {
-    /// The module whose manifest is in `directory`.
-    fn module_in<'a>(
-        self,
-        modules: &'a GoModules,
-        directory: Directory<'_>,
-    ) -> Option<&'a Manifest> {
-        modules.manifests.iter().find(|each| {
-            each.declared.module.is_some() && self.directory_of(&each.manifest) == directory
+impl<I: ryo_language::Instruments, L: Literals> Modules for ModulesService<I, L> {
+    type Workspace = GoModules;
+    fn manifestness_of(&self, path: &FilePath) -> Manifestness {
+        manifestness_of(path)
+    }
+    fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a> {
+        directory_of(manifest)
+    }
+    fn word_text<'a>(
+        &self,
+        tree: &WalkedTree<'a, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Unquoted<'a> {
+        let spelled = tree.written(at).0;
+        if spelled.starts_with(QUOTES) {
+            self.literals
+                .unquoted(LiteralText(spelled))
+                .unwrap_or(Unquoted(Cow::Borrowed(spelled)))
+        } else {
+            Unquoted(Cow::Borrowed(spelled))
+        }
+    }
+
+    fn required_at(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<RequiredLine> {
+        if tree.kind(at) != Kind::Extra(Extra::ModLine) {
+            return None;
+        }
+        let owner = tree.parent(at);
+        let in_block = tree.kind(owner) == Kind::Extra(Extra::ModLineBlock);
+        if in_block && self.verb_of(tree, owner) != Verb::Require {
+            return None;
+        }
+        if !in_block && self.verb_of(tree, at) != Verb::Require {
+            return None;
+        }
+        let skipped = usize::from(!in_block);
+        let mut written_words = words(tree, at).skip(skipped);
+        let path = written_words.next()?;
+        let version = written_words.next();
+        let earlier = tree
+            .children(owner)
+            .take_while(|each| *each != at)
+            .filter(|each| {
+                tree.kind(*each) == Kind::Extra(Extra::ModLine)
+                    && (in_block || self.verb_of(tree, *each) == Verb::Require)
+            })
+            .count();
+        Some(RequiredLine {
+            path,
+            version,
+            owner,
+            ordinal: Integer::from(i64::try_from(earlier).unwrap_or(i64::MAX)),
         })
     }
 
-    /// Whether the `go.mod` element at `at` starts with the verb that requires a module.
-    fn verb_of(self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Verb {
-        if words(tree, at)
-            .next()
-            .is_some_and(|verb| self.word_text(tree, verb).0 == REQUIRE_VERB)
+    fn mapping_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<ModuleMapping> {
+        let found = tree.kind(at);
+        if found == Kind::Extra(Extra::ModFile) {
+            Some(ModuleMapping {
+                kind: MappingKind::Implicit,
+                owner: at,
+            })
+        } else if found == Kind::Extra(Extra::ModLineBlock)
+            && self.verb_of(tree, at) == Verb::Require
         {
-            Verb::Require
+            Some(ModuleMapping {
+                kind: MappingKind::Standard,
+                owner: tree.parent(at),
+            })
         } else {
-            Verb::Other
+            None
         }
+    }
+
+    fn assemble(
+        &self,
+        mut manifests: Vec<Manifest>,
+        mut refused: Vec<ManifestRefusal>,
+    ) -> GoModules {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleAssembler.assemble)
+            )));
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        let modules = GoModules { manifests, refused };
+        self.instruments.leave(start, &[]);
+        modules
     }
 }
-impl Modules for ModulesService {
-    fn manifestness_of(&self, path: &FilePath) -> Manifestness {
-        match path.as_ref().rsplit(SEPARATOR).next() {
-            Some(MODULE_FILE) => Manifestness::Module,
-            Some(WORKSPACE_FILE) => Manifestness::Workspace,
-            Some(_) | None => Manifestness::Other,
-        }
-    }
 
-    fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a> {
-        Directory(
-            manifest
-                .0
-                .rsplit_once(SEPARATOR)
-                .map_or(ROOT, |(directory, _)| directory),
-        )
+/// Classify a manifest by basename.
+fn manifestness_of(path: &FilePath) -> Manifestness {
+    match path.as_ref().rsplit(SEPARATOR).next() {
+        Some(MODULE_FILE) => Manifestness::Module,
+        Some(WORKSPACE_FILE) => Manifestness::Workspace,
+        Some(_) | None => Manifestness::Other,
     }
+}
 
+/// Containing directory of a manifest.
+fn directory_of(manifest: &ManifestPath) -> Directory<'_> {
+    Directory(
+        manifest
+            .0
+            .rsplit_once(SEPARATOR)
+            .map_or(ROOT, |(directory, _)| directory),
+    )
+}
+
+/// The module whose manifest is in `directory`.
+fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a Manifest> {
+    modules
+        .manifests
+        .iter()
+        .find(|each| each.declared.module.is_some() && directory_of(&each.manifest) == directory)
+}
+
+impl ModuleProjection for GoModules {
     fn resolve(&self, from: Directory<'_>, relative: Relative<'_>) -> Option<Located> {
         let mut parts: Vec<Part<'_>> = from
             .0
@@ -134,24 +250,14 @@ impl Modules for ModulesService {
             .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
     }
 
-    type Assembler<I: ryo_language::Instruments> = ModuleAssembler<I>;
-
-    fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ModuleAssembler { instruments }
-    }
-
-    fn diagnoses_in(&self, files: &[FilePath], modules: &GoModules) -> Vec<Diagnosed> {
-        modules
-            .refused
+    fn diagnoses_in(&self, files: &[FilePath]) -> Vec<Diagnosed> {
+        self.refused
             .iter()
             .filter_map(|refusal| {
                 self.file_of(files, &refusal.manifest)
                     .map(|file| Diagnosed {
                         file,
-                        manifest: self.manifestness_of(&FilePath::from(
+                        manifest: manifestness_of(&FilePath::from(
                             refusal.manifest.0.as_ref().to_owned(),
                         )),
                         reason: refusal.reason.clone(),
@@ -160,9 +266,9 @@ impl Modules for ModulesService {
             .collect()
     }
 
-    fn wirings_in(&self, files: &[FilePath], modules: &GoModules) -> Wired<Wiring> {
+    fn wirings_in(&self, files: &[FilePath]) -> Wired<Wiring> {
         let mut rows = Vec::new();
-        for manifest in modules
+        for manifest in self
             .manifests
             .iter()
             .filter(|each| each.declared.module.is_some())
@@ -189,10 +295,10 @@ impl Modules for ModulesService {
                 let local = replacement.filter(|each| each.to.0.starts_with('.'));
                 let replaced = local
                     .and_then(|each| {
-                        self.resolve(self.directory_of(&manifest.manifest), Relative(&each.to.0))
+                        self.resolve(directory_of(&manifest.manifest), Relative(&each.to.0))
                     })
-                    .and_then(|directory| self.module_in(modules, Directory(&directory.0)));
-                let named = modules.manifests.iter().find(|each| {
+                    .and_then(|directory| module_in(self, Directory(&directory.0)));
+                let named = self.manifests.iter().find(|each| {
                     each.declared.module.as_ref() == Some(&requirement.path)
                         && each.manifest != manifest.manifest
                 });
@@ -220,7 +326,7 @@ impl Modules for ModulesService {
         }
         Wired {
             rows,
-            refused: causes_of(modules),
+            refused: causes_of(self),
         }
     }
 
@@ -234,17 +340,17 @@ impl Modules for ModulesService {
         }))
     }
 
-    fn holdings_in(&self, files: &[FilePath], modules: &GoModules) -> Wired<WorkspaceMembership> {
+    fn holdings_in(&self, files: &[FilePath]) -> Wired<WorkspaceMembership> {
         let mut rows = Vec::new();
-        for workspace in modules
+        for workspace in self
             .manifests
             .iter()
             .filter(|each| each.declared.module.is_none())
         {
             for used in &workspace.declared.uses {
                 if let Some(member) = self
-                    .resolve(self.directory_of(&workspace.manifest), Relative(&used.0))
-                    .and_then(|directory| self.module_in(modules, Directory(&directory.0)))
+                    .resolve(directory_of(&workspace.manifest), Relative(&used.0))
+                    .and_then(|directory| module_in(self, Directory(&directory.0)))
                     && let (Some(workspace), Some(module)) = (
                         self.file_of(files, &workspace.manifest),
                         self.file_of(files, &member.manifest),
@@ -256,17 +362,17 @@ impl Modules for ModulesService {
         }
         Wired {
             rows,
-            refused: causes_of(modules),
+            refused: causes_of(self),
         }
     }
 
-    fn placed_in(&self, files: &[FilePath], modules: &GoModules) -> Wired<FilePlacement> {
+    fn placed_in(&self, files: &[FilePath]) -> Wired<FilePlacement> {
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
-            let mut directory = self.directory_of(&path);
+            let mut directory = directory_of(&path);
             let owner = loop {
-                if let Some(module) = self.module_in(modules, directory) {
+                if let Some(module) = module_in(self, directory) {
                     break Some(module);
                 }
                 if directory.0.is_empty() {
@@ -285,101 +391,7 @@ impl Modules for ModulesService {
         }
         Wired {
             rows,
-            refused: causes_of(modules),
+            refused: causes_of(self),
         }
-    }
-
-    fn word_text<'a>(
-        &self,
-        tree: &WalkedTree<'a, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Unquoted<'a> {
-        let spelled = written(tree, at).0;
-        if spelled.starts_with(QUOTES) {
-            LiteralsService
-                .unquoted(LiteralText(spelled))
-                .unwrap_or(Unquoted(Cow::Borrowed(spelled)))
-        } else {
-            Unquoted(Cow::Borrowed(spelled))
-        }
-    }
-
-    fn required_at(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<RequiredLine> {
-        if kind(tree, at) != Kind::Extra(Extra::ModLine) {
-            return None;
-        }
-        let owner = parent(tree, at);
-        let in_block = kind(tree, owner) == Kind::Extra(Extra::ModLineBlock);
-        if in_block && self.verb_of(tree, owner) != Verb::Require {
-            return None;
-        }
-        if !in_block && self.verb_of(tree, at) != Verb::Require {
-            return None;
-        }
-        let skipped = usize::from(!in_block);
-        let mut written_words = words(tree, at).skip(skipped);
-        let path = written_words.next()?;
-        let version = written_words.next();
-        let earlier = children(tree, owner)
-            .take_while(|each| *each != at)
-            .filter(|each| {
-                kind(tree, *each) == Kind::Extra(Extra::ModLine)
-                    && (in_block || self.verb_of(tree, *each) == Verb::Require)
-            })
-            .count();
-        Some(RequiredLine {
-            path,
-            version,
-            owner,
-            ordinal: Integer::from(i64::try_from(earlier).unwrap_or(i64::MAX)),
-        })
-    }
-
-    fn mapping_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ModuleMapping> {
-        let found = kind(tree, at);
-        if found == Kind::Extra(Extra::ModFile) {
-            Some(ModuleMapping {
-                kind: MappingKind::Implicit,
-                owner: at,
-            })
-        } else if found == Kind::Extra(Extra::ModLineBlock)
-            && self.verb_of(tree, at) == Verb::Require
-        {
-            Some(ModuleMapping {
-                kind: MappingKind::Standard,
-                owner: parent(tree, at),
-            })
-        } else {
-            None
-        }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::AssembleModules for ModuleAssembler<I> {
-    fn assemble(
-        &self,
-        mut manifests: Vec<Manifest>,
-        mut refused: Vec<ManifestRefusal>,
-    ) -> GoModules {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ModuleAssembler.assemble)
-            )));
-        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        let modules = GoModules { manifests, refused };
-        self.instruments.leave(start, &[]);
-        modules
     }
 }

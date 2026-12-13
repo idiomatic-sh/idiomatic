@@ -85,3 +85,12 @@ pub(crate) struct Assignment {
     /// The string it binds it to.
     pub value: Position,
 }
+
+/// The part an identifier plays in its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Binding {
+    /// A binding introduced at this position.
+    Declared,
+    /// Another part of the declaration.
+    Other,
+}

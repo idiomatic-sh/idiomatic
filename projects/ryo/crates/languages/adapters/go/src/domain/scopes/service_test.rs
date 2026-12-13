@@ -1,7 +1,6 @@
 //! Tests for `ScopesService`.
 
 use super::interface::Scopes as _;
-use super::service::ScopesService;
 use super::types::Scopeness;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
@@ -33,7 +32,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(kind: Input) -> Value {
-    ScopesService.scopeness(kind)
+    crate::fixtures::contracts::readers().scopes.scopeness(kind)
 }
 
 #[test]

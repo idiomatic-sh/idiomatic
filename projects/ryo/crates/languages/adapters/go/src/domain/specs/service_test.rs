@@ -1,7 +1,6 @@
 //! Tests for `SpecsService`.
 
 use super::interface::Specs as _;
-use super::service::SpecsService;
 use super::types::{Declares, Underlying};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -56,8 +55,12 @@ fn subject(keyword: Input) -> Value {
     };
     let spec = Position::from(1_u32);
     (
-        SpecsService.declares(&tree, spec),
-        SpecsService.underlying(&tree, spec),
+        crate::fixtures::contracts::readers()
+            .specs
+            .declares(&tree, spec),
+        crate::fixtures::contracts::readers()
+            .specs
+            .underlying(&tree, spec),
     )
 }
 

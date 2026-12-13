@@ -6,7 +6,8 @@ use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{decoded_at, end_at, kind_bits, nodes, start_at};
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Offset, Position, TreeRead as _};
 
@@ -21,6 +22,7 @@ pub(crate) struct FactNotesService<I, N> {
 
 impl<I, N> FactNotesService<I, N>
 where
+    I: ryo_language::Instruments,
     N: GoNames,
 {
     /// Bind extraction to the provider's instruments.
@@ -34,12 +36,14 @@ where
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<ImportNote> {
-        let path = nodes(tree, at).last()?;
-        let decoded = decoded_at(tree, self.names.string_token(tree, path)?)?;
+        let path = tree.nodes(at).last()?;
+        let decoded = self
+            .names
+            .decoded_at(tree, self.names.string_token(tree, path)?)?;
         if decoded.0.contains(LINE_END) {
             return None;
         }
-        let (start, end) = (start_at(tree, at), end_at(tree, at));
+        let (start, end) = (tree.start_at(at), tree.end_at(at));
         Some(ImportNote {
             path: ImportPath(decoded.0.as_ref().into()),
             start,

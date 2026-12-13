@@ -5,13 +5,6 @@ use crate::domain::language::types::GoFileKind;
 use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
 use std::cell::RefCell;
 
-/// Go walk whose registered ports include the relation dispatcher.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoWalk<P> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DottedBuffer(pub(crate) String);
@@ -26,7 +19,6 @@ pub(crate) struct GoFillScratch {
 }
 
 /// A walked file's syntax: its finished file tree in place, and its bytes.
-#[derive(Debug)]
 pub(crate) struct WalkedTree<'f, I> {
     /// The file tree, finished.
     pub(crate) table: &'f FileTree<I>,
@@ -43,7 +35,6 @@ impl<I> Clone for WalkedTree<'_, I> {
 }
 
 /// One walked file as the fillers read it: its syntax in place and its reusable fill buffers.
-#[derive(Debug)]
 pub(crate) struct GoFile<'f, I> {
     /// The file tree and the text.
     pub(crate) tree: WalkedTree<'f, I>,
@@ -54,7 +45,6 @@ pub(crate) struct GoFile<'f, I> {
 }
 
 /// Walked file lent to `Fillers` for the configured walk, pairing `GoFile` with the injected notes codec.
-#[derive(Debug)]
 pub(crate) struct GoWalkFile<'f, N, I> {
     /// Domain view over the walked file tree and reusable fill buffers.
     pub(crate) file: GoFile<'f, I>,
@@ -71,13 +61,6 @@ pub(crate) struct WalkWords<'w, I> {
     pub(crate) dotted: RefCell<&'w mut DottedBuffer>,
 }
 
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
-}
-
 /// A 1-based line and 0-based byte column within a source file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SourceCoordinate {
@@ -85,11 +68,4 @@ pub(super) struct SourceCoordinate {
     pub(super) line: ryo_language::Integer,
     /// 0-based byte offset from the start of the line.
     pub(super) column: ryo_language::Integer,
-}
-
-/// Syntax location projection using the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct LocationWriter<'i, I> {
-    /// Kit chosen at provider composition.
-    pub(crate) instruments: &'i I,
 }

@@ -1,22 +1,35 @@
 //! Implementation of `Links`: cross-file Go package import resolution in module mode.
 
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
-use super::interface::{Links, ResolveLinks};
-use super::types::LinkResolver;
+use super::interface::{LinkProjection, Links};
 use super::types::{
     Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
     UnlinkedFile,
 };
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::constants::MODULE_FILE;
-use crate::domain::modules::interface::Modules as _;
-use crate::domain::modules::service::ModulesService;
+use crate::domain::modules::interface::Modules;
 use crate::domain::modules::types::{Cause, Directory, GoModules, Located, Manifest};
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{ByteSpan, FileId, FilePath};
 
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
+/// Provider-bound Links operations.
+#[derive(Clone, Debug)]
+pub(crate) struct LinksService<I, M> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected modules for this provider.
+    modules: M,
+}
+
+impl<I: ryo_language::Instruments, M: Modules> LinksService<I, M> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, modules: M) -> Self {
+        Self {
+            instruments,
+            modules,
+        }
+    }
+}
 
 /// The directory the file at `path` is in.
 fn directory(path: &FilePath) -> Directory<'_> {
@@ -49,39 +62,10 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
     }
 }
 
-impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments> = LinkResolver<I, Self>;
-
-    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        LinkResolver {
-            links: *self,
-            instruments,
-        }
-    }
-
+impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
+    type Model = Linked;
     fn file_id(&self, place: GoFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &PackageImportLink) -> ByteSpan {
-        ByteSpan {
-            start: link.start,
-            end: link.end,
-        }
-    }
-
-    fn cause_of(&self, unresolved: &UnlinkedFile) -> Cause {
-        match &unresolved.doubt {
-            Doubt::Path(path) => Cause(format!("`{}` {UNRESOLVED_CAUSE}", path.0).into()),
-            Doubt::Module(manifest) => Cause(format!("{} {UNREAD_CAUSE}", manifest.0).into()),
-        }
-    }
-
-    fn modules_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a GoModules {
-        &input.derived.modules
     }
 
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a> {
@@ -99,7 +83,7 @@ impl Links for LinksService {
         for manifest in &modules.manifests {
             if manifest.declared.module.is_some() {
                 let _: Option<Root<'_>> = layout.roots.insert(
-                    Located(ModulesService.directory_of(&manifest.manifest).0.to_owned()),
+                    Located(self.modules.directory_of(&manifest.manifest).0.to_owned()),
                     Root::Module(manifest),
                 );
             }
@@ -108,7 +92,7 @@ impl Links for LinksService {
             let file = refusal.manifest.0.rsplit(SEPARATOR).next();
             if file == Some(MODULE_FILE) {
                 let _: Option<Root<'_>> = layout.roots.insert(
-                    Located(ModulesService.directory_of(&refusal.manifest).0.to_owned()),
+                    Located(self.modules.directory_of(&refusal.manifest).0.to_owned()),
                     Root::Refused(&refusal.manifest),
                 );
             }
@@ -147,7 +131,7 @@ impl Links for LinksService {
         let Some(rest) = rest else {
             return ImportOutcome::Outside;
         };
-        let target = joined(ModulesService.directory_of(&module.manifest), Rest(rest));
+        let target = joined(self.modules.directory_of(&module.manifest), Rest(rest));
         let own = matches!(
             self.owner_of(layout, Directory(&target.0)),
             Owner::Module(found) if found.manifest == module.manifest
@@ -162,9 +146,7 @@ impl Links for LinksService {
                 ImportOutcome::Files(files)
             })
     }
-}
 
-impl<I: ryo_language::Instruments, L: Links> ResolveLinks for LinkResolver<I, L> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
         let start = self
             .instruments
@@ -175,13 +157,13 @@ impl<I: ryo_language::Instruments, L: Links> ResolveLinks for LinkResolver<I, L>
             )));
         let mut found = Linked::default();
         {
-            let layout = self.links.layout_of(files, &modules);
+            let layout = self.layout_of(files, &modules);
             for (place, (file, note)) in files.iter().zip(notes).enumerate() {
                 let Some(note) = note else {
                     continue;
                 };
-                let source = self.links.file_id(GoFileIndex(place));
-                let module = match self.links.owner_of(&layout, directory(file)) {
+                let source = self.file_id(GoFileIndex(place));
+                let module = match self.owner_of(&layout, directory(file)) {
                     Owner::Module(module) => Some(module),
                     Owner::Refused(manifest) => {
                         found.unresolved.push(UnlinkedFile {
@@ -197,7 +179,7 @@ impl<I: ryo_language::Instruments, L: Links> ResolveLinks for LinkResolver<I, L>
                     continue;
                 };
                 for import in &note.imports {
-                    match self.links.outcome(&layout, module, &import.path) {
+                    match self.outcome(&layout, module, &import.path) {
                         ImportOutcome::Files(targets) => {
                             found.dependencies.extend(
                                 targets
@@ -227,5 +209,21 @@ impl<I: ryo_language::Instruments, L: Links> ResolveLinks for LinkResolver<I, L>
         found.modules = modules;
         self.instruments.leave(start, &[]);
         found
+    }
+}
+
+impl LinkProjection for Linked {
+    fn link_span(&self, link: &PackageImportLink) -> ByteSpan {
+        ByteSpan {
+            start: link.start,
+            end: link.end,
+        }
+    }
+
+    fn cause_of(&self, unresolved: &UnlinkedFile) -> Cause {
+        match &unresolved.doubt {
+            Doubt::Path(path) => Cause(format!("`{}` {UNRESOLVED_CAUSE}", path.0).into()),
+            Doubt::Module(manifest) => Cause(format!("{} {UNREAD_CAUSE}", manifest.0).into()),
+        }
     }
 }

@@ -6,12 +6,24 @@ use super::constants::{
 use super::interface::Constraints;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{end_at, start_at};
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::interface::ReadWords as _;
+
 use ryo_language::{NameText, Position};
 
-/// Stateless service implementing `Constraints`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ConstraintsService;
+/// Provider-bound Constraints operations.
+#[derive(Clone, Debug)]
+pub(crate) struct ConstraintsService<I> {
+    /// Selected instruments for this provider.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> ConstraintsService<I> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// `text` without the white space at its ends, as Go's `bytes.TrimSpace` and `strings.TrimSpace` read it.
 fn trimmed(text: ConstraintBytes<'_>) -> ConstraintBytes<'_> {
@@ -74,15 +86,7 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
     Content::Comments
 }
 
-impl Constraints for ConstraintsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::DirectiveWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::DirectiveWriter { instruments }
-    }
-
+impl<I: ryo_language::Instruments> Constraints for ConstraintsService<I> {
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
         if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
@@ -169,8 +173,8 @@ impl Constraints for ConstraintsService {
         at: Position,
     ) -> Constraint {
         let (start, end) = (
-            usize::try_from(u32::from(start_at(tree, at))).unwrap_or(usize::MAX),
-            usize::try_from(u32::from(end_at(tree, at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(tree.start_at(at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(tree.end_at(at))).unwrap_or(usize::MAX),
         );
         let source = <&[u8]>::from(tree.source);
         let text = ConstraintBytes(source.get(start..end).unwrap_or_default());
@@ -179,18 +183,14 @@ impl Constraints for ConstraintsService {
         }
         self.constraint(ConstraintBytes(source), At(start))
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteDirectives
-    for super::types::DirectiveWriter<'_, I>
-{
     fn directive_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         words: &crate::domain::file_view::types::WalkWords<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
     ) {
-        use crate::domain::syntax::service::{kind_bits, span_of, word, written};
+        use crate::domain::syntax::service::kind_bits;
         use crate::domain::syntax::types::Kind;
         use crate::domain::tokens::types::Token;
         use ryo_language::TreeRead as _;
@@ -205,16 +205,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteDirectives
             .table
             .ids_of_kind(kind_bits(Kind::Token(Token::Comment)))
         {
-            if ConstraintsService.constraint_at(tree, at) == Constraint::Other {
+            if self.constraint_at(tree, at) == Constraint::Other {
                 continue;
             }
-            let line = written(tree, at).0;
-            let kind = ConstraintsService.written(ConstraintBytes(line.as_bytes()));
+            let line = tree.written(at).0;
+            let kind = self.written(ConstraintBytes(line.as_bytes()));
             rows.write(ryo_language::DirectiveRow {
                 file: tree.file,
-                span: span_of(tree, at),
-                kind: word(words, ConstraintsService.kind_of(kind)),
-                text: word(words, ConstraintsService.argument(NameText::from(line))),
+                span: tree.span_of(at),
+                kind: words.word(self.kind_of(kind)),
+                text: words.word(self.argument(NameText::from(line))),
             });
         }
         self.instruments.leave(start, &[]);

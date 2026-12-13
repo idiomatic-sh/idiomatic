@@ -133,3 +133,84 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
+
+use crate::domain::literals::{
+    interface::Literals,
+    types::{StringOccurrence, Unquoted, Written},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+/// An alternate decoder that rewrites a specific import on both routes.
+#[derive(Clone, Default)]
+struct Redirect {
+    /// Count spellings delivered to this instance across cloned readers.
+    spellings: Arc<AtomicUsize>,
+}
+
+impl Literals for Redirect {
+    fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
+        let _previous = self.spellings.fetch_add(1, Ordering::Relaxed);
+        (literal.0 == r#""fmt""#).then_some(Unquoted(std::borrow::Cow::Borrowed("internal/log")))
+    }
+    fn decode_strings<'s>(
+        &self,
+        strings: impl Iterator<Item = StringOccurrence<'s>>,
+        mut emit: impl FnMut(ryo_language::Position, Option<Unquoted<'s>>),
+    ) {
+        for occurrence in strings {
+            emit(occurrence.at, self.unquoted(occurrence.literal));
+        }
+    }
+}
+
+#[test]
+fn selected_literal_reader_reaches_notes_and_both_import_projections() {
+    use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::outbound::notes::interface::NotesPort as _;
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{Count, Relation, RelationsItem as _, SourcePath};
+    let decoder = Redirect::default();
+    let walk = crate::walk_over(QuietKit, decoder.clone());
+    let source = "package p\nimport \"fmt\"\n";
+    let bytes = crate::fixtures::projects::notes_from(&walk, "p.go", source);
+    let note = crate::postcard(QuietKit).note_in(bytes.as_slice());
+    assert_eq!(
+        note.as_ref()
+            .ok()
+            .and_then(|n| n.imports.first())
+            .map(|i| i.path.0.as_ref()),
+        Some("internal/log")
+    );
+    assert_eq!(decoder.spellings.load(Ordering::Relaxed), 1);
+    for (relation, columns, expected) in [
+        (
+            Relation::StaticImport,
+            ryo_language::StaticImport::columns().len(),
+            2,
+        ),
+        (
+            Relation::StringLiteral,
+            ryo_language::StringLiteral::columns().len(),
+            3,
+        ),
+    ] {
+        let answer = fill_with(
+            &walk,
+            SourcePath::from("p.go"),
+            SyntaxSource(source.as_bytes()),
+            relation,
+            all_columns(Count::from(columns)),
+        );
+        assert_eq!(
+            answer
+                .as_ref()
+                .map(|summary| usize::from(summary.rows))
+                .ok(),
+            Some(1)
+        );
+        assert_eq!(decoder.spellings.load(Ordering::Relaxed), expected);
+    }
+}

@@ -103,12 +103,3 @@ pub(crate) struct GoFileIndex(pub usize);
 /// the module's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rest<'a>(pub &'a str);
-
-/// Resolves all imports in one project with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LinkResolver<I, L> {
-    /// Package lookup and ownership rules chosen at provider construction.
-    pub(crate) links: L,
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
-}

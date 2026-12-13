@@ -62,13 +62,6 @@ pub(crate) enum Escaped<'a> {
     },
 }
 
-/// Decodes a file's literals on the worker that requested them.
-#[derive(Debug)]
-pub(crate) struct StringDecoder<'i, I> {
-    /// The worker's instrument kit.
-    pub(crate) instruments: &'i I,
-}
-
 /// A string's occurrence and spelling in the source tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StringOccurrence<'s> {

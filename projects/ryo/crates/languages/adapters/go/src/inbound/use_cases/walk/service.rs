@@ -3,9 +3,8 @@
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
 use super::use_case::{WalkNotes, WalkPorts};
-use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::file_view::types::{GoFile, GoWalk, GoWalkFile};
+use crate::domain::file_view::types::{GoFile, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::relations::collections::relations::{
     annotates::item::AnnotatesItem, assigns::item::AssignsItem,
@@ -17,10 +16,8 @@ use crate::domain::relations::collections::relations::{
     static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::syntax::service::{kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::roles::interface::Roles;
+use crate::domain::syntax::interface::Syntax;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -29,6 +26,21 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
+
+/// A registered walk and its typed relation dispatcher.
+#[derive(Debug)]
+pub(crate) struct WalkService<I, P> {
+    /// The selected provider kit.
+    pub(super) instruments: I,
+    /// File and relation readers.
+    pub(super) ports: P,
+}
+impl<I: ryo_language::Instruments, P> WalkService<I, P> {
+    /// Bind the walk to the provider.
+    pub(crate) const fn new(instruments: I, ports: P) -> Self {
+        Self { instruments, ports }
+    }
+}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
@@ -71,7 +83,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let instruments = &self.ports.instruments;
+                let instruments = &self.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -285,42 +297,11 @@ const fn go_coverage(relation: Relation) -> Coverage {
     }
 }
 
-/// Reports whether tokens of `kind` carry their source text as a spelled word.
-fn go_spells(kind: KindBits) -> TextCarriage {
-    if matches!(
-        kind_of(kind),
-        Kind::Token(_)
-            | Kind::Extra(
-                Extra::Whitespace
-                    | Extra::Error
-                    | Extra::ModWord
-                    | Extra::ModLParen
-                    | Extra::ModRParen
-                    | Extra::ModComment
-            )
-    ) {
-        TextCarriage::Carries
-    } else {
-        TextCarriage::Omitted
-    }
-}
-
-/// Returns Go's static vocabulary: kinds, fields, and empty fixed names.
-fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
-    WalkVocabulary {
-        kinds,
-        fields: FieldNames(
-            RolesService
-                .fields()
-                .map(|field| RolesService.field_name(field))
-                .collect(),
-        ),
-        fixed: FixedNames(Vec::<NameText<'static>>::new()),
-    }
-}
-
-impl<S, N, I, F, L, M, V, A, D> Fillers for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, D>>
+impl<S, N, I, F, L, M, V, A, D, R, K> Fillers
+    for WalkService<I, WalkPorts<S, N, F, L, M, V, A, D, R, K>>
 where
+    K: Syntax + Send + Sync + 'static,
+    R: Roles + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     S: Send + Sync + 'static,
     F: Send + Sync + 'static,
@@ -378,11 +359,21 @@ where
     /// Go renders no expression: it has none.
     /// An element that is a leaf holds its text as its word.
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        go_spells(kind)
+        self.ports.vocabulary.spells(kind)
     }
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
     fn vocabulary(&self) -> WalkVocabulary {
-        go_vocabulary(kind_names(&self.ports.instruments))
+        WalkVocabulary {
+            kinds: self.ports.vocabulary.names(),
+            fields: FieldNames(
+                self.ports
+                    .roles
+                    .fields()
+                    .map(|field| self.ports.roles.field_name(field))
+                    .collect(),
+            ),
+            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        }
     }
 }

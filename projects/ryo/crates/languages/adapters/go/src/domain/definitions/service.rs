@@ -7,45 +7,153 @@ use super::constants::{
 };
 use super::interface::Definitions;
 use super::types::{
-    Annotation, Assignment, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
+    Annotation, Assignment, Binding, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
 };
-use crate::domain::assignments::interface::{Assignments as _, WriteStatements as _};
-use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::assignments::interface::Assignments;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::Blankness;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::roles::interface::Roles;
+use crate::domain::scopes::interface::Scopes;
 use crate::domain::signatures::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
-use crate::domain::signatures::interface::Signatures as _;
-use crate::domain::signatures::service::SignaturesService;
+use crate::domain::signatures::interface::Signatures;
 use crate::domain::signatures::types::{Listing, SignatureRefinement};
-use crate::domain::specs::interface::Specs as _;
-use crate::domain::specs::service::SpecsService;
+use crate::domain::specs::interface::Specs;
 use crate::domain::specs::types::{Declares, Underlying};
-use crate::domain::syntax::service::{
-    ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, spanned, token, word,
-};
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::interface::ReadWords as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
 use ryo_language::{DeclarationKind, NameText, Position, Rows, Symbol, TreeRead as _};
 
-/// One streamed definition request on the current worker.
-#[derive(Debug)]
-pub(crate) struct DefinitionsService<'i, I> {
-    /// The provider kit bound by the relation filler.
-    instruments: &'i I,
+/// Provider-bound Definitions operations.
+#[derive(Clone, Debug)]
+pub(crate) struct DefinitionsService<I, A, N, R, S, G, P> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected assignments for this provider.
+    assignments: A,
+    /// Selected names for this provider.
+    names: N,
+    /// Selected roles for this provider.
+    roles: R,
+    /// Selected scopes for this provider.
+    scopes: S,
+    /// Selected signatures for this provider.
+    signatures: G,
+    /// Selected specs for this provider.
+    specs: P,
 }
 
-impl<'i, I> DefinitionsService<'i, I> {
-    /// Bind once before walking the file's selected syntax kinds.
-    #[must_use = "returns the definition reader"]
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<
+    I: ryo_language::Instruments,
+    A: Assignments,
+    N: GoNames,
+    R: Roles,
+    S: Scopes,
+    G: Signatures,
+    P: Specs,
+> DefinitionsService<I, A, N, R, S, G, P>
+{
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(
+        instruments: I,
+        assignments: A,
+        names: N,
+        roles: R,
+        scopes: S,
+        signatures: G,
+        specs: P,
+    ) -> Self {
+        Self {
+            instruments,
+            assignments,
+            names,
+            roles,
+            scopes,
+            signatures,
+            specs,
+        }
+    }
+
+    /// The name of the function whose function type is at `function_type`.
+    fn signature_name(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        function_type: Position,
+    ) -> Option<Position> {
+        self.signatures
+            .signature(tree, tree.parent(function_type))
+            .name
+    }
+
+    /// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
+    fn defines(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
+        self.assignments
+            .operator(tree, at)
+            .filter(|each| each.token == Token::Define)
+            .map(|each| each.at)
+    }
+    /// The type declaration, or the file, that holds the element at `at`.
+    fn holder(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
+        tree.ancestors(at)
+            .find(|each| tree.kind(*each) == Kind::Node(Node::TypeSpec))
+            .unwrap_or_else(|| self.scopes.enclosing(tree, at))
+    }
+
+    /// What the fields of the list that holds the field at `field` declare.
+    fn meaning(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        field: Position,
+    ) -> Option<Meaning> {
+        let list = tree.parent(field);
+        let listed = self.signatures.listing(tree, list)?;
+        let function = || {
+            self.signatures
+                .callable(tree, list)
+                .map(|each| each.callable)
+        };
+        let variadic = || {
+            self.roles
+                .field_type(tree, field)
+                .is_some_and(|each| tree.kind(each) == Kind::Node(Node::Ellipsis))
+        };
+        let (kind, word, owner) = match listed {
+            Listing::Members => (DeclarationKind::Property, FIELD, self.holder(tree, field)),
+            Listing::Methods => (
+                DeclarationKind::Method,
+                INTERFACE_METHOD,
+                self.holder(tree, field),
+            ),
+            Listing::Receiver => (DeclarationKind::Parameter, RECEIVER, function()?),
+            Listing::Parameters => (
+                DeclarationKind::Parameter,
+                if variadic() { VARIADIC } else { PARAMETER },
+                function()?,
+            ),
+            Listing::Results => (DeclarationKind::Parameter, RESULT, function()?),
+            Listing::TypeParameters => {
+                let owner = tree.parent(list);
+                let owner = if tree.kind(owner) == Kind::Node(Node::FuncType) {
+                    tree.parent(owner)
+                } else {
+                    owner
+                };
+                (DeclarationKind::TypeParameter, TYPE_PARAMETER, owner)
+            }
+        };
+        Some(Meaning { kind, word, owner })
     }
 }
 
@@ -54,58 +162,59 @@ const fn defined(kind: DeclarationKind, word: SignatureRefinement) -> Defined {
     Defined { kind, word }
 }
 
-/// The type declaration, or the file, that holds the element at `at`.
-fn holder(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Position {
-    ancestors(tree, at)
-        .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
-        .unwrap_or_else(|| ScopesService.enclosing(tree, at))
-}
+impl<
+    I: ryo_language::Instruments,
+    A: Assignments,
+    N: GoNames,
+    R: Roles,
+    S: Scopes,
+    G: Signatures,
+    P: Specs,
+> Definitions for DefinitionsService<I, A, N, R, S, G, P>
+{
+    fn binding(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        holder: Position,
+        ident: Position,
+    ) -> Binding {
+        match tree.kind(holder) {
+            Kind::Node(Node::Field)
+                if self
+                    .roles
+                    .field_names(tree, holder)
+                    .any(|each| each == ident) =>
+            {
+                Binding::Declared
+            }
+            Kind::Node(Node::ValueSpec)
+                if self.specs.names(tree, holder).any(|each| each == ident) =>
+            {
+                Binding::Declared
+            }
+            Kind::Node(Node::ImportSpec) if self.specs.import_name(tree, holder) == Some(ident) => {
+                Binding::Declared
+            }
+            Kind::Node(Node::TypeSpec) if self.specs.name(tree, holder) == Some(ident) => {
+                Binding::Declared
+            }
+            Kind::Node(Node::FuncType) if self.signature_name(tree, holder) == Some(ident) => {
+                Binding::Declared
+            }
+            Kind::Node(Node::AssignStmt | Node::RangeStmt)
+                if self.defines(tree, holder).is_some()
+                    && self
+                        .assignments
+                        .left(tree, holder)
+                        .any(|each| each == ident) =>
+            {
+                Binding::Declared
+            }
 
-/// What the fields of the list that holds the field at `field` declare.
-fn meaning(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    field: Position,
-) -> Option<Meaning> {
-    let list = parent(tree, field);
-    let listed = SignaturesService.listing(tree, list)?;
-    let function = || {
-        SignaturesService
-            .callable(tree, list)
-            .map(|each| each.callable)
-    };
-    let variadic = || {
-        RolesService
-            .field_type(tree, field)
-            .is_some_and(|each| kind(tree, each) == Kind::Node(Node::Ellipsis))
-    };
-    let (kind, word, owner) = match listed {
-        Listing::Members => (DeclarationKind::Property, FIELD, holder(tree, field)),
-        Listing::Methods => (
-            DeclarationKind::Method,
-            INTERFACE_METHOD,
-            holder(tree, field),
-        ),
-        Listing::Receiver => (DeclarationKind::Parameter, RECEIVER, function()?),
-        Listing::Parameters => (
-            DeclarationKind::Parameter,
-            if variadic() { VARIADIC } else { PARAMETER },
-            function()?,
-        ),
-        Listing::Results => (DeclarationKind::Parameter, RESULT, function()?),
-        Listing::TypeParameters => {
-            let owner = parent(tree, list);
-            let owner = if kind(tree, owner) == Kind::Node(Node::FuncType) {
-                parent(tree, owner)
-            } else {
-                owner
-            };
-            (DeclarationKind::TypeParameter, TYPE_PARAMETER, owner)
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => Binding::Other,
         }
-    };
-    Some(Meaning { kind, word, owner })
-}
+    }
 
-impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
     fn defines_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -135,13 +244,13 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
                         continue;
                     };
                     rows.write(ryo_language::DefinesRow {
-                        id: node_cell(tree, at),
+                        id: self.scopes.node_id(tree.file, at),
                         kind: declared.defined.kind,
                         refinement: self.word(words, declared.defined.word),
                         name,
-                        owner: node_cell(tree, declared.owner),
+                        owner: self.scopes.node_id(tree.file, declared.owner),
                         file: tree.file,
-                        span: span_of(tree, declared.named),
+                        span: tree.span_of(declared.named),
                     });
                 }
             }
@@ -161,21 +270,19 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
                 stringify!(::),
                 stringify!(DefinitionsService.assigns_rows)
             )));
-        AssignmentsService
-            .writer(self.instruments)
-            .statement_rows(tree, rows);
+        self.assignments.statement_rows(tree, rows);
         for &at in tree
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::ValueSpec)))
         {
             for assigned in self.initializers(tree, at) {
                 rows.write(ryo_language::AssignsRow {
-                    occurrence: node_cell(tree, at),
-                    binding: node_cell(tree, assigned.binding),
-                    value: node_cell(tree, assigned.value),
-                    owner: ScopesService.owner(tree, at),
+                    occurrence: self.scopes.node_id(tree.file, at),
+                    binding: self.scopes.node_id(tree.file, assigned.binding),
+                    value: self.scopes.node_id(tree.file, assigned.value),
+                    owner: self.scopes.owner(tree, at),
                     file: tree.file,
-                    span: span_of(tree, assigned.value),
+                    span: tree.span_of(assigned.value),
                 });
             }
         }
@@ -199,11 +306,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
             for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
                 for annotated in self.annotations(tree, at) {
                     rows.write(ryo_language::AnnotatesRow {
-                        occurrence: node_cell(tree, annotated.annotation),
-                        owner: node_cell(tree, annotated.target),
-                        annotation: spanned(tree, words, annotated.annotation),
+                        occurrence: self.scopes.node_id(tree.file, annotated.annotation),
+                        owner: self.scopes.node_id(tree.file, annotated.target),
+                        annotation: tree.spanned(words, annotated.annotation),
                         file: tree.file,
-                        span: span_of(tree, annotated.annotation),
+                        span: tree.span_of(annotated.annotation),
                     });
                 }
             }
@@ -216,7 +323,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         text: SignatureRefinement,
     ) -> Symbol {
-        word(symbols, NameText::from(text.0))
+        symbols.word(NameText::from(text.0))
     }
 
     fn shape(
@@ -224,7 +331,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> DeclarationShape {
-        match kind(tree, at) {
+        match tree.kind(at) {
             Kind::Node(Node::FuncDecl) => DeclarationShape::Function,
             Kind::Node(Node::TypeSpec) => DeclarationShape::Type,
             Kind::Node(Node::ValueSpec) => DeclarationShape::Values,
@@ -241,10 +348,10 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Declaration> {
-        let parts = SignaturesService.signature(tree, at);
+        let parts = self.signatures.signature(tree, at);
         let name = parts
             .name
-            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
+            .filter(move |each| self.names.blankness(tree, *each) == Blankness::Named)?;
         let (kind, word) = if parts.receiver.is_some() {
             (DeclarationKind::Method, METHOD)
         } else {
@@ -253,7 +360,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         Some(Declaration {
             defined: defined(kind, word),
             written: NameSpelling::Identifier,
-            owner: ScopesService.enclosing(tree, at),
+            owner: self.scopes.enclosing(tree, at),
             named: name,
         })
     }
@@ -263,14 +370,15 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Declaration> {
-        let name = nodes(tree, at)
+        let name = tree
+            .nodes(at)
             .next()
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
-            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
+            .filter(|each| tree.kind(*each) == Kind::Node(Node::Ident))
+            .filter(move |each| self.names.blankness(tree, *each) == Blankness::Named)?;
         Some(Declaration {
             defined: defined(DeclarationKind::Label, LABEL),
             written: NameSpelling::Identifier,
-            owner: ScopesService.enclosing(tree, at),
+            owner: self.scopes.enclosing(tree, at),
             named: name,
         })
     }
@@ -280,10 +388,11 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Declaration> {
-        let name = SpecsService
+        let name = self
+            .specs
             .name(tree, at)
-            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
-        let (kind, word) = match SpecsService.underlying(tree, at) {
+            .filter(move |each| self.names.blankness(tree, *each) == Blankness::Named)?;
+        let (kind, word) = match self.specs.underlying(tree, at) {
             Underlying::Structure => (DeclarationKind::Struct, STRUCT),
             Underlying::Interface => (DeclarationKind::Interface, INTERFACE),
             Underlying::Alias => (DeclarationKind::TypeAlias, ALIAS),
@@ -292,26 +401,26 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         Some(Declaration {
             defined: defined(kind, word),
             written: NameSpelling::Identifier,
-            owner: ScopesService.enclosing(tree, at),
+            owner: self.scopes.enclosing(tree, at),
             named: name,
         })
     }
 
     fn value_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let (kind, word) = match SpecsService.declares(tree, at) {
+        let (kind, word) = match self.specs.declares(tree, at) {
             Some(Declares::Constants) => (DeclarationKind::Constant, CONSTANT),
             Some(Declares::Variables | Declares::Types | Declares::Imports) | None => {
                 (DeclarationKind::Variable, VARIABLE)
             }
         };
-        let owner = ScopesService.enclosing(tree, at);
-        SpecsService
+        let owner = self.scopes.enclosing(tree, at);
+        self.specs
             .names(tree, at)
-            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)
+            .filter(move |each| self.names.blankness(tree, *each) == Blankness::Named)
             .map(move |named| Declaration {
                 defined: defined(kind, word),
                 written: NameSpelling::Identifier,
@@ -325,33 +434,35 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Declaration> {
-        if SpecsService
+        if self
+            .specs
             .import_name(tree, at)
-            .is_some_and(|each| GoNamesService.blankness(tree, each) == Blankness::Blank)
+            .is_some_and(|each| self.names.blankness(tree, each) == Blankness::Blank)
         {
             return None;
         }
         Some(Declaration {
             defined: defined(DeclarationKind::Import, IMPORT),
             written: NameSpelling::Import,
-            owner: ScopesService.enclosing(tree, at),
-            named: SpecsService
+            owner: self.scopes.enclosing(tree, at),
+            named: self
+                .specs
                 .import_name(tree, at)
-                .or_else(|| SpecsService.import_path(tree, at))
+                .or_else(|| self.specs.import_path(tree, at))
                 .unwrap_or(at),
         })
     }
 
     fn field_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let meant = meaning(tree, at);
+        let meant = self.meaning(tree, at);
         let identified = meant.into_iter().flat_map(move |meant| {
-            RolesService
+            self.roles
                 .field_names(tree, at)
-                .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)
+                .filter(move |each| self.names.blankness(tree, *each) == Blankness::Named)
                 .map(move |named| Declaration {
                     defined: defined(meant.kind, meant.word),
                     written: NameSpelling::Identifier,
@@ -361,9 +472,9 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         });
         let embedded = meant
             .filter(|meant| meant.kind == DeclarationKind::Property)
-            .filter(|_| RolesService.field_names(tree, at).next().is_none())
+            .filter(|_| self.roles.field_names(tree, at).next().is_none())
             .and_then(|meant| {
-                RolesService.field_type(tree, at).map(|named| Declaration {
+                self.roles.field_type(tree, at).map(|named| Declaration {
                     defined: defined(DeclarationKind::Property, EMBEDDED_FIELD),
                     written: NameSpelling::Embedded,
                     owner: meant.owner,
@@ -374,27 +485,28 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
     }
 
     fn variable_declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let declares = AssignmentsService
+        let declares = self
+            .assignments
             .operator(tree, at)
             .is_some_and(|each| each.token == Token::Define);
-        let word = if kind(tree, at) == Kind::Node(Node::RangeStmt) {
+        let word = if tree.kind(at) == Kind::Node(Node::RangeStmt) {
             RANGE_VARIABLE
-        } else if kind(tree, parent(tree, at)) == Kind::Node(Node::TypeSwitchStmt) {
+        } else if tree.kind(tree.parent(at)) == Kind::Node(Node::TypeSwitchStmt) {
             TYPE_SWITCH_VARIABLE
         } else {
             SHORT_VARIABLE
         };
-        let owner = ScopesService.enclosing(tree, at);
-        AssignmentsService
+        let owner = self.scopes.enclosing(tree, at);
+        self.assignments
             .left(tree, at)
             .filter(move |each| {
                 declares
-                    && kind(tree, *each) == Kind::Node(Node::Ident)
-                    && GoNamesService.blankness(tree, *each) == Blankness::Named
+                    && tree.kind(*each) == Kind::Node(Node::Ident)
+                    && self.names.blankness(tree, *each) == Blankness::Named
             })
             .map(move |named| Declaration {
                 defined: defined(DeclarationKind::Variable, word),
@@ -411,35 +523,35 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         declaration: &Declaration,
     ) -> Option<Symbol> {
         match declaration.written {
-            NameSpelling::Identifier => GoNamesService.name_of(tree, symbols, declaration.named),
-            NameSpelling::Embedded => {
-                GoNamesService.embedded_name(tree, symbols, declaration.named)
-            }
-            NameSpelling::Import => {
-                Some(GoNamesService.import_binding(tree, symbols, parent(tree, declaration.named)))
-            }
+            NameSpelling::Identifier => self.names.name_of(tree, symbols, declaration.named),
+            NameSpelling::Embedded => self.names.embedded_name(tree, symbols, declaration.named),
+            NameSpelling::Import => Some(self.names.import_binding(
+                tree,
+                symbols,
+                tree.parent(declaration.named),
+            )),
         }
     }
 
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a {
-        let listed = (kind(tree, at) == Kind::Node(Node::Field))
-            .then(|| SignaturesService.listing(tree, parent(tree, at)))
+        let listed = (tree.kind(at) == Kind::Node(Node::Field))
+            .then(|| self.signatures.listing(tree, tree.parent(at)))
             .flatten();
         let field_type = matches!(
             listed,
             Some(Listing::Members | Listing::Receiver | Listing::Parameters | Listing::Results)
         )
-        .then(|| RolesService.field_type(tree, at))
+        .then(|| self.roles.field_type(tree, at))
         .flatten();
-        let spec_type = (kind(tree, at) == Kind::Node(Node::ValueSpec))
-            .then(|| SpecsService.value_type(tree, at))
+        let spec_type = (tree.kind(at) == Kind::Node(Node::ValueSpec))
+            .then(|| self.specs.value_type(tree, at))
             .flatten();
         let fields = field_type.into_iter().flat_map(move |annotation| {
-            let mut named = RolesService.field_names(tree, at).peekable();
+            let mut named = self.roles.field_names(tree, at).peekable();
             let unnamed = named.peek().is_none().then_some(Annotation {
                 annotation,
                 target: at,
@@ -449,7 +561,7 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
                 .chain(unnamed)
         });
         let specs = spec_type.into_iter().flat_map(move |annotation| {
-            SpecsService
+            self.specs
                 .names(tree, at)
                 .map(move |target| Annotation { annotation, target })
         });
@@ -457,25 +569,25 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
     }
 
     fn initializers<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a {
-        let assign = token(tree, at, Token::Assign);
-        SpecsService
+        let assign = tree.token(at, Token::Assign);
+        self.specs
             .names(tree, at)
-            .zip(nodes(tree, at).skip_while(move |each| {
-                assign.is_none_or(|assign| before(tree, *each, assign) == SiblingOrder::Before)
+            .zip(tree.nodes(at).skip_while(move |each| {
+                assign.is_none_or(|assign| tree.before(*each, assign) == SiblingOrder::Before)
             }))
             .filter(move |(binding, value)| {
-                kind(tree, *binding) == Kind::Node(Node::Ident)
-                    && GoNamesService.string_token(tree, *value).is_some()
+                tree.kind(*binding) == Kind::Node(Node::Ident)
+                    && self.names.string_token(tree, *value).is_some()
             })
             .map(|(binding, value)| Assignment { binding, value })
     }
 
     fn declarations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {

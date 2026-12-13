@@ -8,10 +8,3 @@ pub(crate) enum Scopeness {
     /// Anything else.
     Inner,
 }
-
-/// Writer bound to one worker request.
-#[derive(Debug)]
-pub(crate) struct ScopeWriter<'i, I> {
-    /// Instruments selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

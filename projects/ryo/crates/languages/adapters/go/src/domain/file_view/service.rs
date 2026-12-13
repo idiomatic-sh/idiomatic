@@ -1,37 +1,38 @@
 //! Implementation of `FileView`.
 
-use super::interface::{FileView, OpenFile};
-use super::types::{FileViews, GoFile, GoFillScratch, WalkWords, WalkedTree};
-use super::types::{LocationWriter, SourceCoordinate};
+use super::interface::FileView;
+use super::types::SourceCoordinate;
+use super::types::{GoFile, GoFillScratch, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
+
 use ryo_language::{
-    ByteSlice, Cells as _, CellsService, Dictionary, Integer, Offset, Position, SourceLocationRow,
-    TreeRead as _,
+    ByteSlice, Dictionary, Integer, Offset, Position, SourceLocationRow, TreeRead as _,
 };
 use std::cell::RefCell;
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Operations on the current file view.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<I, C> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected cells for this provider.
+    cells: C,
+}
 
-impl FileView for FileViewService {
-    type Locations<'i, I: ryo_language::Instruments + 'i> = LocationWriter<'i, I>;
-    fn locations<'i, I>(&self, instruments: &'i I) -> Self::Locations<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        LocationWriter { instruments }
+impl<I: ryo_language::Instruments, C: ryo_language::Cells + Sync> FileViewService<I, C> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
+}
 
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
+impl<I: ryo_language::Instruments, C: ryo_language::Cells + Sync> FileView
+    for FileViewService<I, C>
+{
+    type Kit = I;
+    fn node_id(&self, file: ryo_language::FileId, at: Position) -> ryo_language::NodeId {
+        self.cells.node_id(file, at)
     }
-
     fn words<'w, K>(
         &self,
         dictionary: &'w mut Dictionary<K>,
@@ -45,11 +46,9 @@ impl FileView for FileViewService {
             dotted: RefCell::new(&mut scratch.dotted),
         }
     }
-}
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
-        &self,
+        &'f self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut GoFillScratch,
@@ -70,6 +69,44 @@ impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
         };
         self.instruments.leave(start, &[]);
         view
+    }
+
+    fn source_location_rows(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        starts: &mut Vec<Offset>,
+        rows: &mut impl ryo_language::Rows<SourceLocationRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LocationWriter.source_location_rows)
+            )));
+        fill_line_starts(tree.source, starts);
+        let count = u32::try_from(usize::from(tree.table.element_count())).unwrap_or(u32::MAX);
+        for id in (0..count).map(Position::from) {
+            let boundaries = tree.table.span_of(id);
+            let span = ryo_language::ByteSpan {
+                start: boundaries.start,
+                end: boundaries.end,
+            };
+            let start_place = place(starts, span.start);
+            let end_place = place(starts, span.end);
+            rows.write(SourceLocationRow {
+                id: self.node_id(tree.file, id),
+                file: tree.file,
+                span,
+                start_line: start_place.line,
+                end_line: end_place.line,
+                start_byte: Integer::from(i64::from(u32::from(span.start))),
+                end_byte: Integer::from(i64::from(u32::from(span.end))),
+                start_column: start_place.column,
+                end_column: end_place.column,
+            });
+        }
+        self.instruments.leave(start, &[]);
     }
 }
 
@@ -96,45 +133,5 @@ fn place(starts: &[Offset], offset: Offset) -> SourceCoordinate {
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::Locations for LocationWriter<'_, I> {
-    fn source_location_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        starts: &mut Vec<Offset>,
-        rows: &mut impl ryo_language::Rows<SourceLocationRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LocationWriter.source_location_rows)
-            )));
-        fill_line_starts(tree.source, starts);
-        let count = u32::try_from(usize::from(tree.table.element_count())).unwrap_or(u32::MAX);
-        for id in (0..count).map(Position::from) {
-            let boundaries = tree.table.span_of(id);
-            let span = ryo_language::ByteSpan {
-                start: boundaries.start,
-                end: boundaries.end,
-            };
-            let start_place = place(starts, span.start);
-            let end_place = place(starts, span.end);
-            rows.write(SourceLocationRow {
-                id: CellsService.node_id(tree.file, id),
-                file: tree.file,
-                span,
-                start_line: start_place.line,
-                end_line: end_place.line,
-                start_byte: Integer::from(i64::from(u32::from(span.start))),
-                end_byte: Integer::from(i64::from(u32::from(span.end))),
-                start_column: start_place.column,
-                end_column: end_place.column,
-            });
-        }
-        self.instruments.leave(start, &[]);
     }
 }

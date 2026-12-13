@@ -52,7 +52,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(literal: Input) -> Value {
-    LiteralsService
+    LiteralsService::new(crate::fixtures::contract::QuietKit)
         .unquoted(Written(literal))
         .map(|text| &*Box::leak(text.0.into_owned().into_boxed_str()))
 }

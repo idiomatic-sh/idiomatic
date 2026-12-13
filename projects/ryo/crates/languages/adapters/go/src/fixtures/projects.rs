@@ -2,11 +2,11 @@
 //! items of a manifest relation: every row the item writes, each with every column shown, and the causes for which the item says the
 //! relation is read only in part.
 
-use crate::domain::links::types::Linked;
+use crate::domain::manifests::types::ProjectData;
 use crate::fixtures::contracts::{project, walk};
 use ryo_language::FileSources as _;
 use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkUseCase as _;
+use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, FactSource, FieldRequest, FileFacts, FileId,
     FilePackageRow, FilePath, FileVisit, Flag, GivenProjectInventory, ManifestDiagnosticRow,
@@ -199,7 +199,15 @@ impl FileVisit for NoteCapture {
 /// The notes the language's own walk leaves of the file at `path` whose text is `text`; none for a file it does not read.
 #[must_use = "returns the per-file notes bytes captured from walking the file"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
-    let walker = walk();
+    notes_from(&walk(), path, text)
+}
+
+/// Capture notes from the selected provider, including replacement readers.
+pub(crate) fn notes_from(
+    walker: &impl WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    path: &str,
+    text: &str,
+) -> Bytes {
     if walker.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
         return Bytes::default();
     }
@@ -228,7 +236,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         request,
         &mut tree,
         &mut scratch,
-        &mut ryo_language::WalkFiles::new(&walker, &crate::fixtures::contract::QuietKit)
+        &mut ryo_language::WalkFiles::new(walker, &crate::fixtures::contract::QuietKit)
             .bind(&mut capture),
     );
     match result {
@@ -247,7 +255,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectData>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
@@ -261,7 +269,7 @@ pub(crate) fn read_requested<Item>(
 ) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectData>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
@@ -302,7 +310,8 @@ where
     let resolved_result = contract.resolve(&request);
     assert!(
         resolved_result.is_ok(),
-        "the manifests are resolved: {resolved_result:?}"
+        "manifest resolution failed: {:?}",
+        resolved_result.as_ref().err()
     );
     let Ok(resolved) = resolved_result else {
         return Reading {

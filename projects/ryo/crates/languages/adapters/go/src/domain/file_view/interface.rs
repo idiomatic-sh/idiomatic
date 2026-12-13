@@ -6,21 +6,14 @@ use ryo_language::Dictionary;
 
 /// Operations over a walked Go file view and its reusable fill buffers.
 pub(crate) trait FileView {
-    /// Location projection for a single worker.
-    type Locations<'i, I: ryo_language::Instruments + 'i>: Locations;
-    /// Borrow the worker instruments for a location stream.
-    fn locations<'i, I>(&self, instruments: &'i I) -> Self::Locations<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
+    /// Kit of the file writer.
+    type Kit: ryo_language::Instruments;
+    /// Encode a node of this file.
+    fn node_id(
+        &self,
+        file: ryo_language::FileId,
+        at: ryo_language::Position,
+    ) -> ryo_language::NodeId;
     /// Wraps a file dictionary and reusable scratch buffer into a shared `WalkWords` view.
     fn words<'w, K>(
         &self,
@@ -29,22 +22,14 @@ pub(crate) trait FileView {
     ) -> WalkWords<'w, K>
     where
         K: ryo_language::Instruments;
-}
-
-/// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
-        &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        &'f self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Kit>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f, I>;
-}
-
-/// Projection of a syntax tree into source coordinates.
-pub(crate) trait Locations {
+    ) -> GoFile<'f, Self::Kit>;
     /// Emit all positions, reusing the worker's line buffer.
     fn source_location_rows(
         &self,

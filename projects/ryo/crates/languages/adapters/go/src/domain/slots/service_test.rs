@@ -1,7 +1,6 @@
 //! Tests for `SlotsService`.
 
 use super::interface::Slots as _;
-use super::service::SlotsService;
 use super::types::{FieldSlot, Referencing};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -57,7 +56,7 @@ fn subject(parent_kind: Input) -> Value {
         file: FileId::from(0_u32),
     };
     let ident = Position::from(1_u32);
-    let slots = SlotsService::new(&crate::fixtures::contract::QuietKit);
+    let slots = crate::fixtures::contracts::readers().slots;
     (slots.slot_of(&tree, ident), slots.referencing(&tree, ident))
 }
 

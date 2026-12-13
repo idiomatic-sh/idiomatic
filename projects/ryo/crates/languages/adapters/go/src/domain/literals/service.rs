@@ -12,9 +12,19 @@ use super::types::{
     Code, Delimiter, Digits, Escaped, Glyph, Octet, Radix, SpelledNumber, Unquoted, Written,
 };
 
-/// Stateless service implementing `Literals`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LiteralsService;
+/// Provider-bound Literals operations.
+#[derive(Clone, Debug)]
+pub(crate) struct LiteralsService<I> {
+    /// Selected instruments for this provider.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> LiteralsService<I> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The number the next `digits` digits of `base` of `rest` write, and what follows them.
 fn number(rest: Written<'_>, digits: Digits, base: Radix) -> Option<SpelledNumber<'_>> {
@@ -134,15 +144,7 @@ fn between(literal: Written<'_>, delimiter: Delimiter) -> Option<Written<'_>> {
         .map(Written)
 }
 
-impl Literals for LiteralsService {
-    type Decoder<'i, I: ryo_language::Instruments + 'i> = super::types::StringDecoder<'i, I>;
-    fn decoder<'i, I>(&self, instruments: &'i I) -> Self::Decoder<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StringDecoder { instruments }
-    }
-
+impl<I: ryo_language::Instruments> Literals for LiteralsService<I> {
     fn unquoted<'a>(&self, literal: Written<'a>) -> Option<Unquoted<'a>> {
         if let Some(content) = between(literal, QUOTE) {
             interpreted(content)
@@ -150,11 +152,7 @@ impl Literals for LiteralsService {
             between(literal, BACK_QUOTE).map(raw)
         }
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::DecodeStrings
-    for super::types::StringDecoder<'_, I>
-{
     fn decode_strings<'s>(
         &self,
         strings: impl Iterator<Item = super::types::StringOccurrence<'s>>,
@@ -168,7 +166,7 @@ impl<I: ryo_language::Instruments> super::interface::DecodeStrings
                 stringify!(StringDecoder.decode_strings)
             )));
         for super::types::StringOccurrence { at, literal } in strings {
-            emit(at, LiteralsService.unquoted(literal));
+            emit(at, self.unquoted(literal));
         }
         self.instruments.leave(start, &[]);
     }

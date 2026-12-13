@@ -4,7 +4,8 @@ use super::interface::Roles;
 use super::types::AstField;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind, nodes};
+use crate::domain::syntax::interface::ReadSyntax as _;
+
 use crate::domain::syntax::types::Kind;
 use ryo_language::{FieldCode, NameText, Position, field_code_from_le_bytes};
 use strum::IntoEnumIterator as _;
@@ -111,14 +112,12 @@ impl Roles for RolesService {
         field: Position,
     ) -> Option<Position> {
         let (mut last, mut before) = (None, None);
-        for each in nodes(tree, field) {
+        for each in tree.nodes(field) {
             before = last;
             last = Some(each);
         }
         match last {
-            Some(tag) if kind(tree, tag) == Kind::Node(Node::BasicLit) && before.is_some() => {
-                before
-            }
+            Some(tag) if tree.kind(tag) == Kind::Node(Node::BasicLit) && before.is_some() => before,
             other => other,
         }
     }
@@ -129,9 +128,9 @@ impl Roles for RolesService {
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let declared = self.field_type(tree, field);
-        nodes(tree, field)
+        tree.nodes(field)
             .take_while(move |each| Some(*each) != declared)
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+            .filter(|each| tree.kind(*each) == Kind::Node(Node::Ident))
     }
 }
 

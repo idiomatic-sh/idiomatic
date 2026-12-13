@@ -1,7 +1,6 @@
 //! Tests for `ConstraintsService`.
 
 use super::interface::Constraints as _;
-use super::service::ConstraintsService;
 use super::types::{At, Constraint, ConstraintBytes};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -31,7 +30,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((bytes, at): Input) -> Value {
-    ConstraintsService.constraint(ConstraintBytes(bytes), At(at))
+    crate::fixtures::contracts::readers()
+        .constraints
+        .constraint(ConstraintBytes(bytes), At(at))
 }
 
 #[test]
@@ -44,10 +45,23 @@ fn succeeds() {
         ("//\u{2003}+build\u{2028}linux", "+build", "linux"),
         ("// ordinary", "", ""),
     ] {
-        let found = ConstraintsService.written(ConstraintBytes(line.as_bytes()));
-        assert_eq!(<&str>::from(ConstraintsService.kind_of(found)), kind);
+        let found = crate::fixtures::contracts::readers()
+            .constraints
+            .written(ConstraintBytes(line.as_bytes()));
         assert_eq!(
-            <&str>::from(ConstraintsService.argument(ryo_language::NameText::from(line))),
+            <&str>::from(
+                crate::fixtures::contracts::readers()
+                    .constraints
+                    .kind_of(found)
+            ),
+            kind
+        );
+        assert_eq!(
+            <&str>::from(
+                crate::fixtures::contracts::readers()
+                    .constraints
+                    .argument(ryo_language::NameText::from(line))
+            ),
             argument
         );
     }

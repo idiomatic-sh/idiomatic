@@ -168,7 +168,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject((kind, text): Input) -> Result<Value, Failure> {
     ManifestReadingGomodAdapter {
-        literals: crate::domain::literals::service::LiteralsService,
+        literals: crate::domain::literals::service::LiteralsService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
         instruments: crate::fixtures::contract::QuietKit,
     }
     .declared(kind, &ManifestText::from(text.to_owned()))
@@ -178,7 +180,9 @@ fn subject((kind, text): Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     check(&ManifestReadingGomodAdapter {
-        literals: crate::domain::literals::service::LiteralsService,
+        literals: crate::domain::literals::service::LiteralsService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
         instruments: crate::fixtures::contract::QuietKit,
     });
     run(CASES, Word::Succeeds, subject);

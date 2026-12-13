@@ -1,7 +1,6 @@
 //! Tests for `SignaturesService`.
 
 use super::interface::Signatures as _;
-use super::service::SignaturesService;
 use super::types::Listing;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -48,7 +47,9 @@ fn subject((): Input) -> Value {
         source: ByteSlice::from(b"struct {}".as_slice()),
         file: FileId::from(0_u32),
     };
-    SignaturesService.listing(&tree, Position::from(1_u32))
+    crate::fixtures::contracts::readers()
+        .signatures
+        .listing(&tree, Position::from(1_u32))
 }
 
 #[test]

@@ -1,7 +1,6 @@
 //! Tests for `FileViewService`.
 
 use super::interface::FileView as _;
-use super::service::FileViewService;
 use super::types::GoFillScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{FrozenDictionary, Intern as _, TextBytes};
@@ -33,7 +32,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 &base,
             );
             let mut scratch = GoFillScratch::default();
-            let words = FileViewService.words(&mut dictionary, &mut scratch);
+            let words = crate::fixtures::contracts::readers()
+                .views
+                .words(&mut dictionary, &mut scratch);
             let first = words
                 .dictionary
                 .borrow_mut()

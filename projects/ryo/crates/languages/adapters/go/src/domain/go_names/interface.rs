@@ -2,19 +2,16 @@
 
 use super::types::{Blankness, Callee, Dottedness, Unresolved};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{Flag, NameText, Position, Symbol, Symbols};
+use ryo_language::{Flag, NameText, Position, Symbol};
 
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
 pub(crate) trait GoNames {
-    /// The file writer associated with these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNames;
-    /// Borrow the kit from the enclosing worker for a requested batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Interns a derived name into a project-level `Symbols` table.
-    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
+    /// Decode the string token of an import using the provider's literal reader.
+    fn decoded_at<'f>(
+        &self,
+        tree: &WalkedTree<'f, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<crate::domain::literals::types::Unquoted<'f>>;
     /// Returns the declared unknown symbol for `reason`.
     fn unknown(&self, reason: Unresolved) -> Symbol;
     /// Classifies whether `at` writes a static dotted name.
@@ -127,10 +124,6 @@ pub(crate) trait GoNames {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         argument: Position,
     ) -> Symbol;
-}
-
-/// Stream the rows of the requested relation in syntax order.
-pub(crate) trait WriteNames {
     /// Stream static import rows from one Go file.
     fn static_import_rows(
         &self,

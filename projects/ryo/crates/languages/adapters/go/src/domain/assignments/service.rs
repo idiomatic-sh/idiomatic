@@ -4,14 +4,34 @@ use super::interface::Assignments;
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{before, kind, nodes, tokens};
+use crate::domain::syntax::interface::ReadSyntax as _;
+
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
+use crate::domain::{go_names::interface::GoNames, scopes::interface::Scopes};
 use ryo_language::Position;
 
-/// Stateless service implementing `Assignments`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct AssignmentsService;
+/// Provider-bound Assignments operations.
+#[derive(Clone, Debug)]
+pub(crate) struct AssignmentsService<I, N, S> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected names for this provider.
+    names: N,
+    /// Selected scopes for this provider.
+    scopes: S,
+}
+
+impl<I: ryo_language::Instruments, N: GoNames, S: Scopes> AssignmentsService<I, N, S> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, names: N, scopes: S) -> Self {
+        Self {
+            instruments,
+            names,
+            scopes,
+        }
+    }
+}
 
 /// Whether `token` is the operator of an assignment: `=`, `:=` or an operator with `=`.
 fn assigns(token: Token) -> Option<Token> {
@@ -34,21 +54,15 @@ fn assigns(token: Token) -> Option<Token> {
     .then_some(token)
 }
 
-impl Assignments for AssignmentsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StatementWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::StatementWriter { instruments }
-    }
-
+impl<I: ryo_language::Instruments, N: GoNames, S: Scopes> Assignments
+    for AssignmentsService<I, N, S>
+{
     fn operator(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Operator> {
-        tokens(tree, at)
+        tree.tokens(at)
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
     }
 
@@ -57,15 +71,15 @@ impl Assignments for AssignmentsService {
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let keyword = (kind(tree, at) == Kind::Node(Node::RangeStmt))
-            .then(|| tokens(tree, at).find(|each| each.token == Token::Range))
+        let keyword = (tree.kind(at) == Kind::Node(Node::RangeStmt))
+            .then(|| tree.tokens(at).find(|each| each.token == Token::Range))
             .flatten()
             .map(|each| each.at);
         let stop = self.operator(tree, at).map(|each| each.at).filter(|place| {
-            keyword.is_none_or(|range| before(tree, *place, range) == SiblingOrder::Before)
+            keyword.is_none_or(|range| tree.before(*place, range) == SiblingOrder::Before)
         });
-        nodes(tree, at).take_while(move |each| {
-            stop.is_some_and(|stop| before(tree, *each, stop) == SiblingOrder::Before)
+        tree.nodes(at).take_while(move |each| {
+            stop.is_some_and(|stop| tree.before(*each, stop) == SiblingOrder::Before)
         })
     }
 
@@ -75,25 +89,17 @@ impl Assignments for AssignmentsService {
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let stop = self.operator(tree, at).map(|each| each.at);
-        nodes(tree, at).filter(move |each| {
-            stop.is_some_and(|stop| before(tree, stop, *each) == SiblingOrder::Before)
+        tree.nodes(at).filter(move |each| {
+            stop.is_some_and(|stop| tree.before(stop, *each) == SiblingOrder::Before)
         })
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteStatements
-    for super::types::StatementWriter<'_, I>
-{
     fn statement_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     ) {
-        use crate::domain::go_names::interface::GoNames as _;
-        use crate::domain::go_names::service::GoNamesService;
-        use crate::domain::scopes::interface::Scopes as _;
-        use crate::domain::scopes::service::ScopesService;
-        use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+        use crate::domain::syntax::service::kind_bits;
         use ryo_language::TreeRead as _;
         let start = self
             .instruments
@@ -106,28 +112,25 @@ impl<I: ryo_language::Instruments> super::interface::WriteStatements
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::AssignStmt)))
         {
-            if !AssignmentsService
+            if !self
                 .operator(tree, at)
                 .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define))
             {
                 continue;
             }
-            for (binding, value) in AssignmentsService
-                .left(tree, at)
-                .zip(AssignmentsService.right(tree, at))
-            {
-                if kind(tree, binding) != Kind::Node(Node::Ident)
-                    || GoNamesService.string_token(tree, value).is_none()
+            for (binding, value) in self.left(tree, at).zip(self.right(tree, at)) {
+                if tree.kind(binding) != Kind::Node(Node::Ident)
+                    || self.names.string_token(tree, value).is_none()
                 {
                     continue;
                 }
                 rows.write(ryo_language::AssignsRow {
-                    occurrence: node_cell(tree, at),
-                    binding: node_cell(tree, binding),
-                    value: node_cell(tree, value),
-                    owner: ScopesService.owner(tree, at),
+                    occurrence: self.scopes.node_id(tree.file, at),
+                    binding: self.scopes.node_id(tree.file, binding),
+                    value: self.scopes.node_id(tree.file, value),
+                    owner: self.scopes.owner(tree, at),
                     file: tree.file,
-                    span: span_of(tree, value),
+                    span: tree.span_of(value),
                 });
             }
         }

@@ -3,7 +3,8 @@
 use super::interface::Siblings;
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{children, is_token, kind, parent};
+use crate::domain::syntax::interface::ReadSyntax as _;
+
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{Count, Position};
@@ -68,8 +69,8 @@ where
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        children(tree, parent(tree, at))
-            .filter(move |each| self.triviality(kind(tree, *each)) == Triviality::Significant)
+        tree.children(tree.parent(at))
+            .filter(move |each| self.triviality(tree.kind(*each)) == Triviality::Significant)
     }
 
     fn before(
@@ -81,7 +82,7 @@ where
         Count::from(
             self.siblings(tree, at)
                 .take_while(|each| *each != at)
-                .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
+                .filter(|each| self.matching(wanted, tree.kind(*each)) == Match::Wanted)
                 .count(),
         )
     }
@@ -94,7 +95,7 @@ where
     ) -> Count {
         Count::from(
             self.siblings(tree, at)
-                .filter(|each| self.matching(wanted, kind(tree, *each)) == Match::Wanted)
+                .filter(|each| self.matching(wanted, tree.kind(*each)) == Match::Wanted)
                 .count(),
         )
     }
@@ -108,7 +109,7 @@ where
             self.siblings(tree, at)
                 .skip_while(|each| *each != at)
                 .skip(1)
-                .filter(|each| is_token(tree, *each) == Leaf::Node)
+                .filter(|each| tree.is_token(*each) == Leaf::Node)
                 .count(),
         )
     }
@@ -121,7 +122,7 @@ where
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
-            .map(|each| kind(tree, each))
+            .map(|each| tree.kind(each))
     }
 
     fn first(
@@ -153,9 +154,10 @@ where
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         list: Position,
     ) -> Option<Token> {
-        let first = children(tree, list)
-            .find(|each| self.triviality(kind(tree, *each)) == Triviality::Significant)?;
-        match kind(tree, first) {
+        let first = tree
+            .children(list)
+            .find(|each| self.triviality(tree.kind(*each)) == Triviality::Significant)?;
+        match tree.kind(first) {
             Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => Some(spelled),
             Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
         }

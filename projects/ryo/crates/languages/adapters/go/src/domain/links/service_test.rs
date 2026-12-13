@@ -3,7 +3,7 @@
 //! and a module nested in the file's are outside the links; a path under the module that names no directory of Go files is unresolved,
 //! and a file whose module's `go.mod` was refused is not examined.
 
-use super::interface::{Links as _, ResolveLinks as _};
+use super::interface::Links as _;
 use super::service::LinksService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
@@ -148,9 +148,11 @@ fn subject((file, path): Input) -> Value {
             })
         })
         .collect();
-    let found = LinksService
-        .resolver(crate::fixtures::contract::QuietKit)
-        .linked(&files, &notes, modules());
+    let found = LinksService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::contracts::readers().modules,
+    )
+    .linked(&files, &notes, modules());
     let shown = if !found.dependencies.is_empty() {
         found
             .dependencies

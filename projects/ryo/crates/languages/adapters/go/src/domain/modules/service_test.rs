@@ -3,8 +3,7 @@
 
 use ryo_language::FilePath;
 
-use super::interface::{AssembleModules as _, Modules as _};
-use super::service::ModulesService;
+use super::interface::{ModuleProjection as _, Modules as _};
 use super::types::{
     Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, ManifestRefusal, Member,
     ModulePath, ModuleReplacementTarget, ModuleVersion, Reason, Relative, Replacement, Requirement,
@@ -125,7 +124,7 @@ fn files(paths: &[&str]) -> Vec<FilePath> {
 }
 
 fn assembly() -> String {
-    let assembler = ModulesService.assembler(crate::fixtures::contract::QuietKit);
+    let assembler = crate::fixtures::contracts::readers().modules;
     let refused = ["y/go.mod", "b/go.mod"]
         .into_iter()
         .map(|path| ManifestRefusal {
@@ -151,15 +150,18 @@ fn assembly() -> String {
         .join(" ")
 }
 
+fn manifest_kind(path: &str) -> String {
+    let modules = crate::fixtures::contracts::readers().modules;
+    format!(
+        "{:?}",
+        modules.manifestness_of(&FilePath::from(path.to_owned()))
+    )
+}
+
 fn answer(question: Input) -> String {
     match question {
-        Question::Manifest(path) => {
-            format!(
-                "{:?}",
-                ModulesService.manifestness_of(&FilePath::from(path.to_owned()))
-            )
-        }
-        Question::Resolve(from, relative) => ModulesService
+        Question::Manifest(path) => manifest_kind(path),
+        Question::Resolve(from, relative) => GoModules::default()
             .resolve(Directory(from), Relative(relative))
             .map_or_else(|| "none".to_owned(), |located| located.0),
         Question::Assembly => assembly(),
@@ -178,8 +180,8 @@ fn answer(question: Input) -> String {
                 "tools/gen/gen.go",
                 "docs/readme.md",
             ]);
-            ModulesService
-                .placed_in(&listed, &modules)
+            modules
+                .placed_in(&listed)
                 .rows
                 .iter()
                 .map(|each| format!("{}:{}", u32::from(each.path), u32::from(each.module)))
@@ -208,8 +210,8 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["app/go.mod", "core/go.mod", "tools/go.mod"]);
-            ModulesService
-                .wirings_in(&listed, &modules)
+            modules
+                .wirings_in(&listed)
                 .rows
                 .iter()
                 .map(|each| {
@@ -223,7 +225,7 @@ fn answer(question: Input) -> String {
                         u32::from(each.source),
                         each.path.0,
                         each.origin,
-                        ModulesService.replacement_text(each.replacement.as_ref()).0
+                        modules.replacement_text(each.replacement.as_ref()).0
                     )
                 })
                 .collect::<Vec<_>>()
@@ -237,8 +239,8 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["go.work", "app/go.mod"]);
-            ModulesService
-                .holdings_in(&listed, &modules)
+            modules
+                .holdings_in(&listed)
                 .rows
                 .iter()
                 .map(|each| {

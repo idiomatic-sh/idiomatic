@@ -14,3 +14,12 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase<Instrume
 pub(crate) fn project() -> crate::GoProject<impl ProjectPorts, QuietKit> {
     crate::build_project(QuietKit)
 }
+
+/// Compose the same file readers used by registration and linking.
+pub(crate) fn readers()
+-> crate::BoundReaders<QuietKit, crate::domain::literals::service::LiteralsService<QuietKit>> {
+    crate::build_readers(
+        QuietKit,
+        crate::domain::literals::service::LiteralsService::new(QuietKit),
+    )
+}

@@ -2,11 +2,11 @@
 //! reads it as documentation.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+use crate::domain::relations::interface::ReadViewsNames;
+use crate::domain::syntax::interface::ReadSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Comment, RelationsItem, TreeRead as _};
@@ -15,18 +15,18 @@ use ryo_language::{Comment, RelationsItem, TreeRead as _};
 pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, file('f, GoFile<'f, I>) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, GoFile<'f, I>) readers(readers: ReadViewsNames) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let tree = file.tree;
-        let words = FileViewService.words(words, file.scratch);
+        let words = readers.views().words(words, file.scratch);
         for &at in tree.table.ids_of_kind(kind_bits(Kind::Token(Token::Comment))) {
             rows.write(Row {
-                id: node_cell(&tree, at),
-                text: GoNamesService.comment_text(&tree, &words, at),
+                id: readers.views().node_id(tree.file,at),
+                text: readers.names().comment_text(&tree, &words, at),
                 file: tree.file,
-                span: span_of(&tree, at),
-                doc: GoNamesService.documentation(&tree, at),
+                span: tree.span_of(at),
+                doc: readers.names().documentation(&tree, at),
             });
         }
     }

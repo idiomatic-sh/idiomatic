@@ -2,61 +2,42 @@
 
 use super::interface::Slots;
 use super::types::{FieldSlot, Referencing};
-use crate::domain::assignments::interface::Assignments as _;
-use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::definitions::{interface::Definitions, types::Binding};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::signatures::interface::Signatures as _;
-use crate::domain::signatures::service::SignaturesService;
-use crate::domain::specs::interface::Specs as _;
-use crate::domain::specs::service::SpecsService;
-use crate::domain::syntax::service::{kind, nodes, parent};
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+use crate::domain::scopes::interface::Scopes;
+use crate::domain::syntax::interface::ReadSyntax as _;
+
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 use ryo_language::TreeRead as _;
 
-/// Classify identifier slots and write one file's references.
-#[derive(Debug)]
-pub(crate) struct SlotsService<'i, I> {
-    /// Instruments selected when linking the provider.
-    instruments: &'i I,
+/// Provider-bound Slots operations.
+#[derive(Clone, Debug)]
+pub(crate) struct SlotsService<I, A, N, S> {
+    /// Selected instruments for this provider.
+    instruments: I,
+    /// Selected definitions for this provider.
+    definitions: A,
+    /// Selected names for this provider.
+    names: N,
+    /// Selected scopes for this provider.
+    scopes: S,
 }
 
-impl<'i, I> SlotsService<'i, I> {
-    /// Borrow the instruments from the requesting worker.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: ryo_language::Instruments, A: Definitions, N: GoNames, S: Scopes> SlotsService<I, A, N, S> {
+    /// Bind the worker instruments and readers at provider construction.
+    pub(crate) const fn new(instruments: I, definitions: A, names: N, scopes: S) -> Self {
+        Self {
+            instruments,
+            definitions,
+            names,
+            scopes,
+        }
     }
-}
-
-/// The name of the function whose function type is at `function_type`.
-fn signature_name(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    function_type: Position,
-) -> Option<Position> {
-    SignaturesService
-        .signature(tree, parent(tree, function_type))
-        .name
-}
-
-/// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
-fn defines(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Position> {
-    AssignmentsService
-        .operator(tree, at)
-        .filter(|each| each.token == Token::Define)
-        .map(|each| each.at)
 }
 
 /// The selection at `at` when it is the longest dotted name there: it is no operand of another selection.
@@ -64,58 +45,30 @@ fn longest(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
     at: Position,
 ) -> Option<Position> {
-    let above = parent(tree, at);
-    (!(kind(tree, above) == Kind::Node(Node::SelectorExpr)
-        && nodes(tree, above).next() == Some(at)))
-    .then_some(at)
+    let above = tree.parent(at);
+    (!(tree.kind(above) == Kind::Node(Node::SelectorExpr) && tree.nodes(above).next() == Some(at)))
+        .then_some(at)
 }
 
-impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
+impl<I: ryo_language::Instruments, A: Definitions, N: GoNames, S: Scopes> Slots
+    for SlotsService<I, A, N, S>
+{
     fn slot_of(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         ident: Position,
     ) -> FieldSlot {
-        let holder = parent(tree, ident);
-        let first = || nodes(tree, holder).next() == Some(ident);
-        match kind(tree, holder) {
+        let holder = tree.parent(ident);
+        let first = || tree.nodes(holder).next() == Some(ident);
+        match tree.kind(holder) {
             Kind::Node(Node::File | Node::SelectorExpr | Node::LabeledStmt | Node::BranchStmt) => {
                 FieldSlot::Elsewhere
             }
-            Kind::Node(Node::Field)
-                if RolesService
-                    .field_names(tree, holder)
-                    .any(|each| each == ident) =>
-            {
-                FieldSlot::Declares
-            }
-            Kind::Node(Node::ValueSpec)
-                if SpecsService.names(tree, holder).any(|each| each == ident) =>
-            {
-                FieldSlot::Declares
-            }
-            Kind::Node(Node::ImportSpec)
-                if SpecsService.import_name(tree, holder) == Some(ident) =>
-            {
-                FieldSlot::Declares
-            }
-            Kind::Node(Node::TypeSpec) if SpecsService.name(tree, holder) == Some(ident) => {
-                FieldSlot::Declares
-            }
-            Kind::Node(Node::FuncType) if signature_name(tree, holder) == Some(ident) => {
-                FieldSlot::Declares
-            }
-            Kind::Node(Node::AssignStmt | Node::RangeStmt)
-                if defines(tree, holder).is_some()
-                    && AssignmentsService
-                        .left(tree, holder)
-                        .any(|each| each == ident) =>
-            {
+            _ if self.definitions.binding(tree, holder, ident) == Binding::Declared => {
                 FieldSlot::Declares
             }
             Kind::Node(Node::KeyValueExpr)
-                if first()
-                    && kind(tree, parent(tree, holder)) == Kind::Node(Node::CompositeLit) =>
+                if first() && tree.kind(tree.parent(holder)) == Kind::Node(Node::CompositeLit) =>
             {
                 FieldSlot::Ambiguous
             }
@@ -128,8 +81,8 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Referencing {
-        if kind(tree, at) == Kind::Node(Node::SelectorExpr) {
-            return if GoNamesService.dottedness(tree, at) == Dottedness::Dotted
+        if tree.kind(at) == Kind::Node(Node::SelectorExpr) {
+            return if self.names.dottedness(tree, at) == Dottedness::Dotted
                 && longest(tree, at).is_some()
             {
                 Referencing::Used
@@ -160,20 +113,20 @@ impl<I: ryo_language::Instruments> Slots for SlotsService<'_, I> {
             for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
                 let target = match self.referencing(tree, at) {
                     Referencing::Used => {
-                        let Some(target) = GoNamesService.dotted(tree, words, at) else {
+                        let Some(target) = self.names.dotted(tree, words, at) else {
                             continue;
                         };
                         target
                     }
-                    Referencing::Unclear => GoNamesService.unknown(Unresolved::AmbiguousKey),
+                    Referencing::Unclear => self.names.unknown(Unresolved::AmbiguousKey),
                     Referencing::Other => continue,
                 };
                 rows.write(ryo_language::ReferenceRow {
-                    occurrence: node_cell(tree, at),
-                    owner: ScopesService.owner(tree, at),
+                    occurrence: self.scopes.node_id(tree.file, at),
+                    owner: self.scopes.owner(tree, at),
                     target,
                     file: tree.file,
-                    span: span_of(tree, at),
+                    span: tree.span_of(at),
                 });
             }
         }

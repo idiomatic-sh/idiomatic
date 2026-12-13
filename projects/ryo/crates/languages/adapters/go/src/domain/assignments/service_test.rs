@@ -61,10 +61,16 @@ fn subject(op: Input) -> Value {
         source: ByteSlice::from(b"x := 1".as_slice()),
         file: FileId::from(0_u32),
     };
+    let readers = crate::fixtures::contracts::readers();
+    let assignments = AssignmentsService::new(
+        crate::fixtures::contract::QuietKit,
+        readers.names,
+        readers.scopes,
+    );
     let root = Position::from(0_u32);
     (
-        AssignmentsService.left(&tree, root).count(),
-        AssignmentsService.right(&tree, root).count(),
+        assignments.left(&tree, root).count(),
+        assignments.right(&tree, root).count(),
     )
 }
 

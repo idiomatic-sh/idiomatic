@@ -2,11 +2,12 @@
 //! are Go, has the syntax port walk a file into the file tree writer (a module's `go.mod` is read by
 //! the language itself), classifies written field roles, and lends the file to `ParsedVisit`.
 
+use super::service::WalkService;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::field_classification::interface::FieldClassification;
-use crate::domain::file_view::interface::OpenFile;
-use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
+use crate::domain::file_view::interface::FileView;
+use crate::domain::file_view::types::{GoFillScratch, GoWalkFile};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::interface::Language;
 use crate::domain::language::types::GoFileKind;
@@ -39,10 +40,9 @@ pub(crate) struct WalkNotes<N, A> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A, D>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, N, F, L, M, V, A, D, R, K> {
+    /// Field vocabulary for the linked provider.
+    pub(crate) roles: R,
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
     /// Assigns grammar roles once the complete tree is available.
@@ -57,8 +57,8 @@ where
     pub(crate) syntax: S,
     /// Per-file project note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, A>,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    /// Grammar kinds for this walk.
+    pub(crate) vocabulary: K,
 }
 
 /// Per-worker scratch buffers kept from file to file by the Go walk.
@@ -97,7 +97,8 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, D>>
+impl<S, N, I, F, L, M, V, A, D, R, K> WalkUseCase
+    for WalkService<I, WalkPorts<S, N, F, L, M, V, A, D, R, K>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
@@ -107,7 +108,7 @@ where
     F: FieldClassification + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,
     M: Modfile + Send + Sync + 'static,
-    V: OpenFile<I> + Send + Sync + 'static,
+    V: FileView<Kit = I> + Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -167,10 +168,7 @@ where
     ) -> Result<(), WalkError> {
         let file_kind = self.ports.language.file_of(request.path);
         {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(GoPoint::WalkSyntax));
+            let start = self.instruments.enter(PointName::from(GoPoint::WalkSyntax));
             if file_kind == GoFileKind::Module {
                 self.ports
                     .modfile
@@ -181,7 +179,7 @@ where
                     .syntax
                     .read(SyntaxSource(bytes), &mut scratch.syntax, tree);
             }
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
         }
         self.ports
             .fields
