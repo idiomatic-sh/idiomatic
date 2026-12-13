@@ -305,3 +305,17 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["ryoql.syntax.read"].calls, 2);
 }
+
+#[test]
+fn truncated_step_preserves_the_captured_refusal_and_offset() {
+    use crate::{Syntax as _, SyntaxService, cases::Environment};
+    use instrumentation::Off;
+    let reader = SyntaxService::<Environment<Off>>::new(Off);
+    let refusal = reader
+        .read("let nope = ;".into())
+        .expect_err("missing right-hand side");
+    assert_eq!(
+        refusal.to_string(),
+        "expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0"
+    );
+}

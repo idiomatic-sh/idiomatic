@@ -9,7 +9,7 @@ use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySummary, SyntaxEnv,
     SyntaxService,
 };
-use ryo_ryoql::{Parse as _, ParseService};
+use ryo_ryoql::{Parse as _, ParseService, Syntax as _};
 use std::hint::black_box;
 use std::marker::PhantomData;
 
@@ -83,7 +83,7 @@ pub(crate) struct Answer {
 impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.check");
     type Prepared = Input<I>;
-    type Expected = String;
+    type Expected = Vec<String>;
     type Output<'a> = Vec<Result<Answer, ryo_ryoql::CheckError>>;
     fn prepare(
         capture: &Capture,
@@ -93,12 +93,29 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
         if u64::try_from(requests.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
             return Err(ReplayError::new("input root count differs from capture"));
         }
+        // The archive ends with a separate parser rejection. Validate it before
+        // timing, then give the checker only its own independently captured rows.
+        let mut rows = text(capture, "expected.capture")?.lines();
+        // The frozen client embeds the rejection input, separate from the timed queries.
+        let truncated = include_str!("../archive/sources/admission.rs.in")
+            .split_once(r#".read(QueryView(""#)
+            .and_then(|(_, tail)| tail.split_once(r#""))"#))
+            .map(|(query, _)| query)
+            .ok_or_else(|| ReplayError::new("missing archived truncated step"))?;
+        let refusal = syntax()
+            .read(truncated.into())
+            .err()
+            .ok_or_else(|| ReplayError::new("parser accepted the archived truncated step"))?;
+        let expected_refusal = format!("REFUSAL\ttruncated-step\t{refusal}");
+        if rows.next_back() != Some(expected_refusal.as_str()) {
+            return Err(ReplayError::new("archived syntax refusal differs"));
+        }
         Ok(Preparation {
             prepared: Input {
                 checker: checker(kit),
                 requests,
             },
-            expected: text(capture, "expected.capture")?.to_owned(),
+            expected: rows.map(str::to_owned).collect(),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -165,7 +182,8 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
             ("OPERATORS\t", "operator-summary"),
         ] {
             let wanted = expected
-                .lines()
+                .iter()
+                .map(String::as_str)
                 .filter(|line| line.starts_with(prefix))
                 .collect::<Vec<_>>();
             let got = result
