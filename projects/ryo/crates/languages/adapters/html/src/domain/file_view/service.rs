@@ -3,7 +3,8 @@
 use super::interface::FileView;
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
-use crate::domain::syntax::service::{kind_of, property_id};
+use crate::domain::syntax::interface::Properties;
+use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{
     ByteSpan, Cells, Dictionary, FileId, FileTree, Intern as _, NameText, NodeId, Position,
@@ -12,21 +13,27 @@ use ryo_language::{
 
 /// Opens files and reads the DOM with the provider's cell encoding.
 #[derive(Clone, Debug)]
-pub(crate) struct FileViewService<C, I> {
+pub(crate) struct FileViewService<C, I, G> {
     /// Node identifier encoding.
     cells: C,
     /// Measures file completion.
     instruments: I,
+    /// Shared property key encoding.
+    grammar: G,
 }
 
-impl<C: Cells, I: ryo_language::Instruments> FileViewService<C, I> {
+impl<C: Cells, I: ryo_language::Instruments, G: Properties> FileViewService<C, I, G> {
     /// Bind the provider's cells and kit before the first walk.
-    pub(crate) const fn new(cells: C, instruments: I) -> Self {
-        Self { cells, instruments }
+    pub(crate) const fn new(cells: C, instruments: I, grammar: G) -> Self {
+        Self {
+            cells,
+            instruments,
+            grammar,
+        }
     }
 }
 
-impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> {
+impl<C: Cells, I: ryo_language::Instruments, G: Properties> FileView for FileViewService<C, I, G> {
     type Instruments = I;
 
     fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind {
@@ -37,7 +44,7 @@ impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> 
         &self,
         tree: &'t FileTree<K>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, K, C, I>
+    ) -> impl Iterator<Item = Position> + use<'t, K, C, I, G>
     where
         K: ryo_language::Instruments,
     {
@@ -62,7 +69,7 @@ impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> 
         at: Position,
         property: Property,
     ) -> NameText<'t> {
-        match tree.property_of(at, property_id(property)) {
+        match tree.property_of(at, self.grammar.property_id(property)) {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
         }

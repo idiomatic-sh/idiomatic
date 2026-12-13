@@ -16,6 +16,8 @@ enum Given {
     Standard(&'static str, &'static str),
     /// Every relation's input, and every file of the corpus and of the suite, whose tree is pinned in `standard/`.
     Pinned,
+    /// Check the adapter maps writer diagnostics to rejection.
+    Diagnosed,
 }
 
 /// Case input type.
@@ -34,10 +36,18 @@ enum Seen {
     Standard(Option<&'static str>),
     /// The pinned files whose tree differs from the standard's.
     Pinned(&'static [&'static str]),
+    /// Number of writer diagnostics on a rejected tree.
+    Diagnosed(usize),
 }
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("writer_diagnostics_reject_the_stylesheet"),
+        word: Word::Succeeds,
+        input: || Given::Diagnosed,
+        expect: Expect::Value(Seen::Diagnosed(1)),
+    },
     Case {
         name: CaseName("a_byte_order_mark_preserves_comments_inside_and_outside_the_rule"),
         word: Word::Succeeds,
@@ -187,6 +197,7 @@ fn agrees(text: &str, print: &str) -> bool {
 /// Runs one cssparser adapter test case.
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
+        Given::Diagnosed => Ok(Seen::Diagnosed(rejected_diagnostics())),
         Given::Tree(text) => {
             let shown = elements_of(&crate::fixtures::contracts::walk().ports.syntax, text)
                 .iter()
@@ -239,4 +250,48 @@ fn subject(given: Input) -> Result<Value, Failure> {
 fn succeeds() {
     check(&crate::fixtures::contracts::walk().ports.syntax);
     run(CASES, Word::Succeeds, subject);
+}
+
+/// A writer that diagnoses otherwise valid input to distinguish the injected writer.
+struct DiagnosingSheet;
+
+impl super::writer::service::WriteSheet<crate::fixtures::contract::QuietKit> for DiagnosingSheet {
+    fn sheet_into(
+        &self,
+        builder: &mut ryo_language::FileTreeWriter<'_, crate::fixtures::contract::QuietKit>,
+        text: crate::outbound::syntax::types::SyntaxSource<'_>,
+        at: ryo_language::SourcePath<'_>,
+        scratch: &mut crate::domain::file_view::types::CssScratch,
+    ) -> ryo_language::Count {
+        use crate::domain::nodes::types::Node;
+        use crate::domain::syntax::{service::kind_bits, types::Kind};
+        use ryo_language::{Offset, TreeWrite as _};
+        assert_eq!(at, ryo_language::SourcePath::from("a.css"));
+        assert_eq!(text.0, b"a {}");
+        assert_eq!(scratch.buffers.open.len(), 0);
+        let start = Offset::from(0_u32);
+        let end = Offset::from(4_u32);
+        builder.enter_node(
+            kind_bits(Kind::Node(Node::Stylesheet)),
+            ryo_language::FieldCode::from(0_u16),
+            start,
+        );
+        builder.diagnose(start, end, "selected writer".into());
+        builder.leave_node(end);
+        ryo_language::Count::from(1_usize)
+    }
+}
+
+/// Return the diagnostics retained by the adapter when its writer rejects a stylesheet.
+fn rejected_diagnostics() -> usize {
+    use super::adapter::SyntaxCssparserAdapter;
+    use ryo_language::{SyntaxAcceptance, TreeText as _};
+    let adapter = SyntaxCssparserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+        writer: DiagnosingSheet,
+    };
+    crate::outbound::syntax::fixtures::contract::with_table(&adapter, "a {}", |tree| {
+        assert_eq!(tree.acceptance_of(), SyntaxAcceptance::Rejected);
+        usize::from(tree.syntax_error_count())
+    })
 }

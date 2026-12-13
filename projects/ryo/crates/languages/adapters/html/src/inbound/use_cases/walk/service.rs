@@ -2,16 +2,17 @@
 //! HTML fills it from a walked file, or why it is absent; and the vocabulary HTML states for the
 //! whole run.
 
-use crate::domain::file_view::types::{HtmlFile, HtmlWalk};
-use crate::domain::nodes::types::Node;
+use crate::domain::file_view::types::HtmlFile;
+
+use super::use_case::{HtmlWalk, WalkPorts};
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, defines::item::DefinesItem, prose::item::ProseItem,
     reference::item::ReferenceItem, scope::item::ScopeItem,
     source_location::item::SourceLocationItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::interface::{Syntax, WalkNames};
+
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
@@ -19,6 +20,47 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
+
+/// Builds the provider vocabulary in grammar order.
+#[derive(Debug)]
+pub(crate) struct HtmlVocabularyService<I, G> {
+    /// Measures assembly of all provider names.
+    instruments: I,
+    /// Classifies elements and provides the names of grammar kinds.
+    syntax: G,
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> HtmlVocabularyService<I, G> {
+    /// Bind the grammar reader and provider kit.
+    pub(crate) const fn new(instruments: I, syntax: G) -> Self {
+        Self {
+            instruments,
+            syntax,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> WalkNames for HtmlVocabularyService<I, G> {
+    type Grammar = G;
+    fn grammar(&self) -> &G {
+        &self.syntax
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.syntax.names(),
+                fields: FieldNames(
+                    self.syntax
+                        .fields()
+                        .map(|field| self.syntax.field_name(field))
+                        .collect(),
+                ),
+                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            },
+        )
+    }
+}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
@@ -79,10 +121,11 @@ macro_rules! absent {
     };
 }
 
-impl<P, I: ryo_language::Instruments, D> Fillers for HtmlWalk<P, I, D>
+impl<S, L, O, K: WalkNames, I: ryo_language::Instruments, D> Fillers
+    for HtmlWalk<WalkPorts<S, L, O, K>, I, D>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
-    P: Send + Sync + 'static,
+    WalkPorts<S, L, O, K>: Send + Sync + 'static,
 {
     type Instruments = I;
     type File<'f>
@@ -171,18 +214,11 @@ where
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        // Every diagnostic of the parser says its syntax was recovered, and a recovered tree leaves its token stream in part too.
-        let wholeness = if usize::from(file.tree.syntax_error_count()) == 0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        };
-        FileCompleteness {
-            syntax: wholeness,
-            lexical: wholeness,
-        }
+        self.ports
+            .vocabulary
+            .grammar()
+            .completeness(file.tree.syntax_error_count())
     }
-
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::AnalyzedSource
@@ -293,37 +329,9 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        // The tokens and extras of the file, and the properties the tree holds as leaves of their own: each has its text for a word.
-        match kind_of(kind) {
-            Kind::Token(_)
-            | Kind::Extra(_)
-            | Kind::Node(
-                Node::Name
-                | Node::Namespace
-                | Node::Prefix
-                | Node::Value
-                | Node::PublicId
-                | Node::SystemId
-                | Node::DocumentMode,
-            ) => TextCarriage::Carries,
-            Kind::Node(
-                Node::SourceFile
-                | Node::Document
-                | Node::DocumentType
-                | Node::Element
-                | Node::Attribute
-                | Node::Text
-                | Node::Comment
-                | Node::DocumentFragment,
-            ) => TextCarriage::Omitted,
-        }
+        self.ports.vocabulary.grammar().spells(kind)
     }
-
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

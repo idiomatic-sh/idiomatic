@@ -9,8 +9,8 @@ use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
     SECTION, STYLE, TEMPLATE, WORD_SPACE,
 };
+use crate::domain::syntax::interface::Attributes;
 use crate::domain::syntax::service::kind_name;
-use crate::domain::syntax::service::url_valued;
 use crate::domain::syntax::types::{
     Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
 };
@@ -19,14 +19,18 @@ use ryo_language::{FileTree, Position};
 
 /// HTML document readers bound once for the lifetime of the walk.
 #[derive(Debug)]
-pub(crate) struct WalkedValuesService<V, I> {
+pub(crate) struct WalkedValuesService<V, I, A> {
+    /// Classifies URL-valued attributes.
+    attributes: A,
     /// Operations on the walked DOM.
     view: V,
     /// Instruments selected when linking the provider.
     instruments: I,
 }
 
-impl<V: FileView, I: ryo_language::Instruments> WalkedValues for WalkedValuesService<V, I> {
+impl<V: FileView, I: ryo_language::Instruments, A: Attributes> WalkedValues
+    for WalkedValuesService<V, I, A>
+{
     fn defines_rows(
         &self,
         file: &mut HtmlFile<'_, impl ryo_language::Instruments>,
@@ -225,7 +229,7 @@ impl<V: FileView, I: ryo_language::Instruments> WalkedValues for WalkedValuesSer
         at: Position,
     ) -> Reference {
         let element = self.view.parent(tree, at);
-        url_valued(
+        self.attributes.url_valued(
             [
                 self.view.property(tree, element, Property::Namespace),
                 self.view.property(tree, element, Property::Name),
@@ -269,10 +273,14 @@ impl<V: FileView, I: ryo_language::Instruments> WalkedValues for WalkedValuesSer
     }
 }
 
-impl<V: FileView, I: ryo_language::Instruments> WalkedValuesService<V, I> {
+impl<V: FileView, I: ryo_language::Instruments, A: Attributes> WalkedValuesService<V, I, A> {
     /// Bind DOM reads and relation measurements.
-    pub(crate) const fn new(view: V, instruments: I) -> Self {
-        Self { view, instruments }
+    pub(crate) const fn new(view: V, instruments: I, attributes: A) -> Self {
+        Self {
+            attributes,
+            view,
+            instruments,
+        }
     }
     /// An HTML identifier attribute defines an anchor.
     fn anchor(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Anchor {

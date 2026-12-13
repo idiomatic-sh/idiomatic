@@ -1,11 +1,10 @@
 //! The writer of the adapter, its tree-sink trait, and pure parser helpers.
 
-pub(super) mod service;
+pub(crate) mod service;
 
 use super::constants::RULE_BODIES;
 use super::types::{Body, ByteIndex, Contents, CssText, Recovered, RecoveryList};
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::service::mirror;
 use cssparser::{Delimiter, ParseError, Parser, Token};
 use ryo_language::{NameText, Offset};
 
@@ -55,17 +54,6 @@ pub(super) fn body_of(name: NameText<'_>) -> Body {
         Body::Rules
     } else {
         Body::Components
-    }
-}
-
-/// The kind of the token that closes the block `token` opens: its mirror; nothing for a token that opens none.
-pub(super) const fn closer(token: Kind) -> Option<Kind> {
-    match token {
-        Kind::Token(lexeme) => match mirror(lexeme) {
-            Some(closed) => Some(Kind::Token(closed)),
-            None => None,
-        },
-        Kind::Node(_) | Kind::Extra(_) => None,
     }
 }
 

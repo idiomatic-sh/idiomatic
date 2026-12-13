@@ -3,8 +3,8 @@
 
 use super::{
     constants::{HTML_WHITESPACE, NOT_UTF8, SMALL_ATTR_LIMIT},
-    types::{LexicalWriter, PropertyValue, RecordedToken, Recording, SourceLength},
-    writer::service::{Numbered, Output},
+    types::{PropertyValue, RecordedToken, Recording, SourceLength},
+    writer::service::{Numbered, Output, WriteLexical},
 };
 use crate::domain::{
     bases::{
@@ -15,7 +15,7 @@ use crate::domain::{
     nodes::types::Node,
     syntax::{
         constants::{BASE, EMPTY, HREF, TARGET_PROPERTY},
-        service::{property_id, property_node, url_valued},
+        interface::{Attributes, Properties},
         types::{Kind, Property, Reference},
     },
     tokens::types::Token,
@@ -37,9 +37,13 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(crate) struct SyntaxSwcHtmlParserAdapter<I, B, T> {
+pub(crate) struct SyntaxSwcHtmlParserAdapter<I, B, T, W, A> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) writer: LexicalWriter<I>,
+    pub(crate) instruments: I,
+    /// Emits recorded source tokens.
+    pub(crate) writer: W,
+    /// Encodes DOM properties and recognizes URL attributes.
+    pub(crate) grammar: A,
     /// Determines the document base before URL resolution.
     pub(crate) bases: B,
     /// Reads the parser input as UTF-8.
@@ -119,22 +123,6 @@ fn enter(out: &mut impl Output, kind: Node, span: Span) {
     }
 }
 
-/// The typed fields readers use come directly from SWC. Each property is also a node of its
-/// own under the node, with no bytes of its own, whose value is the property's: the structure a rule reads the name or the value
-/// of an element or an attribute by. A property the DOM leaves empty has none, except a value, which an attribute, a text and a
-/// comment always have.
-fn properties(out: &mut impl Output, values: &[PropertyValue<'_>]) {
-    for PropertyValue { key, value } in values {
-        out.property(property_id(*key), *value);
-    }
-    for PropertyValue { key, value } in values {
-        if <&str>::from(*value).is_empty() && *key != Property::Value {
-            continue;
-        }
-        out.leaf(Kind::Node(property_node(*key)), *value);
-    }
-}
-
 /// The `href` of the first `<base>` element of the document that has one, in tree order, template contents left out.
 fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
     children.iter().find_map(|item| {
@@ -156,7 +144,25 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
     })
 }
 
-impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapter<I, B, T> {
+impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attributes + Properties>
+    SyntaxSwcHtmlParserAdapter<I, B, T, W, A>
+{
+    /// The typed fields readers use come directly from SWC. Each property is also a node of its
+    /// own under the node, with no bytes of its own, whose value is the property's: the structure a rule reads the name or the value
+    /// of an element or an attribute by. A property the DOM leaves empty has none, except a value, which an attribute, a text and a
+    /// comment always have.
+    fn properties(&self, out: &mut impl Output, values: &[PropertyValue<'_>]) {
+        for PropertyValue { key, value } in values {
+            out.property(self.grammar.property_id(*key), *value);
+        }
+        for PropertyValue { key, value } in values {
+            if <&str>::from(*value).is_empty() && *key != Property::Value {
+                continue;
+            }
+            out.leaf(Kind::Node(self.grammar.property_node(*key)), *value);
+        }
+    }
+
     /// Emits one deduplicated attribute node and its scalar properties.
     fn emit_attribute(
         &self,
@@ -173,7 +179,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
             .as_ref()
             .map_or(EMPTY, Namespace::as_str);
         let written = attribute.value.as_deref().unwrap_or_default();
-        properties(
+        self.properties(
             out,
             &[
                 PropertyValue {
@@ -195,7 +201,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
             ],
         );
         // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
-        if url_valued(
+        if self.grammar.url_valued(
             [namespace, tag_name],
             [
                 NameText::from(attribute_namespace),
@@ -231,7 +237,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
         enter(out, Node::Element, value.span);
         let namespace = NameText::from(value.namespace.as_str());
         let tag_name = NameText::from(value.tag_name.as_ref());
-        properties(
+        self.properties(
             out,
             &[
                 PropertyValue {
@@ -290,7 +296,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
             Child::Element(elem) => self.element(out, elem, at, url_scratch),
             Child::DocumentType(doctype) => {
                 enter(out, kind, doctype.span);
-                properties(
+                self.properties(
                     out,
                     &[
                         PropertyValue {
@@ -311,7 +317,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
             }
             Child::Text(text) => {
                 enter(out, kind, text.span);
-                properties(
+                self.properties(
                     out,
                     &[PropertyValue {
                         key: Property::Value,
@@ -322,7 +328,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
             }
             Child::Comment(comment) => {
                 enter(out, kind, comment.span);
-                properties(
+                self.properties(
                     out,
                     &[PropertyValue {
                         key: Property::Value,
@@ -362,7 +368,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
         match document {
             Ok(document) => {
                 enter(out, Node::Document, document.span);
-                properties(
+                self.properties(
                     out,
                     &[PropertyValue {
                         key: Property::DocumentMode,
@@ -412,8 +418,13 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapte
         out.leave(offset(SourceLength(text.0.len())));
     }
 }
-impl<I: ryo_language::Instruments, B: Bases + Send + Sync, T: Trees + Send + Sync> SyntaxPort
-    for SyntaxSwcHtmlParserAdapter<I, B, T>
+impl<
+    I: ryo_language::Instruments,
+    B: Bases + Send + Sync,
+    T: Trees + Send + Sync,
+    W: WriteLexical + Send + Sync,
+    A: Attributes + Properties + Send + Sync,
+> SyntaxPort for SyntaxSwcHtmlParserAdapter<I, B, T, W, A>
 {
     fn read(
         &self,
@@ -422,15 +433,14 @@ impl<I: ryo_language::Instruments, B: Bases + Send + Sync, T: Trees + Send + Syn
         builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
     ) -> Result<(), WalkError> {
         let mark = self
-            .writer
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxSwcHtmlParserAdapter.read)
             )));
-        self.reading(&mut Numbered(builder), text, at);
-        self.writer.instruments.leave(mark, &[]);
+        self.reading(&mut Numbered(builder, &self.grammar), text, at);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }

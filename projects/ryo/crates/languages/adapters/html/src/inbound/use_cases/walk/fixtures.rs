@@ -67,8 +67,17 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let view = crate::ProviderView::new(ryo_language::CellsService, instruments.clone());
-    crate::walk_with(instruments, FailingSyntax, view)
+    let view = crate::ProviderView::new(
+        ryo_language::CellsService,
+        instruments.clone(),
+        crate::SyntaxService::new(instruments.clone()),
+    );
+    crate::walk_with(
+        instruments.clone(),
+        FailingSyntax,
+        view,
+        crate::domain::syntax::service::SyntaxService::new(instruments),
+    )
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.

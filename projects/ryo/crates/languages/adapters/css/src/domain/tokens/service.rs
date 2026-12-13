@@ -1,40 +1,8 @@
-//! CSS token pairing and decoding of plain and functional URL tokens.
+//! CSS decoding of plain and functional URL tokens.
 
 use super::interface::{TokenReads, Tokens};
-use super::types::Token;
-use ryo_language::{Instruments, NameText, PointName, Position};
 
-/// The mirror of an opening token (§5.3): the `)-token` of a `(-token` or a `function-token`, the `]-token` of a `[-token`, the
-/// `}-token` of a `{-token`; nothing for any other token.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) const fn mirror(token: Token) -> Option<Token> {
-    match token {
-        Token::Function | Token::LeftParenthesis => Some(Token::RightParenthesis),
-        Token::LeftSquare => Some(Token::RightSquare),
-        Token::LeftCurly => Some(Token::RightCurly),
-        Token::Ident
-        | Token::AtKeyword
-        | Token::Hash
-        | Token::String
-        | Token::BadString
-        | Token::Url
-        | Token::BadUrl
-        | Token::Delim
-        | Token::Number
-        | Token::Percentage
-        | Token::Dimension
-        | Token::UnicodeRange
-        | Token::Whitespace
-        | Token::Cdo
-        | Token::Cdc
-        | Token::Colon
-        | Token::Semicolon
-        | Token::Comma
-        | Token::RightSquare
-        | Token::RightParenthesis
-        | Token::RightCurly => None,
-    }
-}
+use ryo_language::{Instruments, NameText, PointName, Position};
 
 /// Reads CSS tokens with the provider's syntax view and measuring kit.
 #[derive(Clone, Debug)]

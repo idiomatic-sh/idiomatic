@@ -1,18 +1,19 @@
 //! The `syntax` service's cases.
 
 use super::constants::TARGET_PROPERTY;
-use super::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds, property_id,
-};
+use super::service::{kind_bits, kind_name, kind_of, kinds};
 use super::types::{Kind, Property};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::syntax::interface::{Properties as _, Syntax as _};
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
 enum Question {
     /// Whether every kind's number names it again and every kind has a name, and how many kinds there are.
     Every,
+    /// Namespace-sensitive link classification.
+    UrlAttributes,
     /// The name of an extra.
     Extra(Extra),
     /// How many extras there are.
@@ -32,6 +33,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("url_attributes_follow_namespace_rules"),
+        word: Word::Succeeds,
+        input: || Question::UrlAttributes,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("every_kind_is_found_by_its_number_and_has_a_name"),
         word: Word::Succeeds,
@@ -67,6 +74,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Evaluates one `syntax` vocabulary question and verifies its exact result.
 fn subject(question: Input) -> Value {
     let (actual, expected) = match question {
+        Question::UrlAttributes => {
+            check_url_attributes();
+            return String::new();
+        }
         Question::Every => {
             let round = kinds().all(|kind| {
                 kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty()
@@ -78,11 +89,16 @@ fn subject(question: Input) -> Value {
             "error",
         ),
         Question::Fields => {
-            let numbered = fields()
+            let grammar = crate::domain::syntax::service::SyntaxService::new(
+                crate::fixtures::contract::QuietKit,
+            );
+            let numbered = grammar
+                .fields()
                 .enumerate()
-                .all(|(place, field)| usize::from(u16::from(field_bits(field))) == place);
-            let names = fields()
-                .map(|field| <&str>::from(field_name(field)))
+                .all(|(place, field)| usize::from(u16::from(grammar.field_bits(field))) == place);
+            let names = grammar
+                .fields()
+                .map(|field| <&str>::from(grammar.field_name(field)))
                 .collect::<Vec<_>>()
                 .join("|");
             (
@@ -91,6 +107,7 @@ fn subject(question: Input) -> Value {
             )
         }
         Question::TargetProperty => {
+            let grammar = super::service::SyntaxService::new(crate::fixtures::contract::QuietKit);
             let dom = [
                 Property::Name,
                 Property::Namespace,
@@ -100,7 +117,7 @@ fn subject(question: Input) -> Value {
                 Property::SystemId,
                 Property::DocumentMode,
             ]
-            .map(|property| u16::from(property_id(property)));
+            .map(|property| u16::from(grammar.property_id(property)));
             let target_raw = u16::from(TARGET_PROPERTY);
             let after = dom.iter().max().map(|last| last + 1_u16);
             (
@@ -123,4 +140,30 @@ fn subject(question: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Check the same attribute in both HTML and SVG namespaces.
+fn check_url_attributes() {
+    use super::interface::Attributes as _;
+    use super::types::Reference;
+    let reader = super::service::SyntaxService::new(crate::fixtures::contract::QuietKit);
+    let html = "http://www.w3.org/1999/xhtml";
+    let svg = "http://www.w3.org/2000/svg";
+    let xlink = "http://www.w3.org/1999/xlink";
+    for (element, attribute, expected) in [
+        ([html, "a"], ["", "href"], Reference::Url),
+        ([html, "a"], [xlink, "href"], Reference::Other),
+        ([html, "span"], ["", "href"], Reference::Other),
+        ([svg, "use"], [xlink, "href"], Reference::Url),
+        ([svg, "use"], ["", "href"], Reference::Url),
+        ([svg, "use"], [html, "href"], Reference::Other),
+    ] {
+        assert_eq!(
+            reader.url_valued(
+                element.map(ryo_language::NameText::from),
+                attribute.map(ryo_language::NameText::from)
+            ),
+            expected
+        );
+    }
 }

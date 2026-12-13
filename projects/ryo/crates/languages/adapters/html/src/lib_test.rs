@@ -6,13 +6,14 @@ use crate::domain::file_view::{
     interface::FileView,
     types::{HtmlFile, HtmlScratch},
 };
-use crate::domain::syntax::types::{Kind, Property};
+use crate::domain::syntax::types::{Field, Kind, Property};
 use crate::fixtures::contract::{QuietKit, Shape};
 use crate::fixtures::contracts::project;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use crate::{linked, register};
+use ryo_language::Fillers as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -292,10 +293,20 @@ impl<V: FileView> FileView for RecordingView<V> {
 fn selected_view_reaches_direct_and_nested_relation_reads() {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let view = RecordingView {
-        inner: crate::ProviderView::new(ryo_language::CellsService, QuietKit),
+        inner: crate::ProviderView::new(
+            ryo_language::CellsService,
+            QuietKit,
+            crate::SyntaxService::new(QuietKit),
+        ),
         seen: std::sync::Arc::clone(&seen),
     };
-    let walk = crate::walk_with(QuietKit, crate::build_syntax(QuietKit), view);
+    let grammar = crate::domain::syntax::service::SyntaxService::new(QuietKit);
+    let walk = crate::walk_with(
+        QuietKit,
+        crate::build_syntax(QuietKit, grammar.clone()),
+        view,
+        grammar,
+    );
     for (relation, expected_rows) in [(Relation::Comment, 1_usize), (Relation::Reference, 2_usize)]
     {
         let summary = FillProbe::new(&walk, QuietKit)
@@ -313,5 +324,106 @@ fn selected_view_reaches_direct_and_nested_relation_reads() {
     assert_eq!(
         seen.lock().expect("recorded words").as_slice(),
         ["note", "docs/manual", "docs/manual/guide.html#start"]
+    );
+}
+
+/// Treat a custom attribute as the only URL on anchors.
+#[derive(Clone)]
+struct CustomLinks {
+    /// Underlying vocabulary for ordinary HTML fields.
+    grammar: crate::SyntaxService<QuietKit>,
+}
+
+impl crate::domain::syntax::interface::Syntax for CustomLinks {
+    fn names(&self) -> ryo_language::WalkKinds {
+        self.grammar.names()
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> {
+        self.grammar.fields()
+    }
+    fn field_name(&self, field: Field) -> NameText<'static> {
+        if field == Field::Value {
+            "selected-value".into()
+        } else {
+            self.grammar.field_name(field)
+        }
+    }
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        self.grammar.spells(kind)
+    }
+    fn completeness(&self, errors: Count) -> ryo_language::FileCompleteness {
+        self.grammar.completeness(errors)
+    }
+}
+
+impl crate::domain::syntax::interface::Properties for CustomLinks {
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.grammar.field_bits(field)
+    }
+    fn property_id(&self, property: Property) -> ryo_language::PropertyId {
+        self.grammar.property_id(property)
+    }
+    fn property_node(&self, property: Property) -> crate::domain::nodes::types::Node {
+        self.grammar.property_node(property)
+    }
+    fn field_of_kind(&self, kind: Kind) -> Field {
+        self.grammar.field_of_kind(kind)
+    }
+}
+impl crate::domain::syntax::interface::Attributes for CustomLinks {
+    fn url_valued(
+        &self,
+        element: [NameText<'_>; 2],
+        attribute: [NameText<'_>; 2],
+    ) -> crate::domain::syntax::types::Reference {
+        use crate::domain::syntax::types::Reference;
+        if element.map(<&str>::from) == ["http://www.w3.org/1999/xhtml", "a"]
+            && attribute.map(<&str>::from) == ["", "data-link"]
+        {
+            Reference::Url
+        } else {
+            Reference::Other
+        }
+    }
+}
+
+#[test]
+fn selected_attributes_control_both_dom_targets_and_reference_rows() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let view = RecordingView {
+        inner: crate::ProviderView::new(
+            ryo_language::CellsService,
+            QuietKit,
+            crate::SyntaxService::new(QuietKit),
+        ),
+        seen: std::sync::Arc::clone(&seen),
+    };
+    let grammar = CustomLinks {
+        grammar: crate::SyntaxService::new(QuietKit),
+    };
+    let walk = crate::walk_with(
+        QuietKit,
+        crate::build_syntax(QuietKit, grammar.clone()),
+        view,
+        grammar,
+    );
+    let names = walk.vocabulary();
+    assert_eq!(
+        names.fields.0.get(5).copied(),
+        Some("selected-value".into())
+    );
+    assert_eq!(names.fixed.0.len(), 0);
+    let summary = FillProbe::new(&walk, QuietKit)
+        .fill(
+            SourcePath::from("docs/index.html"),
+            SyntaxSource(br#"<a href="default" data-link="chosen">Link</a>"#),
+            Relation::Reference,
+            all_columns(Count::from(5_usize)),
+        )
+        .expect("read custom link");
+    assert_eq!(summary.rows, Count::from(1_usize));
+    assert_eq!(
+        seen.lock().expect("recorded words").as_slice(),
+        ["docs/chosen"]
     );
 }

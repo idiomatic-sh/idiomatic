@@ -3,9 +3,9 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Declarations as _;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -194,7 +194,10 @@ pub(in super::super) fn project(
     let of = |position: &Position| kind_of(elements.kind_of(*position));
     let closer = match (node, kids.first().map(of)) {
         (Node::Function, _) => Some(Token::RightParenthesis),
-        (Node::SimpleBlock, Some(Kind::Token(opener))) => mirror(opener),
+        (Node::SimpleBlock, Some(Kind::Token(opener))) => {
+            crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit)
+                .mirror(opener)
+        }
         (Node::Stylesheet | Node::QualifiedRule | Node::AtRule | Node::Declaration, _)
         | (Node::SimpleBlock, None | Some(Kind::Node(_) | Kind::Extra(_))) => None,
     };

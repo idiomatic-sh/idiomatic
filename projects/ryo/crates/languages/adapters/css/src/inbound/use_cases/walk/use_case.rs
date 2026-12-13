@@ -3,7 +3,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
-use crate::domain::file_view::types::{CssScratch, CssWalk};
+use crate::domain::file_view::types::CssScratch;
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::interface::Language;
 use crate::domain::nodes::types::Node;
@@ -21,9 +21,22 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// CSS walk with the ports and relation dispatcher selected during registration.
+#[derive(Debug)]
+pub(crate) struct CssWalk<P, I, D> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
+    /// The ports the walk calls.
+    pub(crate) ports: P,
+    /// Timer for relation dispatch and syntax visits.
+    pub(crate) instruments: I,
+}
+
 /// Collaborators injected into the CSS walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, L, O> {
+pub(crate) struct WalkPorts<S, L, O, K> {
+    /// Vocabulary bound to this worker.
+    pub(crate) vocabulary: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Syntax parser adapter.
@@ -100,8 +113,8 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, L: Language, O: FileView<Instruments = I>, I, D> WalkUseCase
-    for CssWalk<WalkPorts<S, L, O>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, I, D, K> WalkUseCase
+    for CssWalk<WalkPorts<S, L, O, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

@@ -8,4 +8,4 @@ mod constants;
 pub(crate) mod fixtures;
 mod schemas;
 pub(crate) mod types;
-mod writer;
+pub(crate) mod writer;

@@ -4,6 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::CssPoint;
 use crate::{linked, register};
+use ryo_language::Fillers as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Catalog as _, CatalogService, Coverage, FixedNamesError, Instruments,
@@ -208,6 +209,7 @@ fn selected_readers_handle_source_import_and_both_url_forms() {
         QuietKit,
         policy.clone(),
         ryo_language::SourceTextService::owned(reads.clone()),
+        SyntaxService::new(QuietKit),
     );
     let source = br#"@import "base.css"; a { background: url(img.svg), url("bg.png"); }"#;
     let relation = ryo_language::Relation::Reference;
@@ -229,5 +231,126 @@ fn selected_readers_handle_source_import_and_both_url_forms() {
     assert_eq!(
         policy.0.lock().expect("recorded URL tokens").as_slice(),
         ["base.css", "img.svg", "bg.png"]
+    );
+}
+
+use crate::domain::syntax::{
+    interface::Declarations,
+    service::SyntaxService,
+    types::{
+        ColonPresence, Field, Importance, NamePresence, Word as DeclarationWord, WordPosition,
+        WordTotal,
+    },
+};
+use crate::domain::tokens::types::Token;
+
+/// Record the roles assigned by the parser's declaration reader.
+#[derive(Clone)]
+struct RecordingDeclarations {
+    /// Language grammar for decoding and matching tokens.
+    grammar: SyntaxService<QuietKit>,
+    /// Observed fields of non-trivia words.
+    fields: Arc<Mutex<Vec<Field>>>,
+    /// Matching delimiters observed during tokenization.
+    closers: Arc<Mutex<Vec<Token>>>,
+}
+impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
+    fn names(&self) -> ryo_language::WalkKinds {
+        self.grammar.names()
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> {
+        self.grammar.fields()
+    }
+    fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
+        if field == Field::Value {
+            "selected-value".into()
+        } else {
+            self.grammar.field_name(field)
+        }
+    }
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        self.grammar.spells(kind)
+    }
+    fn completeness(&self, errors: ryo_language::Count) -> ryo_language::FileCompleteness {
+        self.grammar.completeness(errors)
+    }
+}
+
+impl Declarations for RecordingDeclarations {
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.grammar.field_bits(field)
+    }
+    fn is_important_pair(
+        &self,
+        bang: DeclarationWord<'_>,
+        word: DeclarationWord<'_>,
+    ) -> Importance {
+        self.grammar.is_important_pair(bang, word)
+    }
+    fn declaration_word_field(
+        &self,
+        place: WordPosition,
+        word_count: WordTotal,
+        name: NamePresence,
+        colon: ColonPresence,
+        importance: Importance,
+    ) -> Field {
+        let field = self
+            .grammar
+            .declaration_word_field(place, word_count, name, colon, importance);
+        self.fields.lock().expect("recorded fields").push(field);
+        field
+    }
+    fn mirror(&self, token: Token) -> Option<Token> {
+        let closer = self.grammar.mirror(token)?;
+        self.closers.lock().expect("delimiters").push(closer);
+        Some(closer)
+    }
+}
+
+#[test]
+fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
+    let fields = Arc::new(Mutex::new(Vec::new()));
+    let closers = Arc::new(Mutex::new(Vec::new()));
+    let walk = crate::walk_with(
+        QuietKit,
+        ryo_language::TargetsService,
+        ryo_language::SourceTextService::owned(QuietKit),
+        RecordingDeclarations {
+            grammar: SyntaxService::new(QuietKit),
+            fields: Arc::clone(&fields),
+            closers: Arc::clone(&closers),
+        },
+    );
+    let names = walk.vocabulary();
+    assert_eq!(
+        names.fields.0.get(2).copied(),
+        Some("selected-value".into())
+    );
+    assert_eq!(names.fixed.0.len(), 0);
+    let summary = crate::inbound::use_cases::walk::fixtures::fill_with(
+        &walk,
+        ryo_language::SourcePath::from("style.css"),
+        crate::outbound::syntax::types::SyntaxSource(b"a { color: var(--color) !ImPoRtAnT; }"),
+        ryo_language::Relation::SyntaxError,
+        ryo_language::Demand::Exists,
+    )
+    .expect("walk declaration");
+    assert_eq!(summary.row_count, 0);
+    assert_eq!(
+        fields.lock().expect("recorded roles").as_slice(),
+        [
+            Field::Name,
+            Field::None,
+            Field::Value,
+            Field::None,
+            Field::Important
+        ]
+    );
+    assert!(
+        closers
+            .lock()
+            .expect("recorded token pairs")
+            .contains(&Token::RightParenthesis)
     );
 }

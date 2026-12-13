@@ -27,17 +27,6 @@ pub(crate) struct OpIndex(pub(crate) usize);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub(crate) String);
 
-/// CSS walk with the ports and relation dispatcher selected during registration.
-#[derive(Debug)]
-pub(crate) struct CssWalk<P, I, D> {
-    /// Dispatch for the relation items of this worker.
-    pub(crate) fills: D,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-    /// Timer for relation dispatch and syntax visits.
-    pub(crate) instruments: I,
-}
-
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
 #[derive(Debug)]
 pub(crate) struct Syntax<'f, I> {

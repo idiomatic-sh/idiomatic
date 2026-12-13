@@ -11,12 +11,10 @@ use crate::domain::file_view::types::{
     DeclPart, Decodings, HeldOp, OpIndex, TextBuffer, TextIndex, TextRange,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{
-    declaration_word_field, field_bits, is_important_pair, kind_bits,
-};
 use crate::domain::syntax::types::{
     ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal,
 };
+use crate::domain::syntax::{interface::Declarations, service::kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
@@ -33,9 +31,11 @@ pub(super) struct HeldBuffers<'a> {
 }
 
 /// The tree written into the builder of a file's tree.
-pub(super) struct CssTokenWriter<'b, 'w, 't, 'd, I, V> {
+pub(super) struct CssTokenWriter<'b, 'w, 't, 'd, I, V, G> {
     /// Records decoded tokens on the selected file view.
     view: &'b V,
+    /// Reader for buffered declaration roles.
+    grammar: &'b G,
     /// What the tree is written through.
     pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// The bytes of the file, which a token's text is read from.
@@ -75,12 +75,13 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
-    CssTokenWriter<'b, 'w, 't, 'd, I, V>
+impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView, G: Declarations>
+    CssTokenWriter<'b, 'w, 't, 'd, I, V, G>
 {
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
         view: &'b V,
+        grammar: &'b G,
         builder: &'b mut FileTreeWriter<'w, I>,
         text: ByteSlice<'t>,
         decodings: &'d mut Decodings,
@@ -92,6 +93,7 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
         held.roles.clear();
         Self {
             view,
+            grammar,
             builder,
             text,
             said: Count::from(0_usize),
@@ -161,7 +163,7 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
             ColonPresence::Absent
         };
         let importance = if let [.., bang, word] = self.held.parts.as_slice() {
-            is_important_pair(
+            self.grammar.is_important_pair(
                 word_of(self.text, self.held.text, *bang),
                 word_of(self.text, self.held.text, *word),
             )
@@ -172,7 +174,7 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
         self.held.roles.resize(self.held.ops.len(), Field::None);
         for (word_idx, part) in self.held.parts.iter().enumerate() {
             if let Some(slot) = self.held.roles.get_mut(part.place.0) {
-                *slot = declaration_word_field(
+                *slot = self.grammar.declaration_word_field(
                     WordPosition(word_idx),
                     word_count,
                     name,
@@ -187,7 +189,9 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
     fn flush(&mut self, at: Offset) {
         self.assign_roles();
         for (place, op) in self.held.ops.iter().enumerate() {
-            let field = field_bits(self.held.roles.get(place).copied().unwrap_or(Field::None));
+            let field = self
+                .grammar
+                .field_bits(self.held.roles.get(place).copied().unwrap_or(Field::None));
             match *op {
                 HeldOp::Enter(kind, start) => {
                     self.builder.enter_node(kind_bits(kind), field, start);
@@ -211,7 +215,9 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView> Out for CssTokenWriter<'_, '_, '_, '_, I, V> {
+impl<I: ryo_language::Instruments, V: FileView, G: Declarations> Out
+    for CssTokenWriter<'_, '_, '_, '_, I, V, G>
+{
     fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {
             self.held.ops.push(HeldOp::Enter(kind, at));
@@ -219,7 +225,7 @@ impl<I: ryo_language::Instruments, V: FileView> Out for CssTokenWriter<'_, '_, '
             return;
         }
         self.builder
-            .enter_node(kind_bits(kind), field_bits(Field::None), at);
+            .enter_node(kind_bits(kind), self.grammar.field_bits(Field::None), at);
         if kind == Kind::Node(Node::Declaration) {
             self.holding = HoldState::Buffering;
             self.held_depth = Count::from(0_usize);
@@ -256,7 +262,7 @@ impl<I: ryo_language::Instruments, V: FileView> Out for CssTokenWriter<'_, '_, '
             self.held.ops.push(HeldOp::Token(kind, from, to, range));
             return;
         }
-        let field = field_bits(Field::None);
+        let field = self.grammar.field_bits(Field::None);
         self.builder.token(kind_bits(kind), field, from, to);
         if let Some(text) = decoded {
             self.view.record(self.decodings, from, to, text);

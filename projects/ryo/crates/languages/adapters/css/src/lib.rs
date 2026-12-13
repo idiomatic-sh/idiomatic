@@ -9,14 +9,17 @@ mod types;
 
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::CssWalk;
 use crate::domain::nodes::service::NodesService;
 use crate::domain::relations::interface::ReadFile;
+use crate::domain::syntax::interface::{Declarations, Syntax};
+use crate::domain::syntax::service::SyntaxService;
 use crate::domain::tokens::service::TokensService;
 use crate::domain::walked_targets::{interface::WalkedTargets, service::WalkedTargetsService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::service::CssVocabularyService;
+use crate::inbound::use_cases::walk::use_case::CssWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::cssparser;
+use crate::outbound::syntax::factory::{cssparser, sheet_writer};
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
@@ -52,8 +55,8 @@ impl<V: FileView, W: WalkedTargets, D: ryo_language::DiagnosticRows> ReadFile
 /// File access selected at the provider root.
 type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
 /// Bound walk used by registration, linking and contract tests.
-type ProviderWalk<S, I, V, T = ryo_language::TargetsService> = CssWalk<
-    WalkPorts<S, domain::language::service::LanguageService<I>, V>,
+type ProviderWalk<S, I, V, T = ryo_language::TargetsService, G = SyntaxService<I>> = CssWalk<
+    WalkPorts<S, domain::language::service::LanguageService<I>, V, CssVocabularyService<I, G>>,
     I,
     ryo_language::FillService<
         I,
@@ -81,18 +84,21 @@ where
     walk_with(
         instruments.clone(),
         ryo_language::TargetsService,
-        ryo_language::SourceTextService::owned(instruments),
+        ryo_language::SourceTextService::owned(instruments.clone()),
+        SyntaxService::new(instruments),
     )
 }
 
 /// Share the selected URL policy between parser callbacks and relation readers.
-fn walk_with<I, T, S>(
+fn walk_with<I, T, S, G>(
     instruments: I,
     policy: T,
     source: S,
-) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>, T>
+    grammar: G,
+) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>, T, G>
 where
     I: Instruments,
+    G: Syntax + Declarations + Clone + Send + Sync + 'static,
     S: ryo_language::Trees + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
 {
@@ -118,8 +124,12 @@ where
             readers,
         ),
         ports: WalkPorts {
+            vocabulary: CssVocabularyService::new(instruments.clone(), grammar.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: cssparser(instruments.clone(), view.clone(), targets, source),
+            syntax: cssparser(
+                instruments.clone(),
+                sheet_writer(instruments.clone(), view.clone(), targets, source, grammar),
+            ),
             opener: view,
         },
         instruments,

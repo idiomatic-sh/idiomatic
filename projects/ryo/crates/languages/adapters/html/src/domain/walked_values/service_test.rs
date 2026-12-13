@@ -50,6 +50,7 @@ fn subject(scenario: Scenario) -> Value {
     let view = FileViewService::new(
         ryo_language::CellsService,
         crate::fixtures::contract::QuietKit,
+        crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit),
     );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -62,7 +63,11 @@ fn subject(scenario: Scenario) -> Value {
     );
     assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
     let finished = ryo_language::finished(&mut writer);
-    let values = WalkedValuesService::new(view.clone(), crate::fixtures::contract::QuietKit);
+    let values = WalkedValuesService::new(
+        view.clone(),
+        crate::fixtures::contract::QuietKit,
+        crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit),
+    );
     match scenario {
         Scenario::SectionAndProse => {
             let mut scratch = TextBuffer::default();

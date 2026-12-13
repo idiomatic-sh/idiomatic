@@ -50,6 +50,7 @@ fn subject(scenario: Scenario) -> Value {
     let view = FileViewService::new(
         ryo_language::CellsService,
         crate::fixtures::contract::QuietKit,
+        crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit),
     );
     match scenario {
         Scenario::WalkAndRead => {

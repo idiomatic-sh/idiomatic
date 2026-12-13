@@ -6,8 +6,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
 use ryo_language::{
     FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
 };
@@ -26,7 +26,7 @@ impl<I: ryo_language::Instruments, V: FileView + Send + Sync> SyntaxPort<I> for 
     ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = field_bits(Field::None);
+        let none = ryo_language::FieldCode::from(0_u16);
         let comment = NameText::from(std::str::from_utf8(text.0).unwrap_or_default());
         builder.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, start);
         builder.decoded_token(

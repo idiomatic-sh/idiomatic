@@ -8,8 +8,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::comment::item::CommentItem;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
 use crate::fixtures::reading::reading;
 use ryo_language::{
     ByteSlice, Count, FileId, FrozenDictionary, Lookup as _, NameText, Offset, Position, TextId,
@@ -62,7 +62,7 @@ fn subject(scenario: Input) -> Value {
             ));
             let mut decodings = Decodings::default();
             let mut sink = writer(&mut tree, Count::from(64_usize));
-            let none = field_bits(Field::None);
+            let none = ryo_language::FieldCode::from(0_u16);
             sink.enter_node(
                 kind_bits(Kind::Node(Node::Stylesheet)),
                 none,

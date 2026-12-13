@@ -105,16 +105,3 @@ pub(super) struct CssText<'a>(pub &'a str);
 /// The part of the text a rule or a declaration the library recovered from spans, as the library hands it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Recovered<'a>(pub &'a str);
-
-/// Whole-file stylesheet writer bound to the provider kit.
-#[derive(Debug)]
-pub(crate) struct SheetWriter<I, V, R, T> {
-    /// Records decoded tokens in the selected file view.
-    pub(crate) view: V,
-    /// Resolves URL and import tokens while writing the tree.
-    pub(crate) resolver: R,
-    /// Reads the valid UTF-8 prefix.
-    pub(crate) trees: T,
-    /// Measuring kit supplied by the language composition root.
-    pub(crate) instruments: I,
-}

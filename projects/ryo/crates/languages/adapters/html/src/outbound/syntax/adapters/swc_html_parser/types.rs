@@ -6,7 +6,7 @@ use ryo_language::{NameText, Offset};
 
 /// One compact lexical token recorded while the parser consumes the tokenizer stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RecordedToken {
+pub(crate) struct RecordedToken {
     /// Vocabulary token kind.
     pub kind: Token,
     /// Zero-based start byte offset.
@@ -34,10 +34,3 @@ pub(super) struct PropertyValue<'a> {
 /// The number of source bytes consumed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceLength(pub usize);
-
-/// Writes source-ordered token spans with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LexicalWriter<I> {
-    /// Kit supplied by the language composition root.
-    pub(crate) instruments: I,
-}

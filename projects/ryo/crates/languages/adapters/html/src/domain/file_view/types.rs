@@ -2,17 +2,6 @@
 
 use ryo_language::{ByteSlice, FileId, FileTree, Offset};
 
-/// HTML walk with the ports and relation dispatcher selected during registration.
-#[derive(Debug)]
-pub(crate) struct HtmlWalk<P, I, D> {
-    /// Dispatch for the relation items of this worker.
-    pub fills: D,
-    /// The ports the walk calls.
-    pub ports: P,
-    /// Measures syntax reads, vocabulary construction, and relation dispatch.
-    pub instruments: I,
-}
-
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub String);

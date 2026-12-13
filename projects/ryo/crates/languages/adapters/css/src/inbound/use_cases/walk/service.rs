@@ -2,14 +2,15 @@
 //! CSS fills it from a walked file (its `fills!` item), or why it is absent; and the vocabulary CSS
 //! states for the whole run.
 
-use crate::domain::file_view::types::{CssFile, CssWalk};
+use super::use_case::{CssWalk, WalkPorts};
+use crate::domain::file_view::types::CssFile;
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, reference::item::ReferenceItem,
     source_location::item::SourceLocationItem, static_import::item::StaticImportItem,
     string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::interface::{Syntax, WalkNames};
+
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
@@ -17,6 +18,47 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
+
+/// Builds the provider vocabulary in grammar order.
+#[derive(Debug)]
+pub(crate) struct CssVocabularyService<I, G> {
+    /// Measures assembly of all provider names.
+    instruments: I,
+    /// Classifies elements and provides the names of grammar kinds.
+    syntax: G,
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> CssVocabularyService<I, G> {
+    /// Bind the grammar reader and provider kit.
+    pub(crate) const fn new(instruments: I, syntax: G) -> Self {
+        Self {
+            instruments,
+            syntax,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> WalkNames for CssVocabularyService<I, G> {
+    type Grammar = G;
+    fn grammar(&self) -> &G {
+        &self.syntax
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.syntax.names(),
+                fields: FieldNames(
+                    self.syntax
+                        .fields()
+                        .map(|field| self.syntax.field_name(field))
+                        .collect(),
+                ),
+                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            },
+        )
+    }
+}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
@@ -75,10 +117,11 @@ macro_rules! absent {
     };
 }
 
-impl<P, I: ryo_language::Instruments, D> Fillers for CssWalk<P, I, D>
+impl<S, L, O, K: WalkNames, I: ryo_language::Instruments, D> Fillers
+    for CssWalk<WalkPorts<S, L, O, K>, I, D>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
-    P: Send + Sync + 'static,
+    WalkPorts<S, L, O, K>: Send + Sync + 'static,
 {
     type Instruments = I;
     type File<'f>
@@ -169,17 +212,11 @@ where
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(file.syntax.table.syntax_error_count()) == 0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        };
-        FileCompleteness {
-            syntax: whole,
-            lexical: whole,
-        }
+        self.ports
+            .vocabulary
+            .grammar()
+            .completeness(file.syntax.table.syntax_error_count())
     }
-
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::AnalyzedSource
@@ -291,17 +328,9 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        match kind_of(kind) {
-            Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
-            Kind::Node(_) => TextCarriage::Omitted,
-        }
+        self.ports.vocabulary.grammar().spells(kind)
     }
-
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

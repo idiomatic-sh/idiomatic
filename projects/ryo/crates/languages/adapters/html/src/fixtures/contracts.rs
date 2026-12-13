@@ -18,5 +18,8 @@ pub(crate) fn project() -> crate::ProviderProject<QuietKit> {
 
 /// Real parser with both document and token readers bound to the quiet fixture kit.
 pub(crate) fn syntax() -> impl SyntaxPort {
-    crate::build_syntax(QuietKit)
+    crate::build_syntax(
+        QuietKit,
+        crate::domain::syntax::service::SyntaxService::new(QuietKit),
+    )
 }

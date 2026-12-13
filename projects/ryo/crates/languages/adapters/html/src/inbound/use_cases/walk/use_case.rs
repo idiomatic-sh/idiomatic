@@ -4,7 +4,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
-use crate::domain::file_view::types::{HtmlScratch, HtmlWalk};
+use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::interface::Language;
 use crate::domain::nodes::types::Node;
@@ -21,9 +21,22 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// HTML walk with the ports and relation dispatcher selected during registration.
+#[derive(Debug)]
+pub(crate) struct HtmlWalk<P, I, D> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
+    /// The ports the walk calls.
+    pub(crate) ports: P,
+    /// Measures syntax reads, vocabulary construction, and relation dispatch.
+    pub(crate) instruments: I,
+}
+
 /// Collaborators injected into the HTML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, L, O> {
+pub(crate) struct WalkPorts<S, L, O, K> {
+    /// Vocabulary bound to this worker.
+    pub(crate) vocabulary: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Syntax parser adapter.
@@ -55,8 +68,8 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, L: Language, O: FileView<Instruments = I>, I, D> WalkUseCase
-    for HtmlWalk<WalkPorts<S, L, O>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, I, D, K> WalkUseCase
+    for HtmlWalk<WalkPorts<S, L, O, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 pub(crate) mod fixtures;
-mod service;
+pub(crate) mod service;
 pub(crate) mod use_case;
 
 #[cfg(test)]

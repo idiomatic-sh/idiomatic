@@ -10,13 +10,16 @@ mod types;
 use crate::domain::bases::service::BasesService;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
 use crate::domain::language::service::LanguageService;
 use crate::domain::relations::interface::ReadFile;
+use crate::domain::syntax::interface::{Attributes, Properties, Syntax};
+use crate::domain::syntax::service::SyntaxService;
 use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::service::HtmlVocabularyService;
+use crate::inbound::use_cases::walk::use_case::HtmlWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::swc_html_parser;
+use crate::outbound::syntax::factory::{lexical_writer, swc_html_parser};
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
@@ -51,30 +54,35 @@ impl<V: FileView, W: WalkedValues, D: ryo_language::DiagnosticRows> ReadFile
 }
 
 /// DOM operations selected for file completion and relation reads.
-type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
+type ProviderView<I> = FileViewService<ryo_language::CellsService, I, SyntaxService<I>>;
 
 /// The HTML worker with its selected parser and file readers.
-type ProviderWalk<S, I, V> = HtmlWalk<
-    WalkPorts<S, LanguageService<I>, V>,
+type ProviderWalk<S, I, V, A = SyntaxService<I>> = HtmlWalk<
+    WalkPorts<S, LanguageService<I>, V, HtmlVocabularyService<I, A>>,
     I,
     ryo_language::FillService<
         I,
         ryo_language::CatalogService,
         FileReaders<
             V,
-            WalkedValuesService<V, I>,
+            WalkedValuesService<V, I, A>,
             ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
         >,
     >,
 >;
 
 /// Select the parser's source reader and document URL resolution.
-fn build_syntax<I>(instruments: I) -> impl SyntaxPort
+fn build_syntax<I>(
+    instruments: I,
+    grammar: impl Attributes + Properties + Send + Sync,
+) -> impl SyntaxPort
 where
     I: Instruments,
 {
     swc_html_parser(
         instruments.clone(),
+        lexical_writer(instruments.clone()),
+        grammar,
         BasesService::new(
             TargetResolutionService::owned(instruments.clone()),
             ryo_language::TargetsService,
@@ -89,20 +97,31 @@ fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort, I, ProviderVie
 where
     I: Instruments,
 {
-    let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
-    walk_with(instruments.clone(), build_syntax(instruments), view)
+    let grammar = SyntaxService::new(instruments.clone());
+    let view = FileViewService::new(
+        ryo_language::CellsService,
+        instruments.clone(),
+        grammar.clone(),
+    );
+    walk_with(
+        instruments.clone(),
+        build_syntax(instruments, grammar.clone()),
+        view,
+        grammar,
+    )
 }
 
 /// Bind the selected syntax port and relation readers for this provider.
-fn walk_with<S, I, V>(instruments: I, syntax: S, view: V) -> ProviderWalk<S, I, V>
+fn walk_with<S, I, V, A>(instruments: I, syntax: S, view: V, grammar: A) -> ProviderWalk<S, I, V, A>
 where
     S: SyntaxPort,
     I: Instruments,
     V: FileView<Instruments = I> + Clone,
+    A: Attributes + Syntax + Clone,
 {
     let readers = FileReaders {
         view: view.clone(),
-        values: WalkedValuesService::new(view.clone(), instruments.clone()),
+        values: WalkedValuesService::new(view.clone(), instruments.clone(), grammar.clone()),
         diagnostics: ryo_language::DiagnosticRowsService::new(
             ryo_language::CellsService,
             instruments.clone(),
@@ -115,6 +134,7 @@ where
             readers,
         ),
         ports: WalkPorts {
+            vocabulary: HtmlVocabularyService::new(instruments.clone(), grammar),
             language: LanguageService::new(instruments.clone()),
             syntax,
             views: view,
