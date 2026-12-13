@@ -1,0 +1,153 @@
+# Rust SDK proposal
+
+Register `idiomatic.arch/sdk` at `api` once. These commands create the public resource tree and its first operation.
+
+```sh
+tm scaffold sdk --at api --set resource=maps --set entry=locate
+tm scaffold idiomatic.arch/entry --at api/src/resources/maps/locate
+```
+
+The local scaffold generated the component factory and interface. Its behavior slots still need the owning domain’s types and implementation.
+
+```text
+api/src/
+├── lib.rs
+├── factory.rs
+├── resources.rs
+└── resources/
+    ├── maps.rs
+    └── maps/
+        ├── locate.rs
+        └── locate/
+            ├── composition.rs
+            ├── factory.rs
+            ├── interface.rs
+            ├── entry.rs
+            ├── entry_test.rs
+            ├── errors.rs
+            ├── schemas.rs
+            └── schemas_test.rs
+```
+
+Declare `pub mod factory;` in `src/lib.rs`. The only public constructor is `factory::new`. The caller selects the workflow and settings. The private entry factory binds them once, and the SDK returns an opaque contract. Each call takes a fresh request. With several resources, the one public constructor returns an SDK facade implementing the resource contracts. Each private entry factory still returns its own contract.
+
+The SDK owns `resources.rs`, `maps.rs` and `locate.rs`. The nested entry owns the files under `locate/`. Crate packaging and the library root remain with the crate spec. Keep the operation module private. Publish the request, report and error through the resource module.
+
+The library keeps the resource list private and exports the named resource. The compiled consumer checks the exported trait against the owning operation directory. A sibling’s trait with the same name fails.
+
+```rust
+// src/lib.rs
+pub mod factory;
+mod resources;
+pub use resources::maps;
+```
+
+The filled scaffold compiled with warnings denied. Its external caller exercised success, an input refusal and a substituted workflow failure. The boundary probe accepted eight imports and found no missing publications.
+
+## How the caller keeps a configured operation
+
+This single-file example groups the entry files under the resource name. Save it as `maps.rs` and run `rustc --edition=2024 maps.rs && ./maps`. Here the caller supplies a checked addition workflow. In a workspace, pass an operation built by the workflow crate’s own `factory::new`.
+
+```rust
+// The workflow owns these types. It imports nothing from the SDK.
+pub mod workflow {
+    pub struct Location(pub u32);
+    pub struct FindRequest { pub start: Location }
+    pub struct Overflow;
+    pub trait LocateUseCase {
+        fn locate(&self, request: FindRequest) -> Result<Location, Overflow>;
+    }
+}
+
+// SDK vocabulary from src/resources/maps.rs
+pub mod maps {
+    use super::workflow::{FindRequest, LocateUseCase, Location, Overflow};
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Coordinate(pub u32);
+    pub struct LocateInputs { pub minimum: Coordinate }
+    pub struct LocateRequest { pub input: Coordinate }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct LocateReport { pub output: Coordinate }
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum LocateError { BelowMinimum, Overflow }
+
+    // interface.rs
+    pub trait LocateEntryServicePort {
+        fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError>;
+    }
+
+    mod entry {
+        use super::*;
+        pub(super) struct LocateEntry<U> {
+            workflow: U,
+            inputs: LocateInputs,
+        }
+
+        impl<U: LocateUseCase> LocateEntry<U> {
+            pub(super) fn new(workflow: U, inputs: LocateInputs) -> Self {
+                Self { workflow, inputs }
+            }
+
+        }
+
+        impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {
+            fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError> {
+                if request.input.0 < self.inputs.minimum.0 {
+                    return Err(LocateError::BelowMinimum);
+                }
+                self.workflow.locate(FindRequest { start: Location(request.input.0) })
+                    .map(|location| LocateReport { output: Coordinate(location.0) })
+                    .map_err(|Overflow| LocateError::Overflow)
+            }
+        }
+    }
+
+    pub(crate) mod factory {
+        use super::*;
+
+        pub(crate) fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+            entry::LocateEntry::new(workflow, inputs)
+        }
+    }
+}
+
+// src/factory.rs
+pub mod factory {
+    use super::maps::*;
+    use super::workflow::LocateUseCase;
+
+    pub fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+        super::maps::factory::new(workflow, inputs)
+    }
+}
+
+// Caller
+use maps::{LocateEntryServicePort, Coordinate, LocateError, LocateInputs, LocateReport, LocateRequest};
+use workflow::{FindRequest, LocateUseCase, Location, Overflow};
+
+struct Offset(u32);
+
+struct Add { offset: Offset }
+impl LocateUseCase for Add {
+    fn locate(&self, request: FindRequest) -> Result<Location, Overflow> {
+        request.start.0.checked_add(self.offset.0).map(Location).ok_or(Overflow)
+    }
+}
+
+fn main() {
+    let workflow = Add { offset: Offset(9) };
+    let locate = factory::new(workflow, LocateInputs { minimum: Coordinate(1) });
+    let request = LocateRequest { input: Coordinate(4) };
+    assert_eq!(locate.locate(request), Ok(LocateReport { output: Coordinate(13) }));
+    assert_eq!(locate.locate(LocateRequest { input: Coordinate(0) }), Err(LocateError::BelowMinimum));
+    assert_eq!(locate.locate(LocateRequest { input: Coordinate(4_294_967_295) }), Err(LocateError::Overflow));
+
+    let other = factory::new(Add { offset: Offset(2) }, LocateInputs { minimum: Coordinate(1) });
+    let request = LocateRequest { input: Coordinate(4) };
+    assert_eq!(other.locate(request), Ok(LocateReport { output: Coordinate(6) }));
+}
+```
+
+## Verification
+
+The single-file example compiled with warnings denied and passed the caller assertions. Importing the private entry from the caller failed with E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.

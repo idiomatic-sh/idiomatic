@@ -1,0 +1,33 @@
+description = "Test data for a command."
+why = "Fixtures belong only to tests."
+content = '''
+//! Test data for `{{ resource }} {{ part }}`.
+#![cfg(test)]
+{% if scaffold | default(false) %}
+compile_error!("TM: construct the command test inputs and expected answers");
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[given]
+file = 'src/ledger/post/fixtures.rs'
+params = { resource = 'ledger', part = 'post' }
+
+[[scenarios]]
+id = 'filled-edge-fixtures'
+scenario = 'A command provides the required declarations.'
+given.files.'src/ledger/post/fixtures.rs' = '''
+#![cfg(test)]
+pub fn arguments() -> Vec<String> { vec!["post".into()] }
+'''
+
+[[scenarios]]
+id = 'missing-edge-fixtures-shape'
+scenario = 'An unrelated function cannot replace the required declarations.'
+given.files.'src/ledger/post/fixtures.rs' = 'fn unrelated() {}'
+then.findings = [
+  { rule = 'edge-fixtures#template', path = 'src/ledger/post/fixtures.rs' },
+]

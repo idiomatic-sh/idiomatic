@@ -281,6 +281,12 @@ run = ["python3", "../../ci/scripts/checks/port_contracts.py"]
 timeout-seconds = 1800
 
 [[tools]]
+id = "operator-baseline"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["python3", "../../ci/scripts/checks/operator_baseline.py"]
+timeout-seconds = 60
+
+[[tools]]
 id = "collection-contracts"
 groups = ["pr", "pr-test", "pr-main", "check"]
 run = ["python3", "../../ci/scripts/checks/collection_contracts.py"]
@@ -330,3 +336,34 @@ groups = ["build"]
 # Clippy remains mandatory in its quality group; denied style findings do not gate Rust speed execution.
 run = ["bash", "-c", "set -eo pipefail; mkdir -p target/checks/build; cargo check --workspace --all-targets --all-features --locked 2>&1 | tee target/checks/build/compile.log; cargo test --workspace --locked --all-features --no-run 2>&1 | tee target/checks/build/test.log; cargo doc --workspace --no-deps --all-features --locked 2>&1 | tee target/checks/build/doc.log"]
 timeout-seconds = 7200
+
+[[tools]]
+id = "boundary-tests"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "--no-project", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/consumer.py", "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "../../tools/perf/e2e-gate/boundaries/test_surface.py", "../../tools/perf/e2e-gate/boundaries/test_signatures.py"]
+output = "junit"
+timeout-seconds = 300
+
+[[tools]]
+id = "boundary-consumer"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/consumer.py", "."]
+timeout-seconds = 3600
+
+[[tools]]
+id = "boundary-consumer-all-features"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/consumer.py", ".", "--all-features"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "boundary-signatures"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", "."]
+timeout-seconds = 3600
+
+[[tools]]
+id = "boundary-signatures-all-features"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", ".", "--all-features"]
+timeout-seconds = 3600

@@ -1,0 +1,24 @@
+description = "Check the encoded output of each relation catalog member."
+why = "The domain collection owns the Rust module tree. This additional obligation checks each encoder against independent expected cells in catalog column order."
+rules = [
+  { rule = "encoded-row-proof", include = ["*/item_test.rs"], description = "Every item's unit test compares the encoded output with an independent expected row." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/relation-catalog", include = ["catalog"] }]
+'''
+
+[[scenarios]]
+id = "one-entry"
+scenario = "A catalog member exercises the production encoder and checks its row."
+given.files.'catalog/call/item_test.rs' = 'use super::item::Call; #[test] fn row_order() { let actual = Call::words(row()); crate::cases::words(&actual, &[1, 2]); }'
+
+[[scenarios]]
+id = "independent-expected-row"
+scenario = "A new sibling that skips the encoder fails its own check."
+given.files.'catalog/call/item_test.rs' = 'use super::item::Call; #[test] fn row_order() { let actual = Call::words(row()); crate::cases::words(&actual, &[1, 2]); }'
+given.files.'catalog/order/item_test.rs' = '#[test] fn order() { assert_eq!(1, 1); }'
+then.findings = [{ rule = "idiomatic.ryo/relation-catalog/encoded-row-proof", path = "catalog/order/item_test.rs" }]

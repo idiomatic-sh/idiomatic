@@ -1,0 +1,29 @@
+description = "The command factory."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+{% if scaffold | default(false) %}
+use super::command::{{ part | pascal }}Command;
+use super::interface::{ {{ part | pascal }}CommandServicePort, Settings, Output };
+compile_error!("TM: import the workflow contract for {{ part | pascal }}UseCase");
+
+pub(crate) fn new(operation: impl {{ part | pascal }}UseCase, settings: Settings, output: Output) -> impl {{ part | pascal }}CommandServicePort {
+    {{ part | pascal }}Command::new(operation, settings, output)
+}
+{% endif %}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its factory."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/factory.rs' = "pub(crate) fn new(value: Input) -> impl ShowCommandServicePort { ShowCommand::new(value) }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/resources/greeting/show/factory.rs"
+given.params = { part = "show" }
+then.findings = [{ rule = "factory#count", path = "." }]

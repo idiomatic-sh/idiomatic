@@ -1,0 +1,364 @@
+description = "Generated provider fill methods require a receiver and must use the worker's injected kit."
+why = "A static method or a second kit supplied by the caller can bypass the worker's selected collaborators and recorder. Check both the generated signature and the arguments supplied to the fills! method arm. A dictionary parameterized by the worker kit carries request data."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id","file","kind","text","span"]);
+let edges = project(from="syntax-child", columns=["parent","child","ordinal"]);
+let macros = select id from tree where kind = "macro-rules";
+let groups = select id from tree where kind = "token-tree";
+let nested = axis(from=macros, relation="syntax-child", direction=descendant, domain=groups);
+let definitions = select related as id from nested;
+let calls = select id from tree where kind = "macro-call";
+let paths = select occurrence as path from "reference" where glob_any(target,"{fills,*::fills}");
+let usages = select e.parent as id from paths as p join edges as e on p.path = e.child;
+let invocations = intersection(left=calls, right=usages);
+let parts = select e.child as node from invocations as i join edges as e on i.id = e.parent;
+let arguments = select g.id as id from parts as p join groups as g on p.node = g.id;
+let children = select e.child as node from arguments as a join edges as e on a.id = e.parent;
+let subgroups = select g.id as id from children as c join groups as g on c.node = g.id;
+let invoked = union(left=arguments, right=subgroups);
+let scopes = union(left=definitions, right=invoked);
+let links = select m.id as owner, e.ordinal as pos, e.child as node from scopes as m join edges as e on m.id = e.parent;
+let tokens = select l.owner as owner, l.pos as pos, t.id as node, t.kind as kind, t.text as text from links as l join tree as t on l.node = t.id where not glob_any(t.kind,"{whitespace,comment}");
+let roots = select e.child as node from macros as m join edges as e on m.id = e.parent;
+let outer = select t.owner as owner, t.pos as pos, t.node as node, t.kind as kind from tokens as t join roots as r on t.owner = r.node;
+let arms = select owner, pos, node from outer where kind = "token-tree";
+let arrows = select owner, pos from outer where kind = "r-angle";
+let pairs = select m.owner as owner, m.node as matcher, m.pos as lo, b.node as body, b.pos as hi from arms as m join arms as b on m.owner = b.owner where m.pos < b.pos;
+let skipped = select p.matcher as matcher, p.body as body from pairs as p join arms as a on p.owner = a.owner where p.lo < a.pos and a.pos < p.hi;
+let adjacent = antijoin(left=pairs, right=skipped, left-on=["matcher","body"], right-on=["matcher","body"]);
+let expansions = select p.matcher as matcher, p.body as body from adjacent as p join arrows as a on p.owner = a.owner where p.lo < a.pos and a.pos < p.hi;
+let bodies = select body as id from expansions;
+let descendants = axis(from=bodies, relation="syntax-child", direction=descendant, domain=groups);
+let inner = select related as id from descendants;
+let generated = union(left=bodies, right=inner);
+let emitted = select t.owner as owner, t.pos as pos, t.node as site from tokens as t join generated as g on t.owner = g.id where t.kind = "fn-kw";
+let method-patterns = select e.body as body, e.matcher as matcher, t.pos as pos from expansions as e join tokens as t on e.matcher = t.owner where t.text = "method";
+let method-calls = select a.id as body, a.id as matcher, t.pos as pos from arguments as a join tokens as t on a.id = t.owner where t.text = "method";
+let keywords = union(left=method-patterns, right=method-calls);
+let prefixed = select k.matcher as matcher, k.pos as pos from keywords as k join tokens as t on k.matcher = t.owner where t.pos > 0 and t.pos < k.pos;
+let markers = antijoin(left=keywords, right=prefixed, left-on=["matcher","pos"], right-on=["matcher","pos"]);
+let supplied = select t.owner as owner, t.pos as pos, t.node as site from tokens as t join markers as m on t.owner = m.matcher where m.matcher = m.body and t.kind = "fn-kw";
+let functions = union(left=emitted, right=supplied);
+let delimiters = select owner, text from tokens where pos = 0;
+let lists = select t.owner as owner, t.pos as pos, t.node as args from tokens as t join delimiters as d on t.node = d.owner where d.text = "(";
+let candidates = select f.owner as owner, f.site as site, f.pos as start, l.pos as stop, l.args as args from functions as f join lists as l on f.owner = l.owner where f.pos < l.pos;
+let later = select b.site as site, b.args as args from candidates as a join candidates as b on a.site = b.site where a.stop < b.stop;
+let signatures = antijoin(left=candidates, right=later, left-on=["site","args"], right-on=["site","args"]);
+let names = select s.owner as owner, s.site as site, t.text as name from signatures as s join tokens as t on s.owner = t.owner where s.start < t.pos and t.pos < s.stop and t.kind = "ident";
+let params = select s.site as site, t.pos as pos, t.kind as kind, t.text as text from signatures as s join tokens as t on s.args = t.owner;
+
+let traits = select owner, pos, text from tokens where text = "FillItem" or text = "KeyedFillItem";
+let possible = select t.owner as owner, t.text as trait, t.pos as start, f.pos as pos from traits as t join tokens as f on t.owner = f.owner where t.pos < f.pos and f.kind = "for-kw";
+let blocks = select t.owner as owner, t.node as node, t.pos as pos from tokens as t join delimiters as d on t.node = d.owner where d.text = "{";
+let separated = select p.owner as owner, p.start as start, p.pos as pos from possible as p join tokens as b on p.owner = b.owner where p.start < b.pos and b.pos < p.pos and glob_any(b.kind,"{token-tree,impl-kw,for-kw}");
+let headers = antijoin(left=possible, right=separated, left-on=["owner","start","pos"], right-on=["owner","start","pos"]);
+let targets = select h.owner as owner, h.pos as start, h.trait as trait, b.node as node, b.pos as stop from headers as h join blocks as b on h.owner = b.owner where h.pos < b.pos;
+let beyond = select t.owner as owner, t.start as start, t.node as node from targets as t join blocks as b on t.owner = b.owner where t.start < b.pos and b.pos < t.stop;
+let impls = antijoin(left=targets, right=beyond, left-on=["owner","start","node"], right-on=["owner","start","node"]);
+let items = select n.site as site from names as n join impls as i on n.owner = i.node where (i.trait = "FillItem" and n.name = "fill") or (i.trait = "KeyedFillItem" and n.name = "fill_key");
+
+let declarations = select m.body as body, m.matcher as matcher, t.pos as pos from markers as m join tokens as t on m.matcher = t.owner where t.kind = "fn-kw" and t.pos > m.pos and m.matcher != m.body;
+let bindings = select d.body as body, t.text as name from declarations as d join tokens as t on d.matcher = t.owner where t.kind = "ident" and t.pos > d.pos;
+let methods = select n.site as site from names as n join bindings as b on n.owner = b.body and n.name = b.name;
+
+let demand = select site from params where text = "Demand";
+let rows = select site from params where text = "Rows";
+let inputs = intersection(left=demand, right=rows);
+let results = select s.site as site, s.owner as owner, s.stop as start, t.pos as stop from signatures as s join tokens as t on s.owner = t.owner where s.stop < t.pos and t.text = "Fill";
+let outside = select r.site as site, r.stop as stop from results as r join tokens as t on r.owner = t.owner where r.start < t.pos and t.pos < r.stop and glob_any(t.kind,"{token-tree,semicolon,fn-kw}");
+let local = antijoin(left=results, right=outside, left-on=["site","stop"], right-on=["site","stop"]);
+let returns = select site from local;
+let catalog = intersection(left=inputs, right=returns);
+let entries = union(left=items, right=methods);
+let fills = union(left=entries, right=catalog);
+
+let receivers = select site, pos from params where kind = "self-kw";
+let misplaced = select r.site as site, r.pos as pos from receivers as r join params as p on r.site = p.site where p.pos < r.pos and glob_any(p.kind,"{comma,colon}");
+let first = antijoin(left=receivers, right=misplaced, left-on=["site","pos"], right-on=["site","pos"]);
+let missing = antijoin(left=fills, right=first, left-on=["site"], right-on=["site"]);
+let supplied-sites = select site from supplied;
+let checked = union(left=fills, right=supplied-sites);
+let written = select site, pos from params where text = "Instruments";
+let method-owners = select owner from signatures;
+let impl-owners = select owner from impls;
+let headers-with-bounds = union(left=method-owners, right=impl-owners);
+let traits-written = select t.owner as owner, t.pos as pos from headers-with-bounds as h join tokens as t on h.owner = t.owner where t.text = "Instruments";
+let potential = select t.owner as owner, t.pos as lo, t.text as name, b.pos as hi from traits-written as b join tokens as t on b.owner = t.owner where t.pos < b.pos and t.kind = "ident";
+let delimit = select c.owner as owner, c.lo as lo, c.hi as hi from potential as c join tokens as t on c.owner = t.owner where c.lo < t.pos and t.pos < c.hi and glob_any(t.kind,"{l-angle,r-angle,comma,token-tree,semicolon,fn-kw}");
+let together = antijoin(left=potential, right=delimit, left-on=["owner","lo","hi"], right-on=["owner","lo","hi"]);
+let bound = select c.owner as owner, c.lo as lo, c.name as name, c.hi as hi from together as c join tokens as t on c.owner = t.owner where c.lo < t.pos and t.pos < c.hi and t.kind = "colon";
+let local-bounds = select s.site as site, b.name as name, s.owner as owner, s.start as lo, b.hi as hi from signatures as s join bound as b on s.owner = b.owner where s.start < b.lo;
+let impl-bounds = select i.node as node, b.name as name, i.owner as owner, b.lo as lo, i.stop as hi from impls as i join bound as b on i.owner = b.owner where b.hi < i.stop;
+let inherited = select s.site as site, b.name as name, b.owner as owner, b.lo as lo, b.hi as hi from signatures as s join impl-bounds as b on s.owner = b.node;
+let scoped = union(left=local-bounds, right=inherited);
+let across = select s.site as site, s.name as name, s.lo as lo, s.hi as hi from scoped as s join blocks as b on s.owner = b.owner where s.lo < b.pos and b.pos < s.hi;
+let siblings = select s.site as site, s.name as name, s.lo as lo, s.hi as hi from scoped as s join tokens as t on s.owner = t.owner where s.lo < t.pos and t.pos < s.hi and glob_any(t.kind,"{fn-kw,semicolon,impl-kw}");
+let stale = union(left=across, right=siblings);
+let visible = antijoin(left=scoped, right=stale, left-on=["site","name","lo","hi"], right-on=["site","name","lo","hi"]);
+let generated-kits = select site, name from visible;
+
+let rust-impls = select id from tree where kind = "impl";
+let sites = select site as id from supplied-sites;
+let containers = axis(from=sites, relation="syntax-child", direction=ancestor, domain=rust-impls);
+let owners = select related as id from containers;
+let members = select o.id as owner, e.child as node from owners as o join edges as e on o.id = e.parent;
+let clauses = select m.owner as owner, t.id as node from members as m join tree as t on m.node = t.id where glob_any(t.kind,"{generic-param-list,where-clause}");
+let predicates = select c.owner as owner, e.child as subject from clauses as c join edges as e on c.node = e.parent;
+let terms = select p.owner as owner, p.subject as subject, e.child as term from predicates as p join edges as e on p.subject = e.parent;
+let inline = select p.owner as owner, p.subject as subject, p.term as node from terms as p join tree as t on p.term = t.id where t.kind = "name";
+let raw-names = select i.owner as owner, i.subject as subject, e.child as node from inline as i join edges as e on i.node = e.parent;
+let identifiers = select r.owner as owner, r.subject as subject, t.text as name from raw-names as r join tree as t on r.node = t.id where t.kind = "ident";
+let subjects = select t.owner as owner, t.subject as subject, e.child as path from terms as t join edges as e on t.term = e.parent;
+let predicates-written = select s.owner as owner, s.subject as subject, r.target as name from subjects as s join "reference" as r on s.path = r.occurrence;
+let parameters = union(left=identifiers, right=predicates-written);
+let bounds = select r.occurrence as id from "reference" as r where glob_any(r.target,"{Instruments,*::Instruments}");
+let bound-lists = select t.term as id from terms as t join tree as n on t.term = n.id where n.kind = "type-bound-list";
+let constraints = select l.id as list, e.child as bound from bound-lists as l join edges as e on l.id = e.parent;
+let types = select c.list as list, e.child as node from constraints as c join edges as e on c.bound = e.parent;
+let written-paths = select t.list as list, e.child as path from types as t join edges as e on t.node = e.parent;
+let direct-bounds = select p.list as list from written-paths as p join bounds as b on p.path = b.id;
+let instrumented = select t.subject as subject from direct-bounds as d join terms as t on d.list = t.term;
+let impl-kits = select p.owner as owner, p.name as name from parameters as p join instrumented as i on p.subject = i.subject;
+let invoked-kits = select c.id as site, i.name as name from containers as c join impl-kits as i on c.related = i.owner;
+let variables = union(left=generated-kits, right=invoked-kits);
+let generic = select p.site as site, p.pos as pos from params as p join variables as v on p.site = v.site and p.text = v.name;
+let kits = union(left=written, right=generic);
+let ends = select k.site as site, k.pos as start, p.pos as stop from kits as k join params as p on k.site = p.site where k.pos < p.pos and glob_any(p.kind,"{comma,r-paren,plus}");
+let intervening = select e.site as site, e.start as start, e.stop as stop from ends as e join params as p on e.site = p.site where e.start < p.pos and p.pos < e.stop;
+let direct = antijoin(left=ends, right=intervening, left-on=["site","start","stop"], right-on=["site","start","stop"]);
+let explicit = select site from direct;
+let labels = select site, pos from params where glob_any(text,"{kit,_kit,instruments,_instruments}");
+let previous = select l.site as site, l.pos as pos, p.pos as before, p.kind as kind from labels as l join params as p on l.site = p.site where p.pos < l.pos;
+let earlier = select a.site as site, a.pos as pos, a.before as before from previous as a join previous as b on a.site = b.site and a.pos = b.pos where a.before < b.before;
+let preceding = antijoin(left=previous, right=earlier, left-on=["site","pos","before"], right-on=["site","pos","before"]);
+let named = select site from preceding where glob_any(kind,"{l-paren,comma,mut-kw,ref-kw,dollar}");
+let passed = union(left=explicit, right=named);
+let redundant = intersection(left=checked, right=passed);
+let invalid = union(left=missing, right=redundant);
+let findings = select t.file as file, t.span as span from invalid as i join tree as t on i.site = t.id;
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "generated provider fill requires a receiver and a kit-free parameter list"
+help = "Accept &self, read the injected kit from the worker, and pass only operation data."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "item-and-keyed"
+scenario = "Both trait implementations in a single expansion require a receiver even without an explicit kit."
+given.files.'src/service.rs' = '''
+macro_rules! generate {
+    ($item:ident $(<$i:ident>)?; $($key:expr),*) => {
+        impl $(<$i: $crate::Instruments>)? $crate::FillItem for $item $(<$i>)? {
+            fn fill(file: &mut File, rows: &mut impl Rows<Row>) {}
+        }
+        $( impl $crate::KeyedFillItem for $item {
+            const KEYS: &[Column] = &[$key];
+            fn fill_key(key: Key) {}
+        } )*
+    };
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "method-arm"
+scenario = "Only the emitted method is checked, independent of the macro and metavariable names."
+given.files.'src/service.rs' = '''
+macro_rules! renamed {
+    (method $item:ident $(, $worker:ident)?; fn $op:ident($($arg:ident: $ty:ty),*) $body:block) => {
+        fn $op(instruments: &impl $crate::Instruments, $($arg: $ty),*) { $body }
+    };
+    (@measure $op:ident) => { fn $op(file: &File) {} };
+}
+'''
+then.findings = [{ path = "src/service.rs", line = 3 }]
+
+[[scenarios]]
+id = "kit-on-receiver"
+scenario = "Keeping a direct worker argument alongside self still lets callers choose a different recorder."
+given.files.'src/service.rs' = '''
+macro_rules! provider {
+    ($item:ident) => {
+        impl FillItem for $item {
+            fn fill(&self, recorder: &impl $crate::Instruments, file: &mut File) {}
+        }
+        impl KeyedFillItem for $item {
+            fn fill_key(&mut self, kit: &I, key: Key) {}
+        }
+    };
+    (method $item:ident; fn $op:ident()) => {
+        fn $op(&self, selected: &Self::Instruments) {}
+    };
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 7 },
+  { path = "src/service.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "catalog"
+scenario = "Check declarations, absent defaults and repeated adapter implementations of catalog fills."
+given.files.'src/service.rs' = '''
+macro_rules! catalog {
+    (decl $module:ident) => {
+        fn $module(_instruments: &impl $crate::Instruments, demand: &$crate::Demand, rows: &mut impl $crate::Rows<Row>) -> $crate::Fill;
+    };
+    (@entry $module:ident) => {
+        fn $module(_demand: &Demand, _rows: &mut impl Rows<Row>) -> Fill { Fill::Absent }
+    };
+    (absent $module:ident) => {
+        fn $module(&self, _instruments: &I, demand: &Demand, rows: &mut impl Rows<Row>) -> Fill { Fill::Absent }
+    };
+    ($($module:ident),*) => {
+        $(
+            fn $module(demand: &Demand, rows: &mut impl Rows<Row>) -> Fill { Fill::Written }
+        )*
+    };
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 9 },
+  { path = "src/service.rs", line = 13 },
+]
+
+[[scenarios]]
+id = "worker-owned"
+scenario = "Data can depend on the worker type, and a method body can use its own instruments."
+given.files.'src/service.rs' = '''
+macro_rules! fills {
+    ($item:ident) => {
+        impl<I: Instruments> FillItem for $item<I> {
+            fn fill(&self, words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>, rows: &mut impl Rows<Row>) {
+                self.instruments.measure();
+            }
+        }
+        impl<I: Instruments> KeyedFillItem for $item<I> {
+            fn fill_key(&mut self, words: &mut Dictionary<impl Instruments>, key: kit::Key) {}
+        }
+    };
+    (method $item:ident; fn $op:ident($($arg:ident: $ty:ty),*)) => {
+        fn $op(&self, $($arg: $ty),*) {}
+    };
+    ($module:ident) => {
+        fn $module(&self, words: &mut Dictionary<Self::Instruments>, demand: &Demand, rows: &mut impl Rows<Row>) -> Fill;
+    };
+}
+'''
+
+[[scenarios]]
+id = "lookalikes"
+scenario = "Ignore matchers, ordinary argument lists, unrelated traits and helpers beside real fill methods."
+given.files.'src/service.rs' = '''
+macro_rules! fills {
+    (impl FillItem for $item:ident { fn fill(kit: &I) {} }) => {
+        impl FillItem for $item {
+            fn fill(&self) {}
+            fn other(kit: &I) {}
+        }
+        impl Draw for $item { fn fill(kit: &I) {} }
+        fn inspect(demand: &Demand, rows: &mut impl Rows<Row>) -> Count { Count }
+        fn helper() -> Fill { Fill::Absent }
+    };
+    (fn $method:ident()) => { fn $method(kit: &I) {} };
+    (other $method:ident; fn $op:ident()) => { fn $op(kit: &I) {} };
+}
+fills! { method Thing; fn fill(file: &File) {} }
+fn fill(kit: &I) {}
+'''
+
+[[scenarios]]
+id = "generated-generics"
+scenario = "Inline and where bounds on an implementation or a method make its generic a kit."
+given.files.'src/service.rs' = '''
+macro_rules! provider {
+    () => {
+        impl<K> FillItem for Item<K> where K: $crate::Instruments {
+            fn fill(&self, recorder: &K) {}
+        }
+        impl<T: Instruments> KeyedFillItem for Item<T> {
+            fn fill_key(&self, context: &T) {}
+        }
+    };
+    (method $item:ident; fn $op:ident()) => {
+        fn $op<K>(&self, recorder: &K) where K: Instruments {}
+    };
+    (decl $op:ident) => {
+        fn $op<X: Clone + Instruments>(&self, demand: &Demand, rows: &mut impl Rows<Row>, caller: X) -> Fill;
+    };
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 7 },
+  { path = "src/service.rs", line = 11 },
+  { path = "src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "supplied-arguments"
+scenario = "The method arm splices arguments from its invocation into the emitted signature."
+given.files.'src/service.rs' = '''
+fills! { method X; fn fill(kit: &impl Instruments) {} }
+ryo_language::fills! {
+    method Example, worker;
+    fn fill_key(file: &File, selected: &impl ryo_language::Instruments) {}
+}
+impl<T: Instruments> FillItem for Reader<T> {
+    fills! { method Reader; fn fill(input: &T) {} }
+}
+impl<G> KeyedFillItem for Reader<G> where G: ryo_language::Instruments {
+    ryo_language::fills! { method Reader; fn fill_key(input: &G) {} }
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 4 },
+  { path = "src/service.rs", line = 7 },
+  { path = "src/service.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "supplied-data"
+scenario = "A dictionary belongs to request data even when its type depends on the worker. The macro worker binding is local."
+given.files.'src/service.rs' = '''
+impl<I: Instruments> FillItem for Reader<I> {
+    ryo_language::fills! {
+        method Reader, kit;
+        fn fill(words: &mut Dictionary<impl ryo_language::Instruments>, file: &mut Request<I>) { kit.record(); }
+    }
+}
+impl<I: Request> FillItem for Other<I> {
+    fills! { method Other; fn fill(file: &I, words: &mut Dictionary<Self::Instruments>) {} }
+}
+inspect! { method Other; fn fill(selected: &impl Instruments) {} }
+'''
+
+[[scenarios]]
+id = "scoped-bounds"
+scenario = "Kit bounds belong to the declaring signature or impl. Generic data in a sibling stays independent."
+given.files.'src/service.rs' = '''
+macro_rules! items {
+    () => {
+        impl<I: Instruments> FillItem for First<I> {
+            fn fill(&self, words: &mut Dictionary<I>) {}
+        }
+        impl<I: Request> FillItem for Second<I> {
+            fn fill(&self, file: &I) {}
+            fn helper<I: Instruments>(selected: &I) {}
+        }
+    };
+}
+'''

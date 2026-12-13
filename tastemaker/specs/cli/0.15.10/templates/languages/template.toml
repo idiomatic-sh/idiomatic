@@ -1,0 +1,33 @@
+description = "The command line registry for the language providers linked by this build."
+why = "The product build generates the registry. An empty template places the output without writing a second copy. A command line without providers has no registry."
+content = ''
+
+[given]
+file = 'cli/src/languages.rs'
+
+[[scenarios]]
+id = 'generated-registry'
+scenario = 'The product build supplies the registry.'
+given.files.'cli/src/languages.rs' = '''
+//! The language providers linked by this command line.
+use demo_language_text as _;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = "A file may carry more than its template, such as each provider's link."
+given.files.'cli/src/languages.rs' = '''
+//! The language providers linked by this command line.
+
+#[cfg(feature = "markdown")]
+use demo_language_markdown as _;
+#[cfg(feature = "toml")]
+use demo_language_toml as _;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'languages#count', path = '.' },
+]

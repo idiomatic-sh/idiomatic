@@ -1,0 +1,22 @@
+description = "The component's constructor."
+why = "Only this module sees the private implementation. Pass through the caller's selected dependencies."
+content = '''
+//! Construct the component behind its contract.
+{% if scaffold | default(false) %}
+pub(crate) fn new(inputs: compile_error!("TM: bind the component's typed inputs")) -> compile_error!("TM: return an opaque component contract") {
+    compile_error!("TM: construct the private implementation using the injected inputs")
+}
+{% endif %}
+'''
+[given]
+file = "factory.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "A component accepts its typed inputs once."
+given.files.'factory.rs' = "pub(crate) fn new(deps: D) -> impl ReadServicePort { ReadService::new(deps) }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The component requires a factory."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

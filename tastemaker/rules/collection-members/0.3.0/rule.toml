@@ -1,0 +1,3935 @@
+description = "A collection is whole: its list `collections.rs` beside `collections/`, its module file beside its directory, its `interface.rs` and an item, whose module file and directory come together, and a name that is none of its neighbours'."
+why = "A collection normally owns its interface. An external contract can replace it only when every item implements that contract. Use fully qualified macro calls and the directory stem followed by Item. Require production module declarations from collections.rs through the item module. Only imports in the production file scope can supply a trait alias. Local modules, use aliases and renamed extern crates can shadow external paths. This syntax check recognizes simple cfg(not(test)) but does not evaluate arbitrary feature combinations, macro expansion or glob imports. Check the full trait path in a top-level positive implementation, allowing direct import aliases. A registered macro can supply its own trait when it names the declared item. Keep generator mappings independent of the collection so the wrong trait in a collection spec cannot inherit a valid generator by accident. Check the owner and reject ambiguous mappings. Report a failed external contract on the specific item so each sibling remains accountable. Other layout findings stay with their module or file. The compiler and contract tests verify expansion and behavior."
+
+query = '''
+param item-trait: list<table>;
+param generators: list<table>;
+let list-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections.rs", captures=["owner"]);
+let lists = project(from=list-captures, columns=["path", "owner"]);
+let module-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}.rs", captures=["owner", "collection"]);
+let module-rows = project(from=module-captures, columns=["path", "owner", "collection"]);
+let module-keys = project(from=module-rows, columns=["owner", "collection"]);
+let inside-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/{*more}", captures=["owner", "collection", "more"]);
+let inside-rows = project(from=inside-captures, columns=["path", "owner", "collection"]);
+let collection-files = union(left=module-rows, right=inside-rows);
+let interface-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/interface.rs", captures=["owner", "collection"]);
+let interface-keys = project(from=interface-captures, columns=["owner", "collection"]);
+let direct-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/{name}", captures=["owner", "collection", "name"]);
+let direct-rows = project(from=direct-captures, columns=["path", "owner", "collection"]);
+let direct-rs-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/{item}.rs", captures=["owner", "collection", "item"]);
+let direct-rs-rows = project(from=direct-rs-captures, columns=["path", "owner", "collection", "item"]);
+let direct-rs-paths = project(from=direct-rs-captures, columns=["path"]);
+let own-files = select * from direct-rs-rows where glob_any(item, "{interface,fixtures,types,errors}");
+let own-paths = project(from=own-files, columns=["path"]);
+let item-modules = antijoin(left=direct-rs-rows, right=own-paths, left-on=["path"], right-on=["path"]);
+let item-module-keys = project(from=item-modules, columns=["owner", "collection", "item"]);
+let item-module-collections = project(from=item-modules, columns=["owner", "collection"]);
+let item-dir-captures = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/{item}/{*more}", captures=["owner", "collection", "item", "more"]);
+let item-dir-rows = project(from=item-dir-captures, columns=["path", "owner", "collection", "item"]);
+let item-dir-keys = project(from=item-dir-captures, columns=["owner", "collection", "item"]);
+let unlisted = antijoin(left=collection-files, right=lists, left-on=["owner"], right-on=["owner"]);
+let empty-lists = antijoin(left=lists, right=collection-files, left-on=["owner"], right-on=["owner"]);
+let orphans = antijoin(left=inside-rows, right=module-keys, left-on=["owner", "collection"], right-on=["owner", "collection"]);
+let representatives = union(left=module-rows, right=orphans);
+let interfaceless = antijoin(left=representatives, right=interface-keys, left-on=["owner", "collection"], right-on=["owner", "collection"]);
+let traited = rows(from=$item-trait, columns=["collection", "trait"]);
+let item-files = capture(from="filesystem.file", path="path", pattern="{*owner}/collections/{collection}/{item}/item.rs", captures=["owner", "collection", "item"]);
+let traited-items = select l.path as path, l.owner as owner, l.collection as collection, l.item as item, r.trait as required from item-files as l join traited as r on l.collection = r.collection;
+let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
+let roots = select id, file from tree where kind = "source-file";
+let root-children = select r.child as id, l.file as file from roots as l join "syntax-child" as r on l.id = r.parent;
+let outer = select l.id as id, l.file as file, r.kind as kind from root-children as l join tree as r on l.id = r.id;
+let row-edges = select l.id as owner, l.kind as kind, r.child as child from outer as l join "syntax-child" as r on l.id = r.parent;
+let denied = select l.owner as id from row-edges as l join tree as r on l.child = r.id where l.kind = "impl" and r.text = "!";
+let attribute-nodes = select id from tree where kind = "attr";
+let attributes = select l.parent as owner, r.id as id from "syntax-child" as l join attribute-nodes as r on l.child = r.id;
+let attribute-parts = select l.owner as owner, r.child as child from attributes as l join "syntax-child" as r on l.id = r.parent;
+let metas = select l.owner as owner, r.id as id from attribute-parts as l join tree as r on l.child = r.id where r.kind = "cfg-meta";
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-negations = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let nested = select arg as id from cfg-args;
+let outer-negations = antijoin(left=cfg-negations, right=nested, left-on=["id"], right-on=["id"]);
+let negated = axis(from=outer-negations, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let nested-negations = antijoin(left=cfg-negations, right=outer-negations, left-on=["id"], right-on=["id"]);
+let uncertain = axis(from=nested-negations, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let omitted = antijoin(left=negated, right=uncertain, left-on=["related"], right-on=["related"]);
+let mandatory-tests = antijoin(left=cfg-tests, right=omitted, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let rejected = union(left=denied, right=test-only);
+let gated-files = select l.file as file from roots as l join test-only as r on l.id = r.id;
+let active = antijoin(left=outer, right=rejected, left-on=["id"], right-on=["id"]);
+let top = antijoin(left=active, right=gated-files, left-on=["file"], right-on=["file"]);
+let parts = select l.id as id, l.file as file, l.kind as parent, r.child as child, r.ordinal as ord from top as l join "syntax-child" as r on l.id = r.parent;
+let headers = select l.id as id, l.file as file, l.parent as parent, l.ord as ord, r.id as child, r.kind as kind from parts as l join tree as r on l.child = r.id;
+let fors = select id, ord from headers where parent = "impl" and kind = "for-kw";
+let types = select l.id as id, l.file as file, l.child as child, l.ord as ord, r.ord as separator from headers as l join fors as r on l.id = r.id where l.kind = "path-type";
+let type-parts = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.child as child from types as l join "syntax-child" as r on l.child = r.parent;
+let refs = select occurrence, target from "reference";
+let written = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.target as target from type-parts as l join refs as r on l.child = r.occurrence;
+let uses = select id from top where kind = "use";
+let occurrences = select occurrence as id, file, binding, target from "static-import";
+let import-paths = axis(from=uses, relation="syntax-child", direction=descendant, domain=occurrences);
+let imports = select r.file as file, r.binding as binding, r.target as target from import-paths as l join occurrences as r on l.related = r.id;
+let bound = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.target as target from written as l join imports as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=written, right=bound, left-on=["id","ord"], right-on=["id","ord"]);
+let resolved = union(left=direct, right=bound);
+let written-traits = select id, file, target as trait from resolved where ord < separator;
+let written-owners = select id, target as item from resolved where ord > separator;
+let explicit = select l.file as file, l.trait as trait, r.item as item from written-traits as l join written-owners as r on l.id = r.id;
+let heads = select id, file, child from headers where parent = "macro-call" and kind = "path";
+let calls = select l.id as id, l.file as file, r.target as generator from heads as l join refs as r on l.child = r.occurrence;
+let trees = select id, child from headers where parent = "macro-call" and kind = "token-tree";
+let tokens = select l.id as id, r.ordinal as ord, r.child as child from trees as l join "syntax-child" as r on l.child = r.parent where r.ordinal > 0;
+let args = select l.id as id, l.ord as ord, r.kind as kind, r.text as word from tokens as l join tree as r on l.child = r.id where r.kind != "whitespace" and r.kind != "comment";
+let identifiers = select * from args where kind = "ident";
+let later = select l.id as id, l.ord as ord from identifiers as l join args as r on l.id = r.id where l.ord > r.ord;
+let first = antijoin(left=identifiers, right=later, left-on=["id","ord"], right-on=["id","ord"]);
+let generated = select l.id as site, l.file as file, l.generator as generator, r.word as owner from calls as l join first as r on l.id = r.id;
+let declarations = select t.file as file, d.name as owner from top as t join "defines" as d on t.id = d.id where t.kind = "struct" or t.kind = "enum";
+let registered = rows(from=$generators, columns=["trait","path"]);
+let collisions = select l.path as path from registered as l join registered as r on l.path = r.path where l.trait != r.trait;
+let mappings = antijoin(left=registered, right=collisions, left-on=["path"], right-on=["path"]);
+
+let modules = select l.file as file, r.name as binding from top as l join "defines" as r on l.id = r.id where l.kind = "module";
+let aliases = select file, binding from imports where binding != target;
+let renames = select child as id, file from headers where parent = "extern-crate" and kind = "rename";
+let names = select id, text from tree where kind = "ident";
+let renamed = axis(from=renames, relation="syntax-child", direction=descendant, domain=names);
+let extern-aliases = select l.file as file, r.text as binding from renamed as l join names as r on l.related = r.id;
+let local-bindings = union(left=modules, right=aliases);
+let redirects = union(left=local-bindings, right=extern-aliases);
+let shadowed-generators = select l.file as file, l.generator as generator from generated as l join redirects as r on l.file = r.file where starts_with(l.generator,concat(r.binding,"::"));
+let external = antijoin(left=generated, right=shadowed-generators, left-on=["file","generator"], right-on=["file","generator"]);
+let generated-traits = select l.file as file, r.trait as trait, l.owner as item from external as l join mappings as r on l.generator = r.path where glob_any(l.generator,"*::*");
+let proofs = union(left=explicit, right=generated-traits);
+let declared = select l.file as file, l.trait as trait, l.item as item from proofs as l join declarations as r on l.file = r.file and l.item = r.owner;
+let shadowed = select l.file as file, l.trait as trait from declared as l join redirects as r on l.file = r.file where starts_with(l.trait,concat(r.binding,"::"));
+let implementations = antijoin(left=declared, right=shadowed, left-on=["file","trait"], right-on=["file","trait"]);
+let declarations-with-files = select id, file from headers where parent = "module" and kind = "semicolon";
+let links = select l.file as file, r.name as binding from declarations-with-files as l join "defines" as r on l.id = r.id;
+let active-lists = select l.owner as owner, r.binding as collection from lists as l join links as r on l.path = r.file;
+let active-collections = select l.owner as owner, l.collection as collection, r.binding as item from module-rows as l join links as r on l.path = r.file;
+let active-members = select l.owner as owner, l.collection as collection, l.item as item from item-modules as l join links as r on l.path = r.file where r.binding = "item";
+let listed = select r.owner as owner, r.collection as collection, r.item as item from active-lists as l join active-collections as r on l.owner = r.owner and l.collection = r.collection;
+let attached = select r.owner as owner, r.collection as collection, r.item as item from listed as l join active-members as r on l.owner = r.owner and l.collection = r.collection and l.item = r.item;
+let reachable = select r.path as path, r.required as required, r.item as item from attached as l join traited-items as r on l.owner = r.owner and l.collection = r.collection and l.item = r.item;
+let candidates = select l.path as path, l.required as required from reachable as l join implementations as r on l.path = r.file and l.required = r.trait where r.item = concat(pascal(l.item),"Item");
+let conflicting = select l.path as path from traited-items as l join traited-items as r on l.path = r.path where l.required != r.required;
+let proven = antijoin(left=candidates, right=conflicting, left-on=["path"], right-on=["path"]);
+let unsupported = antijoin(left=traited-items, right=proven, left-on=["path","required"], right-on=["path","required"]);
+let failures = project(from=unsupported, columns=["path","owner","collection","item"]);
+let traited-collections = project(from=traited-items, columns=["owner", "collection"]);
+let no-interface = antijoin(left=interfaceless, right=traited-collections, left-on=["owner","collection"], right-on=["owner","collection"]);
+let strays = antijoin(left=direct-rows, right=direct-rs-paths, left-on=["path"], right-on=["path"]);
+let reserved-member-dirs = select * from item-dir-rows where glob_any(item, "{interface,types,errors}");
+let value-roles = select path as path from "tastemaker.placed" where package = "idiomatic.arch" and glob_any(template, "{value,value-module,value-test}");
+let member-dirs = antijoin(left=reserved-member-dirs, right=value-roles, left-on=["path"], right-on=["path"]);
+let fixtures-dirs = select * from item-dir-rows where glob_any(item, "fixtures");
+let non-item-dirs = union(left=reserved-member-dirs, right=fixtures-dirs);
+let plain-item-dirs = antijoin(left=item-dir-rows, right=non-item-dirs, left-on=["path"], right-on=["path"]);
+let plain-dir-collections = project(from=plain-item-dirs, columns=["owner", "collection"]);
+let item-collections = union(left=item-module-collections, right=plain-dir-collections);
+let no-items = antijoin(left=representatives, right=item-collections, left-on=["owner", "collection"], right-on=["owner", "collection"]);
+let dirless-items = antijoin(left=item-modules, right=item-dir-keys, left-on=["owner", "collection", "item"], right-on=["owner", "collection", "item"]);
+let unmoduled-items = antijoin(left=plain-item-dirs, right=item-module-keys, left-on=["owner", "collection", "item"], right-on=["owner", "collection", "item"]);
+let reserved-names = select * from collection-files where glob_any(collection, "{adapters,collections,domain,errors,factory,fixtures,inbound,interface,outbound,schemas,service,steps,types,use_cases}");
+let unlisted-labelled = extend(from=unlisted, values={"item": "", "problem": "is in a `collections/` directory with no `collections.rs` beside it to declare the collections", "fix": "Write the list that declares one module per collection: `tm scaffold collections --at <owner>/collections.rs`, where `<owner>` is the directory this finding names, then declare each collection in it."});
+let unlisted-found = project(from=unlisted-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let empty-lists-labelled = extend(from=empty-lists, values={"collection": "", "item": "", "problem": "has a `collections.rs` and no collection beside it: it declares the collections its directory holds", "fix": "Delete `<owner>/collections.rs`, or add a collection: `tm scaffold collection --at <owner>/collections/<collection>.rs` writes its module file, `collection-interface` its interface.rs and `item-module` an item's module file."});
+let empty-lists-found = project(from=empty-lists-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let orphans-labelled = extend(from=orphans, values={"item": "", "problem": "has files and no module file `collections/<collection>.rs` beside its directory to declare them", "fix": "Write the collection's module file, which declares its interface and each of its items: `tm scaffold collection --at <owner>/collections/<collection>.rs`."});
+let orphans-found = project(from=orphans-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let no-interface-labelled = extend(from=no-interface, values={"item": "", "problem": "has no `interface.rs`, the one trait every item implements", "fix": "Implement the declared trait in each item or write the collection's own interface with `tm scaffold collection-interface --at <owner>/collections/<collection>/interface.rs`, and declare it in the collection's module file."});
+let no-interface-found = project(from=no-interface-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let strays-labelled = extend(from=strays, values={"item": "", "problem": "holds a file that is none of a collection's files", "fix": "A collection directory holds `interface.rs`, its optional `fixtures.rs` with `fixtures/contract.rs`, `types.rs` and `errors.rs`, an item module file `<item>.rs` beside each item directory `<item>/`, and nothing else: move this file to the part that owns it, or delete it."});
+let strays-found = project(from=strays-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let member-dirs-labelled = extend(from=member-dirs, values={"problem": "has an item directory named for one of the collection's own files", "fix": "Rename the item directory and its module file `<item>.rs` to a name that is not `interface`, `types`, `errors` or `fixtures`: the collection's own interface.rs, types.rs and errors.rs sit in the same directory and would share the item's module name."});
+let member-dirs-found = project(from=member-dirs-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let no-items-labelled = extend(from=no-items, values={"item": "", "problem": "has no item: no item module file `collections/<collection>/<item>.rs` and no item directory", "fix": "Add an item: `tm scaffold item-module --at <owner>/collections/<collection>/<item>.rs` writes its module file and `tm scaffold part --at <owner>/collections/<collection>/<item>` writes its directory; or delete the collection with its module file."});
+let no-items-found = project(from=no-items-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let dirless-items-labelled = extend(from=dirless-items, values={"problem": "has an item module file and no item directory `<item>/` beside it", "fix": "Write the item's directory: `tm scaffold part --at <owner>/collections/<collection>/<item>` writes the item part's `item.rs` and `item_test.rs`, where `<item>` is this file's name without `.rs`; or delete the item's module file and its `mod` line."});
+let dirless-items-found = project(from=dirless-items-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let unmoduled-items-labelled = extend(from=unmoduled-items, values={"problem": "has an item directory with no module file `<item>.rs` beside it to compile it", "fix": "Write the item's module file, which declares its code and its test: `tm scaffold item-module --at <owner>/collections/<collection>/<item>.rs`, and declare it in the collection's module file."});
+let unmoduled-items-found = project(from=unmoduled-items-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let reserved-names-labelled = extend(from=reserved-names, values={"item": "", "problem": "is named for a namespace or a member of the directory that holds it", "fix": "Rename the collection's directory and its module file: a collection is never called `steps`, `use_cases`, `adapters`, `inbound`, `outbound`, `domain`, `fixtures`, `factory`, `schemas`, `service`, `interface`, `errors`, `types` or `collections`, so no name here hides another namespace's."});
+let reserved-names-found = project(from=reserved-names-labelled, columns=["path", "owner", "collection", "item", "problem", "fix"]);
+let findings-1 = union(left=unlisted-found, right=empty-lists-found);
+let findings-2 = union(left=findings-1, right=orphans-found);
+let findings-3 = union(left=findings-2, right=no-interface-found);
+let findings-4 = union(left=findings-3, right=strays-found);
+let findings-5 = union(left=findings-4, right=member-dirs-found);
+let findings-6 = union(left=findings-5, right=no-items-found);
+let findings-7 = union(left=findings-6, right=dirless-items-found);
+let findings-8 = union(left=findings-7, right=unmoduled-items-found);
+let findings-9 = union(left=findings-8, right=reserved-names-found);
+let invalid = extend(from=failures, values={"problem":"has an item without its configured trait implementation", "fix":"Implement the collection’s single declared trait for the item type, directly or through its bound generator."});
+let all-findings = union(left=findings-9, right=invalid);
+emit all-findings subject "path" key("collection", "item", "problem");
+'''
+
+[params.generators]
+type = "list<table>"
+description = "Trusted external generators with their exact trait and macro path. An empty list requires an explicit implementation."
+
+[params.item-trait]
+type = "list<table>"
+description = "The collections whose items implement a trait of another crate, `{ collection, trait }`: the trait states the shape, so the collection has no interface.rs of its own (the collection spec's `item-trait` pairs, `relations=ryo::languages::ReadItem`). `[]` when every collection declares its own."
+
+[diagnostic]
+primary = "path"
+message = "`collections/{collection}` in `{owner}` {problem}"
+help = "{fix} (`<owner>` and `<collection>` are the directory and the collection named above.) Exact placed value, value-module and value-test roles may live below a collection types namespace; unplaced files and other roles remain refused. An ignore is never the fix."
+
+[given]
+include = ['src/collections.rs', 'src/collections/**']
+params = { generators = [], item-trait = [] }
+
+[[scenarios]]
+id = 'crate-collections'
+scenario = 'A crate whose collections are whole: a list, a module file, an interface and items with their module file, code and test.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+pub(crate) mod square;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/square.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/square/item.rs' = '''
+//! One item of a collection.
+
+pub struct Square;
+'''
+given.files.'src/collections/shapes/square/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+
+[[scenarios]]
+id = 'concept-collection'
+scenario = 'A domain concept with a collection of its own.'
+given.include = ['src/domain/*/collections.rs', 'src/domain/*/collections/**']
+given.files.'src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/domain/polite/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/domain/polite/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/domain/polite/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/domain/polite/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/domain/polite/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+
+[[scenarios]]
+id = 'adapter-collection'
+scenario = 'An adapter with a collection of its own.'
+given.include = ['src/*/adapters/*/collections.rs', 'src/*/adapters/*/collections/**']
+given.files.'src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/names/adapters/memory/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/names/adapters/memory/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/names/adapters/memory/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/names/adapters/memory/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/names/adapters/memory/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+
+[[scenarios]]
+id = 'hex-collection'
+scenario = 'A hex with a collection of its own.'
+given.include = ['src/*/collections.rs', 'src/*/collections/**']
+given.files.'src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/names/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+
+[[scenarios]]
+id = 'product-placement'
+scenario = "The core's and the adapters' collections at the crate, a concept, a hex and an adapter, placed the way a product's tastemaker.toml places the rule."
+given.include = ['crates/shop/crates/core/src/**/collections*', 'crates/shop/crates/adapters/src/**/collections*']
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+
+[[scenarios]]
+id = 'optional-members'
+scenario = 'A collection with the optional shared cases in its fixtures, plain types and derived errors.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/errors.rs' = '''
+//! The errors.
+
+#[derive(Debug)]
+pub enum ShapesError {
+    Bad,
+}
+'''
+given.files.'src/collections/shapes/fixtures.rs' = '''
+pub mod contract;
+'''
+given.files.'src/collections/shapes/fixtures/contract.rs' = '''
+//! The shared cases of the items.
+
+pub const CASES: &[u32] = &[];
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/types.rs' = '''
+//! Shared types.
+
+#[derive(Debug)]
+pub struct Point {
+    pub x: u32,
+}
+'''
+
+[[scenarios]]
+id = 'unrelated-files'
+scenario = "Files that merely sit near the collections, or have collections in a name, are none of the rule's concern."
+given.include = ['src/**']
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections_helpers.rs' = '''
+//! A service.
+
+pub fn greet() {}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! A service.
+
+pub fn greet() {}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! Proves the service.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+given.files.'src/notes/collections.txt' = '''
+not a collection
+'''
+
+[[scenarios]]
+id = 'names-near-reserved'
+scenario = 'Collections named like a reserved name but not the name itself.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod step;
+pub(crate) mod adapter;
+pub(crate) mod case;
+'''
+given.files.'src/collections/adapter.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/adapter/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/adapter/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/adapter/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/adapter/interface.rs' = '''
+//! The one trait every item of the adapter collection implements.
+
+pub trait AdapterItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/case.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/case/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/case/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/case/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/case/interface.rs' = '''
+//! The one trait every item of the case collection implements.
+
+pub trait CaseItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/step.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/step/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/step/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/step/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/step/interface.rs' = '''
+//! The one trait every item of the step collection implements.
+
+pub trait StepItem {
+    fn name(&self) -> &'static str;
+}
+'''
+
+[[scenarios]]
+id = 'list-missing'
+scenario = 'A concept whose collections have no collections.rs, beside a concept that has one.'
+given.include = ['src/domain/*/collections.rs', 'src/domain/*/collections/**']
+given.files.'src/domain/polite/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/domain/polite/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/domain/polite/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/domain/polite/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/domain/polite/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/domain/rude/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/domain/rude/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/domain/rude/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/domain/rude/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/domain/rude/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/domain/rude/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/domain/polite/collections/shapes.rs' },
+  { path = 'src/domain/polite/collections/shapes/circle.rs' },
+  { path = 'src/domain/polite/collections/shapes/circle/item.rs' },
+  { path = 'src/domain/polite/collections/shapes/circle/item_test.rs' },
+  { path = 'src/domain/polite/collections/shapes/interface.rs' },
+]
+
+[[scenarios]]
+id = 'list-without-collections'
+scenario = 'A collections.rs with no collection beside it, beside a concept whose collections are whole.'
+given.include = ['src/domain/*/collections.rs', 'src/domain/*/collections/**']
+given.files.'src/domain/polite/collections.rs' = '''
+//! The collections here.
+'''
+given.files.'src/domain/rude/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/domain/rude/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/domain/rude/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/domain/rude/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/domain/rude/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/domain/rude/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/domain/polite/collections.rs' },
+]
+
+[[scenarios]]
+id = 'module-file-missing'
+scenario = 'A collection directory with no module file beside it, beside a whole collection.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/circle.rs' },
+  { path = 'src/collections/shapes/circle/item.rs' },
+  { path = 'src/collections/shapes/circle/item_test.rs' },
+  { path = 'src/collections/shapes/interface.rs' },
+]
+
+[[scenarios]]
+id = 'interface-missing'
+scenario = 'A collection with a module file and no interface.rs, beside a whole collection.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = 'stray-file-in-collection'
+scenario = "A file in a collection directory that is none of a collection's files."
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/notes.md' = '''
+notes
+'''
+then.findings = [
+  { path = 'src/collections/shapes/notes.md' },
+]
+
+[[scenarios]]
+id = 'item-named-for-a-member'
+scenario = "An item directory named types, as the collection's own types.rs."
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/types.rs' = '''
+//! Shared types.
+
+#[derive(Debug)]
+pub struct Point {
+    pub x: u32,
+}
+'''
+given.files.'src/collections/shapes/types/item.rs' = '''
+//! One item of a collection.
+
+pub struct Pair;
+'''
+given.files.'src/collections/shapes/types/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/types/item.rs' },
+  { path = 'src/collections/shapes/types/item_test.rs' },
+]
+
+[[scenarios]]
+id = 'collection-without-items'
+scenario = 'A collection with a module file and an interface and no item, beside a whole collection.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = 'item-directory-without-module-file'
+scenario = 'An item directory with no module file beside it, beside a whole item.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+pub(crate) mod square;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/square.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/square/item.rs' = '''
+//! One item of a collection.
+
+pub struct Square;
+'''
+given.files.'src/collections/shapes/square/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/circle/item.rs' },
+  { path = 'src/collections/shapes/circle/item_test.rs' },
+]
+
+[[scenarios]]
+id = 'item-module-without-directory'
+scenario = 'An item module file with no item directory beside it, beside a whole item.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+pub(crate) mod square;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/square.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/square/item.rs' = '''
+//! One item of a collection.
+
+pub struct Square;
+'''
+given.files.'src/collections/shapes/square/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/circle.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-steps'
+scenario = 'A collection named steps, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod steps;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/steps.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/steps/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/steps/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/steps/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/steps/interface.rs' = '''
+//! The one trait every item of the steps collection implements.
+
+pub trait StepsItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/steps.rs' },
+  { path = 'src/collections/steps/circle.rs' },
+  { path = 'src/collections/steps/circle/item.rs' },
+  { path = 'src/collections/steps/circle/item_test.rs' },
+  { path = 'src/collections/steps/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-use-cases'
+scenario = 'A collection named use_cases, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod use_cases;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/use_cases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/use_cases/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/use_cases/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/use_cases/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/use_cases/interface.rs' = '''
+//! The one trait every item of the use_cases collection implements.
+
+pub trait UseCasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/use_cases.rs' },
+  { path = 'src/collections/use_cases/circle.rs' },
+  { path = 'src/collections/use_cases/circle/item.rs' },
+  { path = 'src/collections/use_cases/circle/item_test.rs' },
+  { path = 'src/collections/use_cases/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-adapters'
+scenario = 'A collection named adapters, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod adapters;
+'''
+given.files.'src/collections/adapters.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/adapters/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/adapters/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/adapters/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/adapters/interface.rs' = '''
+//! The one trait every item of the adapters collection implements.
+
+pub trait AdaptersItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/adapters.rs' },
+  { path = 'src/collections/adapters/circle.rs' },
+  { path = 'src/collections/adapters/circle/item.rs' },
+  { path = 'src/collections/adapters/circle/item_test.rs' },
+  { path = 'src/collections/adapters/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-inbound'
+scenario = 'A collection named inbound, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod inbound;
+'''
+given.files.'src/collections/inbound.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/inbound/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/inbound/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/inbound/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/inbound/interface.rs' = '''
+//! The one trait every item of the inbound collection implements.
+
+pub trait InboundItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/inbound.rs' },
+  { path = 'src/collections/inbound/circle.rs' },
+  { path = 'src/collections/inbound/circle/item.rs' },
+  { path = 'src/collections/inbound/circle/item_test.rs' },
+  { path = 'src/collections/inbound/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-outbound'
+scenario = 'A collection named outbound, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod outbound;
+'''
+given.files.'src/collections/outbound.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/outbound/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/outbound/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/outbound/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/outbound/interface.rs' = '''
+//! The one trait every item of the outbound collection implements.
+
+pub trait OutboundItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/outbound.rs' },
+  { path = 'src/collections/outbound/circle.rs' },
+  { path = 'src/collections/outbound/circle/item.rs' },
+  { path = 'src/collections/outbound/circle/item_test.rs' },
+  { path = 'src/collections/outbound/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-domain'
+scenario = 'A collection named domain, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod domain;
+'''
+given.files.'src/collections/domain.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/domain/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/domain/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/domain/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/domain/interface.rs' = '''
+//! The one trait every item of the domain collection implements.
+
+pub trait DomainItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/domain.rs' },
+  { path = 'src/collections/domain/circle.rs' },
+  { path = 'src/collections/domain/circle/item.rs' },
+  { path = 'src/collections/domain/circle/item_test.rs' },
+  { path = 'src/collections/domain/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-fixtures'
+scenario = 'A collection named fixtures, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod fixtures;
+'''
+given.files.'src/collections/fixtures.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/fixtures/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/fixtures/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/fixtures/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/fixtures/interface.rs' = '''
+//! The one trait every item of the fixtures collection implements.
+
+pub trait FixturesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/fixtures.rs' },
+  { path = 'src/collections/fixtures/circle.rs' },
+  { path = 'src/collections/fixtures/circle/item.rs' },
+  { path = 'src/collections/fixtures/circle/item_test.rs' },
+  { path = 'src/collections/fixtures/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-factory'
+scenario = 'A collection named factory, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod factory;
+'''
+given.files.'src/collections/factory.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/factory/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/factory/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/factory/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/factory/interface.rs' = '''
+//! The one trait every item of the factory collection implements.
+
+pub trait FactoryItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/factory.rs' },
+  { path = 'src/collections/factory/circle.rs' },
+  { path = 'src/collections/factory/circle/item.rs' },
+  { path = 'src/collections/factory/circle/item_test.rs' },
+  { path = 'src/collections/factory/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-schemas'
+scenario = 'A collection named schemas, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod schemas;
+'''
+given.files.'src/collections/schemas.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/schemas/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/schemas/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/schemas/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/schemas/interface.rs' = '''
+//! The one trait every item of the schemas collection implements.
+
+pub trait SchemasItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/schemas.rs' },
+  { path = 'src/collections/schemas/circle.rs' },
+  { path = 'src/collections/schemas/circle/item.rs' },
+  { path = 'src/collections/schemas/circle/item_test.rs' },
+  { path = 'src/collections/schemas/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-service'
+scenario = 'A collection named service, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod service;
+'''
+given.files.'src/collections/service.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/service/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/service/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/service/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/service/interface.rs' = '''
+//! The one trait every item of the service collection implements.
+
+pub trait ServiceItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/service.rs' },
+  { path = 'src/collections/service/circle.rs' },
+  { path = 'src/collections/service/circle/item.rs' },
+  { path = 'src/collections/service/circle/item_test.rs' },
+  { path = 'src/collections/service/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-interface'
+scenario = 'A collection named interface, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod interface;
+'''
+given.files.'src/collections/interface.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/interface/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/interface/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/interface/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/interface/interface.rs' = '''
+//! The one trait every item of the interface collection implements.
+
+pub trait InterfaceItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/interface.rs' },
+  { path = 'src/collections/interface/circle.rs' },
+  { path = 'src/collections/interface/circle/item.rs' },
+  { path = 'src/collections/interface/circle/item_test.rs' },
+  { path = 'src/collections/interface/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-errors'
+scenario = 'A collection named errors, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod errors;
+'''
+given.files.'src/collections/errors.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/errors/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/errors/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/errors/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/errors/interface.rs' = '''
+//! The one trait every item of the errors collection implements.
+
+pub trait ErrorsItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/errors.rs' },
+  { path = 'src/collections/errors/circle.rs' },
+  { path = 'src/collections/errors/circle/item.rs' },
+  { path = 'src/collections/errors/circle/item_test.rs' },
+  { path = 'src/collections/errors/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-types'
+scenario = 'A collection named types, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod types;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/types.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/types/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/types/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/types/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/types/interface.rs' = '''
+//! The one trait every item of the types collection implements.
+
+pub trait TypesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/types.rs' },
+  { path = 'src/collections/types/circle.rs' },
+  { path = 'src/collections/types/circle/item.rs' },
+  { path = 'src/collections/types/circle/item_test.rs' },
+  { path = 'src/collections/types/interface.rs' },
+]
+
+[[scenarios]]
+id = 'reserved-collections'
+scenario = 'A collection named collections, beside a collection with an ordinary name.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod collections;
+'''
+given.files.'src/collections/collections.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/collections/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/collections/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/collections/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/collections/interface.rs' = '''
+//! The one trait every item of the collections collection implements.
+
+pub trait CollectionsItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+then.findings = [
+  { path = 'src/collections/collections.rs' },
+  { path = 'src/collections/collections/circle.rs' },
+  { path = 'src/collections/collections/circle.rs' },
+  { path = 'src/collections/collections/circle/item.rs' },
+  { path = 'src/collections/collections/circle/item.rs' },
+  { path = 'src/collections/collections/circle/item_test.rs' },
+  { path = 'src/collections/collections/circle/item_test.rs' },
+  { path = 'src/collections/collections/interface.rs' },
+  { path = 'src/collections/collections/interface.rs' },
+  { path = 'src/collections/collections/interface.rs' },
+  { path = 'src/collections/collections/interface.rs' },
+]
+
+[[scenarios]]
+id = 'product-nu-hex-level-broken'
+scenario = "The core's crate-level collection, placed the way a product's tastemaker.toml places the rule, with no interface.rs while the other three levels are whole."
+given.include = ['crates/shop/crates/core/src/**/collections*', 'crates/shop/crates/adapters/src/**/collections*']
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+then.findings = [
+  { path = 'crates/shop/crates/core/src/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = 'product-core-concept-level-broken'
+scenario = "A domain concept's collection in the core, placed the way a product's tastemaker.toml places the rule, with no interface.rs while the other three levels are whole."
+given.include = ['crates/shop/crates/core/src/**/collections*', 'crates/shop/crates/adapters/src/**/collections*']
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+then.findings = [
+  { path = 'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' },
+]
+
+[[scenarios]]
+id = 'product-adapters-hex-level-broken'
+scenario = "A hex's collection in the adapters, placed the way a product's tastemaker.toml places the rule, with no interface.rs while the other three levels are whole."
+given.include = ['crates/shop/crates/core/src/**/collections*', 'crates/shop/crates/adapters/src/**/collections*']
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+then.findings = [
+  { path = 'crates/shop/crates/adapters/src/names/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = 'product-adapters-adapter-level-broken'
+scenario = "An adapter's collection in the adapters, placed the way a product's tastemaker.toml places the rule, with no interface.rs while the other three levels are whole."
+given.include = ['crates/shop/crates/core/src/**/collections*', 'crates/shop/crates/adapters/src/**/collections*']
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/adapters/src/names/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod phrases;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'crates/shop/crates/core/src/domain/polite/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'crates/shop/crates/core/src/lib.rs' = '''
+//! The crate.
+
+pub mod collections;
+'''
+then.findings = [
+  { path = 'crates/shop/crates/adapters/src/names/adapters/memory/collections/phrases.rs' },
+]
+
+[[scenarios]]
+id = 'several-problems'
+scenario = 'Every problem of a crate is reported at once: a missing interface, an item module file without its directory and a missing module file.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+pub(crate) mod phrases;
+'''
+given.files.'src/collections/phrases/hello.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/phrases/hello/item.rs' = '''
+//! One item of a collection.
+
+pub struct Hello;
+'''
+given.files.'src/collections/phrases/hello/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/phrases/interface.rs' = '''
+//! The one trait every item of the phrases collection implements.
+
+pub trait PhrasesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+pub(crate) mod circle;
+pub(crate) mod square;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct Circle;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+given.files.'src/collections/shapes/square.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+then.findings = [
+  { path = 'src/collections/phrases/hello.rs' },
+  { path = 'src/collections/phrases/hello/item.rs' },
+  { path = 'src/collections/phrases/hello/item_test.rs' },
+  { path = 'src/collections/phrases/interface.rs' },
+  { path = 'src/collections/shapes.rs' },
+  { path = 'src/collections/shapes/square.rs' },
+]
+
+[[scenarios]]
+id = 'fixtures-without-items'
+scenario = 'A collection whose only directory is its fixtures holds no item.'
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: the interface every item implements, and each of its items in order.
+
+pub(crate) mod interface;
+#[cfg(any(test, feature = "fixtures"))]
+pub mod fixtures;
+'''
+given.files.'src/collections/shapes/errors.rs' = '''
+//! The errors.
+
+#[derive(Debug)]
+pub enum ShapesError {
+    Bad,
+}
+'''
+given.files.'src/collections/shapes/fixtures.rs' = '''
+pub mod contract;
+'''
+given.files.'src/collections/shapes/fixtures/contract.rs' = '''
+//! The shared cases of the items.
+
+pub const CASES: &[u32] = &[];
+'''
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The one trait every item of the shapes collection implements.
+
+pub trait ShapesItem {
+    fn name(&self) -> &'static str;
+}
+'''
+given.files.'src/collections/shapes/types.rs' = '''
+//! Shared types.
+
+#[derive(Debug)]
+pub struct Point {
+    pub x: u32,
+}
+'''
+then.findings = [
+  { path = 'src/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = "placed-values-below-types"
+scenario = "Exact common value roles may use the collection types namespace."
+given.files.'src/collections.rs' = "pub mod shapes;"
+given.files.'src/collections/shapes.rs' = "pub mod interface; pub mod circle; pub mod types;"
+given.files.'src/collections/shapes/interface.rs' = "pub trait ShapesItem {}"
+given.files.'src/collections/shapes/circle.rs' = "pub mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct Circle;"
+given.files.'src/collections/shapes/types.rs' = "pub mod key;"
+given.files.'src/collections/shapes/types/key.rs' = "pub mod value; #[cfg(test)] mod value_test;"
+given.files.'src/collections/shapes/types/key/value.rs' = "pub struct Key(u32);"
+given.files.'src/collections/shapes/types/key/value_test.rs' = "#[test] fn succeeds() {}"
+given.files.'tastemaker.toml' = "workspace = { name = \"values\", dependencies = [{ package = \"idiomatic.arch\", path = \"../../..\" }] }\nrules = [{ rule = \"idiomatic.arch/collection-members\", include = [\"src/**\"], params = { generators = [], item-trait = [] } }]\ntemplates = [\n{ template = \"idiomatic.arch/value-module\", file = \"src/collections/shapes/types/key.rs\" },\n{ template = \"idiomatic.arch/value\", file = \"src/collections/shapes/types/key/value.rs\" },\n{ template = \"idiomatic.arch/value-test\", file = \"src/collections/shapes/types/key/value_test.rs\" },\n]\n"
+then.only = ["idiomatic.arch/collection-members"]
+
+[[scenarios]]
+id = "unplaced-value-directory-is-refused"
+scenario = "Naming a directory types does not place its values."
+given.files.'src/collections.rs' = "pub mod shapes;"
+given.files.'src/collections/shapes.rs' = "pub mod interface; pub mod circle; pub mod types;"
+given.files.'src/collections/shapes/interface.rs' = "pub trait ShapesItem {}"
+given.files.'src/collections/shapes/circle.rs' = "pub mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct Circle;"
+given.files.'src/collections/shapes/types.rs' = "pub mod key;"
+given.files.'src/collections/shapes/types/key.rs' = "pub mod value; #[cfg(test)] mod value_test;"
+given.files.'src/collections/shapes/types/key/value.rs' = "pub struct Key(u32);"
+given.files.'src/collections/shapes/types/key/value_test.rs' = "#[test] fn succeeds() {}"
+then.findings = [{ path = "src/collections/shapes/types/key.rs" }, { path = "src/collections/shapes/types/key/value.rs" }, { path = "src/collections/shapes/types/key/value_test.rs" }]
+
+[[scenarios]]
+id = "wrong-role-does-not-authorize-types-directory"
+scenario = "A different placed role does not authorize reserved member directories."
+given.files.'src/collections.rs' = "pub mod shapes;"
+given.files.'src/collections/shapes.rs' = "pub mod interface; pub mod circle; pub mod types;"
+given.files.'src/collections/shapes/interface.rs' = "pub trait ShapesItem {}"
+given.files.'src/collections/shapes/circle.rs' = "pub mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct Circle;"
+given.files.'src/collections/shapes/types.rs' = "pub mod key;"
+given.files.'src/collections/shapes/types/key.rs' = "pub mod value; #[cfg(test)] mod value_test;"
+given.files.'src/collections/shapes/types/key/value.rs' = "pub struct Key(u32);"
+given.files.'src/collections/shapes/types/key/value_test.rs' = "#[test] fn succeeds() {}"
+given.files.'tastemaker.toml' = "workspace = { name = \"values\", dependencies = [{ package = \"idiomatic.arch\", path = \"../../..\" }] }\nrules = [{ rule = \"idiomatic.arch/collection-members\", include = [\"src/**\"], params = { generators = [], item-trait = [] } }]\ntemplates = [\n{ template = \"idiomatic.arch/value-module\", file = \"src/collections/shapes/types/key.rs\" },\n{ template = \"idiomatic.arch/unit-test\", file = \"src/collections/shapes/types/key/value.rs\" },\n{ template = \"idiomatic.arch/value-test\", file = \"src/collections/shapes/types/key/value_test.rs\" },\n]\n"
+then.only = ["idiomatic.arch/collection-members"]
+then.findings = [{ path = "src/collections/shapes/types/key/value.rs" }]
+
+[[scenarios]]
+id = "foreign-package-cannot-spoof-value-role"
+scenario = "A different package defining a template named value does not acquire the common role."
+given.files.'src/collections.rs' = "pub mod shapes;"
+given.files.'src/collections/shapes.rs' = "pub mod interface; pub mod circle; pub mod types;"
+given.files.'src/collections/shapes/interface.rs' = "pub trait ShapesItem {}"
+given.files.'src/collections/shapes/circle.rs' = "pub mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct Circle;"
+given.files.'src/collections/shapes/types.rs' = "pub mod key;"
+given.files.'src/collections/shapes/types/key.rs' = "pub mod value; #[cfg(test)] mod value_test;"
+given.files.'src/collections/shapes/types/key/value.rs' = "pub struct Key(u32);"
+given.files.'src/collections/shapes/types/key/value_test.rs' = "#[test] fn succeeds() {}"
+given.files.'tastemaker.toml' = "workspace = { name = \"values\", dependencies = [{ package = \"idiomatic.arch\", path = \"../../..\" }, { package = \"foreign\", path = \"../../../../projects/tastemaker/cli/tests/fixtures/replay/roles\" }] }\nrules = [{ rule = \"idiomatic.arch/collection-members\", include = [\"src/**\"], params = { generators = [], item-trait = [] } }]\ntemplates = [\n{ template = \"idiomatic.arch/value-module\", file = \"src/collections/shapes/types/key.rs\" },\n{ template = \"foreign/value\", file = \"src/collections/shapes/types/key/value.rs\" },\n{ template = \"idiomatic.arch/value-test\", file = \"src/collections/shapes/types/key/value_test.rs\" },\n]\n"
+then.only = ["idiomatic.arch/collection-members"]
+then.findings = [{ path = "src/collections/shapes/types/key/value.rs" }]
+
+[[scenarios]]
+id = 'collection-of-another-crates-trait'
+scenario = "A collection the entry's `item-trait` names has no interface.rs of its own: its items implement that trait of another crate."
+given.params = { generators = [], item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }] }
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct CircleItem;
+
+impl other::ShapeItem for CircleItem {}
+'''
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection of another crate's trait, and each of its items in order.
+
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+
+[[scenarios]]
+id = 'item-trait-names-another-collection'
+scenario = "A collection with no interface.rs is still reported when the entry's `item-trait` names another collection."
+given.params = { generators = [], item-trait = [{ collection = "phrases", trait = "other::PhraseItem" }] }
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection: each of its items in order.
+
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct CircleItem;
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes.rs' },
+]
+
+[[scenarios]]
+id = 'item-trait-of-a-crate-no-item-names'
+scenario = "A collection the entry's `item-trait` names with a trait of a crate none of its items names is still reported: naming a trait exempts nothing by itself."
+given.params = { generators = [], item-trait = [{ collection = "shapes", trait = "unrelated::ShapeItem" }] }
+given.files.'src/collections.rs' = '''
+//! The collections here.
+
+pub(crate) mod shapes;
+'''
+given.files.'src/collections/shapes.rs' = '''
+//! One collection, each of its items in order.
+
+pub(crate) mod circle;
+'''
+given.files.'src/collections/shapes/circle.rs' = '''
+//! One item of a collection.
+
+pub(crate) mod item;
+
+#[cfg(test)]
+mod item_test;
+'''
+given.files.'src/collections/shapes/circle/item.rs' = '''
+//! One item of a collection.
+
+pub struct CircleItem;
+
+impl other::ShapeItem for CircleItem {}
+'''
+given.files.'src/collections/shapes/circle/item_test.rs' = '''
+//! Proves the item.
+
+#[test]
+fn succeeds() {}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/circle/item.rs' },
+]
+
+[[scenarios]]
+id = 'stray-under-a-language-collection'
+scenario = "A stray file and a missing interface in a language's collection beneath the workspace's language members are reported, as anywhere else."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["languages/x"]
+resolver = "3"
+'''
+given.files.'languages/x/Cargo.toml' = '''
+[package]
+name = "x"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'languages/x/src/lib.rs' = 'mod domain;'
+given.files.'tastemaker.toml' = '''
+workspace = { name = "probe", members = ["languages/*", "languages/*/src"], dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+rules = [{ rule = "idiomatic.arch/collection-members", include = ["languages/*/src/**/collections.rs", "languages/*/src/**/collections/**"], params = { generators = [], item-trait = [] } }]
+'''
+given.files.'languages/x/tastemaker.toml' = "closed = false\n"
+given.files.'languages/x/src/tastemaker.toml' = "closed = false\n"
+given.files.'languages/x/src/domain/relations/collections.rs' = 'pub(crate) mod relations;'
+given.files.'languages/x/src/domain/relations/collections/relations.rs' = 'pub(crate) mod annotates;'
+given.files.'languages/x/src/domain/relations/collections/relations/annotates.rs' = 'pub(crate) mod item;'
+given.files.'languages/x/src/domain/relations/collections/relations/annotates/item.rs' = 'pub struct Annotates;'
+given.files.'languages/x/src/domain/relations/collections/relations/stray.txt' = 'x'
+then.only = ['idiomatic.arch/collection-members']
+then.findings = [
+  { path = 'languages/x/src/domain/relations/collections/relations.rs' },
+  { path = 'languages/x/src/domain/relations/collections/relations/stray.txt' },
+]
+
+
+[[scenarios]]
+id = "external-wrong-trait"
+scenario = "Check an external item contract with wrong trait."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::DifferentItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-import-only"
+scenario = "Check an external item contract with import only."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "use other::ShapeItem; pub struct CircleItem;"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-import-alias"
+scenario = "Check an external item contract with import alias."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "use other::ShapeItem as Shape; pub struct CircleItem; impl Shape for CircleItem {}"
+then.findings = []
+
+[[scenarios]]
+id = "external-different-origin"
+scenario = "Check an external item contract with different origin."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl wrong::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-only-impl"
+scenario = "Check an external item contract with test only impl."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; #[cfg(test)] impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-negative-impl"
+scenario = "Check an external item contract with negative impl."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl !other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-declared-generator"
+scenario = "Check an external item contract with declared generator."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; other::shapes!(CircleItem);"
+then.findings = []
+
+[[scenarios]]
+id = "external-wrong-generator"
+scenario = "Check an external item contract with wrong generator."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; other::phrases!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-redirected-generator"
+scenario = "Check an external item contract with redirected generator."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "use foreign as other; pub struct CircleItem; other::shapes!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-missing-generator-owner"
+scenario = "Check an external item contract with missing generator owner."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; other::shapes!(Elsewhere);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-sibling-implementation"
+scenario = "Check an external item contract with sibling implementation."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle; mod square;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::DifferentItem for CircleItem {}"
+given.files.'src/collections/shapes/square.rs' = "mod item;"
+given.files.'src/collections/shapes/square/item.rs' = "pub struct SquareItem; impl other::ShapeItem for SquareItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-wrong-receiver"
+scenario = "Check an external item contract with wrong receiver."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; pub struct Other; impl other::ShapeItem for Other {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-wrong-macro-receiver"
+scenario = "Check an external item contract with wrong macro receiver."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; pub struct Other; other::shapes!(Other);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-shadowing-module"
+scenario = "Check an external item contract with shadowing module."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "mod other {} pub struct CircleItem; other::shapes!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-duplicate-test"
+scenario = "Check an external item contract with duplicate test."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; #[cfg(any(test, test))] impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-nested-test"
+scenario = "Check an external item contract with nested test."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; #[cfg(not(not(test)))] impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-ambiguous-traits"
+scenario = "Check an external item contract with ambiguous traits."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }, { collection = "shapes", trait = "other::PhraseItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-ambiguous-generators"
+scenario = "Check an external item contract with ambiguous generators."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; other::shapes!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-macro-alias"
+scenario = "Check an external item contract with macro alias."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "other::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "use other::shapes as make; pub struct CircleItem; make!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-generator-module"
+scenario = "Check an external item contract with generator module."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "mod tools {} pub struct CircleItem; tools::shapes!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-generator-library"
+scenario = "Check an external item contract with generator library."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; tools::shapes!(CircleItem);"
+then.findings = []
+
+[[scenarios]]
+id = "external-production-only"
+scenario = "Check an external item contract with production only."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "#[cfg(not(test))] pub struct CircleItem; #[cfg(not(test))] impl other::ShapeItem for CircleItem {}"
+then.findings = []
+
+[[scenarios]]
+id = "external-production-only-nested"
+scenario = "Check an external item contract with production only nested."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }, { trait = "other::PhraseItem", path = "other::phrases" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; #[cfg(not(any(test, debug_assertions)))] impl other::ShapeItem for CircleItem {}"
+then.findings = []
+
+[[scenarios]]
+id = "external-test-file"
+scenario = "An inner test guard removes the entire item file."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "#![cfg(test)]\npub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-module"
+scenario = "A test-only module declaration removes its item."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "#[cfg(test)] mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-inline-decoy"
+scenario = "An inline production module cannot activate an external test-only file."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "#[cfg(test)] mod item; #[cfg(not(test))] mod item {}"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-parent"
+scenario = "An inner test guard on the parent removes its item."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "#![cfg(test)]\nmod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-member"
+scenario = "A test-only member cannot supply production evidence."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "#[cfg(test)] mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-collection"
+scenario = "A test-only collection cannot supply production evidence."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "#[cfg(test)] mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-test-import"
+scenario = "A test-only alias cannot substitute for the production import."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "#[cfg(test)] use other::ShapeItem as Shape; #[cfg(not(test))] use fake::T as Shape; pub struct CircleItem; impl Shape for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-nested-import"
+scenario = "A local alias cannot supply the module-level trait."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "fn helper() { use other::ShapeItem as Shape; } use fake::T as Shape; pub struct CircleItem; impl Shape for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-extern-redirect"
+scenario = "A renamed extern crate shadows the expected trait path."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "extern crate foreign as other; pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-extern-generator"
+scenario = "A renamed extern crate shadows the expected macro path."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "extern crate foreign as tools; pub struct CircleItem; tools::shapes!(CircleItem);"
+then.findings = [{ path = "src/collections/shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "external-production-import"
+scenario = "An active alias survives unrelated nested and test-only shadows."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "#[cfg(not(test))] mod item; #[cfg(test)] mod item_test;"
+given.files.'src/collections/shapes/circle/item.rs' = "#![cfg(not(test))]\n#[cfg(test)] extern crate fake as other; fn helper(){ use fake as other; } #[cfg(not(test))] use other::{ShapeItem as Shape}; pub struct CircleItem; impl Shape for CircleItem {}"
+then.findings = []
+
+[[scenarios]]
+id = "external-plain-extern"
+scenario = "An unrenamed extern crate preserves the expected trait path."
+given.params = { item-trait = [{ collection = "shapes", trait = "other::ShapeItem" }], generators = [{ trait = "other::ShapeItem", path = "tools::shapes" }] }
+given.files.'src/collections.rs' = "mod shapes;"
+given.files.'src/collections/shapes.rs' = "mod circle;"
+given.files.'src/collections/shapes/circle.rs' = "mod item;"
+given.files.'src/collections/shapes/circle/item.rs' = "extern crate other; pub struct CircleItem; impl other::ShapeItem for CircleItem {}"
+then.findings = []

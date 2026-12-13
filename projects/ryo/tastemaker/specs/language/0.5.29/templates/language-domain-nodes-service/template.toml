@@ -1,0 +1,39 @@
+description = "The service.rs of the `nodes` concept: the nodes of the language's trees, named as its standard names them: the service implements its operations on an injected owner."
+why = "Vocabulary declarations live in types and constants. A service exists only for operations over those declarations. The service shape and replay rules apply whenever it exists."
+content = '''
+//! The `nodes` service implements operations over the vocabulary.
+'''
+
+[given]
+file = 'src/domain/nodes/service.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/domain/nodes/service.rs' = '''
+//! The `nodes` service implements operations over the vocabulary.
+
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/domain/nodes/service.rs' = '''
+//! The `nodes` service implements operations over the vocabulary.
+
+use super::interface::NodesServicePort;
+pub(crate) struct NodesService<I>(I);
+impl<I: ryo_language::Instruments> NodesService<I> {
+    pub(crate) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: ryo_language::Instruments> NodesServicePort for NodesService<I> {
+    fn classify(&self, kind: u8) -> bool { kind == 0 }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-domain-nodes-service#count', path = '.' },
+]

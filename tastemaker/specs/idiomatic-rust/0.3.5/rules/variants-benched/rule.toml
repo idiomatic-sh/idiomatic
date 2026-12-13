@@ -1,0 +1,587 @@
+description = "A port with several production adapters needs a workload selecting each one in the same crate."
+why = "Compare alternatives on the same workload. Look for a typed selection passed to factory::new or an explicit Divan argument. Exclude test-only modules and the recording decorator. The nearest enclosing Cargo manifest owns the port. Rust compilation and a benchmark run still determine whether the selected implementation runs."
+
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let declared = select id, file, name from "defines" where kind = "namespace";
+let implementations = antijoin(left=declared, right=test-only, left-on=["id"], right-on=["id"]);
+let deep-rows = capture(from=implementations, path="file", pattern="{*crate}/src/{*parent}/{hex}/adapters.rs", captures=["crate", "parent", "hex"]);
+let deep = project(from=deep-rows, columns=["file", "name", "crate", "hex"]);
+let flat-rows = capture(from=implementations, path="file", pattern="{*crate}/src/{hex}/adapters.rs", captures=["crate", "hex"]);
+let flat = project(from=flat-rows, columns=["file", "name", "crate", "hex"]);
+let root-deep-rows = capture(from=implementations, path="file", pattern="src/{*parent}/{hex}/adapters.rs", captures=["parent", "hex"]);
+let root-deep-crates = extend(from=root-deep-rows, values={"crate": ""});
+let root-deep = project(from=root-deep-crates, columns=["file", "name", "crate", "hex"]);
+let root-flat-rows = capture(from=implementations, path="file", pattern="src/{hex}/adapters.rs", captures=["hex"]);
+let root-flat-crates = extend(from=root-flat-rows, values={"crate": ""});
+let root-flat = project(from=root-flat-crates, columns=["file", "name", "crate", "hex"]);
+let nested = union(left=deep, right=flat);
+let rooted = union(left=root-deep, right=root-flat);
+let candidates = union(left=nested, right=rooted);
+let manifests = project(from=listed-files, columns=["file"]);
+let nested-manifests = capture(from=manifests, path="file", pattern="{*crate}/Cargo.toml", captures=["crate"]);
+let nested-crates = project(from=nested-manifests, columns=["crate"]);
+let root-manifests = select * from manifests where glob_any(file, "Cargo.toml");
+let root-manifest-crates = extend(from=root-manifests, values={"crate": ""});
+let root-crates = project(from=root-manifest-crates, columns=["crate"]);
+let crates = union(left=nested-crates, right=root-crates);
+let owned = select l."crate" as "crate", l."hex" as "hex", l."name" as "name", l."file" as "file" from candidates as l join crates as r on l."crate" = r."crate";
+let candidate-pairs = select r."crate" as "inner", l."crate" as "outer", l."file" as "file" from owned as l join owned as r on l."file" = r."file";
+let deeper-pairs = select * from candidate-pairs where outer < inner;
+let shadowed = project(from=deeper-pairs, columns=["file", "outer"]);
+let modules = antijoin(left=owned, right=shadowed, left-on=["file", "crate"], right-on=["file", "outer"]);
+let decorators = select * from modules where name = "recorded";
+let variants = antijoin(left=modules, right=decorators, left-on=["file", "name"], right-on=["file", "name"]);
+let variant-counts = group-count(from=variants, keys=["file", "crate", "hex"], count="variants", distinct="name");
+let several = select * from variant-counts where variants >= 2;
+let nodes = select id, kind, file from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let paths = select parent as expression, id as path from children where kind = "path";
+let qualifiers = select parent as path, id as prefix from children where kind = "path";
+let qualified = select l.expression as id, l.path as path, r.prefix as prefix from paths as l join qualifiers as r on l.path = r.path;
+let segments = select parent as path, id as segment from children where kind = "path-segment";
+let refs = select l.path as path, r.id as ref from segments as l join children as r on l.segment = r.parent where r.kind = "name-ref";
+let tokens = select l.path as path, r.child as token from refs as l join "syntax-child" as r on l.ref = r.parent;
+let names = select l.path as path, r.file as file, r.text as text from tokens as l join "syntax-tree" as r on l.token = r.id where r.text != "";
+let selections = select l.id as id, l.path as path from qualified as l join names as r on l.prefix = r.path where glob_any(r.text, "[A-Z]*");
+let values = select l.id as id, r.file as file, r.text as text from selections as l join names as r on l.path = r.path;
+let factories = select occurrence as call, owner from "static-call" where glob_any(target, "{factory::new,*::factory::new}");
+let production = antijoin(left=factories, right=test-only, left-on=["owner"], right-on=["id"]);
+let args = select r.expression as id from production as l join "call-argument" as r on l.call = r.call;
+let direct = select r.file as file, r.text as text from args as l join values as r on l.id = r.id;
+let data = select l.id as id from args as l join nodes as r on l.id = r.id where r.kind = "call-expr";
+let constructors = select r.id as id from data as l join children as r on l.id = r.parent where r.kind = "path-expr";
+let carried = select r.file as file, r.text as text from constructors as l join values as r on l.id = r.id;
+let supplied = union(left=direct, right=carried);
+let attrs = select occurrence as id, declaration as owner, file, arguments from "decorates" where target = "divan::bench";
+let benches-active = antijoin(left=attrs, right=test-only, left-on=["owner"], right-on=["id"]);
+let literal-args = select id from benches-active where matches(arguments, "\A\s*args\s*=\s*\[\s*(?:\x22[a-zA-Z0-9_]+\x22\s*,\s*)*\x22[a-zA-Z0-9_]+\x22\s*,?\s*\]\s*,?\s*\z");
+let literals = select id, file, text from "syntax-tree" where kind = "string";
+let measured = axis(from=literals, relation="syntax-child", direction=nearest-ancestor, domain=literal-args);
+let literal-values = select l.file as file, l.text as text from literals as l join measured as r on l.id = r.id;
+let variant-args = select file from benches-active where matches(arguments, "\A\s*args\s*=\s*Variant\s*::\s*ALL\s*,?\s*\z");
+let all-constants = select id, file from "defines" where name = "ALL";
+let constants = antijoin(left=all-constants, right=test-only, left-on=["id"], right-on=["id"]);
+let referenced = select l.id as id from constants as l join variant-args as r on l.file = r.file;
+let impls = select id from nodes where kind = "impl";
+let owners = select l.id as id, r.id as ty from impls as l join children as r on l.id = r.parent where r.kind = "path-type";
+let impl-paths = select l.id as id, r.path as path from owners as l join paths as r on l.ty = r.expression;
+let variants-impl = select l.id as id from impl-paths as l join names as r on l.path = r.path where r.text = "Variant";
+let lists = axis(from=referenced, relation="syntax-child", direction=nearest-ancestor, domain=variants-impl);
+let arrays = select r.id as id from lists as l join children as r on l.id = r.parent where r.kind = "array-expr";
+let items = select r.id as id from arrays as l join children as r on l.id = r.parent where r.kind = "path-expr";
+let variant-paths = select l.id as id from qualified as l join names as r on l.prefix = r.path where glob_any(r.text, "{Self,Variant}");
+let members = select l.id as id from items as l join variant-paths as r on l.id = r.id;
+let enumerated = select r.file as file, r.text as text from members as l join values as r on l.id = r.id;
+let typed = union(left=supplied, right=enumerated);
+let bare = replace(from=literal-values, text="text", pattern="\x22", replacement="", output="name");
+let choices = select file, name as text from bare;
+
+let files = project(from=listed-files, columns=["file"]);
+let nested-bench-files = capture(from=files, path="file", pattern="{*crate}/benches/performance/{workload}/bench.rs", captures=["crate", "workload"]);
+let nested-benches = project(from=nested-bench-files, columns=["file", "crate", "workload"]);
+let root-bench-files = capture(from=files, path="file", pattern="benches/performance/{workload}/bench.rs", captures=["workload"]);
+let root-bench-file-crates = extend(from=root-bench-files, values={"crate": ""});
+let root-benches = project(from=root-bench-file-crates, columns=["file", "crate", "workload"]);
+let nested-provider-bench-files = capture(from=files, path="file", pattern="{*crate}/benchmarks/provider/performance/{workload}/bench.rs", captures=["crate", "workload"]);
+let nested-provider-benches = project(from=nested-provider-bench-files, columns=["file", "crate", "workload"]);
+let root-provider-bench-files = capture(from=files, path="file", pattern="benchmarks/provider/performance/{workload}/bench.rs", captures=["workload"]);
+let root-provider-bench-file-crates = extend(from=root-provider-bench-files, values={"crate": ""});
+let root-provider-benches = project(from=root-provider-bench-file-crates, columns=["file", "crate", "workload"]);
+let old-benches = union(left=nested-benches, right=root-benches);
+let provider-benches = union(left=nested-provider-benches, right=root-provider-benches);
+let benches = union(left=old-benches, right=provider-benches);
+let unbenched-hexes = antijoin(left=several, right=benches, left-on=["crate", "hex"], right-on=["crate", "workload"]);
+let unbenched-rows = project(from=unbenched-hexes, columns=["file", "hex"]);
+let unbenched-labelled = extend(from=unbenched-rows, values={"problem": "has multiple adapters and no benchmark for them"});
+let unbenched-named = extend(from=unbenched-labelled, values={"name": ""});
+let unbenched = project(from=unbenched-named, columns=["file", "hex", "problem", "name"]);
+let benched-hexes = select l."crate" as "crate", l."hex" as "hex", r."file" as "bench" from several as l join benches as r on l."crate" = r."crate" and l."hex" = r."workload";
+let benched-variants = select l."crate" as "crate", l."hex" as "hex", l."name" as "name", r."bench" as "file" from variants as l join benched-hexes as r on l."crate" = r."crate" and l."hex" = r."hex";
+let by-selection = select l.file as file, l.name as name from benched-variants as l join typed as r on l.file = r.file where r.text = pascal(l.name);
+let by-literal = select l.file as file, l.name as name from benched-variants as l join choices as r on l.file = r.file and l.name = r.text;
+let exercised = union(left=by-selection, right=by-literal);
+let unnamed-variants = antijoin(left=benched-variants, right=exercised, left-on=["file", "name"], right-on=["file", "name"]);
+let unnamed-labelled = extend(from=unnamed-variants, values={"problem": "has a workload that omits adapter "});
+let unnamed = project(from=unnamed-labelled, columns=["file", "hex", "problem", "name"]);
+let findings = union(left=unbenched, right=unnamed);
+emit findings subject "file" key("file", "hex", "name");
+'''
+
+[diagnostic]
+primary = "file"
+message = "the `{hex}` port {problem}{name}"
+help = "Pass a qualified enum selection such as StorageChoice::Memory to factory::new, or supply the adapter through Divan args in benches/performance/<port>/bench.rs or benchmarks/provider/performance/<port>/bench.rs."
+
+[given]
+include = ['**']
+
+[[scenarios]]
+id = 'two-adapters-workload-naming-both'
+scenario = 'A caller passes each typed selection to the crate factory and invokes the resulting operation.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'benchmarks/provider/performance/storage/bench.rs' = '''
+use fixture::{factory, storage::types::StorageChoice};
+
+fn main() {
+    let memory = factory::new(StorageChoice::Memory);
+    let disk = factory::new(StorageChoice::Disk);
+    std::hint::black_box((memory(), disk()));
+}
+'''
+given.files.'src/lib.rs' = '''
+pub mod factory;
+pub mod storage;
+'''
+given.files.'src/storage.rs' = '''
+pub(crate) mod adapters;
+pub mod types;
+'''
+given.files.'src/storage/types.rs' = '''
+pub enum StorageChoice { Memory, Disk }
+'''
+given.files.'src/factory.rs' = '''
+use crate::storage::{adapters, types::StorageChoice};
+
+pub fn new(choice: StorageChoice) -> impl Fn() -> &'static str {
+    move || match choice {
+        StorageChoice::Memory => adapters::memory::read(),
+        StorageChoice::Disk => adapters::disk::read(),
+    }
+}
+'''
+given.files.'src/storage/adapters/memory.rs' = '''pub(crate) fn read() -> &'static str { "memory" }'''
+given.files.'src/storage/adapters/disk.rs' = '''pub(crate) fn read() -> &'static str { "disk" }'''
+given.files.'src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+
+[[scenarios]]
+id = 'one-variant'
+scenario = 'One adapter and its recording decorator need no workload.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod recorded;
+'''
+
+[[scenarios]]
+id = 'hex-two-adapters-no-workload-named'
+scenario = 'A hex with two adapters and no workload named for it.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'benches/performance/loading/bench.rs' = '''
+fn memory() {}
+fn disk() {}
+'''
+given.files.'src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+then.findings = [
+  { path = 'src/storage/adapters.rs' },
+]
+
+[[scenarios]]
+id = 'workload-runs-one-adapter-two-while-another'
+scenario = "A workload that runs one adapter of two, while another crate's workload names the other."
+given.files.'crates/cache/Cargo.toml' = '''
+[package]
+name = "cache"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/cache/benches/performance/storage/bench.rs' = '''
+use cache::{factory, storage::types::StorageChoice};
+fn compare() { std::hint::black_box(factory::new(StorageChoice::Memory)); }
+'''
+given.files.'crates/cache/src/lib.rs' = '''
+pub mod records;
+'''
+given.files.'crates/cache/src/records/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'crates/other/Cargo.toml' = '''
+[package]
+name = "other"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/other/benches/performance/storage/bench.rs' = '''
+use other::{factory, storage::types::StorageChoice};
+fn compare() { std::hint::black_box(factory::new(StorageChoice::Disk)); }
+'''
+then.findings = [
+  { path = 'crates/cache/benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = 'nested-src'
+scenario = 'A hex whose path repeats `src`, benched by the one crate with a manifest.'
+given.files.'crates/tool/Cargo.toml' = '''
+[package]
+name = "tool"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/tool/benches/performance/storage/bench.rs' = '''
+use tool::{factory, storage::types::StorageChoice};
+
+fn main() {
+    let memory = factory::new(StorageChoice::Memory);
+    let disk = factory::new(StorageChoice::Disk);
+    std::hint::black_box((memory(), disk()));
+}
+'''
+given.files.'crates/tool/src/lib.rs' = '''
+pub mod sources;
+'''
+given.files.'crates/tool/src/sources/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+
+[[scenarios]]
+id = 'nested-src-unbenched'
+scenario = 'A hex whose path repeats `src`, and no workload named for it.'
+given.files.'crates/tool/Cargo.toml' = '''
+[package]
+name = "tool"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/tool/benches/performance/loading/bench.rs' = '''
+fn memory() {}
+fn disk() {}
+'''
+given.files.'crates/tool/src/lib.rs' = '''
+pub mod sources;
+'''
+given.files.'crates/tool/src/sources/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+then.findings = [
+  { path = 'crates/tool/src/sources/src/storage/adapters.rs' },
+]
+
+[[scenarios]]
+id = 'nested-crate'
+scenario = 'A crate nested in another crate benches its own hex.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "outer"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/lib.rs' = '''
+//! The outer crate.
+'''
+given.files.'src/plugin/Cargo.toml' = '''
+[package]
+name = "plugin"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/plugin/benches/performance/storage/bench.rs' = '''
+use plugin::{factory, storage::types::StorageChoice};
+
+fn main() {
+    let memory = factory::new(StorageChoice::Memory);
+    let disk = factory::new(StorageChoice::Disk);
+    std::hint::black_box((memory(), disk()));
+}
+'''
+given.files.'src/plugin/src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'src/plugin/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+
+[[scenarios]]
+id = 'nested-crate-unbenched'
+scenario = 'A nested crate builds two adapters, and only the outer crate has the workload.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "outer"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+use outer::{factory, storage::types::StorageChoice};
+
+fn main() {
+    let memory = factory::new(StorageChoice::Memory);
+    let disk = factory::new(StorageChoice::Disk);
+    std::hint::black_box((memory(), disk()));
+}
+'''
+given.files.'src/lib.rs' = '''
+//! The outer crate.
+'''
+given.files.'src/plugin/Cargo.toml' = '''
+[package]
+name = "plugin"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'src/plugin/src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'src/plugin/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+then.findings = [
+  { path = 'src/plugin/src/storage/adapters.rs' },
+]
+
+[[scenarios]]
+id = 'empty-workload'
+scenario = 'The workload file exists and names no implementation, reported at the workload.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+//! The storage workload, not written yet.
+'''
+given.files.'src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+then.findings = [
+  { path = 'benches/performance/storage/bench.rs' },
+  { path = 'benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = 'deep-nested-crate'
+scenario = 'A crate nested in a crate that is not the root benches its own hex.'
+given.files.'crates/a/Cargo.toml' = '''
+[package]
+name = "a"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/a/src/lib.rs' = '''
+//! The outer crate.
+'''
+given.files.'crates/a/src/plugin/Cargo.toml' = '''
+[package]
+name = "plugin"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/a/src/plugin/benches/performance/storage/bench.rs' = '''
+use plugin::{factory, storage::types::StorageChoice};
+
+fn main() {
+    let memory = factory::new(StorageChoice::Memory);
+    let disk = factory::new(StorageChoice::Disk);
+    std::hint::black_box((memory(), disk()));
+}
+'''
+given.files.'crates/a/src/plugin/src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'crates/a/src/plugin/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+
+[[scenarios]]
+id = 'nested-empty-workload'
+scenario = "A crate's workload file exists and names no implementation, reported at the workload."
+given.files.'crates/a/Cargo.toml' = '''
+[package]
+name = "a"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/a/benches/performance/storage/bench.rs' = '''
+//! The storage workload, not written yet.
+'''
+given.files.'crates/a/src/lib.rs' = '''
+pub mod storage;
+'''
+given.files.'crates/a/src/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+then.findings = [
+  { path = 'crates/a/benches/performance/storage/bench.rs' },
+  { path = 'crates/a/benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = "test-only"
+scenario = "Test-only fakes do not create a second production adapter."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+#[cfg(test)]
+mod fake;
+#[cfg(all(test, feature = "extra"))]
+mod other;
+'''
+
+[[scenarios]]
+id = "decoys"
+scenario = "Names, helper calls and unrelated arguments do not exercise an adapter."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+fn compare() {
+    let memory = StorageChoice::Memory;
+    unrelated(StorageChoice::Disk);
+    factory::new(memory);
+    factory::new(disk());
+    factory::new(StorageChoice::memory());
+    factory::new(StorageChoice::disk());
+}
+'''
+then.findings = [
+  { path = 'benches/performance/storage/bench.rs' },
+  { path = 'benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = "divan-literals"
+scenario = "Divan receives each format as a benchmark argument."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+#[divan::bench(args = ["memory", "disk"])]
+fn compare(choice: &str) { std::hint::black_box(choice); }
+'''
+
+[[scenarios]]
+id = "divan-typed"
+scenario = "The benchmark explicitly uses the associated variant array."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+enum Variant { Memory, Disk }
+impl Variant { const ALL: [Self; 2] = [Self::Memory, Self::Disk]; }
+#[divan::bench(args = Variant::ALL)]
+fn compare(choice: Variant) { std::hint::black_box(choice); }
+'''
+
+[[scenarios]]
+id = "unused-all"
+scenario = "An unused array cannot cover other variants."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+enum Variant { Memory, Disk }
+impl Variant { const ALL: [Self; 2] = [Self::Memory, Self::Disk]; }
+#[divan::bench(args = ["memory"])]
+fn compare(choice: &str) { std::hint::black_box(choice); }
+'''
+then.findings = [
+  { path = 'benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = "carried-selection"
+scenario = "Typed selections can carry different concrete clients."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+fn compare() {
+    let _ = factory::new(Choice::Memory(Vec::new()));
+    let _ = factory::new(Choice::Disk(std::path::PathBuf::new()));
+}
+'''
+
+[[scenarios]]
+id = "test-function"
+scenario = "Calls made only by a test helper cannot cover a benchmark variant."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/outbound/storage/adapters.rs' = '''
+pub(crate) mod memory;
+pub(crate) mod disk;
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+#[cfg(test)]
+fn test_only() { factory::new(Choice::Disk); }
+fn compare() { factory::new(Choice::Memory); }
+'''
+then.findings = [
+  { path = 'benches/performance/storage/bench.rs' },
+]
+
+[[scenarios]]
+id = "irrelevant-benchmark-values"
+scenario = "Another attribute, an unrelated array and a local string cannot supply Divan arguments."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/storage/adapters.rs' = 'mod memory; mod disk;'
+given.files.'benches/performance/storage/bench.rs' = '''
+#[other::bench(args = ["disk"])]
+fn other() {}
+#[divan::bench(args = ["memory"])]
+fn compare(value: &str) {
+    let unused = ["disk"];
+    std::hint::black_box(value);
+}
+'''
+then.findings = [{ path = 'benches/performance/storage/bench.rs' }]
+
+[[scenarios]]
+id = "separate-workloads"
+scenario = "A complete provider workload does not fill a missing selection in another workload."
+given.files.'Cargo.toml' = '[package]'
+given.files.'src/storage/adapters.rs' = 'mod memory; mod disk;'
+given.files.'benchmarks/provider/performance/storage/bench.rs' = '''
+fn compare() { factory::new(Choice::Memory); factory::new(Choice::Disk); }
+'''
+given.files.'benches/performance/storage/bench.rs' = '''
+fn compare() { factory::new(Choice::Memory); }
+'''
+then.findings = [{ path = 'benches/performance/storage/bench.rs' }]

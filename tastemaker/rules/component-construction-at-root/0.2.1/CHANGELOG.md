@@ -1,0 +1,15 @@
+## 0.2.1
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+# component-construction-at-root 0.2.0
+
+Check associated items selected on concrete collaborators regardless of constructor spelling.
+
+# component-construction-at-root
+
+## 0.1.0
+
+Exclude nested mandatory test guards using Rust cfg syntax. Preserve mixed alternatives and negative guards. Ignore test-only import aliases.
+
+Check construction of concrete service, adapter and use case dependencies at production call sites.

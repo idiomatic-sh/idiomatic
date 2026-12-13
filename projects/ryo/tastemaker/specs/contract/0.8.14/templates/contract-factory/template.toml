@@ -1,0 +1,80 @@
+description = "Bind the selected worker parts to the private use case."
+why = "The external caller chooses a parser with its writer and a fill dispatcher with its syntax service. Each walk receives these instances together with its own scratch, recognition service and visitor."
+content = '''
+{% if trait == "ryo_language::walk::interface::WalkUseCase" -%}
+pub(crate) fn new<I, S, L, V, F>(
+    instruments: I,
+    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+where
+    I: ryo_language::Instruments,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    V: ryo_language::ParsedVisitServicePort,
+    F: ryo_language::FillDispatch<Recorder = I>,
+{
+    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
+    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+}
+{% elif trait == "ryo_language::project::interface::ProjectUseCase" -%}
+pub(crate) fn new<I: ryo_language::Instruments>(
+    instruments: I,
+) -> impl ryo_language::project::interface::ProjectUseCase {
+    super::use_case::ProjectUseCaseImpl::new(instruments)
+}
+{% else -%}
+compile_error!("TM: supply a supported provider use case contract");
+{% endif -%}
+'''
+
+[params]
+trait = { type = "string", description = "The use case contract owned by the language interface." }
+
+[given]
+file = "factory.rs"
+params = { trait = "ryo_language::walk::interface::WalkUseCase" }
+
+[[scenarios]]
+id = "walk"
+scenario = "The worker constructor binds all supplied ports to the private owner."
+given.files.'factory.rs' = '''
+pub(crate) fn new<I, S, L, V, F>(
+    instruments: I,
+    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+where
+    I: ryo_language::Instruments,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    V: ryo_language::ParsedVisitServicePort,
+    F: ryo_language::FillDispatch<Recorder = I>,
+{
+    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
+    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+}
+'''
+
+[[scenarios]]
+id = "project"
+scenario = "The project constructor binds the caller's instruments."
+given.params = { trait = "ryo_language::project::interface::ProjectUseCase" }
+given.files.'factory.rs' = '''
+pub(crate) fn new<I: ryo_language::Instruments>(
+    instruments: I,
+) -> impl ryo_language::project::interface::ProjectUseCase {
+    super::use_case::ProjectUseCaseImpl::new(instruments)
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "Each private use case requires a constructor."
+then.findings = [{ rule = "contract-factory#count", path = "." }]
+
+[[scenarios]]
+id = "unrecognized-contract"
+scenario = "An unknown contract cannot silently bind the project operation."
+given.params = { trait = "example::OtherUseCase" }
+given.files.'factory.rs' = 'compile_error!("TM: supply a supported provider use case contract");'

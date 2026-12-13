@@ -1,0 +1,29 @@
+description = "Expose the crate graph only through src/factory.rs."
+why = "Only discovered components may hide implementation details behind a crate-private factory. Bind typed inputs once in the crate factory and construct private components through their constructors."
+query = '''
+let files = select path from "filesystem.file" where matches(path, "(^|/)src/(?:.+/factory[.]rs|(?:.+/)?factory/mod[.]rs)$");
+emit files subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "This factory has no component placement."
+help = "Construct the component from the caller's inputs in src/factory.rs. Keep its constructor private to the crate."
+
+[given]
+include = ["src/**/factory.rs", "src/**/factory/mod.rs", "src/factory/mod.rs", "src/factory.rs"]
+
+[[scenarios]]
+id = "single"
+scenario = "One crate factory binds private components."
+given.files.'src/factory.rs' = "pub fn new() -> impl ReadServicePort { ReadService::new() }"
+
+[[scenarios]]
+id = "extra"
+scenario = "An unowned factory is invalid even when empty."
+given.files.'src/factory.rs' = "pub fn new() -> impl ReadServicePort { ReadService::new() }"
+given.files.'src/application/factory.rs' = ""
+given.files.'src/outbound/archive/factory.rs' = "pub fn other() {}"
+given.files.'src/domain/nested/factory/mod.rs' = "pub fn new() {}"
+given.files.'src/factory/mod.rs' = "pub fn new() {}"
+then.findings = [{ path = "src/application/factory.rs" }, { path = "src/outbound/archive/factory.rs" }, { path = "src/domain/nested/factory/mod.rs" }, { path = "src/factory/mod.rs" }]

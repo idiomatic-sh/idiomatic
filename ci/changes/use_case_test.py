@@ -64,6 +64,13 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
     assert plan.skips == ("check-linux",)
 
 
+def test_agent_instructions_are_root_documents_and_preserve_product_changes() -> None:
+    instructions = ("AGENTS.md", "CLAUDE.md")
+    assert pull_request(*instructions) == pull_request("README.md")
+    product = "projects/ryo/crates/edges/cli/src/main.rs"
+    assert pull_request(*instructions, product) == pull_request(product)
+
+
 def test_a_change_inside_ryo_runs_only_ryo() -> None:
     plan = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
     assert plan.products == ("ryo",)

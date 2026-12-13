@@ -1,0 +1,36 @@
+description = "One provider adapter instance, discovered by its directory."
+why = "A private adapter exposes its port through its own crate-visible constructor. Each implementation must exercise that port's shared contract independently."
+closed = false
+rules = [
+  { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*OutboundPort"] }, description = "Expose one crate-visible constructor returning the port." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["factory.rs"], description = "Supply the adapter's inputs and implementation." },
+  { rule = "idiomatic.arch/port-contract-test@0.1.0", include = ["adapter.rs", "adapter_test.rs"], description = "An active test on this adapter calls its own port's shared checker." },
+]
+
+[given]
+at = "demo/src/outbound/{port}/adapters/{implementation}"
+files.'demo/src/outbound/cache/adapters/memory.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
+files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = 'pub(super) struct CacheMemoryAdapter; impl CacheMemoryAdapter { pub(super) fn new(kit: Kit) -> Self { Self } }'
+files.'demo/src/outbound/cache/adapters/memory/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl crate::outbound::cache::interface::CacheOutboundPort {
+    super::adapter::CacheMemoryAdapter::new(kit)
+}
+'''
+
+[[scenarios]]
+id = "active-contract"
+scenario = "The adapter calls the checker of its port."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit)); }'
+then.findings = []
+
+[[scenarios]]
+id = "missing-contract"
+scenario = "The obligation remains when the test file is deleted."
+then.findings = [{ rule = "idiomatic.arch/port-contract-test", path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
+
+[[scenarios]]
+id = "concrete-constructor-result"
+scenario = "Even a crate-visible factory must return its port."
+given.files.'demo/src/outbound/cache/adapters/memory/factory.rs' = 'pub(crate) fn new(kit: Kit) -> super::adapter::CacheMemoryAdapter { super::adapter::CacheMemoryAdapter::new(kit) }'
+then.only = ["idiomatic.arch/component-factory-shape"]
+then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "demo/src/outbound/cache/adapters/memory/factory.rs", line = 1 }]

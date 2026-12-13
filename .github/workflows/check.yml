@@ -148,6 +148,7 @@ jobs:
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: uv run --script tools/install.py --profile pr-rust --no-build
         env:
+          PRODUCT: ${{ matrix.product }}
           GH_TOKEN: ${{ github.token }}
       - if: github.ref == 'refs/heads/main' && steps.cargo_bin_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

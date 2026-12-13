@@ -1,0 +1,34 @@
+description = "Pair every provider service with its own component factory."
+why = "A reader may contain declarations alone and a vocabulary may contain only data. When a service exists, its factory must be present even if the module declaration is removed. A sibling factory cannot satisfy this requirement."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let services = capture(from=files, path="path", pattern="{*owner}/service.rs", captures=["owner"]);
+let factories = capture(from=files, path="path", pattern="{*owner}/factory.rs", captures=["owner"]);
+let missing = antijoin(left=services, right=factories, left-on=["owner"], right-on=["owner"]);
+let orphaned = antijoin(left=factories, right=services, left-on=["owner"], right-on=["owner"]);
+let incomplete = union(left=missing, right=orphaned);
+emit incomplete subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "Incomplete service at {path}."
+help = "Pair service.rs with a sibling factory.rs exposing pub(crate) fn new. Remove standalone factories from data-only modules."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "local-pair"
+scenario = "Passive vocabulary needs no constructor. An active reader has both files."
+given.files.'src/domain/tokens/types.rs' = ''
+given.files.'src/inbound/use_cases/walk/readers/anchors/service.rs' = ''
+given.files.'src/inbound/use_cases/walk/readers/anchors/factory.rs' = ''
+then.findings = []
+
+[[scenarios]]
+id = "different-owners"
+scenario = "A factory in a neighboring directory cannot supply this service."
+given.files.'src/domain/nodes/service.rs' = ''
+given.files.'src/domain/tokens/factory.rs' = ''
+then.findings = [{ path = "src/domain/nodes/service.rs" }, { path = "src/domain/tokens/factory.rs" }]

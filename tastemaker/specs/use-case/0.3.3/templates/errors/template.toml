@@ -1,0 +1,37 @@
+description = "The public failure type of a use case."
+why = "Give callers typed failures and translate internal errors at the inbound boundary."
+content = '''
+//! Failures of `{{ part }}`.
+
+{% if scaffold | default(false) -%}
+compile_error!("TM: define the caller-visible {{ part }} failures and their error messages");
+
+#[derive(Debug, PartialEq, Eq)]
+{% else -%}
+#[derive(Debug, thiserror::Error)]
+{% endif -%}
+pub enum {{ part | pascal }}Error {}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'errors.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'inbound-error'
+scenario = 'The caller can distinguish refusals of the request.'
+given.files.'errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub enum GreetError {
+    #[error("empty name")]
+    EmptyName,
+}
+'''
+
+[[scenarios]]
+id = 'missing-errors'
+scenario = 'The use case must declare its failures.'
+then.findings = [{ rule = '#count', path = '.' }]

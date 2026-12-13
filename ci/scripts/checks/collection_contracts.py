@@ -28,6 +28,132 @@ class Contract:
     shape: str
 
 
+def path_pattern(pattern):
+    """Convert a TM directory capture to one glob segment."""
+    if not isinstance(pattern, str):
+        raise ValueError(f"expected a directory selector, got {pattern!r}")
+    return re.sub(r"\{[\w-]+\}", "*", pattern)
+
+
+def excluded(path, placement):
+    """Anchor excludes at the same spec root as the include."""
+    return any(
+        (Path("/") / candidate).match(
+            Path("/") / path_pattern(pattern).removesuffix("/**")
+        )
+        for pattern in placement.get("exclude", ())
+        for candidate in (path, *path.parents)
+    )
+
+
+def role_patterns(specs, read):
+    """Expand only crate-level TM placements, including a pinned historical role."""
+    roles = []
+    for spec in specs:
+        name, _, version = spec["spec"].partition("@")
+        if name.startswith("idiomatic.ryo/") and name.endswith("-crate"):
+            roles.append((spec, name.split("/")[1], version))
+    if not roles:
+        return
+    lock = tomllib.loads(read(Path("tastemaker.lock")))
+    pins = lock.get("packages", {}).get("idiomatic.ryo", {}).get("specs", {})
+    for role, name, version in roles:
+        pinned = version or pins.get(name)
+        if not pinned:
+            raise ValueError(f"unpinned crate spec {name}")
+        if not isinstance(pinned, str):
+            raise TypeError(f"ambiguous crate spec version for {name}")
+        path = Path("tastemaker/specs") / name / pinned / "spec.toml"
+        nested = tomllib.loads(read(path)).get("specs", [])
+        for binding in contract_specs(nested):
+            for crate in role["include"]:
+                for pattern in binding["include"]:
+                    yield (
+                        path_pattern(f"{crate}/{pattern}"),
+                        role,
+                        binding,
+                        len(Path(pattern).parts),
+                    )
+
+
+def item_stem(collection, read):
+    """Match one direct, non-generic NAME type in the owning Item trait."""
+    try:
+        source = read(collection / "interface.rs")
+    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"missing collection interface: {collection}") from exc
+    # Ignore braces and apparent declarations in comments and string literals.
+    source = re.sub(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"', " ", source)
+    names = []
+    for trait in re.finditer(r"\btrait\s+\w+Item\b[^{;]*\{", source):
+        depth = 1
+        for token in re.finditer(
+            r"[{}]|\bconst\s+NAME\s*:\s*([^;]+);", source[trait.end() :]
+        ):
+            if token.group() == "{":
+                depth += 1
+            elif token.group() == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif depth == 1:
+                names.append(token[1].partition("=")[0].strip())
+    if len(names) != 1:
+        raise ValueError(f"missing or ambiguous collection identity in {collection}")
+    path = names[0]
+    given = re.fullmatch(r"(?:\w+::)*([A-Z][a-zA-Z0-9]*)", path)
+    alias = re.search(rf"\buse\b[^;]*\bas\s+{re.escape(path)}\b", source)
+    if not given or alias or given[1] == "Name":
+        raise ValueError(f"unsupported collection identity {path} in {collection}")
+    stem = given[1].removesuffix("Name")
+    # Keep acronym runs together as in Tastemaker's snake conversion.
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", stem).lower()
+
+
+def checker_params(params, collection, read):
+    """Resolve contract names from the production interface or output module."""
+    if "{stem}" in params["checker"]:
+        values = {"stem": item_stem(collection, read)}
+    elif "{output}" in params["checker"]:
+        role = collection.parent.name
+        values = {
+            "output": role,
+            "Output": "".join(word.capitalize() for word in role.split("_")),
+        }
+    else:
+        return params
+    return {key: value.format(**values) for key, value in params.items()}
+
+
+def contract_scope(specs, read, discover):
+    """Resolve crate placements without using member tests as a registry."""
+    result = list(contract_specs(specs))
+    for pattern, role, binding, depth in role_patterns(specs, read):
+        for collection in discover(pattern):
+            crate = collection.parents[depth - 1]
+            if excluded(crate, role) or excluded(
+                collection.relative_to(crate), binding
+            ):
+                continue
+            result.append(
+                {
+                    "spec": binding["spec"],
+                    "include": [collection.as_posix()],
+                    "params": checker_params(binding["params"], collection, read),
+                }
+            )
+    return result
+
+
+def current_scope(root, specs):
+    def discover(pattern):
+        for path in root.glob(pattern):
+            if path.is_dir():
+                yield path.relative_to(root)
+
+    return contract_scope(specs, lambda path: (root / path).read_text(), discover)
+
+
 def base_scope(root, revision):
     """Read the base manifest and track production files renamed since that commit."""
     commit = subprocess.check_output(
@@ -35,10 +161,23 @@ def base_scope(root, revision):
         cwd=root,
         text=True,
     ).strip()
-    manifest = subprocess.check_output(
-        ["git", "show", f"{commit}:./tastemaker.toml"], cwd=root
+
+    def read(path):
+        return subprocess.check_output(
+            ["git", "show", f"{commit}:./{path}"], cwd=root, text=True
+        )
+
+    tree = subprocess.check_output(
+        ["git", "ls-tree", "--name-only", "-drz", commit, "--", "."], cwd=root
     )
-    previous = tomllib.loads(manifest.decode("utf-8"))["specs"]
+    directories = [Path(path) for path in os.fsdecode(tree).split("\0") if path]
+
+    def discover(pattern):
+        return (path for path in directories if (root / path).match(root / pattern))
+
+    previous = contract_scope(
+        tomllib.loads(read("tastemaker.toml"))["specs"], read, discover
+    )
     changes = subprocess.check_output(
         [
             "git",
@@ -83,8 +222,8 @@ def placements(root, directories, specs, previous=(), renamed=None):
     """Discover the denominator from production paths, independently of Rust tests."""
     owners = {directory / "src": directory for directory in directories}
     required = {}
-    covered = set()
-    for spec in contract_specs(specs):
+    covered = {}
+    for spec in current_scope(root, specs):
         checker = spec["params"]["checker"]
         entry = spec["params"]["entry"]
         shape = spec["params"].get("shape")
@@ -109,7 +248,7 @@ def placements(root, directories, specs, previous=(), renamed=None):
                 if not members:
                     raise ValueError(f"empty collection {collection}")
                 tests = required.setdefault(owners[source], {})
-                covered.update(members)
+                covered.update(dict.fromkeys(members, spec["params"]))
                 for path in members:
                     module = "::".join(path.parent.relative_to(source).parts)
                     test = f"{module}::{path.stem}_test::{entry}"
@@ -136,6 +275,22 @@ def placements(root, directories, specs, previous=(), renamed=None):
         raise ValueError(
             f"removed collection contracts for {sorted(map(str, dropped))}"
         )
+    for spec in contract_specs(previous):
+        if "params" not in spec:
+            continue
+        for pattern in spec["include"]:
+            for path, params in covered.items():
+                if (
+                    path.parent.parent.match(root / pattern)
+                    and params != spec["params"]
+                ):
+                    raise ValueError(f"changed collection contract for {path}")
+            for original, destination in (renamed or {}).items():
+                if (
+                    original.parent.parent.match(root / pattern)
+                    and covered[destination] != spec["params"]
+                ):
+                    raise ValueError(f"changed collection contract for {destination}")
     return required
 
 

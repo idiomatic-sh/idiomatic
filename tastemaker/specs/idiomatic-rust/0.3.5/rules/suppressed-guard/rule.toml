@@ -1,0 +1,49 @@
+description = "Report a guard suppression on the owning source directory."
+why = "A file-wide ignore in a Rust source suppresses every finding of the named rule in that file. The directory has no source comments. Report the attempt there so neither source nor manifest ignores can erase it."
+query = '''
+param guards: set<string>;
+let comments = select file, span, text from "syntax-tree" where kind = "comment" and matches(text, "^//\s*ignore:\s*\S+\s+-\s+\S");
+let directives = replace(from=comments, text="text", pattern="^//\s*ignore:\s*", replacement="", output="body");
+let targets = replace(from=directives, text="body", pattern="\s+-\s+.*$", replacement="", output="target");
+let refused = select file, span, target from targets where target in $guards;
+let audit = replace(from=refused, text="file", pattern="/[^/]+$", replacement="", output="directory");
+emit audit subject "directory" key("file","span");
+'''
+
+[diagnostic]
+primary = "directory"
+message = "A source ignore in {file} targets {target}."
+help = "Remove the directive and address the underlying finding."
+
+[params.guards]
+type = "set<string>"
+description = "Rule identifiers whose ignore directives require independent reporting."
+
+[given]
+include = ["src", "src/**"]
+params = { guards = ["example.policy/guard"] }
+files.'Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+'''
+
+[[scenarios]]
+id = "source-directory"
+scenario = "The directory carries evidence of the attempt."
+given.files.'src/lib.rs' = '''
+// ignore: example.policy/guard - undocumented escape
+pub fn run() {}
+'''
+then.only = ["suppressed-guard"]
+then.findings = [{ path = "src" }]
+
+[[scenarios]]
+id = "literal"
+scenario = "Quoted examples and malformed directives have no suppression effect."
+given.files.'src/lib.rs' = '''
+const EXAMPLE: &str = "// ignore: example.policy/guard - example";
+// ignore: example.policy/guard -
+'''
+then.only = ["suppressed-guard"]
+then.findings = []

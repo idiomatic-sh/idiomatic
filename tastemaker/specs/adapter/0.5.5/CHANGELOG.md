@@ -1,0 +1,24 @@
+## 0.5.5
+
+Connect the port module and adapter list to each implementation using the owning port name.
+
+## 0.5.4
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.5.3
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.5.2
+
+Use the updated contracts for independently scaffolded roles.
+
+# adapter 0.5.1
+
+Require a distinct OutboundPort contract for each outbound adapter. Keep domain services separate from outbound registration.
+
+# adapter 0.5.0
+
+- Plain `#[test]` functions (drops `CASES`/`Word` test-table rules; keeps `adapter-contract` and `no-vacuous-tests`).
+- Optional single-level private sub-concepts under `concepts/` via `idiomatic.arch/subconcept@0.1.0`.

@@ -1,0 +1,24 @@
+description = "Detect the CLI's dedicated presentation module."
+why = "The caller-driven CLI delegates rendering and diagnostics. Select its layout from the CLI's own render module independently of package metadata."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+emit files subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+message = "The command line owns a dedicated render module."
+help = "This condition selects the caller-driven CLI layout."
+
+[given]
+include = ["src/output/render.rs"]
+
+[[scenarios]]
+id = "dedicated-renderer"
+scenario = "A render module selects the caller-driven layout without a manifest."
+given.files."src/output/render.rs" = "pub mod interface;"
+then.findings = [{ path = "src/output/render.rs" }]
+
+[[scenarios]]
+id = "inline-renderer"
+scenario = "A command line with inline presentation retains its timing and dry-run obligations."
+given.files."src/output.rs" = "pub mod pager;"

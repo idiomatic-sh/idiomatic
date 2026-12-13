@@ -1,11 +1,37 @@
 ---
 name: enforce-with-tools
-description: Turn missed conventions, manual checks, or review findings into permanent automated enforcement.
+description: Write or revise Tastemaker specs, templates and rules. Automate missed conventions, manual checks and review findings.
 ---
 
 # Enforce with tools
 
-When a pattern drifts or has to be checked by hand, automate the class of check — don't promise to remember. Pick the strongest tool that fits:
+## Start from Tastemaker
+
+1. Run `tm explain <path>` from the product root to find the governing spec and role. Follow the existing architecture for every instance.
+2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. Scaffold optional children explicitly. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
+3. Run `tm check`, compile and test the filled instance. Use the same Asymptote checks locally and in CI.
+4. If a pattern is missing, [fix and prove the assets](#writing-tastemaker-specs-templates-and-rules) and inventory violations before migrating instances.
+
+## Writing Tastemaker specs, templates and rules
+
+Use a closed design with required primitives by default. For each zero minimum or condition, name a valid domain instance that omits the feature. Allow variation only at that feature boundary, such as zero collections. Discover each present instance and require its complete shape, contracts and proofs. Reject alternate layouts. Prove absence is valid, then delete a required child and verify TM rejects it. Check the scaffold against the full composed workspace.
+
+**Specify how each role proves it works.** Include local tests, shared behavior checks, production wiring, replay inputs and independent expected results, profiling points and regression checks in the owning design. Scaffold required files and named blanks. Apply rules to every discovered instance, including nested ones. Keep tool configuration with its runner and make the spec require the relevant checks. A workspace scan alone cannot establish that an isolated instance is complete.
+
+Generalize by default. Write each asset for every instance of the design, even when one crate exposed the gap. Tailor an asset to a particular project, crate or domain concept only when the user explicitly requests it.
+
+- **Spec** — Own one design. Register its instance once and discover nested roles from the tree. Attach the obligations directly. Keep relationships between specs in their composition. For example, the same Rust CLI spec must serve any product without branching on its identity.
+- **Template** — Give each file one owner and one canonical shape. Scaffold in isolation with no dependencies. Leave named blanks for required behavior, types, tests and wiring. Never invent a sibling crate, choose a store or kit, or supply a stub to make it compile. Use a named `compile_error!` for a required Rust blank. Avoid `todo!()` and `unimplemented!()` because they compile.
+- **Rule** — Check every discovered instance by placement, declaration and implemented contract. Report each missing input at its source with a specific remedy. Reject bypasses such as deleting a required slot, hiding an implementation behind an alias or using a dummy body. Avoid per-instance lists and exceptions.
+
+Prove the lifecycle with `tm validate` scenarios and a fresh scaffold in a disposable workspace.
+
+1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
+2. **Filled** — Wire real dependencies at the composition root. Require `tm check`, compilation and tests to pass. Reopen one required blank at a time and verify both TM and Rust reject it for the intended reason.
+3. **Repeated** — Add a differently named sibling without editing the manifest. Verify the same enforcement and confirm scaffolding again preserves completed work.
+4. **Enforced** — Delete a required test or replay, disconnect a measurement and supply a wrong answer. Show which check fails for each. Use TM scenarios for structural omissions and the same executable checks locally and in CI for behavior, instrumentation and performance.
+
+## Choose the enforcement layer
 
 - **Compiler & types:** Make invalid states unrepresentable — narrow leaf traits driven by one concrete wrapper, private-constructor capability newtypes (`ContainedPath`, `RepoPath`, `ManifestPlan`), mandatory lifecycle trait bounds (`WorkerScratch`), sealed traits, and `compile_fail` doctests.
 - **Crate boundaries** enforce the dependency inversion principle (DIP). Keep concrete adapters out of consumer manifests. Check dependency injection (DI) separately. Only the composition root binds implementations to contracts. See [Interface ownership](../interface-ownership/SKILL.md).
@@ -14,4 +40,4 @@ When a pattern drifts or has to be checked by hand, automate the class of check 
 - **Tastemaker (`idiomatic.arch`):** Enforce structural/AST/layout invariants across all products via shared specs — derive roles structurally (no hardcoded names or allowlist params), reject silent error swallowing (`no-ok-on-result`, `no-unwrap-or-default`), flag half-migrated `_`-ignored port parameters, test rules adversarially with `tm validate`, bump versions cleanly, and separate hard invariants from soft guidelines.
 - For dependency rules, use unfamiliar names and prove rejection of missing trait implementations, concrete defaults, discarded dependencies and per-call injection. Preserve ordinary request data. Check generated code with compiled contracts.
 - **Asymptote & CI:** Catch repo-wide drift, unparsed-artifact checks, and ratchet findings/perf floors monotonically.
-- **Close gaps proactively:** After every PR, check for workarounds, tool friction, or policy duplicated across adapters, and pull it up into the abstraction + automated tooling.
+- **Review repeated code.** Codify common structural obligations in TM. Generate repeated wiring in the owning scaffold. Extract shared behavior only when the implementations own the same policy and must evolve together.

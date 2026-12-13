@@ -1,0 +1,305 @@
+description = "Name each behavior trait for its role, including private operations and callbacks."
+why = "A trait with an operation defines a behavior boundary even if its name sounds like data. Inbound contracts use UseCase, outbound contracts use OutboundPort, and collection contracts use Item. Shared interface crates can declare inbound contracts in their top-level parts. Internal operations and callback handles use ServicePort. The directory selects both the stem and suffix of a primary contract. A callback in the same interface must be referenced by a sibling trait alongside that primary contract. This checks written Rust methods including static and provided methods. Local markers, associated data and standard value bounds alone do not declare operations. Treat an unresolved non-value supertrait as behavior. Supertrait bounds on Self carry behavior roles and callback operations whether written inline or in a where clause. This syntax check does not expand macros, resolve reexports or glob imports or evaluate arbitrary cfg expressions."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let descendants = select related as id from gated;
+let tests = union(left=test-only, right=descendants);
+let declarations = select l.id as id, l.file as file, l.span as span, r.name as name from nodes as l join "defines" as r on l.id = r.id where l.kind = "trait";
+let traits = antijoin(left=declarations, right=tests, left-on=["id"], right-on=["id"]);
+let lists = select l.id as owner, r.id as list from traits as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let methods = select l.owner as owner, r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let operations = antijoin(left=methods, right=tests, left-on=["id"], right-on=["id"]);
+let inline = select l.id as owner, r.id as list from traits as l join children as r on l.id = r.parent where r.kind = "type-bound-list";
+let clauses = select l.id as owner, r.id as clause from traits as l join children as r on l.id = r.parent where r.kind = "where-clause";
+let predicates = select l.owner as owner, r.id as pred from clauses as l join children as r on l.clause = r.parent where r.kind = "where-pred";
+let outer-subjects = select l.owner as owner, l.pred as pred, r.id as ty from predicates as l join children as r on l.pred = r.parent where glob_any(r.kind,"{path-type,paren-type}");
+let parentheses = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where l.kind = "paren-type" and glob_any(r.kind,"{path-type,paren-type}");
+let unwrapped = closure(edges=parentheses, source="src", destination="dst");
+let inner-subjects = select l.owner as owner, l.pred as pred, r.dst as ty from outer-subjects as l join unwrapped as r on l.ty = r.src;
+let subjects = union(left=outer-subjects, right=inner-subjects);
+let qualifiers = select l.owner as owner, l.pred as pred, r.id as path from subjects as l join children as r on l.ty = r.parent where r.kind = "path";
+let self-bounds = select l.owner as owner, l.pred as pred from qualifiers as l join "reference" as r on l.path = r.occurrence where r.target = "Self";
+let constrained = select l.owner as owner, r.id as list from self-bounds as l join children as r on l.pred = r.parent where r.kind = "type-bound-list";
+let headers = union(left=inline, right=constrained);
+let bounds = select l.owner as owner, r.id as bound from headers as l join children as r on l.list = r.parent where r.kind = "type-bound";
+let types = select l.owner as owner, r.id as ty from bounds as l join children as r on l.bound = r.parent where r.kind = "path-type";
+let supers = select l.owner as owner, r.id as id from types as l join children as r on l.ty = r.parent where r.kind = "path";
+let spelled = select l.owner as owner, l.id as id, r.file as file, r.target as target from supers as l join "reference" as r on l.id = r.occurrence;
+let bindings = select occurrence as id, file, binding, target from "static-import";
+let imports = antijoin(left=bindings, right=tests, left-on=["id"], right-on=["id"]);
+let imported = select l.owner as owner, l.id as id, l.file as file, r.target as target from spelled as l join imports as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=spelled, right=imported, left-on=["id"], right-on=["id"]);
+let resolved = union(left=direct, right=imported);
+let bound-names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="name");
+let files = select file from nodes where kind = "source-file";
+let packages = replace(from=files, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let relative = replace(from=packages, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="relative");
+let modules = replace(from=relative, text="relative", pattern="^(lib|main)$|/mod$", replacement="", output="module");
+let prefixes = replace(from=modules, text="module", pattern="/", replacement="::", output="prefix");
+let locations = replace(from=prefixes, text="prefix", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let catalog = select l.id as decl, l.file as file, l.name as name, r.package as package, r.prefix as prefix from traits as l join locations as r on l.file = r.file;
+let located = select l.id as ref, l.file as site, l.target as target, l.name as name, r.package as package, r.parent as parent from bound-names as l join locations as r on l.file = r.file;
+let options = select l.ref as ref, l.site as site, l.target as target, l.name as name, l.parent as parent, r.decl as decl, r.file as file, r.prefix as prefix from located as l join catalog as r on l.package = r.package and l.name = r.name;
+let nearby = replace(from=options, text="target", pattern="^super::|::[^:]+$", replacement="", output="sibling");
+let explicit = select ref, decl from nearby where (site = file and (target = name or target = concat("self::",name))) or target = concat("crate::",prefix,"::",name) or (prefix = "" and target = concat("crate::",name)) or (starts_with(target,"super::") and ((target = concat("super::",name) and parent = prefix) or (parent = "" and sibling = prefix) or prefix = concat(parent,"::",sibling)));
+let qualified = select * from options where glob_any(target,"*::*");
+let suffixes = replace(from=qualified, text="target", pattern="^[^:]+::", replacement="", output="suffix");
+let renamed = select l.ref as ref, l.decl as decl, l.prefix as prefix, l.parent as parent, l.name as name, l.suffix as suffix, r.target as path from suffixes as l join imports as r on l.site = r.file where l.target = concat(r.binding,"::",l.suffix);
+let relative-imports = replace(from=renamed, text="path", pattern="^super::", replacement="", output="sibling");
+let alias-paths = select ref, decl from relative-imports where concat(path,"::",suffix) = concat("crate::",prefix,"::",name) or (starts_with(path,"super::") and (concat(parent,"::",sibling,"::",suffix) = concat(prefix,"::",name) or (parent = "" and concat(sibling,"::",suffix) = concat(prefix,"::",name))));
+let matched = union(left=explicit, right=alias-paths);
+let parents = select l.owner as src, r.decl as dst from resolved as l join matched as r on l.id = r.ref;
+let ancestors = closure(edges=parents, source="src", destination="dst");
+let unresolved = antijoin(left=bound-names, right=matched, left-on=["id"], right-on=["ref"]);
+let external = select owner, id from unresolved where not glob_any(name,"{From,FromStr,Serialize,Deserialize,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Sized,Unpin,UnwindSafe,RefUnwindSafe}");
+let inherited = select owner, id from resolved where matches(target,"(?:^|::)(?:\w+(?:ServicePort|OutboundPort|UseCase|Item)|(?:Async)?Fn(?:Mut|Once)?)\z");
+let indirect = union(left=external, right=inherited);
+let own = union(left=operations, right=indirect);
+let transitive = select l.src as owner, r.id as id from ancestors as l join own as r on l.dst = r.owner;
+let capabilities = union(left=own, right=transitive);
+let owners = group-count(from=capabilities, keys=["owner"], distinct="id", count="n");
+let behavior = select l.id as id, l.file as file, l.span as span, l.name as name from traits as l join owners as r on l.id = r.owner;
+
+let sources = select id from nodes where kind = "source-file";
+let top = select r.id as id from sources as l join children as r on l.id = r.parent where r.kind = "trait";
+let outer = select l.id as id, l.file as file, l.name as name from traits as l join top as r on l.id = r.id;
+let interfaces = select * from outer where matches(file,"(?:^|/)(inbound/(use_cases|contracts)|outbound|output|collections)/[^/]+/interface\.rs\z");
+let parts = capture(from=interfaces, path="file", pattern="{*directory}/{part}/interface.rs", captures=["directory","part"]);
+let candidates = select id, file from parts where (glob_any(directory,"{**/inbound/use_cases,**/inbound/contracts}") and name = concat(pascal(part),"UseCase")) or (glob_any(directory,"{**/outbound,**/output}") and name = concat(pascal(part),"OutboundPort")) or (ends_with(directory,"/collections") and name = concat(pascal(part),"Item"));
+let shared = select * from outer where matches(file,"(?:^|/)interface/src/[^/]+/interface\.rs\z");
+let contracts = union(left=shared, right=interfaces);
+
+let paths = select id from nodes where kind = "path";
+let references = axis(from=contracts, relation="syntax-child", direction=descendant, domain=paths);
+let active = antijoin(left=references, right=tests, left-on=["related"], right-on=["id"]);
+let written = select l.id as owner, r.file as file, r.target as target from active as l join "reference" as r on l.related = r.occurrence;
+let named = select l.id as id, l.file as file, l.name as name from contracts as l join written as r on l.file = r.file where l.id != r.owner and (r.target = l.name or r.target = concat("self::",l.name));
+let primary = antijoin(left=candidates, right=named, left-on=["id"], right-on=["id"]);
+let handles = select l.id as id from named as l join primary as r on l.file = r.file where glob_any(l.name,"?*ServicePort");
+let other = antijoin(left=behavior, right=interfaces, left-on=["id"], right-on=["id"]);
+let services = select id from other where glob_any(name,"?*ServicePort");
+let shared-parts = capture(from=shared, path="file", pattern="{*directory}/{part}/interface.rs", captures=["directory","part"]);
+let entries = select id from shared-parts where name = concat(pascal(part),"UseCase");
+let inbound = antijoin(left=entries, right=named, left-on=["id"], right-on=["id"]);
+let callbacks = union(left=services, right=handles);
+let internal = union(left=callbacks, right=inbound);
+let roots = select id from primary;
+let classified = union(left=roots, right=internal);
+let findings = antijoin(left=behavior, right=classified, left-on=["id"], right-on=["id"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "behavior trait `{name}` does not identify its role here"
+help = "Name the primary contract <Part>UseCase, <Part>OutboundPort or <Collection>Item for its directory. Name internal contracts and callback handles <Role>ServicePort."
+
+[given]
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "placed-roles"
+scenario = "Each directory identifies its primary contract. Callback contracts remain recognizable alongside it."
+given.files.'unit/src/outbound/ice_core/interface.rs' = '''
+pub trait IceCoreOutboundPort {
+    type Session: SessionServicePort;
+    fn open(&self) -> Self::Session;
+}
+trait SessionServicePort { fn next(&mut self); }
+'''
+given.files.'unit/src/inbound/use_cases/send_mail/interface.rs' = 'pub trait SendMailUseCase { fn send(&self); }'
+given.files.'unit/src/output/chart/interface.rs' = 'pub trait ChartOutboundPort { fn draw(&self); }'
+given.files.'unit/src/domain/collections/waves/interface.rs' = 'trait WavesItem { fn run(&self); }'
+given.files.'unit/src/domain/ice_core/interface.rs' = 'trait MeltServicePort { fn melt(&self); }'
+given.files.'unit/src/outbound/archive/adapters/fast/concepts/compress/interface.rs' = 'trait CompressServicePort { fn compress(&self); }'
+then.findings = []
+
+[[scenarios]]
+id = "misplaced-roles"
+scenario = "A role cannot move to another directory kind, and each name needs a stem."
+given.files.'unit/src/outbound/coral/interface.rs' = '''
+trait CoralServicePort { fn load(&self); }
+trait CoralPort { fn load(&self); }
+trait OutboundPort { fn load(&self); }
+'''
+given.files.'unit/src/inbound/use_cases/archive/interface.rs' = 'trait ArchiveOutboundPort { fn save(&self); }'
+given.files.'unit/src/collections/folds/interface.rs' = 'trait FoldsItemPort { fn fold(&self); }'
+given.files.'unit/src/domain/frost/interface.rs' = 'trait FrostUseCase { fn freeze(&self); }'
+then.findings = [
+  { path = "unit/src/outbound/coral/interface.rs", line = 1 },
+  { path = "unit/src/outbound/coral/interface.rs", line = 2 },
+  { path = "unit/src/outbound/coral/interface.rs", line = 3 },
+  { path = "unit/src/inbound/use_cases/archive/interface.rs", line = 1 },
+  { path = "unit/src/collections/folds/interface.rs", line = 1 },
+  { path = "unit/src/domain/frost/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "callbacks"
+scenario = "A valid primary does not exempt unnamed callbacks or unrelated contracts."
+given.files.'unit/src/outbound/tide/interface.rs' = '''
+trait TideOutboundPort { fn read(&self, sink: &mut impl Basin, input: &impl SourceOutboundPort); }
+trait Basin { fn push(&mut self); }
+trait StrayServicePort { fn stray(&self); }
+trait SourceOutboundPort { fn pull(&self); }
+'''
+then.findings = [
+  { path = "unit/src/outbound/tide/interface.rs", line = 2 },
+  { path = "unit/src/outbound/tide/interface.rs", line = 3 },
+  { path = "unit/src/outbound/tide/interface.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "neutral-names"
+scenario = "Count each behavior trait once, even inside a function, inside a module or in a data file. Pure data and test-only methods stay outside the check."
+given.files.'unit/src/types.rs' = '''
+trait Data: Copy { type Row; const WIDTH: usize; }
+trait Salt { fn inspect(&self); fn digest(&self); }
+mod inner { pub(crate) trait Quartz { fn weigh() -> u32 { 1 } } }
+fn run() { trait Local { fn visit(&self); } }
+trait ServicePort { fn apply(&self); }
+trait Record { #[cfg(test)] fn fixture(&self); }
+#[cfg(test)] mod tests { trait Mock { fn call(&self); } }
+#[cfg(any(test, feature = "fast"))] trait Live { fn run(&self); }
+'''
+then.findings = [
+  { path = "unit/src/types.rs", line = 2 },
+  { path = "unit/src/types.rs", line = 3 },
+  { path = "unit/src/types.rs", line = 4 },
+  { path = "unit/src/types.rs", line = 5 },
+  { path = "unit/src/types.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "shared-inbound"
+scenario = "A shared interface crate can publish an inbound entry point at its root. Nested concepts and callbacks keep internal roles."
+given.files.'sample/interface/src/stream/interface.rs' = '''
+trait StreamUseCase: FlushServicePort { fn open(&self, sink: &impl ReceiveUseCase); }
+trait FlushServicePort { fn flush(&self); }
+trait ReceiveUseCase { fn receive(&self); }
+'''
+given.files.'sample/interface/src/stream/concepts/decode/interface.rs' = 'trait DecodeUseCase { fn decode(&self); }'
+then.findings = [
+  { path = "sample/interface/src/stream/interface.rs", line = 3 },
+  { path = "sample/interface/src/stream/concepts/decode/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "bundles"
+scenario = "Direct behavior supertraits carry operations. Ordinary markers and associated types alone stay passive."
+given.files.'sample/src/types.rs' = '''
+trait Delta: crate::PushServicePort + Send {}
+trait BundleServicePort: PushServicePort {}
+trait Record: Clone + Sync { type Store: PushServicePort; }
+trait Plain<T: PushServicePort>: Copy {}
+use crate::SwapOutboundPort as Inner;
+trait Masked: Inner {}
+use std::marker::Send as FakeServicePort;
+trait Tag: FakeServicePort {}
+trait Hook: FnMut(u8) {}
+use std::ops::FnOnce as Once;
+trait SendOnce: Once(u8) {}
+trait ObserveServicePort: Fn(u8) {}
+'''
+then.findings = [
+  { path = "sample/src/types.rs", line = 1 },
+  { path = "sample/src/types.rs", line = 6 },
+  { path = "sample/src/types.rs", line = 9 },
+  { path = "sample/src/types.rs", line = 11 },
+]
+
+[[scenarios]]
+id = "self-constraints"
+scenario = "Moving a role or callback bound to a where clause preserves behavior. Restrictions on a different type remain data constraints."
+given.files.'demo/src/types.rs' = '''
+use crate::SupplyOutboundPort as Feed;
+trait Dune where Self: Feed {}
+trait Drift where Self: FnMut(u32) {}
+trait Sand<T> where T: Copy, Self: Send + crate::ShiftServicePort {}
+trait Heap<T> where T: Feed, Self: Copy {}
+trait Element where Self::Inner: Feed { type Inner; }
+trait ReceiveServicePort where Self: Feed {}
+#[cfg(all(not(miri), test))] trait Fixture where Self: Feed {}
+#[cfg(any(not(miri), test))] trait Live where Self: Feed {}
+trait Tide where ((Self)): Feed {}
+#[cfg(test)] use crate::ListenServicePort as Probe;
+trait Flag where Self: Probe {}
+#[cfg(not(test))] use core::marker::Sync as Probe;
+'''
+then.findings = [
+  { path = "demo/src/types.rs", line = 2 },
+  { path = "demo/src/types.rs", line = 3 },
+  { path = "demo/src/types.rs", line = 4 },
+  { path = "demo/src/types.rs", line = 9 },
+  { path = "demo/src/types.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "one-primary"
+scenario = "The part stem selects a single primary. Another unreferenced contract cannot claim its role. Referenced service handles remain valid."
+given.files.'demo/src/outbound/pine_needle/interface.rs' = '''
+trait PineNeedleOutboundPort { fn get(&self) -> impl CursorServicePort; }
+trait CursorServicePort { fn next(&mut self); }
+trait SpareOutboundPort { fn discard(&self); }
+'''
+given.files.'demo/src/inbound/use_cases/open_file/interface.rs' = 'trait SaveUseCase { fn save(&self); }'
+given.files.'demo/src/domain/collections/maps/interface.rs' = 'trait MapItem { fn map(&self); }'
+given.files.'demo/interface/src/pipes/interface.rs' = '''
+trait PipesUseCase { fn read(&self); }
+trait ExtraUseCase { fn run(&self); }
+'''
+then.findings = [
+  { path = "demo/src/outbound/pine_needle/interface.rs", line = 3 },
+  { path = "demo/src/inbound/use_cases/open_file/interface.rs", line = 1 },
+  { path = "demo/src/domain/collections/maps/interface.rs", line = 1 },
+  { path = "demo/interface/src/pipes/interface.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "inherited-operations"
+scenario = "Non-marker supertraits carry behavior even under neutral names. Bounds on another parameter or on ordinary value traits stay passive."
+given.files.'demo/src/interface.rs' = '''
+use std::io::Write as Output;
+use core::fmt::Debug as Inspect;
+trait Sink: std::io::Write {}
+trait Wrapped where Self: Output {}
+trait Neutral: Custom {}
+trait EmitServicePort: Output + Sync {}
+trait Data: Inspect + Copy + Eq + Send + Sync {}
+trait Tagged<T> where T: Output, Self: Clone {}
+'''
+then.findings = [
+  { path = "demo/src/interface.rs", line = 3 },
+  { path = "demo/src/interface.rs", line = 4 },
+  { path = "demo/src/interface.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "local-markers"
+scenario = "Local markers stay passive across modules and several levels. Declared operations and inherited external behavior survive the same paths."
+given.files.'demo/src/protocol/types.rs' = '''
+pub trait Tag {}
+pub trait Metadata: Tag { type Key; }
+pub trait WriteServicePort { fn write(&self); }
+pub trait ChannelServicePort: std::io::Write {}
+'''
+given.files.'demo/src/protocol/consumer.rs' = '''
+use super::types::Metadata as Data;
+use crate::protocol::types as defs;
+trait Record: Data {}
+trait Shape: Record + defs::Tag {}
+trait Sender: defs::ChannelServicePort {}
+trait Handler where Self: Sender {}
+trait Debug { fn inspect(&self); }
+trait More: Debug {}
+'''
+then.findings = [
+  { path = "demo/src/protocol/consumer.rs", line = 5 },
+  { path = "demo/src/protocol/consumer.rs", line = 6 },
+  { path = "demo/src/protocol/consumer.rs", line = 7 },
+  { path = "demo/src/protocol/consumer.rs", line = 8 },
+]

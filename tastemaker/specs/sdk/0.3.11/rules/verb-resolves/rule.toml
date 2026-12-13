@@ -1,0 +1,91 @@
+description = "Each SDK resource exposes the operation contract."
+why = "The handle comes from the crate factory. Only its trait and vocabulary cross the boundary."
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let files = project(from=listed-files, columns=["file"]);
+let verbs = capture(from=files, path="file", pattern="{*root}/src/resources/{resource}/{verb}/entry.rs", captures=["root", "resource", "verb"]);
+let methods = select file, name from "function";
+let implemented = select l.file as file, l.root as root, l.resource as resource, l.verb as verb from verbs as l join methods as r on l.file = r.file and l.verb = r.name;
+let uses = select id from "syntax-tree" where kind = "use" and text = "";
+let vis = select id from "syntax-tree" where kind = "visibility";
+let inner = select id from "syntax-tree" where kind = "visibility-inner";
+let scoped = select l.parent as id from "syntax-child" as l join inner as r on l.child = r.id;
+let unrestricted = antijoin(left=vis, right=scoped, left-on=["id"], right-on=["id"]);
+let visible-use = select l.parent as id from "syntax-child" as l join unrestricted as r on l.child = r.id;
+let exports = select l.id as id from uses as l join visible-use as r on l.id = r.id;
+let leaves = select occurrence as id, file, target from "static-import";
+let public = axis(from=exports, relation="syntax-child", direction=descendant, domain=leaves);
+let visible = select l.file as file, l.target as target from leaves as l join public as r on l.id = r.related;
+let resources = capture(from=visible, path="file", pattern="{*root}/src/resources/{resource}.rs", captures=["root", "resource"]);
+let contracts = capture(from=resources, path="target", pattern="{verb}::interface::{port}", captures=["verb", "port"]);
+let traits = select file, name from "defines" where kind = "trait" and ends_with(name, "EntryServicePort");
+let owned = capture(from=traits, path="file", pattern="{*root}/src/resources/{resource}/{verb}/interface.rs", captures=["root", "resource", "verb"]);
+let exported = select l.root as root, l.resource as resource, l.verb as verb from owned as l join contracts as r on l.root = r.root and l.resource = r.resource and l.verb = r.verb and l.name = r.port;
+let ok-all = select l.file as file from implemented as l join exported as r on l.root = r.root and l.resource = r.resource and l.verb = r.verb;
+let unresolved = antijoin(left=verbs, right=ok-all, left-on=["file"], right-on=["file"]);
+let found = project(from=unresolved, columns=["file"]);
+emit found subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "The operation needs a matching method and a public resource export of its entry contract."
+help = "Implement the verb in entry.rs and export its trait with pub use <verb>::interface::<Verb>EntryServicePort."
+
+[given]
+include = ["**/*.rs"]
+files.'demo/src/resources/query.rs' = 'pub use run::interface::RunEntryServicePort;'
+files.'demo/src/resources/query/run/interface.rs' = 'pub trait RunEntryServicePort { fn run(&self); }'
+files.'demo/src/resources/query/run/entry.rs' = 'impl RunEntryServicePort for RunEntry { fn run(&self) {} }'
+
+[[scenarios]]
+id = "contract"
+scenario = "An exported contract with an operation implementation resolves."
+
+[[scenarios]]
+id = "private"
+scenario = "A private import cannot expose the trait."
+given.files.'demo/src/resources/query.rs' = 'use run::interface::RunEntryServicePort;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "missing"
+scenario = "A directory alone cannot expose its operation."
+given.files.'demo/src/resources/query.rs' = 'pub mod run;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "other"
+scenario = "A second entry cannot borrow this export."
+given.files.'demo/src/resources/query.rs' = 'pub use list::interface::RunEntryServicePort;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "wrong-method"
+scenario = "The method name must still match the verb."
+given.files.'demo/src/resources/query/run/entry.rs' = 'impl Runner { pub fn walk(&self) {} }'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "verb-function"
+scenario = "A standalone function cannot replace the contract."
+given.files.'demo/src/resources/query.rs' = 'pub use run::entry::run;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "composed-handle"
+scenario = "A concrete handle cannot replace the contract."
+given.files.'demo/src/resources/query.rs' = 'pub use run::types::Runner;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "sub-resource"
+scenario = "Re-exporting through a child cannot replace the contract."
+given.files.'demo/src/resources/query.rs' = 'pub use run::entry::off;'
+then.findings = [{ path = "demo/src/resources/query/run/entry.rs" }]
+
+[[scenarios]]
+id = "crate-only"
+scenario = "A crate-local export does not expose the contract to consumers."
+given.files.'demo/src/resources/query.rs' = 'pub(crate) use run::interface::RunEntryServicePort;'
+then.findings = [{ path = 'demo/src/resources/query/run/entry.rs' }]

@@ -1,0 +1,89 @@
+description = "One use case's module file: its public contract, private implementation and test under #[cfg(test)]."
+why = "Callers name the public interface and its data and errors. Only this crate names the implementation. The module links the contract files when scaffolding a local use case."
+content = '''
+//! The `{{ domain }}` domain's `{{ use_case }}` use case.
+{% if (scaffold | default(false)) or present["interface"] | default(false) %}
+pub mod interface;
+{%- endif %}
+pub(crate) mod factory;
+mod use_case;
+{%- if (scaffold | default(false)) or present["types"] | default(false) %}
+pub mod types;
+{%- endif %}
+{%- if (scaffold | default(false)) or present["errors"] | default(false) %}
+pub mod errors;
+{%- endif %}
+{%- if (scaffold | default(false)) or present["use-case-fixtures"] | default(false) %}
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+{%- endif %}
+
+#[cfg(test)]
+mod use_case_test;
+'''
+
+[params]
+domain = { type = "identifier", from = "directory-name", description = "The core, its crate directory's name." }
+use-case = { type = "identifier", description = "The use case, captured from its path." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'src/inbound/use_cases/greet.rs'
+given.params = { domain = 'greeting', use-case = 'greet' }
+given.files.'src/inbound/use_cases/greet.rs' = '''
+//! The `greeting` domain's `greet` use case.
+
+pub mod interface;
+pub(crate) mod factory;
+mod use_case;
+
+#[cfg(test)]
+mod use_case_test;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.file = 'src/inbound/use_cases/greet.rs'
+given.params = { domain = 'greeting', use-case = 'greet' }
+given.files.'src/inbound/use_cases/greet.rs' = '''
+//! The `greeting` domain's `greet` use case.
+
+pub mod interface;
+pub(crate) mod factory;
+mod use_case;
+
+#[cfg(test)]
+mod use_case_test;
+
+pub mod errors;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/inbound/use_cases/greet.rs'
+given.params = { domain = 'greeting', use-case = 'greet' }
+then.findings = [
+  { rule = 'use-case-module#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'test-not-cfg-test'
+scenario = "The use case's test is compiled outside tests."
+given.file = 'src/inbound/use_cases/greet.rs'
+given.params = { domain = 'greeting', use-case = 'greet' }
+given.files.'src/inbound/use_cases/greet.rs' = '''
+//! The `greeting` domain's `greet` use case.
+
+pub mod interface;
+pub(crate) mod factory;
+mod use_case;
+
+mod use_case_test;
+'''
+then.findings = [
+  { rule = 'use-case-module#template', path = 'src/inbound/use_cases/greet.rs' },
+]

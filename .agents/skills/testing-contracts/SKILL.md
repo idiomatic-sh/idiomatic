@@ -5,6 +5,8 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 
 # Testing contracts
 
+Write the test strategy in the owning Tastemaker spec when defining a role. Give every implementation its own unit cases and run the same behavioral contract on every implementation. Require each executable role’s replay and measurements from that same placement. Prove a new sibling inherits the checks without editing a list. Record what TM checks structurally and which local and CI tools execute the proof.
+
 | Test | What to check |
 |---|---|
 | Unit | Reduce each defect to a case at its owner. Verify it fails before the fix and passes afterward. |
@@ -16,7 +18,7 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 
 **Substitutability.** Each port’s `fixtures/contract.rs` exercises every method on every implementation, including generated ones. Use real nonempty inputs, ordering, errors, security, containment and high-water shrink cases. Never branch by adapter to skip assertions. Share the production request constructor. Forbid test-only shortcuts like `needs = &[]` or `Unwanted`.
 
-**Wiring.** Select a distinctive recorder once in the fixture. Verify a real run reaches nested components and disconnecting a child fails. Keep behavior, wiring and timing assertions separate.
+**Wiring.** [Prove a swap](../interface-ownership/SKILL.md#prove-a-swap) at the promised scope. Run two implementations through the same constructor from a separate caller crate for public DI. Repeat at the component boundary for private DI. Inject a distinctive recorder and verify the expected children ran. Disconnecting a child or substituting a default must fail. Keep behavior, wiring and timing assertions separate.
 
 **Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `python3 ci/scripts/checks/replay_audit.py` to verify every capture rejects a wrong answer. Preserve counts where possible.
 

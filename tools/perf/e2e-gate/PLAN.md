@@ -4,6 +4,22 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Ownership of tests and profiling
+
+| Area | Evidence | Remaining work |
+|---|---|---|
+| Published | [Skills](https://github.com/idiomatic-sh/idiomatic/commit/dce5836c55ba41d3a8ef979336a56544f6c9751f) and [updated assets](https://github.com/idiomatic-sh/idiomatic/tree/a8c4d8324601ac2c76f77aa2593a653b7c84d9c7/projects/ryo/tastemaker/specs) on the development checkpoint | Keep stack PRs unmerged and track their CI results separately. |
+| Local checks | TM 0.1.4 validated 373 versions in Ryo, 313 at the root and 340 in each sibling. Asymptote 0.2.4 passed repository checks and boundary unit tests. | Repeat with hosted TM 0.1.6. Fix the 62 operators rustdoc errors before counting signature violations. |
+| [Same-source scan](specs/inventory.md) | The #808 crate tree produced 12,749 findings before and 12,819 after. The unit rule flagged 39 placements. Both consumer configurations found 3,458 contract violations each. | All findings remain open. Recheck before migration. No production Rust code changed. |
+| [Scaffold](specs/README.md) | New roles inherit unit coverage, independent replays and expected comparisons. Deleting a command test failed both placement and ownership checks. An unfilled replay reported all 15 slots. The [registry](specs/cli.md#ryo-provider-registration) passed a two-provider substitution proof. | Reconcile discovery with executed tests, replay comparisons, production points and resource measurements. Extend shared behavioral tests to every interface and allocation checks beyond the six engine suites. |
+| Releases | [Ryo 0.2.1](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.1) installed after digest checks. [TM 0.1.6](https://github.com/idiomatic-sh/idiomatic/pull/814) merged after CI and Opus review. | Verify the [release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49175588073) and install the hosted binary. |
+
+The first 67 additions were 39 missing service tests, nine missing provider calls and 19 CLI or SDK test, module and generator findings. The review also exposed checks for the generated registry, the linked walk and the baseline and replacement cases. Restricting discovery to manifests and library roots cleared 5,545 inconclusive results from reading malformed parser fixtures. A native scenario guards this case.
+
+The [replay harness](../../../ci/scripts/checks/component_replays.py) read 356 manifests across all 24 crates. Its inventory found 920 component selectors and 61 workflow selectors, covering 1,791 operation and capture pairs. All 772 distinct source paths exist. These are declarations. Execution and wrong-answer coverage must be reported separately.
+
+Opus found that the unit and replay lists could drift, trivial tests could count as evidence and the generator could discard errors. One shared role selection now drives both checks. Native scenarios reject constant-only assertions, missing or identical composition cases, ignored generation failures and empty registry tests. Opus rechecked the two subsequent fixes for disabled tests and fixed-size registry assertions. These structural checks follow names and syntax. Shadowing can mislead them and they cannot establish runtime behavior or prove the origin of a reference answer.
+
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
 **Clear all workspace Tastemaker findings before resuming profiling.** Record the integrated revision and a successful full `tm --root projects/ryo --json check` with zero findings. Keep tests and replays active. After the gate passes, verify whole-program profiling, output equivalence and observer overhead before performance trials.
