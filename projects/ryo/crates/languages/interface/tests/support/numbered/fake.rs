@@ -262,7 +262,7 @@ impl ryo_language::NumberedConsumer for LayerObservation {
 }
 
 impl<I: Instruments> WalkUseCase for BatchWalk<I> {
-    type Scratch = ();
+    type Scratch = crate::suites::walk::BatchScratch;
 
     const KIND_COUNT: Count =
         ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
@@ -310,7 +310,9 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
-        ryo_language::WalkScratch::reset_after_file(scratch);
+        if scratch.active.replace(()).is_some() {
+            return Err(WalkError::Library);
+        }
         let Some(record) = self.files.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };

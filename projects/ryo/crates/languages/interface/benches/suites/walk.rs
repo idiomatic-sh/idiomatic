@@ -25,6 +25,21 @@ use ryo_language::{
     HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
 };
 
+/// Wrap the stateless provider scratch so a missing reader reset fails on reuse.
+#[derive(Default)]
+pub(crate) struct BatchScratch {
+    /// Present until the production reader returns this file's scratch.
+    pub(crate) active: Option<()>,
+}
+
+impl ryo_language::WalkScratch for BatchScratch {
+    fn reset_after_file(&mut self) {
+        if let Some(mut scratch) = self.active.take() {
+            scratch.reset_after_file();
+        }
+    }
+}
+
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
     let cols: Vec<ryo_table::ShapeColumn> = ryo_language::CatalogService
