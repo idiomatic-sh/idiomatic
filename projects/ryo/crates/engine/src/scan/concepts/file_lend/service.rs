@@ -257,15 +257,17 @@ where
             FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
         };
         let notes = effective_notes::<_, _, I>(&file, core.shared.state().bindings);
-        let words = word_request(demand.needs_words);
         let request = WalkRequest {
             path: file.path,
             file: file.file,
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let mut loan = VisitTree {
+        let mut loan = VisitBuffers {
             tree: core.visit_tree.take(),
+            symbols: None,
+            table: &self.symbols,
+            source_len: Count::from(source_bytes.len()),
             scratch,
         };
         let (Some(tree), Some(active)) = (loan.tree.as_mut(), loan.scratch.core_mut()) else {
@@ -276,7 +278,9 @@ where
             };
         };
 
-        let mut symbols = std::mem::take(&mut active.visit_symbols);
+        let symbols = loan
+            .symbols
+            .insert(std::mem::take(&mut active.visit_symbols));
         let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
             instruments: &self.instruments,
@@ -294,10 +298,10 @@ where
                 request,
                 naming: file.naming,
                 notes,
-                words,
+                words: word_request(demand.needs_words),
             },
             tree,
-            &mut symbols,
+            symbols,
             &mut consumer,
         );
         let delivered = usize::from(consumer.delivered);
@@ -305,7 +309,6 @@ where
 
         let clear_start = self.instruments.enter(ScanPoint::ScanClear.into());
         drop(loan);
-        self.return_symbols(scratch, symbols, Count::from(source_bytes.len()));
         self.instruments.leave(clear_start, &[]);
         self.instruments.leave(read_start, &[]);
 
@@ -338,29 +341,6 @@ where
             },
         }
     }
-
-    /// Clears and returns the symbol buffer to `scratch`, shrinking oversized
-    /// allocations immediately after large files.
-    fn return_symbols<S, H>(
-        &self,
-        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
-        mut symbols: Symbols,
-        source_len: Count,
-    ) where
-        S: Tables,
-    {
-        self.symbols.clear_symbols(&mut symbols);
-        let retained_symbols =
-            if usize::from(source_len) > crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES {
-                drop(symbols);
-                Symbols::default()
-            } else {
-                symbols
-            };
-        if let Some(core_back) = scratch.core_mut() {
-            core_back.visit_symbols = retained_symbols;
-        }
-    }
 }
 
 /// Request grammar fields only for files with an active field projection.
@@ -371,19 +351,33 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
     }
 }
 
-/// Returns the reader's reusable tree on every exit, including unwinding.
-struct VisitTree<'a, 's, S: Tables, L, H, I> {
+/// Returns the reader's reusable buffers on every exit, including unwinding.
+struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable> {
     /// Tree borrowed by the reader until the visit ends.
     tree: Option<ryo_tree::FileTree<I>>,
+    /// Taken only after confirming that this worker has a tree to lend.
+    symbols: Option<Symbols>,
+    /// The worker's symbol table operations.
+    table: &'a Sym,
+    /// Release oversized arenas even if the reader aborts the visit.
+    source_len: Count,
     /// The scratch state used by the file consumer.
     scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
 }
-impl<S: Tables, L, H, I> Drop for VisitTree<'_, '_, S, L, H, I> {
+impl<S: Tables, L, H, I, Sym: SymbolTable> Drop for VisitBuffers<'_, '_, S, L, H, I, Sym> {
     fn drop(&mut self) {
         if let Some(core) = self.scratch.core_mut() {
             core.visit_tree = self.tree.take();
             if let Some(tree) = &mut core.visit_tree {
                 ryo_tree::tree_write::service::clear(tree);
+            }
+            if let Some(mut symbols) = self.symbols.take() {
+                self.table.clear_symbols(&mut symbols);
+                if usize::from(self.source_len)
+                    <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
+                {
+                    core.visit_symbols = symbols;
+                }
             }
         }
     }

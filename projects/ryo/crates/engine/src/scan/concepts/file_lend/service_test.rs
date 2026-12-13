@@ -411,6 +411,49 @@ fn missing_tree_preserves_worker_symbols() {
 }
 
 #[test]
+fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
+    use ryo_language::{SymbolTable as _, SymbolText};
+    use ryo_table::NameText;
+
+    with_visit(|file, scratch, _bindings| {
+        let service = make_test_lend_svc();
+        let mut findings = FileAnswers::default();
+        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let empty = ryo_language::ByteSlice::from(&b""[..]);
+        let table = SymbolTableService;
+        let address = |symbols: &Symbols, symbol| match table.text_of(symbols, empty, symbol) {
+            SymbolText::Text(text) => Some(<&str>::from(text).as_ptr()),
+            SymbolText::NoBytes | SymbolText::NotUtf8 => None,
+        };
+
+        // A short spelling on retry must fit the worker's existing derived-byte allocation.
+        let symbols = &mut scratch.core_mut().expect("worker core").visit_symbols;
+        let spelling = "retained".repeat(64);
+        let first = table.intern_derived(symbols, empty, NameText::from(spelling.as_str()));
+        let retained = address(symbols, first).expect("stored spelling");
+        let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            visit_test_reader(
+                &service,
+                file,
+                scratch,
+                &mut findings,
+                &mut sink,
+                &mut TestReader::Abort,
+            )
+        }));
+        let _payload = aborted.expect_err("reader unwinds during the visit");
+
+        let returned = &mut scratch
+            .core_mut()
+            .expect("returned worker core")
+            .visit_symbols;
+        assert_eq!(table.text_of(returned, empty, first), SymbolText::NoBytes);
+        let next = table.intern_derived(returned, empty, NameText::from("next"));
+        assert_eq!(address(returned, next), Some(retained));
+    });
+}
+
+#[test]
 fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     with_visit(|file, scratch, bindings| {
         assert_eq!(
