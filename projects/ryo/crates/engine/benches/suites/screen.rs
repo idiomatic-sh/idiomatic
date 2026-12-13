@@ -286,7 +286,7 @@ where
     let fn_shape = store.prepare(&relation_shape(Relation::Function));
     let link_shape = store.prepare(&relation_shape(Relation::TokenLink));
     let count = u32::try_from(raw.len())
-        .map_err(|_| ReplayError::new("screen fixture contains too many files"))?;
+        .map_err(|_overflow| ReplayError::new("screen fixture contains too many files"))?;
     let walk = ScanWalk(std::sync::Arc::new((0..count).zip(raw).collect()), Off);
     let sources = ryo_language::WalkFiles::new(&walk, &Off);
     let empty_table = fill_token_links(
