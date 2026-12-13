@@ -4,14 +4,12 @@
 
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{WalkFile, WalkNotes, WalkPorts};
-use crate::domain::fact_extraction::interface::ExtractNote as _;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::mention::constants::MENTION;
-use crate::domain::mention::interface::Mention as _;
 use crate::domain::relations::collections::relations::{
     annotates::item::AnnotatesItem, assigns::item::AssignsItem,
     attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
@@ -77,15 +75,18 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I> Fillers for RustWalk<WalkPorts<S, N, I>>
+impl<S, N, I, F, H, M> Fillers for RustWalk<WalkPorts<S, N, I, F, H, M>>
 where
+    F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
+    H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
+    M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkNotes<N, I>, I>
+        = WalkFile<'f, WalkNotes<N, F>, I, H, M>
     where
         Self: 'f;
 

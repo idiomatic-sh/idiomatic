@@ -5,14 +5,6 @@ use ryo_language::{Flag, Position, Tree};
 
 /// Operations extracting module notes and `#[path = ...]` specifiers from a syntax tree.
 pub(crate) trait FactExtraction {
-    /// Project-note extraction bound to the provider's instruments.
-    type Extractor<I: ryo_language::Instruments>: ExtractNote;
-
-    /// Bind a project-note extractor when linking this provider.
-    fn extractor<I>(&self, instruments: I) -> Self::Extractor<I>
-    where
-        I: ryo_language::Instruments;
-
     /// Reports whether the string literal at `at` is a `#[path = "..."]` module import specifier.
     fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag;
 }

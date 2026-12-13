@@ -4,8 +4,6 @@
 //! file to the caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::fact_extraction::interface::FactExtraction;
-use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::interface::{ClassifyFields as _, Fields as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::fields::types::{FieldClassifier, TokenBitWord};
@@ -115,7 +113,7 @@ impl WalkScratch for RustScratch {
 /// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
 /// buffers and the injected notes codec.
 #[derive(Debug)]
-pub(crate) struct WalkFile<'f, N, I> {
+pub(crate) struct WalkFile<'f, N, I, H, M> {
     /// The worker's kit follows the file into deferred expansion hydration.
     pub(crate) instruments: &'f I,
     /// Finished syntax tree written during the walk.
@@ -127,9 +125,9 @@ pub(crate) struct WalkFile<'f, N, I> {
     /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
     pub(crate) elements_ready: Flag,
     /// Domain view over the walked file's elements, symbols, and reusable indexes.
-    pub(crate) view: RustFile<'f, crate::domain::rust_shapes::service::RustShapesService<I>>,
+    pub(crate) view: RustFile<'f, H>,
     /// Named token-tree reader lent by the walk.
-    pub(crate) mentions: &'f crate::domain::mention::service::MentionService<I>,
+    pub(crate) mentions: &'f M,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
 }
@@ -304,7 +302,7 @@ fn hydrate_segment(
     }
 }
 
-impl<N, I> WalkFile<'_, N, I>
+impl<N, I, H, M> WalkFile<'_, N, I, H, M>
 where
     I: Instruments,
 {
@@ -380,26 +378,23 @@ where
 
 /// Collaborators lent together when the visitor requests project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkNotes<N, F> {
     /// Extract file facts using the linked provider's instruments.
-    pub(crate) facts: <FactExtractionService as FactExtraction>::Extractor<I>,
+    pub(crate) facts: F,
     /// Encode the extracted facts.
     pub(crate) codec: N,
 }
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I>
+pub(crate) struct WalkPorts<S, N, I, F, H, M>
 where
     I: Instruments,
 {
     /// Reads named mentions from macro token trees.
-    pub(crate) mentions: crate::domain::mention::service::MentionService<I>,
+    pub(crate) mentions: M,
     /// Prepares the structural index on demand.
-    pub(crate) shapes: crate::domain::rust_shapes::service::RustShapesService<I>,
+    pub(crate) shapes: H,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: FieldClassifier<I>,
     /// Native file recognition, bound at provider construction.
@@ -407,13 +402,16 @@ where
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Per-file project note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
 
-impl<S, N, I> WalkUseCase for RustWalk<WalkPorts<S, N, I>>
+impl<S, N, I, F, H, M> WalkUseCase for RustWalk<WalkPorts<S, N, I, F, H, M>>
 where
+    F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
+    H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
+    M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
     S: SyntaxPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,

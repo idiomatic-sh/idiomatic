@@ -1,8 +1,6 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -57,21 +55,19 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, I>>
+) -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, I>>
 where
     I: Instruments,
 {
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: crate::domain::mention::service::MentionService::new(instruments.clone()),
-            shapes: crate::domain::rust_shapes::service::RustShapesService::new(
-                instruments.clone(),
-            ),
+            mentions: crate::mentions(instruments.clone()),
+            shapes: crate::rust_shapes(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: FailingSyntax,
             notes: WalkNotes {
-                facts: FactExtractionService.extractor(instruments.clone()),
+                facts: crate::note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -94,16 +90,17 @@ impl SyntaxPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
+pub(crate) fn failing_walk()
+-> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(QuietKit),
-            mentions: crate::domain::mention::service::MentionService::new(QuietKit),
-            shapes: crate::domain::rust_shapes::service::RustShapesService::new(QuietKit),
+            mentions: crate::mentions(QuietKit),
+            shapes: crate::rust_shapes(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             syntax: FailingSyntax,
             notes: WalkNotes {
-                facts: FactExtractionService.extractor(QuietKit),
+                facts: crate::note_extractor(QuietKit),
                 codec: postcard(QuietKit),
             },
             instruments: QuietKit,

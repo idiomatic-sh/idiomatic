@@ -1,7 +1,6 @@
 //! Unit tests for the `fact_extraction` domain service.
 
-use super::interface::{ExtractNote as _, FactExtraction as _};
-use super::service::FactExtractionService;
+use super::interface::ExtractNote as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, FileId, Tree};
@@ -46,9 +45,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let note = FactExtractionService
-                .extractor(crate::fixtures::contract::QuietKit)
-                .note_of(&tree);
+            let note = crate::note_extractor(crate::fixtures::contract::QuietKit).note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
             Box::leak(format!("{cleanliness},{}", note.declared.len()).into_boxed_str())
         }

@@ -10,8 +10,6 @@ mod types;
 pub use types::RustPoint;
 
 use crate::domain::conditions::service::ConditionsService;
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
@@ -44,6 +42,70 @@ use ryo_language::ProjectContextService;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
+
+/// Walk collaborators selected by the Rust provider.
+type RustWalkPorts<S, N, I> =
+    WalkPorts<S, N, I, RustExtractor<I>, RustShapeReader<I>, RustMentions<I>>;
+/// Macro mention readers for one worker.
+type RustMentions<I> = domain::mention::service::MentionService<
+    I,
+    domain::file_view::service::FileViewService,
+    ryo_language::ElementReadsService,
+    ryo_language::CellsService,
+    domain::scopes::service::ScopesService,
+>;
+/// Structural shape readers for one worker.
+type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
+    I,
+    ryo_language::ElementReadsService,
+    ryo_language::DecodedService,
+    ryo_language::SymbolTableService,
+    ryo_language::ShapesService,
+>;
+/// Note readers for one worker.
+type RustExtractor<I> = domain::fact_extraction::types::NoteExtractor<
+    I,
+    ryo_language::ElementReadsService,
+    ryo_language::DecodedService,
+>;
+
+/// Bind the mention traversal to its file and element readers.
+fn mentions<I>(kit: I) -> RustMentions<I>
+where
+    I: Instruments,
+{
+    RustMentions::new(
+        domain::file_view::service::FileViewService,
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        domain::scopes::service::ScopesService,
+        kit,
+    )
+}
+/// Bind shape preparation and symbol decoding for this worker.
+fn rust_shapes<I>(kit: I) -> RustShapeReader<I>
+where
+    I: Instruments,
+{
+    RustShapeReader::new(
+        ryo_language::ElementReadsService,
+        ryo_language::DecodedService,
+        ryo_language::SymbolTableService,
+        ryo_language::ShapesService,
+        kit,
+    )
+}
+/// Read module notes with the selected syntax and text readers.
+fn note_extractor<I>(kit: I) -> RustExtractor<I>
+where
+    I: Instruments,
+{
+    RustExtractor::new(
+        ryo_language::ElementReadsService,
+        ryo_language::DecodedService,
+        kit,
+    )
+}
 
 /// Manifest dependency resolution selected by the Rust provider.
 type CargoDeclarations =
@@ -241,19 +303,19 @@ where
 }
 
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
 where
     I: Instruments,
 {
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: domain::mention::service::MentionService::new(instruments.clone()),
-            shapes: domain::rust_shapes::service::RustShapesService::new(instruments.clone()),
+            mentions: mentions(instruments.clone()),
+            shapes: rust_shapes(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
-                facts: FactExtractionService.extractor(instruments.clone()),
+                facts: note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,

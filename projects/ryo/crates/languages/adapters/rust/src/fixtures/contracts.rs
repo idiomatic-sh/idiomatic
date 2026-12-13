@@ -1,8 +1,6 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
 use crate::domain::conditions::service::ConditionsService;
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::service::LinksService;
@@ -160,7 +158,7 @@ where
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+pub(crate) fn walk() -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
     walk_with(QuietKit)
 }
 
@@ -168,21 +166,19 @@ pub(crate) fn walk() -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, Quie
 #[must_use = "builds the Rust walk with the caller's instruments"]
 pub(crate) fn walk_with<I>(
     instruments: I,
-) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+) -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
 where
     I: Instruments,
 {
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: crate::domain::mention::service::MentionService::new(instruments.clone()),
-            shapes: crate::domain::rust_shapes::service::RustShapesService::new(
-                instruments.clone(),
-            ),
+            mentions: crate::mentions(instruments.clone()),
+            shapes: crate::rust_shapes(instruments.clone()),
             language: crate::domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
-                facts: FactExtractionService.extractor(instruments.clone()),
+                facts: crate::note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
