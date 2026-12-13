@@ -148,7 +148,7 @@ where
     }
 }
 
-impl VisitContext {
+impl<I: Instruments> VisitContext<I> {
     /// Borrows this visit context as a zero-clone [`ProjectRequest`] paired with `observed`.
     pub(crate) fn request<'a>(&'a self, observed: &'a ObservedEntries) -> ProjectRequest<'a> {
         ProjectRequest {
@@ -189,9 +189,9 @@ where
     /// Returns [`FileRefusal::Project`] on missing inventory path, receipt mismatch, or engine error.
     pub(crate) fn read_visit_tables<O, W>(
         &self,
-        visit: &VisitContext,
+        visit: &VisitContext<I>,
         req: &VisitReadRequest<'_, O>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         fills: &mut [W],
         result: &mut ProjectFileRead,
     ) -> Result<Count, FileRefusal>
@@ -298,7 +298,7 @@ fn fill_empty_visits<W>(
 
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
-pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P> {
+pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Shared table store factory.
@@ -315,10 +315,12 @@ pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P> {
     projector: P,
     /// Measuring adapter.
     instruments: I,
+    /// Creates worker dictionaries from frozen words.
+    dictionaries: D,
 }
 
-impl<L, F, Cat, Desc, Sym, I, P> fmt::Debug
-    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P>
+impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulationService))
@@ -326,14 +328,15 @@ impl<L, F, Cat, Desc, Sym, I, P> fmt::Debug
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I, P> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P>
+impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
-    L: LanguagePort,
+    L: LanguagePort<Instruments = I>,
     F: StoreFactory,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments + Clone,
 {
     /// Constructs a per-file project population service owning its collaborators.
@@ -345,6 +348,7 @@ where
         symbols: Arc<Sym>,
         projector: P,
         instruments: I,
+        dictionaries: D,
     ) -> Self {
         let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
         Self {
@@ -356,6 +360,7 @@ where
             description,
             projector,
             instruments,
+            dictionaries,
         }
     }
 
@@ -403,7 +408,7 @@ where
         &self,
         inputs: &ProjectInputs<'_, O>,
         in_visit: &[Relation],
-    ) -> Option<VisitContext> {
+    ) -> Option<VisitContext<I>> {
         if self.supports_in_visit(inputs.inventory, in_visit) == Presence::Absent {
             return None;
         }
@@ -572,7 +577,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         kept: &[Relation],
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Option<Vec<RelationFileSlice<S::Packed>>>
     where
         S: Tables,
@@ -642,7 +647,7 @@ where
         store: &mut S,
         inputs: &ProjectInputs<'_, O>,
         rels: &[Relation],
-        build: &mut PopulationBuild<S::Packed>,
+        build: &mut PopulationBuild<S::Packed, I>,
     ) -> ProjectReach
     where
         S: Tables,
@@ -706,15 +711,16 @@ where
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I, P> BuildPopulation
-    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P>
+impl<L, F, Cat, Desc, Sym, I, P, D> BuildPopulation
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
 where
-    L: LanguagePort,
+    L: LanguagePort<Instruments = I>,
     F: StoreFactory,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
     P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments + Clone,
 {
     type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P>;
@@ -755,7 +761,7 @@ where
 
         let mut store = self.stores.worker(WorkerShare(Count::from(1_usize)));
         let mut build = PopulationBuild {
-            words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+            words: self.dictionaries.layer(&FrozenDictionary::default()),
             parts: FxHashMap::default(),
             visit_relations: Vec::new(),
         };
@@ -853,12 +859,12 @@ where
         }
     }
 
-    fn witness<W>(
+    fn witness<W, Kit: Instruments>(
         &self,
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<Kit>,
         output: &mut W,
     ) -> WitnessAvailability
     where
@@ -876,9 +882,9 @@ where
         WitnessAvailability::Known
     }
 
-    fn file_tables<O, W>(
+    fn file_tables<O, W, Kit: Instruments>(
         &self,
-        request: FileTablesRequest<'_, O, W>,
+        request: FileTablesRequest<'_, O, W, Kit>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,

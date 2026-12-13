@@ -695,7 +695,10 @@ pub(crate) fn clear_local(bank: &mut super::types::AnswerBank) {
 }
 
 /// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
-fn sync_base(bank: &mut super::types::AnswerBank, dictionary: &ryo_symbols::Dictionary) {
+fn sync_base(
+    bank: &mut super::types::AnswerBank,
+    dictionary: &ryo_symbols::Dictionary<impl Instruments>,
+) {
     let current = ryo_symbols::intern::service::base(dictionary);
     if bank.base.as_ref().is_some_and(|prev| {
         ryo_symbols::lookup::service::same(prev, current) == ryo_symbols::BodyMatch::Shared

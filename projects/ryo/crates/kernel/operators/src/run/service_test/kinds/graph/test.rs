@@ -7,6 +7,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 const ORIGIN: &str =
@@ -174,7 +175,7 @@ fn refuses() {
     );
 }
 fn two_walks() -> Result<Vec<u64>, OperatorFault> {
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let [string, integer] =
         ["string", "integer"].map(|word| u64::from(u32::from(dict.intern(word.as_bytes().into()))));
     let shape = schema();

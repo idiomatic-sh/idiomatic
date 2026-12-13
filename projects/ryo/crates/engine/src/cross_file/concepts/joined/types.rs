@@ -105,12 +105,12 @@ pub(crate) enum InventoryPresence {
 }
 
 /// Coordinator-joined handovers in deterministic file order with renumbered packed blocks.
-pub(crate) struct JoinedHandovers<S>
+pub(crate) struct JoinedHandovers<S, I>
 where
     S: Tables,
 {
     /// Unified coordinator dictionary after deterministic file-order renumbering.
-    pub words: Dictionary,
+    pub words: Dictionary<I>,
     /// Unified repository paths indexed by coordinator file ordinal.
     pub paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
@@ -147,7 +147,7 @@ pub(crate) struct PhaseRender;
 
 /// Cross-file operator inputs implementing `ryo_operators::PlanInputs<S>` with
 /// `RunPhase::AfterLastFile` and an empty syntax tree.
-pub(crate) struct PhaseInputs<'a, S>
+pub(crate) struct PhaseInputs<'a, S, I>
 where
     S: Tables,
 {
@@ -160,13 +160,13 @@ where
     /// Joined carried frontier populations keyed by crossing ordinal (`InputNumber`).
     pub frontiers: &'a FxHashMap<InputNumber, S::Table>,
     /// Empty syntax tree (no file is open during the cross-file phase).
-    pub empty_tree: &'a FileTree,
+    pub empty_tree: &'a FileTree<I>,
 }
 
 /// Cross-file resources implementing `ryo_operators::Resources`.
-pub(crate) struct PhaseResources<'a> {
+pub(crate) struct PhaseResources<'a, I> {
     /// Mutable worker dictionary for symbol lookups and interning.
-    pub symbols: &'a mut Dictionary,
+    pub symbols: &'a mut Dictionary<I>,
     /// Shared coordinator base paths indexed by joined file ordinal `0..base_paths.len()`.
     pub base_paths: &'a [FilePath],
     /// Shard-local overlay paths appended past `base_paths.len()`.

@@ -2,6 +2,7 @@
 use super::service::{CompareService, holds};
 use crate::{Compare as _, Function, OperatorFault, PredicateOutcome};
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 #[test]
 fn text_maker_refused_as_a_test() {
     let compare = CompareService::new(Off);
@@ -167,7 +168,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     use crate::prepare::interface::Prepare as _;
     use crate::prepare::service::{input, logical_program, node};
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
-    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    use ryo_symbols::FrozenDictionary;
     use ryo_table::{CellKind, Shape, ShapeColumn};
     use std::sync::{
         Arc,
@@ -258,7 +259,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             },
         );
     }
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("prepare with duplicate patterns succeeds");
@@ -291,7 +292,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
     use crate::operator_catalog::concepts::arguments::types::{
         CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     };
-    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+    use ryo_symbols::FrozenDictionary;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let set = build_symbol_set(&[0.into(), 63.into(), 64.into(), 1000.into(), u64::MAX.into()]);
@@ -348,7 +349,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         count: CountMark::Unmarked,
     };
     let compare = CompareService::new(Off);
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(kit.clone());
     let mut binder = begin_select(&args);
@@ -386,12 +387,13 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
 }
 
 struct DynamicTestWords {
-    dict: ryo_symbols::Dictionary,
+    dict: ryo_symbols::Dictionary<Off>,
     path: Vec<u8>,
 }
 
 impl super::concepts::binding::interface::ScalarWords for DynamicTestWords {
-    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+    type Instruments = Off;
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary<Self::Instruments> {
         &mut self.dict
     }
     fn path(&self, _file: ryo_table::CellWord) -> ryo_symbols::TextBytes<'_> {
@@ -404,17 +406,17 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     use super::schema::ScalarCell;
     use super::service::{clear_local, verdict};
     use super::types::{AnswerBank, PredicateOutcome};
-    use ryo_symbols::intern::service::{clear, freeze, layer};
+    use ryo_symbols::intern::service::{clear, freeze};
     use ryo_symbols::{FrozenDictionary, Intern as _};
     use ryo_table::{CellKind, CellWord};
 
     let compare = CompareService::new(Off);
-    let mut base_builder = layer(&FrozenDictionary::default());
+    let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let base_glob = base_builder.intern(b"crates/**/*.rs".as_slice().into());
     let frozen = freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dict: layer(&frozen),
+        dict: DictionaryFactory::new(Off).layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
     let mut bank = AnswerBank::default();
@@ -492,17 +494,17 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     use super::schema::ScalarCell;
     use super::service::verdict;
     use super::types::{AnswerBank, PredicateOutcome};
-    use ryo_symbols::intern::service::{freeze, layer};
+    use ryo_symbols::intern::service::freeze;
     use ryo_symbols::{FrozenDictionary, Intern as _};
     use ryo_table::CellKind;
 
     let compare = CompareService::new(Off);
-    let mut base_builder = layer(&FrozenDictionary::default());
+    let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let base_regex = base_builder.intern(b"^foo_[0-9]+$".as_slice().into());
     let frozen = freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dict: layer(&frozen),
+        dict: DictionaryFactory::new(Off).layer(&frozen),
         path: Vec::new(),
     };
     let mut bank = AnswerBank::default();

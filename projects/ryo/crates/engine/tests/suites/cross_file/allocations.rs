@@ -36,7 +36,7 @@ use ryo_plan::{
 };
 use ryo_programs::Programs;
 use ryo_relations::{FileId, Relation};
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{Dictionaries as _, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, PackTables, WorkerShare};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
@@ -56,7 +56,7 @@ where
     C: CrossFile<Host = DemoHost>,
     <C::Store as PackTables>::Packed: core::fmt::Debug,
 {
-    let mut handover = Handover::<C::Store>::new(
+    let mut handover = svc.handover(
         ryo_programs::symbols(programs),
         AbsentWord::Known(ryo_programs::absent_word(programs)),
         &[],
@@ -217,7 +217,7 @@ fn build_split_select_programs() -> Programs {
         scopes,
     };
     let relations = [catalog_plan_relation(Relation::Function)];
-    let mut dict = ryo_symbols::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, &KIND_NAMES);
     let mut logical = ryo_operators::logical_program();
@@ -272,14 +272,15 @@ fn build_split_select_programs() -> Programs {
 }
 
 fn scan_rows_into_handover(
+    svc: &impl CrossFile<Store = Store, Instruments = Off>,
     programs: &Programs,
     path: SourcePath<'_>,
     bytes: &[u8],
-) -> Handover<Store> {
+) -> Handover<Store, Off> {
     let scan_svc = scan_service(Off);
     let (reqs, conn) = (
         ScreenRequirements::for_programs(programs),
-        demo_connection("alpha"),
+        demo_connection("alpha", Off),
     );
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];
@@ -320,7 +321,7 @@ fn scan_rows_into_handover(
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
     let absent = ryo_programs::absent_word(programs);
-    let mut handover = Handover::<Store>::new(
+    let mut handover = svc.handover(
         ryo_programs::symbols(programs),
         AbsentWord::Known(absent),
         &[],
@@ -401,9 +402,9 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     let path = SourcePath::from("src/carry.ext");
     let small_bytes = build_rows_bytes(BASE_CARRY_ROWS);
     let large_bytes = build_rows_bytes(QUAD_CARRY_ROWS);
-    let warm_handover = scan_rows_into_handover(&programs, path, &large_bytes);
-    let small_handover = scan_rows_into_handover(&programs, path, &small_bytes);
-    let large_handover = scan_rows_into_handover(&programs, path, &large_bytes);
+    let warm_handover = scan_rows_into_handover(&svc, &programs, path, &large_bytes);
+    let small_handover = scan_rows_into_handover(&svc, &programs, path, &small_bytes);
+    let large_handover = scan_rows_into_handover(&svc, &programs, path, &large_bytes);
 
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
@@ -417,7 +418,7 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
         rows: RowKeeping::EveryRow,
     }];
 
-    let measure = |mut handover: Handover<Store>, bytes: &[u8]| -> u64 {
+    let measure = |mut handover: Handover<Store, Off>, bytes: &[u8]| -> u64 {
         let req_files = [RequestFile::Read {
             file: FileId::from(0_u32),
             path,

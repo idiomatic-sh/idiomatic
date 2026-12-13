@@ -43,6 +43,7 @@ use crate::prepare::types::{
 };
 use instrumentation::Off;
 use ryo_relations::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::Presence;
@@ -135,7 +136,7 @@ fn sample_filter_call() -> OperatorCall {
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let fn_kind = dict.intern(b"fn_item".as_slice().into());
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));
     let filter_call = sample_filter_call();

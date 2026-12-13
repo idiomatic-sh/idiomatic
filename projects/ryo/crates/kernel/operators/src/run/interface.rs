@@ -24,30 +24,36 @@ pub trait Run<S: ryo_table::Tables>: Sync {
     ///
     /// # Errors
     /// Returns the evaluation fault when a provider or the requested kernel cannot supply its rows.
-    fn run(
+    fn run<Worker>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault>;
+        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
+        resources: &mut impl Resources<Instruments = Worker>,
+    ) -> Result<(), OperatorFault>
+    where
+        Worker: instrumentation::Instruments;
     /// Evaluate the as-of selection while excluding the caller’s named keys.
     ///
     /// # Errors
     /// Returns the evaluation fault when the scoped as-of input or kernel fails.
-    fn as_of_excluding(
+    fn as_of_excluding<Worker>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         excluded_files: &[ryo_table::CellWord],
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
-        resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault>;
+        inputs: &mut impl PlanInputs<S, Instruments = Worker>,
+        resources: &mut impl Resources<Instruments = Worker>,
+    ) -> Result<(), OperatorFault>
+    where
+        Worker: instrumentation::Instruments;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
 pub trait PlanInputs<S: ryo_table::Tables> {
+    /// Measurements selected for this worker’s symbol dictionary.
+    type Instruments: instrumentation::Instruments;
     /// Semantic tree borrowed from the file owner.
     type Tree: ryo_tree::TreeRead;
     /// Borrow the relation rows or return their original failure.
@@ -61,7 +67,7 @@ pub trait PlanInputs<S: ryo_table::Tables> {
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<S>,
-        symbols: &mut ryo_symbols::Dictionary,
+        symbols: &mut ryo_symbols::Dictionary<Self::Instruments>,
     ) -> Result<(), OperatorFault>;
     /// Read the rows handed off for this frontier.
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;

@@ -2,6 +2,7 @@
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
 
 /// Construct the planner with the supplied kernels.
@@ -69,7 +70,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
         );
     }
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     bencher.bench_local(|| {
         crate::suites::checked(
             service.prepare(black_box(&graph), &[], &mut dictionary),
@@ -98,7 +99,7 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
         },
     );
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let program = crate::suites::checked(
         service.prepare(&graph, &[], &mut dictionary),
         "projection prepares",
@@ -124,7 +125,7 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
         ops::PrepareService<ops::KernelsService<ops::CompareService<I>, I>, I>,
         ops::OperatorCall,
         Vec<ryo_table::Shape>,
-        ryo_symbols::Dictionary,
+        ryo_symbols::Dictionary<Off>,
     );
     type Expected = crate::suites::Oracle;
     type Output<'a>
@@ -182,7 +183,7 @@ where
 {
     let data = crate::suites::invocation(capture, false, operation)?;
     let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     Ok(Preparation {
         prepared: (service, data.call, data.shapes, dictionary),
         expected: data.oracle,

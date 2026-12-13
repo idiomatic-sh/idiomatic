@@ -7,6 +7,7 @@ use crate::subject::{
     RetainedKeyIndex, ShapeWord, Symbol, TreeRead as _, TreeWrite as _,
 };
 use instrumentation::point_literal;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 
 /// Static configuration identity constructed via `ParseConfigurationIdentity::literal`.
 const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
@@ -121,7 +122,8 @@ fn external_author_contract() {
     // Exercise public tree and instrumentation paths as an external author.
     let kit = PointLog::default();
     let start = kit.enter(AUTHOR_POINT);
-    let mut tree: FileTree = FileTree::default();
+    let mut tree: FileTree<instrumentation::Off> =
+        FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer = ryo_tree::writer(&mut tree, 4_usize.into());
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
     writer.token(

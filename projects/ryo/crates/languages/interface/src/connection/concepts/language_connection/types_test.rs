@@ -28,12 +28,13 @@ use ryo_tree::{FileTree, KindBits};
 
 struct StubReader;
 impl NumberedReader for StubReader {
+    type Instruments = instrumentation::Off;
     fn visit(
         &mut self,
         _: VisitRequest<'_>,
-        _: &mut FileTree,
+        _: &mut FileTree<instrumentation::Off>,
         _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _: &mut dyn FnMut(NumberedFile<'_, instrumentation::Off>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -41,6 +42,7 @@ impl NumberedReader for StubReader {
 
 struct StubWalk;
 impl WalkEngine for StubWalk {
+    type Instruments = instrumentation::Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -59,7 +61,7 @@ impl WalkEngine for StubWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
         Box::new(StubReader)
     }
     fn projections(&self) -> &'static [Relation] {

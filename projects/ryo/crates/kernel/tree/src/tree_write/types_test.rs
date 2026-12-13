@@ -1,13 +1,13 @@
 //! Structured and plain workers use the same signed parser and reader methods.
 use crate::{
-    FileTree, KindSet, MaskWord, Presence, TreeRead as _, TreeWrite as _,
+    FileTreeFactory, FileTrees as _, KindSet, MaskWord, Presence, TreeRead as _, TreeWrite as _,
     tree_read::service::{intersects, kind_codes},
     tree_write::service::{finished, structured_writer},
 };
 
 #[test]
 fn the_structured_pass_indexes_its_real_child_kinds() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let set = KindSet([
         MaskWord::from(2),
         MaskWord::default(),

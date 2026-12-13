@@ -18,6 +18,8 @@ use crate::subject::{
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 
 /// Number of paired warm-up iterations before measuring.
@@ -45,7 +47,7 @@ struct AllocatingLanguage {
 /// Per-file state lent to `Function` filling during one walk.
 struct AllocatingFile<'f> {
     /// Finished file tree lent for this file.
-    tree: &'f FileTree,
+    tree: &'f FileTree<Off>,
     /// File identifier being walked.
     file: FileId,
     /// Whether to allocate per element while filling `function`.
@@ -93,6 +95,7 @@ macro_rules! compact_methods {
 }
 
 impl Fillers for AllocatingLanguage {
+    type Instruments = Off;
     type File<'f> = AllocatingFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
@@ -105,7 +108,7 @@ impl Fillers for AllocatingLanguage {
     }
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
             ConnectionService.filled::<FunctionFiller>(instruments, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -135,7 +138,7 @@ impl Fillers for AllocatingLanguage {
 }
 
 /// Writes one unfielded token of `kind` spanning `start..end`.
-fn write_token(tree: &mut FileTreeWriter<'_>, kind: u16, start: u32, end: u32) {
+fn write_token(tree: &mut FileTreeWriter<'_, Off>, kind: u16, start: u32, end: u32) {
     tree.token(
         KindBits::from(kind),
         NO_FIELD,
@@ -145,7 +148,7 @@ fn write_token(tree: &mut FileTreeWriter<'_>, kind: u16, start: u32, end: u32) {
 }
 
 /// Runs the library parse traversal over `bytes` into `tree`, allocating one library scratch buffer per file.
-fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_>) {
+fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_, Off>) {
     let raw = <&[u8]>::from(bytes);
     let scratch = Vec::<u8>::with_capacity(raw.len() + 64_usize);
     drop(std::hint::black_box(scratch));
@@ -192,7 +195,7 @@ impl WalkUseCase for AllocatingLanguage {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
             library_parse(request.source, tree);
             let finished = ryo_tree::finished(tree);
             let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
@@ -224,9 +227,10 @@ impl<T> NumberedConsumer for PooledFunctionConsumer<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = Off;
+    fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = Off>,
     {
         self.last_accepted = file.tree.acceptance_of() == SyntaxAcceptance::Accepted;
         self.last_diagnostics = usize::from(file.tree.syntax_error_count());
@@ -268,7 +272,7 @@ fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
 }
 
 /// Runs the parser-only baseline over `source` into `tree`.
-fn run_baseline(tree: &mut FileTree, source: ByteSlice<'_>) -> bool {
+fn run_baseline(tree: &mut FileTree<Off>, source: ByteSlice<'_>) -> bool {
     let mut writer = ryo_tree::writer(tree, AllocatingLanguage::KIND_COUNT);
     library_parse(source, &mut writer);
     let finished = ryo_tree::finished(&mut writer);
@@ -280,14 +284,17 @@ fn run_baseline(tree: &mut FileTree, source: ByteSlice<'_>) -> bool {
 /// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
 fn held(language: AllocatingLanguage) -> bool {
     let _profiler = dhat::Profiler::builder().testing().build();
-    let Ok(numbered) = NumberedWalk::new(language, Off) else {
+    let Ok(numbered) = NumberedWalk::new(language, DictionaryFactory::new(Off), Off) else {
         return false;
     };
     let mut reader = numbered.open_typed();
     let mut store = open_worker(Off);
     let prepared = store.prepare(&catalog_shape(Relation::Function));
-    let (mut read_tree, mut baseline_tree, mut symbols) =
-        (FileTree::default(), FileTree::default(), Symbols::default());
+    let (mut read_tree, mut baseline_tree, mut symbols) = (
+        FileTreeFactory::new(Off).empty(),
+        FileTreeFactory::new(Off).empty(),
+        Symbols::default(),
+    );
     let request = WalkRequest {
         path: SourcePath::from("sample.double"),
         file: FileId::from(1_u32),

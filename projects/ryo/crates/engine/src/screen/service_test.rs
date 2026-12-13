@@ -47,6 +47,7 @@ use ryo_relations::{
     Catalog as _, CatalogService, Cells as _, CellsService, DescriptionService, Expansions,
     Relation, TermsService, Value,
 };
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{
     Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
 };
@@ -55,6 +56,7 @@ use ryo_table::{
     RowNumber, Shape, ShapeColumn, StoredRead, TableColumns, WorkerShare,
 };
 use ryo_tree::{FileTree, KindBits, NO_FIELD, Presence, TreeRead as _, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -139,11 +141,11 @@ impl TableColumns for BlankReader {
 }
 
 struct BlankFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
 }
 
 impl ScreenFile for BlankFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = BlankReader;
 
     fn tree(&self) -> &Self::Tree {
@@ -220,10 +222,10 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
 fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut load_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
     let frozen = ryo_symbols::intern::service::freeze(load_dict);
-    let mut owner_dict = ryo_symbols::intern::service::layer(&frozen);
+    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
         ryo_operators::PreparedProgram::default(),
@@ -257,7 +259,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     );
 
     let file = BlankFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
@@ -313,7 +315,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
 #[test]
 fn empty_screens_direct_helpers_leave_bindings_run() {
     let file = BlankFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
@@ -355,7 +357,7 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
         requirement_programs: Count::from(0_usize),
     };
     let file = BlankFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
@@ -402,7 +404,7 @@ fn assert_compilation_phases(kit: &RecordingKit) {
 fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let mut load_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut load_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = load_dict.reserve(TextBytes::from(b"".as_slice()));
     let mut logical = ryo_operators::prepare::service::logical_program();
     let shape = Shape::from(vec![ShapeColumn {
@@ -453,8 +455,8 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
             }),
         }],
     );
-    let mut dict_a = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
-    let mut dict_b = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
+    let mut dict_a = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
+    let mut dict_b = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
     let reqs = ScreenRequirements::for_programs(&programs);
     let s_a = service.prepare_screens(
         &programs,
@@ -479,7 +481,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
 
     assert_compilation_phases(&kit);
     let other_service = make_service(&kit);
-    let mut dict_c = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
+    let mut dict_c = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
     let s_c = other_service.prepare_screens(
         &programs,
         &reqs,
@@ -525,7 +527,7 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
         requirement_programs: Count::from(0_usize),
     };
     let file = RecoveredBlankFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
@@ -535,11 +537,11 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
 }
 
 struct RecoveredBlankFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
 }
 
 impl ScreenFile for RecoveredBlankFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = BlankReader;
 
     fn tree(&self) -> &Self::Tree {
@@ -639,7 +641,7 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
     })
 }
 
-fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
+fn intern_kind_words(dict: &mut Dictionary<Off>, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
     Cow::Owned(
         kind_names
             .iter()
@@ -803,7 +805,7 @@ fn build_and_bind(
 ) -> (
     Programs,
     BoundPrograms,
-    Dictionary,
+    Dictionary<Off>,
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
@@ -833,7 +835,7 @@ fn build_and_bind(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
@@ -867,7 +869,7 @@ fn build_and_bind(
         worker_rules.push(wr);
     }
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let mut owner_dict = ryo_symbols::intern::service::layer(&frozen);
+    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let (merged, step_nodes) = lower.logical(&plan, &worker_rules, |logical, nodes| {
         let prepared = prepare
@@ -891,7 +893,7 @@ fn prepare_claimed_screens(
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
-    owner_dict: &mut Dictionary,
+    owner_dict: &mut Dictionary<Off>,
 ) -> Screens {
     let kind_names: Vec<NameText<'static>> =
         KINDS.iter().map(|&kind| NameText::from(kind)).collect();
@@ -926,10 +928,10 @@ fn prepare_claimed_screens(
 }
 
 struct ParityFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
     source: Vec<u8>,
     words: Vec<TextId>,
-    dict: Dictionary,
+    dict: Dictionary<Off>,
     complete: Completeness,
     parse: ParseRecovery,
     unknown_facts: bool,
@@ -939,8 +941,8 @@ struct ParityFile {
 
 impl ParityFile {
     fn new(programs: &Programs, source: &[u8], tokens: &[(u16, u32, u32)]) -> Self {
-        let mut dict = ryo_symbols::intern::service::layer(ryo_programs::symbols(programs));
-        let mut tree = FileTree::default();
+        let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs));
+        let mut tree = FileTreeFactory::new(Off).empty();
         {
             let mut w =
                 ryo_tree::tree_write::service::writer(&mut tree, Count::from(tokens.len() + 1));
@@ -982,7 +984,7 @@ impl ParityFile {
 }
 
 impl ScreenFile for ParityFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = GuardReader;
     fn tree(&self) -> &Self::Tree {
         &self.tree
@@ -1072,12 +1074,13 @@ impl ScreenFile for ParityFile {
 }
 
 struct EvalInputs<'a> {
-    tree: &'a FileTree,
+    tree: &'a FileTree<Off>,
     kind_words: &'a [CellWord],
     text_kinds: Vec<TextCarriage>,
 }
 impl PlanInputs<Store> for EvalInputs<'_> {
-    type Tree = FileTree;
+    type Instruments = Off;
+    type Tree = FileTree<Off>;
     fn facts(&self, _: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::NotRun)
     }
@@ -1086,7 +1089,7 @@ impl PlanInputs<Store> for EvalInputs<'_> {
         _: RelationInput,
         _: &Demand,
         _: &mut FileBuffers<Store>,
-        _: &mut Dictionary,
+        _: &mut Dictionary<Off>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -1136,9 +1139,10 @@ impl RenderRows for NoRender {
 struct EvalResources<'a> {
     source: &'a [u8],
     absent: TextId,
-    dict: Dictionary,
+    dict: Dictionary<Off>,
 }
 impl Resources for EvalResources<'_> {
+    type Instruments = Off;
     type Render<'a>
         = NoRender
     where
@@ -1158,7 +1162,7 @@ impl Resources for EvalResources<'_> {
     fn source(&self) -> OpenFileBytes<'_> {
         OpenFileBytes::from(self.source)
     }
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Off> {
         &mut self.dict
     }
 }
@@ -1188,7 +1192,7 @@ fn eval_spans_screen_off(
     let mut resources = EvalResources {
         source: &file.source,
         absent: ryo_programs::absent_word(programs),
-        dict: ryo_symbols::intern::service::layer(ryo_programs::symbols(programs)),
+        dict: DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs)),
     };
     runner
         .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
@@ -1571,6 +1575,7 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
 
 struct C3aBindEnv;
 impl ryo_programs::BindEnv for C3aBindEnv {
+    type Dictionaries = DictionaryFactory<Off>;
     type Lower = LowerService<ParityLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Catalog = CatalogService;
@@ -1616,7 +1621,7 @@ fn build_and_bind_c3a(
 ) -> (
     Programs,
     BoundPrograms,
-    Dictionary,
+    Dictionary<Off>,
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
@@ -1636,7 +1641,7 @@ fn build_and_bind_c3a(
         unplanned: Vec::new(),
         indices,
     };
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
     let (mut entries, mut worker_rules) = (Vec::new(), Vec::new());
@@ -1670,13 +1675,14 @@ fn build_and_bind_c3a(
         worker_rules.push(wr);
     }
     let frozen = ryo_symbols::intern::service::freeze(dict);
-    let mut owner_dict = ryo_symbols::intern::service::layer(&frozen);
+    let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
     let binder = ryo_programs::BindService::<C3aBindEnv>::new(
         lower_service(Off),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
         CatalogService,
+        DictionaryFactory::new(Off),
         Off,
     );
     let linked = c3a_linked_language();
@@ -1698,7 +1704,7 @@ fn prepare_c3a_screens(
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
-    owner_dict: &mut Dictionary,
+    owner_dict: &mut Dictionary<Off>,
 ) -> Screens {
     let kind_names: Vec<NameText<'static>> =
         KINDS.iter().map(|&kind| NameText::from(kind)).collect();

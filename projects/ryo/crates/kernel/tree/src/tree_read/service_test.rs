@@ -6,7 +6,7 @@ use ryo_table::{ByteSpan, NO_SPAN};
 
 #[test]
 fn kinds_present_holds_each_written_kind_only() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     for kind in [1, 2, 10, 11, 12] {
@@ -23,7 +23,7 @@ fn kinds_present_holds_each_written_kind_only() {
 
 #[test]
 fn parent_probe_includes_each_attached_root_and_concrete_child() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let root = writer_state.embed(
         1.into(),
@@ -43,7 +43,7 @@ fn parent_probe_includes_each_attached_root_and_concrete_child() {
 #[test]
 fn start_and_end_probes_answer_each_element_at_its_offset() {
     let recorder = Recorder::default();
-    let mut tree = FileTree::new(recorder.clone());
+    let mut tree = FileTreeFactory::new(recorder.clone()).empty();
     let mut writer_state = writer(&mut tree, 3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -68,7 +68,7 @@ fn start_and_end_probes_answer_each_element_at_its_offset() {
 }
 #[test]
 fn a_second_file_leaves_nothing_of_the_first() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     assert_eq!(read.starting_at(0.into()).count(), 2);
@@ -86,7 +86,7 @@ fn a_second_file_leaves_nothing_of_the_first() {
 }
 #[test]
 fn forms_follow_segment_token_boundaries() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         1.into(),
@@ -114,7 +114,7 @@ fn forms_follow_segment_token_boundaries() {
 }
 #[test]
 fn whole_host_keeps_logical_token_text() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let _root = writer_state.embed(
         0.into(),
@@ -137,7 +137,7 @@ fn whole_host_keeps_logical_token_text() {
 }
 #[test]
 fn absent_ids_have_zero_span_and_exclusive_end() {
-    let tree = FileTree::<instrumentation::Off>::default();
+    let tree = FileTreeFactory::new(instrumentation::Off).empty();
     assert_eq!(
         tree.span_of(4.into()),
         ByteSpan {
@@ -151,7 +151,7 @@ fn absent_ids_have_zero_span_and_exclusive_end() {
 }
 #[test]
 fn unused_probes_stay_empty() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let read = finished(&mut writer_state);
     let columns = &read.columns;
@@ -166,7 +166,7 @@ fn unused_probes_stay_empty() {
 }
 #[test]
 fn classifier_reads_do_not_publish_indexes() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     tree_write::service::classify_written_fields(&mut writer_state, |prefix_tree, _| {
         let _starts = prefix_tree.starting_at(0.into()).count();
@@ -185,7 +185,7 @@ fn classifier_reads_do_not_publish_indexes() {
 
 #[test]
 fn classification_can_look_ahead_at_later_siblings() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
@@ -210,7 +210,7 @@ fn classification_can_look_ahead_at_later_siblings() {
 
 #[test]
 fn an_inferred_position_never_owns_a_source_finding() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     for inferred in [&[1, 6, 9][..], &[4][..], &[][..]] {
         let mut parser = writer(&mut tree, 2.into());
         parser.enter_node(1.into(), 0.into(), 0.into());
@@ -237,7 +237,7 @@ fn an_inferred_position_never_owns_a_source_finding() {
 
 #[test]
 fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
-    let default_tree = FileTree::<instrumentation::Off>::default();
+    let default_tree = FileTreeFactory::new(instrumentation::Off).empty();
     for probe in [0_u16, 7_u16, u16::MAX] {
         assert_eq!(default_tree.ids_of_kind(probe.into()), &[]);
     }
@@ -247,7 +247,7 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
         0_usize
     );
 
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut empty_writer = writer(&mut tree, 16.into());
     let empty_read = finished(&mut empty_writer);
     for probe in [0_u16, 7_u16, u16::MAX] {
@@ -282,7 +282,7 @@ fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
 
 #[test]
 fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 32.into());
     sink.enter_node(3.into(), 0.into(), 0.into());
     sink.token(15.into(), 1.into(), 0.into(), 1.into());
@@ -344,7 +344,7 @@ fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
 
 #[test]
 fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 8.into());
     sink.enter_node(2.into(), 0.into(), 0.into());
     sink.token(5.into(), 0.into(), 0.into(), 1.into());
@@ -383,7 +383,7 @@ fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() 
 
 #[test]
 fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = small(&mut tree);
     let plain = finished(&mut writer_state);
     assert_eq!(
@@ -409,7 +409,7 @@ fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
 
 #[test]
 fn missing_child_ranges_are_empty_even_when_other_nodes_have_children() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 2.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(0.into(), 0.into(), 0.into(), 1.into());
@@ -428,4 +428,40 @@ fn kind_iteration_keeps_the_highest_bit_and_never_wraps_an_out_of_range_word() {
         super::service::kinds(&set).collect::<Vec<_>>(),
         [KindBits::from(u16::MAX)]
     );
+}
+
+#[test]
+fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
+    fn file<F>(factory: &F, start: u32) -> FileTree<F::Instruments>
+    where
+        F: FileTrees,
+    {
+        let mut tree = factory.empty();
+        let mut sink = writer(&mut tree, 2.into());
+        sink.enter_node(1.into(), 0.into(), start.into());
+        sink.leave_node((start + 1).into());
+        let _read = finished(&mut sink);
+        tree
+    }
+
+    let recorder = Recorder::default();
+    let factory = FileTreeFactory::new(recorder.clone());
+    let worker = factory.clone();
+    let first = file(&factory, 2);
+    let second = file(&worker, 7);
+    for (tree, present, absent) in [(&first, 2, 7), (&second, 7, 2)] {
+        assert!(tree.starting_at(present.into()).eq([0.into()]));
+        assert!(tree.starting_at(absent.into()).next().is_none());
+    }
+    let snapshot = recorder.snapshot().expect("closed tree and index spans");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    for point in [
+        "tree.numbering.postings",
+        "tree.write.present",
+        "tree.read.offset_index",
+        "table.row_lookup.build",
+    ] {
+        assert_eq!(points[point].calls, 2, "{point}");
+    }
+    assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 2);
 }

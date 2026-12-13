@@ -290,14 +290,10 @@ impl<I: instrumentation::Instruments> super::interface::History
         line: WriterLine,
         fingerprint: impl Fn(&SymbolSlots, TextId) -> SpellingHash,
     ) -> FragmentHistory {
-        let publish = || publish_history(prior, part, line, fingerprint);
-        match &self.instruments {
-            Some(kit) => kit.measure(
-                crate::intern::types::DictionaryPoint::Publish.into(),
-                publish,
-            ),
-            None => publish(),
-        }
+        self.instruments.measure(
+            crate::intern::types::DictionaryPoint::Publish.into(),
+            || publish_history(prior, part, line, fingerprint),
+        )
     }
 }
 

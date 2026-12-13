@@ -5,13 +5,15 @@ use super::service::same;
 use super::types::{BodyMatch, FrozenDictionary, OrdinaryIndex, TextBytes, TextId, TextLookup};
 use crate::intern::{
     interface::Intern as _,
-    service::{freeze, layer, share},
+    service::{freeze, share},
 };
+use crate::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn same_is_shared_for_clones_and_separate_for_equal_freezes() {
     let make = || {
-        let mut words = layer(&FrozenDictionary::default());
+        let mut words =
+            DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
         let _id = words.intern(b"text".as_slice().into());
         freeze(words)
     };
@@ -22,7 +24,8 @@ fn same_is_shared_for_clones_and_separate_for_equal_freezes() {
 
 #[test]
 fn text_at_or_above_count_is_the_empty_text() {
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let empty = words.intern(b"".as_slice().into());
     assert_eq!(words.find(b"".as_slice().into()), TextLookup::Found(empty));
     let check = |text: TextBytes<'_>| assert_eq!(text, b"".as_slice().into());
@@ -33,14 +36,14 @@ fn text_at_or_above_count_is_the_empty_text() {
 
 #[test]
 fn find_never_adds() {
-    let dict = layer(&FrozenDictionary::default());
+    let dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     assert_eq!(dict.find(b"missing".as_slice().into()), TextLookup::Missing);
     assert_eq!(dict.count(), 0.into());
 }
 
 #[test]
 fn a_file_word_reads_back_as_its_text() {
-    let mut file = layer(&FrozenDictionary::default());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let text = b"local".as_slice().into();
     let id = file.intern(text);
     assert_eq!(file.text(id), text);
@@ -55,7 +58,7 @@ fn a_file_word_reads_back_as_its_text() {
     assert_eq!(file.count(), 5.into());
     assert_ne!(first_empty, second_empty);
     let snapshot = share(&file);
-    let mut fork = layer(&snapshot);
+    let mut fork = DictionaryFactory::new(instrumentation::Off).layer(&snapshot);
     for slot in [first_empty, second_empty, last_empty] {
         assert_eq!(fork.text(slot), empty);
     }
@@ -68,7 +71,8 @@ fn a_file_word_reads_back_as_its_text() {
 #[test]
 fn retained_old_page_releases_future_spelling_storage() {
     use crate::lookup::types::SymbolSnapshot;
-    let mut worker = layer(&FrozenDictionary::default());
+    let mut worker =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for ordinal in 0_u32..5 {
         let _id = worker.intern(ordinal.to_le_bytes().as_slice().into());
         drop(share(&worker));
@@ -97,7 +101,8 @@ fn retained_old_page_releases_future_spelling_storage() {
 #[test]
 fn concurrent_children_of_same_frontier_do_not_leak_words() {
     use std::sync::{Arc, Barrier};
-    let mut initial = layer(&FrozenDictionary::default());
+    let mut initial =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for ordinal in 0_u32..75 {
         let _id = initial.intern(ordinal.to_le_bytes().as_slice().into());
         drop(share(&initial));
@@ -110,7 +115,7 @@ fn concurrent_children_of_same_frontier_do_not_leak_words() {
                 let gate = Arc::clone(&gate);
                 let root = &root;
                 scope.spawn(move || {
-                    let mut worker = layer(root);
+                    let mut worker = DictionaryFactory::new(instrumentation::Off).layer(root);
                     let _arrival = gate.wait();
                     for edit in 0_u32..40 {
                         let word = 10_000 + 100 * branch + edit;
@@ -152,7 +157,7 @@ fn concurrent_children_of_same_frontier_do_not_leak_words() {
 #[test]
 fn nested_branches_match_a_plain_reference_for_every_visible_word() {
     use crate::TextId;
-    let mut base = layer(&FrozenDictionary::default());
+    let mut base = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for number in 0_u32..80 {
         let _id = base.intern(number.to_le_bytes().as_slice().into());
         drop(share(&base));
@@ -165,7 +170,7 @@ fn nested_branches_match_a_plain_reference_for_every_visible_word() {
         let case_index = (usize::try_from(turn).unwrap() * 17 + 3) % cases.len();
         let (parent, prior) = &cases[case_index];
         let mut expected = prior.clone();
-        let mut worker = layer(parent);
+        let mut worker = DictionaryFactory::new(instrumentation::Off).layer(parent);
         for offset in 0..18 {
             // Overlapping sibling words, duplicate ordinary entries, and equal reserved spellings.
             let word = if offset % 5 == 0 {
@@ -224,16 +229,16 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
     use super::types::SymbolSnapshot;
     use std::sync::Arc;
 
-    let mut base = layer(&FrozenDictionary::default());
+    let mut base = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let first = base.intern(b"first".as_slice().into());
-    let mut body = layer(&freeze(base));
+    let mut body = DictionaryFactory::new(instrumentation::Off).layer(&freeze(base));
     let hidden = body.reserve(b"reserved".as_slice().into());
     let later = body.intern(b"last".as_slice().into());
     let _second = body.intern(b"second ordinary".as_slice().into());
     let parent = freeze(body);
     assert!(matches!(parent.0.as_ref(), SymbolSnapshot::Paired { .. }));
     for name in [b"left".as_slice(), b"right"] {
-        let mut child = layer(&parent);
+        let mut child = DictionaryFactory::new(instrumentation::Off).layer(&parent);
         let new_id = child.intern(name.into());
         let frozen = freeze(child);
         let SymbolSnapshot::Persistent { seed, history, .. } = frozen.0.as_ref() else {
@@ -241,7 +246,7 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
         };
         assert!(Arc::ptr_eq(&parent.0, &seed.0));
         assert!(history.members.node.is_none());
-        let mut next = layer(&frozen);
+        let mut next = DictionaryFactory::new(instrumentation::Off).layer(&frozen);
         let _new = next.intern(b"next".as_slice().into());
         let next = freeze(next);
         let SymbolSnapshot::Persistent { seed: retained, .. } = next.0.as_ref() else {
@@ -271,7 +276,7 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
 
 #[test]
 fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let reserved = dict.reserve(b"reserved".as_slice().into());
     let mut values: Vec<Vec<u8>> = (0_u32..254)
         .map(|ordinal| ordinal.to_le_bytes().to_vec())
@@ -305,7 +310,7 @@ fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
         assert_eq!(<&[u8]>::from(view.text(*id)), word.as_slice());
     }
 
-    let mut huge = layer(&FrozenDictionary::default());
+    let mut huge = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let bytes = vec![0x80; 65_536];
     let first = huge.reserve(bytes.as_slice().into());
     let empty = huge.intern(b"".as_slice().into());
@@ -322,7 +327,8 @@ fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
 
 #[test]
 fn equal_lookup_hash_still_checks_every_byte_before_and_after_promotion() {
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let spellings = [
         b"".as_slice(),
         b"\0",
@@ -340,7 +346,7 @@ fn equal_lookup_hash_still_checks_every_byte_before_and_after_promotion() {
         b"abcdYefgh",
     ];
     let ids = spellings.map(|word| words.intern(word.into()));
-    let check = |dictionary: &crate::Dictionary| {
+    let check = |dictionary: &crate::Dictionary<instrumentation::Off>| {
         for ((word, probe), id) in spellings.into_iter().zip(probes).zip(ids) {
             let forced = super::service::hash(word.into());
             assert_eq!(
@@ -359,7 +365,8 @@ fn equal_lookup_hash_still_checks_every_byte_before_and_after_promotion() {
 
 #[test]
 fn wide_membership_compares_every_position_through_and_beyond_the_two_chunk_ranges() {
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let _padding = words.reserve(vec![0x80; 65_536].as_slice().into());
     for length in 0..=66 {
         let mut word = vec![0xab; length];
@@ -387,7 +394,8 @@ fn wide_membership_compares_every_position_through_and_beyond_the_two_chunk_rang
 
 #[test]
 fn compact_growth_widens_once_before_relocating_unaddressable_slots() {
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for n in 0..=u8::MAX {
         let id = words.intern([n, 0xff].as_slice().into());
         assert_eq!(id, TextId::from(u32::from(n)));

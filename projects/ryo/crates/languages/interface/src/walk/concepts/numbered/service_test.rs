@@ -2,6 +2,7 @@
 
 use super::service::token_spelling;
 use super::types::NumberedWalk;
+use crate::DictionaryFactory;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
@@ -22,11 +23,12 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch, WalkUseCase};
+use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
 use ryo_table::{Count, NameText, Offset, Position};
-use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
+use ryo_tree::{FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -37,6 +39,7 @@ macro_rules! stub_walk {
         struct $name;
 
         impl Fillers for $name {
+            type Instruments = Off;
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
@@ -115,9 +118,9 @@ macro_rules! stub_walk {
             fn walk(
                 &self,
                 _: WalkRequest<'_>,
-                _: &mut FileTreeWriter<'_>,
+                _: &mut FileTreeWriter<'_, Off>,
                 _: &mut (),
-                _: &mut impl FileVisit,
+                _: &mut impl FileVisit<Instruments = Self::Instruments>,
             ) -> Result<(), WalkError> {
                 $outcome
             }
@@ -144,7 +147,7 @@ stub_walk!(
 
 #[test]
 fn only_a_leaf_has_text_whatever_the_kind() {
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
     writer.enter_node(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32));
@@ -181,7 +184,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
 
 #[test]
 fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, Off);
+    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Twice {
@@ -194,7 +197,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
 
 #[test]
 fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, Off);
+    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err().map(|error| error.to_string()),
         Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
@@ -204,7 +207,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
 
 #[test]
 fn an_empty_fixed_name_is_refused_at_link() {
-    let result = NumberedWalk::new(EmptyFixedWalk, Off);
+    let result = NumberedWalk::new(EmptyFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Empty {
@@ -216,10 +219,10 @@ fn an_empty_fixed_name_is_refused_at_link() {
 
 #[test]
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
-    let walk =
-        NumberedWalk::new(SpelledWalk, Off).expect("valid vocabulary constructs NumberedWalk");
+    let walk = NumberedWalk::new(SpelledWalk, DictionaryFactory::new(Off), Off)
+        .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
     let request = WalkRequest {
         path: SourcePath::from("bad.src"),
@@ -252,10 +255,10 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk =
-        NumberedWalk::new(ZeroVisitWalk, Off).expect("valid vocabulary constructs NumberedWalk");
+    let walk = NumberedWalk::new(ZeroVisitWalk, DictionaryFactory::new(Off), Off)
+        .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
     let request = WalkRequest {
         path: SourcePath::from("silent.src"),
@@ -297,12 +300,15 @@ impl WalkScratch for TrackingScratch {
     }
 }
 
+use instrumentation::recording::Recorder;
 struct GatedWalk {
+    instruments: Recorder,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
 
 impl Fillers for GatedWalk {
+    type Instruments = Recorder;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
@@ -379,9 +385,9 @@ impl WalkUseCase for GatedWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, Recorder>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         self.observed_resets_before_walk
             .store(scratch.resets, Ordering::SeqCst);
@@ -395,7 +401,8 @@ impl WalkUseCase for GatedWalk {
         tree.leave_node(Offset::from(1_u32));
         let finished = tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts =
+            ConnectionService.file_source::<Self, Recorder>(&mut state, &self.instruments);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,
@@ -423,19 +430,24 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 
 #[test]
 fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
-    let kit = instrumentation::recording::Recorder::default();
+    let kit = Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let walk = NumberedWalk::new(
         GatedWalk {
+            instruments: kit.clone(),
             observed_resets_before_walk: Arc::clone(&resets_seen),
             observed_buf_cap_before_walk: Arc::clone(&cap_seen),
         },
+        DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )
     .expect("construct walk");
     let mut reader = walk.open();
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (
+        FileTreeFactory::new(kit.clone()).empty(),
+        Symbols::default(),
+    );
 
     let foreign_detected = reader.visit(
         test_visit("foreign.txt", 0_u32, LanguageNaming::Detected),

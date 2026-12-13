@@ -18,6 +18,7 @@ use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{CellWord, ColumnName, Count};
 
@@ -85,7 +86,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
 }
 
 fn build_fact_file(programs: &Programs, path: &str, row_count: usize) -> FakeScreenFile {
-    let mut dict = ryo_symbols::layer(ryo_programs::symbols(programs));
+    let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs));
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(row_count);
     let mut rows = Vec::with_capacity(row_count);

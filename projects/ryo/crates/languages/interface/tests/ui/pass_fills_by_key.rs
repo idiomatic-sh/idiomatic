@@ -1,5 +1,6 @@
 //! fills_by_key: the compiler accepts this.
 
+use ryo_language::{DictionaryFactory,Dictionaries as _};
 use ryo_language::{
     AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId, Fill,
@@ -51,6 +52,7 @@ ryo_language::fills! {
 }
 
 impl Fillers for KeyedWalk {
+    type Instruments = instrumentation::Off;
     type File<'f> = KeyedFile;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -117,7 +119,7 @@ fn main() {
         count: 3_u32,
     };
     let base = FrozenDictionary::default();
-    let mut words = ryo_symbols::intern::service::layer(&base);
+    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base);
 
     let mut whole = Kept::default();
     let fill = ConnectionService.filled_keyed::<Links>(

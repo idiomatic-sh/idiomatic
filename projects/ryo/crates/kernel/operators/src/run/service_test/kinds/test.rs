@@ -11,6 +11,7 @@ use instrumentation::Off;
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, Shape, ShapeColumn, StoredRead as _};
 use ryo_tree::TreeWrite as _;
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 const ORIGIN: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/kinds/test.rs";
 
@@ -97,7 +98,7 @@ fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
     crate::run::service::ended(&mut work.worker);
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
-    work.input.tree = ryo_tree::FileTree::default();
+    work.input.tree = FileTreeFactory::new(Off).empty();
     let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
     for (at, &kind) in tokens.iter().enumerate() {

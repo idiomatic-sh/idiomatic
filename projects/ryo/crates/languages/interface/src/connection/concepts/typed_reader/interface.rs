@@ -9,14 +9,18 @@ use ryo_tree::FileTree;
 
 /// Typed consumer receiving a walked `NumberedFile` with a concrete `FactSource`.
 pub trait NumberedConsumer {
+    /// Instruments selected for the worker’s tree and dictionary layers.
+    type Instruments: instrumentation::Instruments;
     /// Consumes one walked file and its concrete `FactSource`.
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    fn consume<F>(&mut self, file: NumberedFile<'_, Self::Instruments, F>, symbols: &mut Symbols)
     where
-        F: FactSource;
+        F: FactSource<Instruments = Self::Instruments>;
 }
 
 /// Un-erased worker reader opened from `NumberedWalk::open_typed`.
 pub trait TypedReader {
+    /// Instruments selected for the worker’s tree and dictionary layers.
+    type Instruments: instrumentation::Instruments;
     /// Walks one file into `tree` and passes the numbered file to `consume`.
     ///
     /// # Errors
@@ -25,8 +29,8 @@ pub trait TypedReader {
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree,
+        tree: &mut FileTree<Self::Instruments>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
+        consume: &mut impl NumberedConsumer<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError>;
 }

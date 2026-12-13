@@ -1,5 +1,6 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
 
+use crate::recorder::PointLog;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Expansions,
@@ -10,7 +11,6 @@ use crate::subject::{
     UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
-use instrumentation::Off;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -32,10 +32,10 @@ fn second_reasons() -> &'static [UnknownName] {
 }
 
 /// Second language double with its own vocabulary, shared `.cache` skip, and distinct fixed words.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SecondWalk;
+pub(crate) struct SecondWalk(pub(crate) PointLog);
 
 impl Fillers for SecondWalk {
+    type Instruments = PointLog;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -117,15 +117,15 @@ impl WalkUseCase for SecondWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, PointLog>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
         tree.leave_node(Offset::from(0_u32));
         let finished = ryo_tree::tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts = ConnectionService.file_source::<Self, PointLog>(&mut state, &self.0);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

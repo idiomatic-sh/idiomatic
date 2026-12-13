@@ -89,11 +89,11 @@ impl<Cursor: ColumnRead> PartialEq for Key<'_, Cursor> {
 impl<Cursor: ColumnRead> Eq for Key<'_, Cursor> {}
 
 /// A validated ordered key uses the worker dictionary to resolve symbol comparisons.
-pub(crate) struct SemanticKey<'a, Cursor> {
+pub(crate) struct SemanticKey<'a, Cursor, I> {
     /// Original row and key ordinals.
     pub key: Key<'a, Cursor>,
     /// Dictionary used for both join sides.
-    pub symbols: &'a Dictionary,
+    pub symbols: &'a Dictionary<I>,
     /// Kinds bound from the logical source shapes before the scan.
     pub kinds: &'a [CellKind],
 }

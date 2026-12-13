@@ -7,6 +7,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Lookup as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/source_matches/service_test.rs";
@@ -34,7 +35,7 @@ fn arguments() -> SourceMatchesArguments {
 fn execute(
     arguments: SourceMatchesArguments,
     span: u64,
-) -> Result<(Vec<Vec<u64>>, ryo_symbols::Dictionary), OperatorFault> {
+) -> Result<(Vec<Vec<u64>>, ryo_symbols::Dictionary<Off>), OperatorFault> {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "src".to_owned().into(),
@@ -64,7 +65,7 @@ fn execute(
         rows,
         std::mem::replace(
             work.context.symbols(),
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
         ),
     ))
 }
@@ -111,7 +112,7 @@ fn domain_source_matches_service_test_refuses() {
 
     let regex = regex::bytes::Regex::new("(?P<cap>b|c)").unwrap();
     let args = arguments();
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut deliveries = 0_usize;
     let mut fields = vec![0.into(); 5];
     let failed = occurrences(
@@ -255,7 +256,7 @@ fn matched(
     args.capture_line_output = OptionalColumn::Unwritten;
     args.line_output = OptionalColumn::Unwritten;
     let regex = regex::bytes::Regex::new(pattern).unwrap();
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = Vec::new();
     let mut visits = 0;
     let mut fields = vec![0.into(); if capture.is_some() { 2 } else { 1 }];

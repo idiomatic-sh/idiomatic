@@ -43,13 +43,10 @@ impl<I: instrumentation::Instruments> TreeText for FileTree<I> {
                     PropertyText::Recorded(NameText::from(text))
                 })
         };
-        match &self.instruments {
-            Some(kit) => kit.measure(
-                crate::tree_read::types::FileTreePoint::Property.into(),
-                search,
-            ),
-            None => search(),
-        }
+        self.instruments.measure(
+            crate::tree_read::types::FileTreePoint::Property.into(),
+            search,
+        )
     }
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
         let columns = &self.columns;

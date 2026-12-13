@@ -314,8 +314,8 @@ pub fn clear<I>(tree: &mut FileTree<I>) {
 /// Begin a parser pass, preserving the previous file's column capacity.
 ///
 /// ```
-/// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree, 8.into());
 /// sink.enter_node(7.into(),0.into(),0.into()); sink.leave_node(1.into());
 /// assert_eq!(finished(&mut sink).kind_of(0.into()), 7.into());
 /// ```
@@ -344,8 +344,8 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
 /// Build additional structural summaries and nearest enclosing kinds in the same pass.
 ///
 /// ```
-/// use ryo_tree::{FileTree, KindSet, TreeRead as _, TreeWrite as _, tree_write::service::{finished,structured_writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=structured_writer(&mut tree, 4.into(), &[KindSet::default()]);
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, KindSet, TreeRead as _, TreeWrite as _, tree_write::service::{finished,structured_writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=structured_writer(&mut tree, 4.into(), &[KindSet::default()]);
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.leave_node(1.into());
 /// assert_eq!(finished(&mut sink).kind_of(0.into()),1.into());
 /// ```
@@ -393,8 +393,8 @@ fn pend<I>(
 /// Close any remaining nodes and lend the tree without copying columns.
 ///
 /// ```
-/// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,2.into());
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,2.into());
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.token(0.into(),0.into(),0.into(),1.into());
 /// assert_eq!(finished(&mut sink).children_of(0.into()), &[1.into()]);
 /// ```
@@ -408,8 +408,8 @@ where
 /// Classify the completed structure, publishing field postings in traversal order.
 ///
 /// ```
-/// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{classify_written_fields,finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,4.into());
+/// use ryo_tree::{FileTreeFactory, FileTrees as _, TreeRead as _, TreeWrite as _, tree_write::service::{classify_written_fields,finished,writer}};
+/// let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,4.into());
 /// sink.enter_node(1.into(),0.into(),0.into()); sink.token(3.into(),0.into(),0.into(),1.into()); sink.leave_node(1.into());
 /// classify_written_fields(&mut sink, |read,id| if read.kind_of(id)==3.into() {2.into()} else {0.into()});
 /// assert_eq!(finished(&mut sink).ids_of_field(2.into()), &[1.into()]);
@@ -435,7 +435,7 @@ impl<I: instrumentation::Instruments> TreePublication<I> for FileTreeWriter<'_, 
             }
             self.publish_postings();
             let columns = &mut self.tree.columns;
-            let mut publish = || {
+            let publish = || {
                 let width = usize::from(self.kinds).max(
                     columns
                         .topology
@@ -463,13 +463,10 @@ impl<I: instrumentation::Instruments> TreePublication<I> for FileTreeWriter<'_, 
                     }
                 }
             };
-            match &self.tree.instruments {
-                Some(kit) => kit.measure(
-                    crate::tree_read::types::FileTreePoint::Present.into(),
-                    publish,
-                ),
-                None => publish(),
-            }
+            self.tree.instruments.measure(
+                crate::tree_read::types::FileTreePoint::Present.into(),
+                publish,
+            );
             self.state = Completion::Finished;
         }
         self.tree

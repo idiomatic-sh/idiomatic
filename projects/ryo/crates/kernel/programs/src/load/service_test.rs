@@ -31,6 +31,7 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};
 use ryo_table::{CellKind, ColumnName, Count, Shape, ShapeColumn};
 use std::sync::atomic::Ordering;
@@ -68,6 +69,7 @@ impl Instruments for EventKit {
 /// Recording test environment wiring [`EventKit`].
 struct RecordingEnv;
 impl LoadEnv for RecordingEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
@@ -75,6 +77,7 @@ impl LoadEnv for RecordingEnv {
     type Instruments = EventKit;
 }
 impl BindEnv for RecordingEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Catalog = CatalogService;
@@ -84,12 +87,19 @@ impl BindEnv for RecordingEnv {
 /// Construct a [`LoadService`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(lower: MockLower, prepare: MockPrepare) -> LoadService<TestEnv> {
     let parse = ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off);
-    LoadService::new(parse, lower, prepare, TermsService, Off)
+    LoadService::new(
+        parse,
+        lower,
+        prepare,
+        TermsService,
+        DictionaryFactory::new(Off),
+        Off,
+    )
 }
 
 #[test]
 fn programs_constructor_exposes_symbols_and_absent() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let empty = dict.intern(TextBytes::from(&b""[..]));
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(dict);
@@ -217,7 +227,13 @@ fn nothing_changes_after_load() {
         *admission(&loaded.programs, ord),
         bases(&loaded.programs, ord).to_vec(),
     );
-    let binder = BindService::<TestEnv>::new(lower, MockPrepare::default(), CatalogService, Off);
+    let binder = BindService::<TestEnv>::new(
+        lower,
+        MockPrepare::default(),
+        CatalogService,
+        DictionaryFactory::new(Off),
+        Off,
+    );
     let worker = [ordinary_worker(ord, BindingNumber(Count::from(0_usize)))];
     let lang = sample_language();
     for language in [BindLanguage::Claimed(&lang), BindLanguage::Unclaimed] {
@@ -226,7 +242,7 @@ fn nothing_changes_after_load() {
             bindings: &worker,
             kind_words: &[],
         };
-        let mut dict = ryo_symbols::intern::service::seeded(symbols(&loaded.programs));
+        let mut dict = DictionaryFactory::new(Off).seeded(symbols(&loaded.programs));
         let _bound = binder.bind(&loaded.programs, req, &mut dict);
     }
     assert_eq!(
@@ -267,11 +283,13 @@ fn load_enters_its_points() {
         Ok(PreparedProgram::default()),
         Ok(prepared_with_refused_rule(RuleOrdinal::from(1_u32))),
     ]);
+    let dictionaries = DictionaryFactory::new(kit.clone());
     let svc = LoadService::<RecordingEnv>::new(
         ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off),
         lower.clone(),
         prepare.clone(),
         TermsService,
+        dictionaries.clone(),
         kit.clone(),
     );
     let loaded = load_pack(&svc, &["r0", "r1", "r2"], &[o0, o1, o2], &[]);
@@ -286,10 +304,15 @@ fn load_enters_its_points() {
         bindings: &workers,
         kind_words: &[],
     };
-    let mut dict = ryo_symbols::intern::service::seeded(symbols(&loaded.programs));
-    let _bound = BindService::<RecordingEnv>::new(lower, prepare, CatalogService, kit.clone())
-        .bind(&loaded.programs, req, &mut dict);
-    let events = lock(&kit.0).clone();
+    let mut dict = dictionaries.seeded(symbols(&loaded.programs));
+    let _bound =
+        BindService::<RecordingEnv>::new(lower, prepare, CatalogService, dictionaries, kit.clone())
+            .bind(&loaded.programs, req, &mut dict);
+    assert_program_points(&lock(&kit.0));
+}
+
+/// Check the worker’s complete load and bind event sequence.
+fn assert_program_points(events: &[Event]) {
     for (pt, expected_count) in [
         (ProgramsPoint::Load, 1_usize),
         (ProgramsPoint::LoadParse, 1),
@@ -449,6 +472,7 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 /// Real production [`LoadEnv`] / [`BindEnv`] recording `Prepare::prepare` node counts.
 struct RealPrepareEnv;
 impl LoadEnv for RealPrepareEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, EventKit>;
@@ -456,6 +480,7 @@ impl LoadEnv for RealPrepareEnv {
     type Instruments = Off;
 }
 impl BindEnv for RealPrepareEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Catalog = CatalogService;
@@ -487,6 +512,7 @@ fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
         real_lower(),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), kit),
         TermsService,
+        DictionaryFactory::new(Off),
         Off,
     )
 }
@@ -672,6 +698,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         real_lower(),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
         CatalogService,
+        DictionaryFactory::new(Off),
         Off,
     );
     let lang = sample_language();
@@ -680,7 +707,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         .enumerate()
         .map(|(idx, &ord)| ordinary_worker(ord, BindingNumber(Count::from(idx))))
         .collect();
-    let mut dict = ryo_symbols::intern::service::seeded(symbols(loaded));
+    let mut dict = DictionaryFactory::new(Off).seeded(symbols(loaded));
     let bound = binder.bind(
         loaded,
         BindRequest {

@@ -26,6 +26,7 @@ use super::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
+use crate::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};
 use ryo_tree::KindBits;
@@ -154,10 +155,14 @@ fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers()
     use ryo_symbols::{Lookup as _, TextBytes, TextId, TextLookup};
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = super::types::CheckedNames::try_from(names.as_slice()).expect("distinct names");
-    let base = super::service::FixedVocabulary::new(&instrumentation::Off).freeze(checked);
+    let base = super::service::FixedVocabulary::new(
+        &DictionaryFactory::new(instrumentation::Off),
+        &instrumentation::Off,
+    )
+    .freeze(checked);
     for layer in [
-        ryo_symbols::intern::service::layer(&base),
-        ryo_symbols::intern::service::layer(&base),
+        DictionaryFactory::new(instrumentation::Off).layer(&base),
+        DictionaryFactory::new(instrumentation::Off).layer(&base),
     ] {
         assert_eq!(u64::from(layer.count()), 3);
         for (slot, spelling) in (0_u32..).zip(["", "zeta", "alpha"]) {

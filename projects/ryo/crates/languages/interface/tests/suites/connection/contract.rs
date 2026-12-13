@@ -20,6 +20,8 @@ use crate::walk_fixture::{
     FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
 };
 use instrumentation::{Off, outcome_literal, point_literal};
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::Tables;
 
 /// Every `language.*` point emitted during vocabulary load, open, walk, fill, named, notes, `token_words`, consume, and project paths.
@@ -68,7 +70,7 @@ where
 fn fill_and_check<T>(
     store: &mut T,
     shape: &T::Prepared,
-    file: &mut NumberedFile<'_>,
+    file: &mut NumberedFile<'_, PointLog>,
     relation: Relation,
     expected: &FactAnswer,
 ) where
@@ -85,16 +87,23 @@ fn fill_and_check<T>(
 }
 
 /// Runs walk, `token_words`, notes, catalog fills, and named fills on `connection`, returning written notes.
-fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) -> Bytes {
+fn exercise_walk_points(
+    kit: &PointLog,
+    connection: &LanguageConnection<PointLog>,
+    symbols: &mut Symbols,
+) -> Bytes {
     let mut store = open_worker(Off);
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let comment_shape = store.prepare(&catalog_shape(Relation::Comment));
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
-    let (mut reader, mut tree) = (connection.walk().open(), FileTree::default());
+    let (mut reader, mut tree) = (
+        connection.walk().open(),
+        FileTreeFactory::new(kit.clone()).empty(),
+    );
     let request = walk_req("src/main.fx", 1_u32);
     let mut notes = Bytes::default();
-    let mut on_file = |mut file: NumberedFile<'_>, _syms: &mut Symbols| {
+    let mut on_file = |mut file: NumberedFile<'_, PointLog>, _syms: &mut Symbols| {
         assert_eq!(file.words.len(), 3_usize, "token words populated");
         notes = file.notes.clone();
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -137,7 +146,7 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
 
 /// Runs `file_entries`, `file_rows`, `project_entries`, and `project` on `connection` through `LanguagePort`.
 fn exercise_project_points(
-    connection: LanguageConnection,
+    connection: LanguageConnection<PointLog>,
     notes_bytes: Bytes,
     kit: PointLog,
     symbols: &mut Symbols,
@@ -210,7 +219,7 @@ fn language_enters_every_point() {
     .expect("fixture language links");
 
     let mut symbols = Symbols::default();
-    let collected = exercise_walk_points(&connection, &mut symbols);
+    let collected = exercise_walk_points(&kit, &connection, &mut symbols);
     exercise_project_points(connection, collected, kit.clone(), &mut symbols);
 
     kit.assert_all_balanced();
@@ -246,7 +255,7 @@ fn multi_language_linking_and_shared_skips() {
     .expect("alpha links");
     let second = ryo_language::link!(
         "beta",
-        walk: SecondWalk,
+        walk: SecondWalk(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
         instruments: kit.clone(),
     )
@@ -310,9 +319,10 @@ struct FixedCheck {
 }
 
 impl NumberedConsumer for FixedCheck {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let got_pub = file.fact_words.intern(TextBytes::from(&b"pub"[..]));
         let got_other = file.fact_words.intern(TextBytes::from(self.other_text));
@@ -328,10 +338,10 @@ fn visit_fixed<R>(
     reader: &mut R,
     path: &str,
     index: u32,
-    ctx: &mut (NoProject, FileTree, Symbols),
+    ctx: &mut (NoProject, FileTree<PointLog>, Symbols),
     check: &mut FixedCheck,
 ) where
-    R: TypedReader,
+    R: TypedReader<Instruments = PointLog>,
 {
     let req = walk_req(path, index);
     reader
@@ -351,8 +361,19 @@ fn visit_fixed<R>(
 
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
-    let first = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("first");
-    let second = NumberedWalk::new(SecondWalk, Off).expect("second");
+    let kit = PointLog::default();
+    let first = NumberedWalk::new(
+        FixtureWalk::new(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("first");
+    let second = NumberedWalk::new(
+        SecondWalk(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("second");
 
     let vocab_a = <FixtureWalk as crate::subject::Fillers>::vocabulary(&Off);
     let vocab_b = <SecondWalk as crate::subject::Fillers>::vocabulary(&Off);
@@ -365,7 +386,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let (mut r_a, mut r_b) = (first.open_typed(), second.open_typed());
     let mut ctx = (
         NoProject::undeclared(),
-        FileTree::default(),
+        FileTreeFactory::new(kit.clone()).empty(),
         Symbols::default(),
     );
     let mut check_a = FixedCheck {

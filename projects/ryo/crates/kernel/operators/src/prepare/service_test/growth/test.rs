@@ -6,6 +6,7 @@ use crate::{
     SelectSource, SelectedColumns, SourceAlias, StepScope, prepare::service, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 use std::io::Write as _;
 use std::time::Duration;
@@ -93,7 +94,7 @@ fn trial(rules: u32, repetitions: usize) -> ryo_replay::Elapsed {
             0.into(),
         );
     }
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let prepare = service::PrepareService::new(test_worker::kernels(Off), Off);
     let mut sum = ryo_replay::Elapsed {
         wall: Duration::ZERO,

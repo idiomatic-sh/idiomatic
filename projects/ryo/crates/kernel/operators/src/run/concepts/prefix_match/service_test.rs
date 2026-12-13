@@ -8,11 +8,12 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::TextCarriage;
-use ryo_tree::{FileTree, TreeWrite as _, finished, writer};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
+use ryo_tree::{TreeWrite as _, finished, writer};
 
 #[test]
 fn resolve_text_respects_carriage_and_decoded_override() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.decoded_token(2.into(), 0.into(), 0.into(), 3.into(), "dec".into());
@@ -56,7 +57,7 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
         ),
         EvalOutcome::Fallback
     );
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.leave_node(99.into());

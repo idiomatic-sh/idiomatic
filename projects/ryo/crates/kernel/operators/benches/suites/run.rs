@@ -1,5 +1,6 @@
 //! Construct a worker driver with its installed kernel and stop services.
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(Off);
@@ -250,7 +251,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
     type Expected = WorkerAnswer;
     type Output<'a>
-        = Result<(NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>
+        = Result<(NodeTable<TestTable>, &'a ryo_symbols::Dictionary<Off>), op::OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -295,7 +296,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
             ));
         }
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         for (id, word) in input.symbols.iter().enumerate() {
             if u32::from(dictionary.intern(word.as_bytes().into()))
                 != u32::try_from(id).map_err(err)?
@@ -653,7 +654,7 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
             serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
         )?;
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let words = input
             .kinds
             .map(|name| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))));

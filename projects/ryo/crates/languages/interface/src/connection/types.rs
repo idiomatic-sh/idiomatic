@@ -204,14 +204,14 @@ pub struct WalkRequest<'a> {
 }
 
 /// Request passed to `FactSource::named` and the provider selected by `Fillers::named`.
-pub struct NamedRequest<'a, 'w> {
+pub struct NamedRequest<'a, 'w, I> {
     /// Surviving named schemas requested in name order.
     pub relations: &'a [&'a FileRelation],
     /// Dedicated per-file dictionary for named relation symbol cells.
-    pub words: &'w mut Dictionary,
+    pub words: &'w mut Dictionary<I>,
 }
 
-impl fmt::Debug for NamedRequest<'_, '_> {
+impl<I> fmt::Debug for NamedRequest<'_, '_, I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(NamedRequest))
             .field(stringify!(relations), &self.relations)

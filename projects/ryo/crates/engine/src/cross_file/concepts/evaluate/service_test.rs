@@ -41,6 +41,8 @@ use ryo_operators::{
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, FileId};
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount,
@@ -57,7 +59,12 @@ impl HostTables for NoHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(&self, _: HostedNumber, _: &mut Dictionary, _: &mut W) -> Result<(), FileRefusal>
+    fn fill<W, K: instrumentation::Instruments>(
+        &self,
+        _: HostedNumber,
+        _: &mut Dictionary<K>,
+        _: &mut W,
+    ) -> Result<(), FileRefusal>
     where
         W: TableFill,
     {
@@ -67,24 +74,24 @@ impl HostTables for NoHost {
 
 struct NoRun;
 impl Run<TestStore> for NoRun {
-    fn run(
+    fn run<K: instrumentation::Instruments>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore>,
-        _: &mut impl Resources,
+        _: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
-    fn as_of_excluding(
+    fn as_of_excluding<K: instrumentation::Instruments>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &[CellWord],
         _: &mut FileBuffers<TestStore>,
-        _: &mut impl PlanInputs<TestStore>,
-        _: &mut impl Resources,
+        _: &mut impl PlanInputs<TestStore, Instruments = K>,
+        _: &mut impl Resources<Instruments = K>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -130,6 +137,8 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
+        DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
     );
     let mut buffers =
         ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
@@ -154,7 +163,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         },
     );
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut words).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -165,7 +174,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     let answer_words = AnswerWords::new();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
-    let req = PublishRequest::<TestStore> {
+    let req = PublishRequest::<TestStore, Off> {
         plan: &plan,
         emit: &emit,
         rows: RowKeeping::EveryRow,
@@ -246,8 +255,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         bindings: &[],
         registered_work: Count::from(1_usize),
     };
-    let joined = JoinedHandovers::<TestStore> {
-        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+    let joined = JoinedHandovers::<TestStore, Off> {
+        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -278,6 +287,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         LocateService::new(Off),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
+        DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
     );
     let ans = svc_exceeds
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -298,6 +309,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         LocateService::new(Off),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
+        DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
     );
     let err = svc_err
         .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
@@ -311,7 +324,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
 }
 
 struct ObserveReleaseBudget<'a> {
-    joined: &'a JoinedHandovers<TestStore>,
+    joined: &'a JoinedHandovers<TestStore, Off>,
     snapshots: Arc<Mutex<Vec<(RuleOrdinal, Count, Count)>>>,
 }
 
@@ -327,7 +340,7 @@ impl RuleBudget for ObserveReleaseBudget<'_> {
     }
 }
 
-fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
+fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore, Off> {
     let mut store = stores.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
@@ -341,8 +354,8 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
         .pack(&tbl, CellWord::from(0_u64), [PackedColumn::Original])
         .expect("pack");
 
-    let mut joined = JoinedHandovers::<TestStore> {
-        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+    let mut joined = JoinedHandovers::<TestStore, Off> {
+        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -374,7 +387,10 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
     joined
 }
 
-fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) -> ReaderTracker {
+fn build_release_tracker(
+    inv: &[FilePath],
+    joined: &JoinedHandovers<TestStore, Off>,
+) -> ReaderTracker {
     let file0 = FileId::from(0_u32);
     let items = [
         ReaderItem {
@@ -454,6 +470,8 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         LocateService::new(Off),
         budget,
         Off,
+        DictionaryFactory::new(Off),
+        ryo_tree::FileTreeFactory::new(Off),
     );
     let data = ShardData {
         run: &run,

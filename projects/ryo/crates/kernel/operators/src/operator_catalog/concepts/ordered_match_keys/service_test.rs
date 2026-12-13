@@ -2,7 +2,8 @@
 use super::schema::Key;
 use super::service::{checked_semantic_key, part};
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_symbols::{FrozenDictionary, Intern as _, intern::service::layer};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
 
 #[derive(Clone, Copy)]
@@ -19,7 +20,7 @@ impl ColumnRead for SliceColumn<'_> {
 
 #[test]
 fn orders_symbols_lexically_and_numbers_signed() {
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let zebra = CellWord::from(u64::from(u32::from(
         dict.intern(b"zebra".as_slice().into()),
     )));

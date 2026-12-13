@@ -32,7 +32,7 @@ pub struct ProjectFileRead {
 }
 
 /// Borrowed per-file inputs and output fills passed to [`super::interface::ProjectTables::file_tables`].
-pub struct FileTablesRequest<'a, O, W> {
+pub struct FileTablesRequest<'a, O, W, K> {
     /// File identifier within the current run.
     pub file: FileId,
     /// Relative source path for the file.
@@ -46,12 +46,12 @@ pub struct FileTablesRequest<'a, O, W> {
     /// Ordered list of layout relations to fill.
     pub wanted: &'a [Relation],
     /// Worker symbol dictionary for interning filled text cells.
-    pub words: &'a mut Dictionary,
+    pub words: &'a mut Dictionary<K>,
     /// Output table fills matching `wanted` in length and order.
     pub fills: &'a mut [W],
 }
 
-impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
+impl<O, W, K> fmt::Debug for FileTablesRequest<'_, O, W, K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FileTablesRequest))
             .field(stringify!(file), &self.file)
@@ -65,11 +65,11 @@ impl<O, W> fmt::Debug for FileTablesRequest<'_, O, W> {
 
 /// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
 #[derive(Clone, Copy, Debug)]
-pub struct CarrySource<'a> {
+pub struct CarrySource<'a, K> {
     /// Run-wide paths for decoding source file numbers.
     pub paths: &'a [SourcePath<'a>],
     /// Dictionary that produced the carried blocks.
-    pub symbols: &'a Dictionary,
+    pub symbols: &'a Dictionary<K>,
     /// Reserved reason word IDs in canonical order for the source language.
     pub reserved: &'a [TextId],
     /// Source absent word identity before spelling lookup.
@@ -150,14 +150,14 @@ pub enum CutFrontier<'a> {
 pub struct CrossingOutput(pub u32);
 
 /// Erased source-level cross-file sink event forwarded inside `WorkerFile`.
-pub(crate) enum SinkEvent<'a, 't, S>
+pub(crate) enum SinkEvent<'a, 't, S, K>
 where
     S: Tables,
 {
     /// Stream all staged carried blocks in one call.
     Carry {
         /// Borrowed source identities.
-        source: CarrySource<'a>,
+        source: CarrySource<'a, K>,
         /// Worker buffers for packing.
         buffers: &'a mut FileBuffers<S>,
         /// File identifier.
@@ -196,8 +196,8 @@ where
 
 /// Erased cross-file sink callback type used inside `WorkerFile`.
 // ignore: idiomatic.arch/no-dyn-trait - opaque WorkerFile<'a, 's, S, L, H, P, O> erases CrossFileSink under forbid(unsafe_code)
-pub(crate) type SinkCallback<'a, S> =
-    &'a mut dyn FnMut(SinkEvent<'_, '_, S>) -> Result<(), TableError>;
+pub(crate) type SinkCallback<'a, S, K> =
+    &'a mut dyn FnMut(SinkEvent<'_, '_, S, K>) -> Result<(), TableError>;
 
 /// Whether a carried crossing may reuse a registered unrestricted [`CrossingOutput`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

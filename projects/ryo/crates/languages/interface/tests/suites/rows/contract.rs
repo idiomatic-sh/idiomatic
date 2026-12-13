@@ -2,13 +2,15 @@
 
 use crate::recorder::PointLog;
 use crate::subject::{
-    ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId, FileTree,
+    ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
     Fillers as _, KindBits, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbols, TextCarriage,
     TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -21,9 +23,10 @@ struct WordCollector<'v> {
 }
 
 impl NumberedConsumer for WordCollector<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         for pos in 0..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(pos).expect("pos fits u32"));
@@ -52,9 +55,18 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         })
         .collect();
 
-    let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
-    let (mut reader, mut tree, mut symbols) =
-        (walk.open_typed(), FileTree::default(), Symbols::default());
+    let kit = PointLog::default();
+    let walk = NumberedWalk::new(
+        FixtureWalk::new(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("links");
+    let (mut reader, mut tree, mut symbols) = (
+        walk.open_typed(),
+        FileTreeFactory::new(kit.clone()).empty(),
+        Symbols::default(),
+    );
     let mut collector = WordCollector {
         kinds: &vocab.kinds.0,
         observed: BTreeSet::new(),

@@ -1,18 +1,18 @@
 //! Numbering and layer lifetime tests.
 
 use super::interface::Intern as _;
-use super::service::{
-    base, checked_id, clear, freeze, layer, restore_frozen, seeded, share, snapshot_frozen,
-};
+use super::service::{base, checked_id, clear, freeze, restore_frozen, share, snapshot_frozen};
 use super::types::{DictionaryRestoreFault, DictionarySnapshot};
 use crate::Dictionary;
 use crate::lookup::interface::Lookup as _;
 use crate::lookup::service::same;
 use crate::lookup::types::{BodyMatch, FrozenDictionary, TextBytes, TextLookup};
+use crate::{Dictionaries as _, DictionaryFactory};
 
 /// Spellings shared by two independent file layers.
 fn vocabulary() -> FrozenDictionary {
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for text in [
         b"".as_slice(),
         b"next-token",
@@ -28,14 +28,14 @@ fn vocabulary() -> FrozenDictionary {
 
 #[test]
 fn a_base_text_keeps_its_base_code() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     assert_eq!(file.intern(b"eval".as_slice().into()), 4.into());
     assert_eq!(file.intern(b"".as_slice().into()), 0.into());
 }
 
 #[test]
 fn a_file_text_is_coded_after_the_base_words_once() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     let text = b"new".as_slice().into();
     assert_eq!(file.intern(text), 5.into());
     assert_eq!(file.intern(text), 5.into());
@@ -43,7 +43,7 @@ fn a_file_text_is_coded_after_the_base_words_once() {
 
 #[test]
 fn the_last_file_words_are_forgotten() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     let spelling = b"first".as_slice().into();
     let _id = file.intern(spelling);
     clear(&mut file);
@@ -53,7 +53,7 @@ fn the_last_file_words_are_forgotten() {
 
 #[test]
 fn word_zero_is_the_empty_text() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     let empty = b"".as_slice().into();
     assert_eq!(file.text(0.into()), empty);
     assert_eq!(file.intern(empty), 0.into());
@@ -61,14 +61,14 @@ fn word_zero_is_the_empty_text() {
 
 #[test]
 fn the_base_texts_follow_the_fixed_names() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     assert_eq!(file.intern(b"print".as_slice().into()), 3.into());
     assert_eq!(file.intern(b"eval".as_slice().into()), 4.into());
 }
 
 #[test]
 fn reserved_empty_text_differs_from_interned_empty_text() {
-    let mut file = layer(&FrozenDictionary::default());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let empty = TextBytes::from(b"".as_slice());
     let first = file.reserve(empty);
     let id = file.intern(empty);
@@ -80,18 +80,23 @@ fn reserved_empty_text_differs_from_interned_empty_text() {
 #[test]
 fn numbers_below_the_frozen_count_are_the_same_in_every_layer() {
     let frozen = vocabulary();
-    for mut file in [layer(&frozen), layer(&frozen)] {
+    for mut file in [
+        DictionaryFactory::new(instrumentation::Off).layer(&frozen),
+        DictionaryFactory::new(instrumentation::Off).layer(&frozen),
+    ] {
         assert_eq!(same(base(&file), &frozen), BodyMatch::Shared);
         assert_eq!(file.intern(b"print".as_slice().into()), 3.into());
     }
 }
 
 /// Verify visibility for equal ordinary and reserved slots after a snapshot.
-fn snapshot_contract(snapshot: impl FnOnce(Dictionary) -> Dictionary) {
-    let mut root = layer(&vocabulary());
+fn snapshot_contract(
+    snapshot: impl FnOnce(Dictionary<instrumentation::Off>) -> Dictionary<instrumentation::Off>,
+) {
+    let mut root = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     let reserved_text = b"reserved".as_slice().into();
     let reserved = root.reserve(reserved_text);
-    let mut file = layer(&freeze(root));
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&freeze(root));
     let additional = file.reserve(reserved_text);
     let new_text = b"ordinary".as_slice().into();
     let new = file.intern(new_text);
@@ -107,13 +112,13 @@ fn snapshot_contract(snapshot: impl FnOnce(Dictionary) -> Dictionary) {
 
 #[test]
 fn a_reserved_word_stays_reserved_across_freeze_and_layer() {
-    snapshot_contract(|words| layer(&freeze(words)));
+    snapshot_contract(|words| DictionaryFactory::new(instrumentation::Off).layer(&freeze(words)));
 }
 
 #[test]
 fn a_reserved_word_stays_reserved_across_share_and_seeded() {
     snapshot_contract(|words| {
-        let copy = seeded(&share(&words));
+        let copy = DictionaryFactory::new(instrumentation::Off).seeded(&share(&words));
         assert_eq!(u64::from(base(&copy).count()), 0);
         assert_eq!(copy.count(), words.count());
         copy
@@ -123,8 +128,8 @@ fn a_reserved_word_stays_reserved_across_share_and_seeded() {
 #[test]
 fn two_layers_give_one_id_to_different_own_texts() {
     let frozen = vocabulary();
-    let mut first = layer(&frozen);
-    let mut second = layer(&frozen);
+    let mut first = DictionaryFactory::new(instrumentation::Off).layer(&frozen);
+    let mut second = DictionaryFactory::new(instrumentation::Off).layer(&frozen);
     let id = first.intern(b"a".as_slice().into());
     assert_eq!(second.intern(b"b".as_slice().into()), id);
     assert_ne!(first.text(id), second.text(id));
@@ -132,7 +137,7 @@ fn two_layers_give_one_id_to_different_own_texts() {
 
 #[test]
 fn clear_gives_a_voided_id_to_another_text() {
-    let mut file = layer(&vocabulary());
+    let mut file = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
     let first = file.intern(b"old".as_slice().into());
     clear(&mut file);
     let id = file.intern(b"new".as_slice().into());
@@ -163,7 +168,8 @@ fn capacity_checked_before_append() {
 #[test]
 fn stream_keeps_prefix_on_error() {
     use core::cell::RefCell;
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let events = RefCell::new(Vec::new());
     let stream = [
         Ok(b"a".as_slice()),
@@ -195,7 +201,8 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
     use crate::lookup::types::{SymbolSnapshot, TextId};
     use std::sync::Arc;
 
-    let mut worker = layer(&FrozenDictionary::default());
+    let mut worker =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut snapshots: Vec<FrozenDictionary> = Vec::new();
     let mut sealed_transitions = 0_usize;
     for id in 0_u32..1024 {
@@ -263,7 +270,8 @@ fn retained_snapshots_share_pages_and_limit_visible_ids() {
 fn workers_share_one_index_at_the_common_seed_boundary() {
     use crate::lookup::types::SymbolSnapshot;
 
-    let mut owner = layer(&FrozenDictionary::default());
+    let mut owner =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for id in 0_u32..1023 {
         let _id = owner.intern(id.to_le_bytes().as_slice().into());
         let _view = share(&owner);
@@ -280,9 +288,9 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
     let mut retained = Vec::new();
     for branch in 0_u32..16 {
         let mut worker = if branch.is_multiple_of(2) {
-            layer(&seed)
+            DictionaryFactory::new(instrumentation::Off).layer(&seed)
         } else {
-            seeded(&seed)
+            DictionaryFactory::new(instrumentation::Off).seeded(&seed)
         };
         for edit in 0_u32..8 {
             let text = (1023 + 8 * branch + edit).to_le_bytes();
@@ -318,7 +326,8 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
 fn successive_single_child_layers_keep_the_parent_indexes() {
     use crate::lookup::types::SymbolSnapshot;
 
-    let mut owner = layer(&FrozenDictionary::default());
+    let mut owner =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for id in 0_u32..1024 {
         let _id = owner.intern(id.to_le_bytes().as_slice().into());
     }
@@ -327,9 +336,9 @@ fn successive_single_child_layers_keep_the_parent_indexes() {
     let mut held = Vec::new();
     for id in 1024_u32..2048 {
         let mut worker = if id.is_multiple_of(2) {
-            layer(&parent)
+            DictionaryFactory::new(instrumentation::Off).layer(&parent)
         } else {
-            seeded(&parent)
+            DictionaryFactory::new(instrumentation::Off).seeded(&parent)
         };
         let bytes = id.to_le_bytes();
         assert_eq!(worker.intern(bytes.as_slice().into()), id.into());
@@ -356,7 +365,8 @@ fn successive_single_child_layers_keep_the_parent_indexes() {
 #[test]
 fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exact_spelling() {
     use crate::lookup::types::SlotBounds;
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let prefix = vec![0x13; 65_535];
     let first = words.intern(prefix.as_slice().into());
     assert!(matches!(
@@ -390,7 +400,7 @@ fn a_slot_can_cross_the_compact_byte_boundary_while_earlier_slots_keep_their_exa
 #[test]
 fn untouched_layers_share_the_original_prefix_until_an_actual_write() {
     let original = vocabulary();
-    let mut writer = layer(&original);
+    let mut writer = DictionaryFactory::new(instrumentation::Off).layer(&original);
     assert!(writer.own.is_none());
     assert_eq!(same(&share(&writer), &original), BodyMatch::Shared);
     assert!(writer.own.is_none());
@@ -405,7 +415,7 @@ fn untouched_layers_share_the_original_prefix_until_an_actual_write() {
 fn clear_releases_oversized_suffix_and_preserves_subsequent_interning() {
     let base_dict = vocabulary();
     let base_count = base_dict.count();
-    let mut words = layer(&base_dict);
+    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base_dict);
     for idx in 0_u32..10_000_u32 {
         let spelling = format!("giant_symbol_{idx:05}_padding");
         let _id = words.intern(spelling.as_bytes().into());
@@ -434,7 +444,8 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     assert_eq!(empty_restored.count(), 0.into());
 
     // Compact with slot 0 reserved and duplicate spelling in ordinary slot.
-    let mut compact_dict = layer(&FrozenDictionary::default());
+    let mut compact_dict =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let reserved_empty = compact_dict.reserve(b"".as_slice().into());
     let ordinary_empty = compact_dict.intern(b"".as_slice().into());
     let reserved_only = compact_dict.reserve(b"ghost".as_slice().into());
@@ -462,7 +473,7 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     );
 
     // Wide + Paired + Persistent multi-layer snapshot round-trip.
-    let mut wide_dict = layer(&compact_restored);
+    let mut wide_dict = DictionaryFactory::new(instrumentation::Off).layer(&compact_restored);
     for idx in 0_u32..400_u32 {
         let word = format!("wide_word_{idx:04}");
         let _id = wide_dict.intern(word.as_bytes().into());
@@ -470,7 +481,7 @@ fn snapshot_and_restore_round_trips_empty_compact_wide_and_reserved() {
     let long_word = vec![b'x'; 300_usize];
     let long_id = wide_dict.intern(long_word.as_slice().into());
     let mid = freeze(wide_dict);
-    let mut layer2 = layer(&mid);
+    let mut layer2 = DictionaryFactory::new(instrumentation::Off).layer(&mid);
     let extra = layer2.intern(b"layered_extra".as_slice().into());
     let final_frozen = freeze(layer2);
     let restored = restore_frozen(snapshot_frozen(&final_frozen)).expect("restore wide");
@@ -554,7 +565,7 @@ fn restore_frozen_rejects_corrupted_snapshots() {
 #[test]
 fn worker_layer_measures_new_and_existing_spellings_without_changing_slot_identity() {
     let recorder = instrumentation::recording::Recorder::default();
-    let mut words = Dictionary::new(&FrozenDictionary::default(), recorder.clone());
+    let mut words = DictionaryFactory::new(recorder.clone()).layer(&FrozenDictionary::default());
     let name = TextBytes::from(&b"one"[..]);
     assert_eq!(words.find(name), TextLookup::Missing);
     assert_eq!(words.intern(name), 0.into());
@@ -565,4 +576,35 @@ fn worker_layer_measures_new_and_existing_spellings_without_changing_slot_identi
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["symbols.intern"].calls, 2);
     assert_eq!(points["symbols.find"].calls, 2);
+}
+
+#[test]
+fn seeded_worker_uses_the_same_recorder_and_owns_its_suffix() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let dictionaries = DictionaryFactory::new(recorder.clone());
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let known = TextBytes::from(&b"known"[..]);
+    let appended = TextBytes::from(&b"appended"[..]);
+    let id = words.intern(known);
+    let seed = freeze(words);
+    let worker_id = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let mut worker = dictionaries.seeded(&seed);
+                assert_eq!(worker.find(known), TextLookup::Found(id));
+                assert_ne!(worker.intern(appended), id);
+                clear(&mut worker);
+                assert_eq!(worker.find(known), TextLookup::Missing);
+                std::thread::current().id()
+            })
+            .join()
+            .expect("worker")
+    });
+    assert_eq!(seed.find(appended), TextLookup::Missing);
+    let snapshot = recorder.snapshot().expect("closed spans");
+    let worker = &snapshot.threads[&worker_id].points;
+    assert_eq!(worker["symbols.intern"].calls, 1);
+    assert_eq!(worker["symbols.find"].calls, 2);
+    let owner = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(owner["symbols.intern"].calls, 1);
 }

@@ -7,7 +7,8 @@ use crate::operator_catalog::types::{
     CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
 };
 use crate::prepare::concepts::demands::service::{read_column, source, tests};
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
@@ -45,7 +46,8 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
             PlanExpression::Literal(PlanConstant::Text(String::from("src/").into())),
         ],
     });
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut out = Vec::new();
     tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);

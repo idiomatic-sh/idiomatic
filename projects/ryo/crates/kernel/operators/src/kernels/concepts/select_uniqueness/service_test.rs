@@ -5,7 +5,9 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::test_operations::workload;
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnNumber, Shape, ShapeColumn};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
     Shape::from(
@@ -102,7 +104,7 @@ fn work_from_prepared(
     plan: crate::PreparedProgram,
     node: crate::PlanNodeId,
     tables: Vec<crate::test_tables::TestTable>,
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<Off>,
 ) -> crate::test_worker::Work<Off> {
     let kernels = crate::test_worker::kernels(Off);
     crate::test_worker::Work {
@@ -122,7 +124,7 @@ fn work_from_prepared(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: ryo_tree::FileTree::default(),
+            tree: FileTreeFactory::new(Off).empty(),
             grammar_kinds: crate::test_tables::TestTable::vocabulary([]),
             grammar_fields: crate::test_tables::TestTable::vocabulary([]),
             text_policy: Vec::new(),
@@ -156,7 +158,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     use ryo_symbols::Intern as _;
 
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let path_word = u64::from(u32::from(dictionary.intern(b"xyz".as_slice().into())));
     let tree_shape = shape_of(&[("id", CellKind::Node), ("path", CellKind::Symbol)]);
     let cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
@@ -325,7 +327,7 @@ fn build_group_min_pair_plan(
     (
         crate::PreparedProgram,
         crate::PlanNodeId,
-        ryo_symbols::Dictionary,
+        ryo_symbols::Dictionary<Off>,
     ),
     crate::OperatorFault,
 > {
@@ -385,7 +387,7 @@ fn build_group_min_pair_plan(
     );
     preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
         &logical,
         &[],

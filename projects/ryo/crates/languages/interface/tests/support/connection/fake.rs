@@ -1,5 +1,6 @@
 //! Captured connection adapter for language interface replays.
 
+use ryo_language::DictionaryFactory;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
@@ -14,6 +15,7 @@ use ryo_language::{
     WalkRequest, absent,
 };
 use ryo_language::{Expansions, Symbol};
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
 use ryo_table::Count;
 
@@ -57,13 +59,13 @@ pub(crate) struct ConnFileState {
 }
 
 /// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
-pub(crate) struct ConnWalk;
+pub(crate) struct ConnWalk<I>(pub(crate) std::marker::PhantomData<I>);
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-pub(crate) struct ConnTokenLinkFill;
+pub(crate) struct ConnTokenLinkFill<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ConnTokenLinkFill => TokenLink, walk(ConnWalk) |file, _words, rows| {
+    ConnTokenLinkFill<I> => TokenLink, walk(ConnWalk<I>) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: CellsService.node_id(file.file, Position::from(src)),
@@ -96,13 +98,13 @@ ryo_language::fills! {
     }
 }
 
-impl ryo_language::SyntaxRenderer<ConnWalk> for ConnWalk {
+impl<I: instrumentation::Instruments> ryo_language::SyntaxRenderer<ConnWalk<I>> for ConnWalk<I> {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
         _file: &mut ConnFileState,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         if u32::from(request.node).is_multiple_of(2_u32) {
             let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
@@ -113,7 +115,7 @@ impl ryo_language::SyntaxRenderer<ConnWalk> for ConnWalk {
     }
 }
 
-impl WalkUseCase for ConnWalk {
+impl<I: instrumentation::Instruments> WalkUseCase for ConnWalk<I> {
     type Scratch = ();
 
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
@@ -157,9 +159,9 @@ impl WalkUseCase for ConnWalk {
     fn walk(
         &self,
         _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_>,
+        _tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit,
+        _visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         Ok(())
     }
@@ -389,8 +391,15 @@ pub(crate) fn named_shape() -> Shape {
 }
 
 /// Builds a `FileTree` holding all diagnostics recorded in `events`.
-pub(crate) fn build_diagnostic_tree(events: &[FixtureEvent], vocab_kinds: u16) -> FileTree {
-    let mut tree = FileTree::default();
+pub(crate) fn build_diagnostic_tree<I>(
+    kit: &I,
+    events: &[FixtureEvent],
+    vocab_kinds: u16,
+) -> FileTree<I>
+where
+    I: instrumentation::Instruments,
+{
+    let mut tree = FileTreeFactory::new(kit.clone()).empty();
     let kind_count = usize::from(vocab_kinds).max(2_usize);
     let mut writer = tree_write::service::writer(&mut tree, Count::from(kind_count));
     writer.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
@@ -441,7 +450,10 @@ impl Rows<SyntaxErrorRow> for DiagnosticBatch {
 
 impl DiagnosticBatch {
     /// Decode all referenced symbol IDs before comparing the complete ordered row sequence.
-    pub(crate) fn decoded(&self, words: &Dictionary) -> Result<Vec<String>, ReplayError> {
+    pub(crate) fn decoded(
+        &self,
+        words: &Dictionary<ComponentKit>,
+    ) -> Result<Vec<String>, ReplayError> {
         use ryo_symbols::{Lookup as _, TextId};
         let text = |id: Symbol| {
             let bytes = <&[u8]>::from(words.text(TextId::from(u32::from(id))));
@@ -468,8 +480,9 @@ impl DiagnosticBatch {
 
 /// Decode the captured diagnostic input and the separately pinned decoded rows.
 pub(crate) fn diagnostic_input(
+    kit: &ComponentKit,
     capture: &Capture,
-) -> Result<(FileTree, FileId, Vec<String>), ReplayError> {
+) -> Result<(FileTree<ComponentKit>, FileId, Vec<String>), ReplayError> {
     use crate::language_capture::decode_capture;
     let fixture = decode_capture(capture)?;
     let (index, file) = fixture
@@ -478,7 +491,7 @@ pub(crate) fn diagnostic_input(
         .enumerate()
         .next_back()
         .ok_or_else(|| ReplayError::new("missing diagnostic file"))?;
-    let tree = build_diagnostic_tree(&file.events, fixture.vocab_kinds);
+    let tree = build_diagnostic_tree(kit, &file.events, fixture.vocab_kinds);
     let id =
         FileId::from(u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?);
     let expected = str::from_utf8(capture.file("diagnostics.capture")?)
@@ -532,7 +545,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     if let Some(facts) = facts {
         let connection = link!(
             facts,
-            walk: ConnWalk,
+            walk: ConnWalk(std::marker::PhantomData),
             project: ConnProject,
             instruments: kit.clone(),
         )
@@ -571,7 +584,7 @@ pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<Stri
 pub(crate) type Registration = (
     LanguageName,
     LanguageBuild,
-    NumberedWalk<ConnWalk, ComponentKit>,
+    NumberedWalk<ConnWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
@@ -586,8 +599,12 @@ pub(crate) fn registration(
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let walk = NumberedWalk::new(ConnWalk, kit.clone())
-        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let walk = NumberedWalk::new(
+        ConnWalk(std::marker::PhantomData),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
@@ -606,7 +623,7 @@ pub(crate) fn registration(
 /// Read both erased engines through a clone and compare their exact registration.
 pub(crate) fn verify_registration(
     expected: &str,
-    actual: Option<LanguageConnection>,
+    actual: Option<LanguageConnection<ComponentKit>>,
 ) -> Result<(), ReplayError> {
     let original = actual.ok_or_else(|| ReplayError::new("missing language registration"))?;
     let linked = original.clone();

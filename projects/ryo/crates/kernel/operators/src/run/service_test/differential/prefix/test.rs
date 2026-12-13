@@ -38,11 +38,13 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_relations::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn, WorkerShare,
 };
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, Presence, TreeWrite as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::sync::Arc;
 
 /// Deterministic xorshift64 seed for the prefix differential oracle.
@@ -118,12 +120,13 @@ struct SynthResources {
     /// Raw UTF-8 source bytes.
     source: Vec<u8>,
     /// Mutable symbol dictionary.
-    symbols: Dictionary,
+    symbols: Dictionary<Off>,
 }
 
 impl Resources for SynthResources {
+    type Instruments = Off;
     type Render<'a> = NoopRender;
-    fn symbols(&mut self) -> &mut Dictionary {
+    fn symbols(&mut self) -> &mut Dictionary<Self::Instruments> {
         &mut self.symbols
     }
     fn path(&self, _file: CellWord) -> TextBytes<'_> {
@@ -162,6 +165,7 @@ struct SynthInputs<'a> {
 }
 
 impl PlanInputs<Store> for SynthInputs<'_> {
+    type Instruments = Off;
     type Tree = FileTree<Off>;
     fn tree(&self) -> &Self::Tree {
         self.tree
@@ -190,7 +194,7 @@ impl PlanInputs<Store> for SynthInputs<'_> {
         _relation: crate::RelationInput,
         _demand: &crate::Demand,
         _buffers: &mut crate::FileBuffers<Store>,
-        _symbols: &mut Dictionary,
+        _symbols: &mut Dictionary<Off>,
     ) -> Result<(), OperatorFault> {
         Ok(())
     }
@@ -309,7 +313,7 @@ fn elements_no_text_shape() -> Shape {
 }
 
 /// Intern fixed synthetic kind words into `dict` and return a store-backed vocabulary table.
-fn intern_kind_words(dict: &mut Dictionary) -> TestTable {
+fn intern_kind_words(dict: &mut Dictionary<Off>) -> TestTable {
     TestTable::vocabulary(
         KINDS
             .iter()
@@ -326,7 +330,7 @@ fn build_synthetic_tree(
     inject_no_span: bool,
 ) -> (FileTree<Off>, Vec<u8>) {
     let mut source = Vec::new();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut spans = Vec::new();
     for &sp in SPELLINGS {
         let start = u32::try_from(source.len()).unwrap();
@@ -531,7 +535,7 @@ fn random_condition(rng: &mut Rng, kind_pool: &[&str]) -> PlanExpression {
 fn extract_decoded_rows(
     table_val: NodeTable<TestTable>,
     shape: &Shape,
-    dict: &Dictionary,
+    dict: &Dictionary<Off>,
 ) -> Vec<Vec<String>> {
     let NodeTable::Materialized(tbl) = table_val else {
         return Vec::new();
@@ -573,7 +577,7 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
     let mut buf_on = open(&store, WorkerShare(1_usize.into()));
     let mut res_on = SynthResources {
         source: run.source.to_vec(),
-        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
     };
     let mut in_on = SynthInputs {
         tree: run.tree,
@@ -610,7 +614,7 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
     let mut buf_off = open(&store, WorkerShare(1_usize.into()));
     let mut res_off = SynthResources {
         source: run.source.to_vec(),
-        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+        symbols: DictionaryFactory::new(Off).layer(run.base_dict),
     };
     let mut in_off = SynthInputs {
         tree: run.tree,
@@ -914,7 +918,7 @@ fn prepare_differential_case(
     };
     preparing::emit(&mut logical, 0.into(), root_id, ColumnNumber::from(0_u32));
 
-    let mut prep_dict = ryo_symbols::intern::service::layer(frozen);
+    let mut prep_dict = DictionaryFactory::new(Off).layer(frozen);
     let prep_kinds = if case_idx.is_multiple_of(2) {
         &[][..]
     } else {
@@ -998,7 +1002,7 @@ fn run_differential_case(
 #[test]
 fn shield_a_prefix_differential_oracle_300_plans() {
     let mut rng = Rng(SEED);
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     for &sp in SPELLINGS {
@@ -1059,7 +1063,7 @@ fn make_id_text_select(cond: PlanExpression) -> OperatorCall {
 
 /// Build the hand-crafted tree exercising `Omitted`, `Decoded`, `AsWritten`, and embedded `Own`/`Whole`.
 fn build_direct_reference_tree(source: &[u8]) -> FileTree<Off> {
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(16_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
@@ -1100,7 +1104,9 @@ fn build_direct_reference_tree(source: &[u8]) -> FileTree<Off> {
 }
 
 /// Prepare the three-node `(omitted_hit, omitted_miss, decoded)` program for direct reference testing.
-fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, [PlanNodeId; 3]) {
+fn prepare_direct_reference_program(
+    dict: &mut Dictionary<Off>,
+) -> (PreparedProgram, [PlanNodeId; 3]) {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let tree_in = PlanInput::Tree(TreeInput {
         relation: 0.into(),
@@ -1157,7 +1163,7 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
 #[test]
 fn prefix_direct_reference_oracle_decoded_omitted_embedded_and_faults() {
     let source = b"raw_text MARK_hit".to_vec();
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let tree = build_direct_reference_tree(&source);
@@ -1236,7 +1242,7 @@ fn make_id_pair_select(kind_name: &str, text_val: &str) -> OperatorCall {
 /// Prepare the 2-node program used to test frame coloring, restricted frame, and shrink caps.
 fn prepare_coloring_test_program(
     kind_words: &[CellWord],
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<Off>,
 ) -> (PreparedProgram, PlanNodeId, PlanNodeId) {
     let cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
     let tree_in = PlanInput::Tree(TreeInput {
@@ -1287,12 +1293,12 @@ fn prepare_coloring_test_program(
 
 #[test]
 fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
     let source = b"eval exec".to_vec();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_000_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     for _ in 0_usize..5_000_usize {
@@ -1343,7 +1349,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 
     let mut res = SynthResources {
         source: source.clone(),
-        symbols: ryo_symbols::intern::service::layer(&frozen),
+        symbols: DictionaryFactory::new(Off).layer(&frozen),
     };
     let mut inputs = SynthInputs {
         tree: &tree,
@@ -1393,7 +1399,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
 
 #[test]
 fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let root_word = CellWord::from(u64::from(u32::from(dict.intern(b"root".as_slice().into()))));
     let shared_word = CellWord::from(u64::from(u32::from(
         dict.intern(b"ident".as_slice().into()),
@@ -1407,7 +1413,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         TextCarriage::Carries,
     ];
     let source = b"eval".to_vec();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
@@ -1476,7 +1482,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
 /// Build a tiny tree whose `ident` token has a valid span (`0..4`) and `invoke` has an out-of-bounds span (`0..99`).
 fn build_invalid_invoke_span_tree() -> (FileTree<Off>, Vec<u8>) {
     let source = b"eval".to_vec();
-    let mut tree = FileTree::<Off>::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
@@ -1493,7 +1499,7 @@ fn build_invalid_invoke_span_tree() -> (FileTree<Off>, Vec<u8>) {
 
 #[test]
 fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];
@@ -1575,7 +1581,7 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
 
 #[test]
 fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kind_vocab = intern_kind_words(&mut dict);
     let kind_words = kind_vocab.vocabulary_words();
     let text_kinds = [TextCarriage::Carries; 6];

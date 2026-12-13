@@ -6,6 +6,7 @@ use crate::{
 };
 use instrumentation::Off;
 use ryo_symbols::Intern as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
 
@@ -141,7 +142,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         );
         service::emit(&mut logical, 7.into(), id, 0.into());
         let mut words =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
             .prepare(&logical, &[], &mut words)
             .unwrap();

@@ -1,6 +1,7 @@
 //! Typed query fixtures used by the public catalog probes.
 use crate::{builder, tables::TestTable};
 use ryo_operators::{self as ops, OperatorCatalog as _};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 /// A column in the registered worker input.
 fn name(text: &str) -> ColumnName {
@@ -359,8 +360,8 @@ where
             .into(),
         );
     }
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let word = u64::from(u32::from(
         dictionary.intern(b"django/ModelQuery".as_slice().into()),
     ));

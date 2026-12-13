@@ -8,6 +8,7 @@ use ryo_language::{
 struct DuplicateKeyWalk;
 
 impl Fillers for DuplicateKeyWalk {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

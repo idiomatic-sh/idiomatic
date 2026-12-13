@@ -11,8 +11,8 @@ pub trait TreeWrite {
     /// Opens a node at a byte offset; its id is the next node id in pre-order.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.enter_node(3.into(),2.into(),1.into());
     /// assert_eq!(finished(&mut sink).parent_of(1.into()),0.into());
@@ -21,8 +21,8 @@ pub trait TreeWrite {
     /// Opens a node the grammar implies, with no text of its own.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.enter_implied_node(2.into(),0.into());
     /// assert_eq!(finished(&mut sink).implied_of(1.into()),ryo_tree::Implied::Yes);
@@ -31,8 +31,8 @@ pub trait TreeWrite {
     /// Opens an implied node whose source location is absent: its span is `NO_SPAN` and stays so.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.enter_unlocated_node(2.into(),0.into());
     /// assert_eq!(finished(&mut sink).span_of(1.into()),ryo_table::NO_SPAN);
@@ -41,8 +41,8 @@ pub trait TreeWrite {
     /// Closes the open node at a byte offset.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.leave_node(7.into());
     /// assert_eq!(finished(&mut sink).span_of(0.into()).end,7.into());
@@ -51,8 +51,8 @@ pub trait TreeWrite {
     /// Writes a plain token, retaining its logical bytes when an embedded range is available.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.token(5.into(),2.into(),1.into(),3.into());
     /// assert_eq!(finished(&mut sink).form_of(1.into()),ryo_tree::ElementForm::Token);
@@ -61,8 +61,8 @@ pub trait TreeWrite {
     /// Writes a token with the decoded text the parser's library gave it (an escaped string).
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.decoded_token(5.into(),0.into(),1.into(),2.into(),"é".into());
     /// assert_eq!(finished(&mut sink).decoded_of(1.into()),ryo_tree::TokenText::Decoded("é".into()));
@@ -78,8 +78,8 @@ pub trait TreeWrite {
     /// Records a property on the open node.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.node_property(2.into(),"field".into());
     /// assert_eq!(finished(&mut sink).property_of(0.into(),2.into()),ryo_tree::PropertyText::Recorded("field".into()));
@@ -92,8 +92,8 @@ pub trait TreeWrite {
     /// Returns the formatter’s error and preserves the previous property value.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.node_property_fmt(2.into(),format_args!("field {}",4)).unwrap();
     /// assert_eq!(finished(&mut sink).property_of(0.into(),2.into()),ryo_tree::PropertyText::Recorded("field 4".into()));
@@ -106,8 +106,8 @@ pub trait TreeWrite {
     /// Records a diagnostic over a byte span.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.diagnose(2.into(),3.into(),"unexpected token".into());
     /// assert_eq!(usize::from(finished(&mut sink).syntax_error_count()),1);
@@ -116,8 +116,8 @@ pub trait TreeWrite {
     /// Records a diagnostic with its phase, impact and code.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// let metadata=ryo_tree::DiagnosticMetadata { phase:ryo_tree::DiagnosticPhase::Validation, impact: ryo_tree::TreeImpact::Preserved, code:"syntax".into() };
     /// sink.diagnose_with_metadata(2.into(),3.into(),"unexpected token".into(),metadata);
@@ -133,8 +133,8 @@ pub trait TreeWrite {
     /// Records whether the parser accepted the file.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.set_syntax_acceptance(ryo_tree::SyntaxAcceptance::Accepted);
     /// assert_eq!(finished(&mut sink).acceptance_of(),ryo_tree::SyntaxAcceptance::Accepted);
@@ -143,8 +143,8 @@ pub trait TreeWrite {
     /// Starts an embedded segment under a host node; answers its root.
     ///
     /// ```
-    /// # use ryo_tree::{FileTree,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
-    /// # let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree,8.into());
+    /// # use ryo_tree::{FileTreeFactory, FileTrees as _,TreeRead as _,TreeText as _,TreeWrite as _,tree_write::service::{finished,writer}};
+    /// # let mut tree=FileTreeFactory::new(instrumentation::Off).empty(); let mut sink=writer(&mut tree,8.into());
     /// # sink.enter_node(1.into(),0.into(),0.into());
     /// sink.leave_node(1.into());
     /// let root=sink.embed(0.into(),ryo_tree::EmbeddedText{text:"a".into(),mapping:ryo_tree::EmbeddedMapping::WholeHost});

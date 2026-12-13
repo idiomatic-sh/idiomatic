@@ -6,6 +6,7 @@ use crate::language_capture::{
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_language::DictionaryFactory;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
@@ -13,6 +14,7 @@ use ryo_language::{
     SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
     WalkRequest, WordRequest,
 };
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{Shape, StoredRead as _, Tables as _};
 use std::collections::HashMap;
@@ -74,9 +76,9 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         ryo_language::WalkScratch::reset_after_file(scratch);
         let Some(record) = self.files.get(&u32::from(request.file)) else {
@@ -117,7 +119,9 @@ fn token_link_shape() -> Shape {
 }
 
 /// `NumberedConsumer` filling `Relation::TokenLink` into a local pooled mock `TableFill`.
-struct StoreWalkConsumer<'s> {
+struct StoreWalkConsumer<'s, I> {
+    /// Ties the consumer to the kit used by its typed reader.
+    worker: std::marker::PhantomData<I>,
     /// Pooled worker store accepting filled columns.
     store: &'s mut Store<Off>,
     /// Prepared 5-column `token-link` shape.
@@ -128,10 +132,11 @@ struct StoreWalkConsumer<'s> {
     observed: WalkObserved,
 }
 
-impl NumberedConsumer for StoreWalkConsumer<'_> {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
+    type Instruments = I;
+    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
         let elems = u64::try_from(usize::from(file.tree.element_count())).unwrap_or(u64::MAX);
@@ -178,7 +183,9 @@ where
     I: Instruments,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalk<I>, I>,
+    walk: NumberedWalk<BatchWalk<I>, I, DictionaryFactory<I>>,
+    /// Worker factory for each replay tree.
+    trees: FileTreeFactory<I>,
     /// Multi-file batch descriptors (`path`, `source`).
     inputs: Vec<(String, Vec<u8>)>,
 }
@@ -222,16 +229,22 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                 files: files_map,
                 instruments: kit.clone(),
             },
-            kit,
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
-            prepared: WalkPrepared { walk, inputs },
+            prepared: WalkPrepared {
+                walk,
+                inputs,
+                trees: FileTreeFactory::new(kit),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let trees = &state.trees;
         let walk = &state.walk;
         let projections_ok =
             walk.projections() == [Relation::SemanticSyntax, Relation::SemanticChild];
@@ -243,9 +256,10 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                     let shape = store.prepare(&token_link_shape());
                     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
                     let mut reader = walk.open_typed();
-                    let mut tree = FileTree::default();
+                    let mut tree = trees.empty();
                     let mut symbols = Symbols::default();
                     let mut consumer = StoreWalkConsumer {
+                        worker: std::marker::PhantomData,
                         store: &mut store,
                         shape: &shape,
                         demand: &demand,
@@ -358,6 +372,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             files: files_map,
             instruments: Off,
         },
+        DictionaryFactory::new(Off),
         Off,
     ) else {
         return;
@@ -367,7 +382,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let mut boxed_reader = walk.open();
     if let Some((first_path, first_source)) = inputs.first() {
-        let mut probe_tree = FileTree::default();
+        let mut probe_tree = FileTreeFactory::new(Off).empty();
         let mut probe_symbols = Symbols::default();
         let mut visited_elements = 0_usize;
         let probe_req = WalkRequest {
@@ -400,11 +415,12 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         );
     }
     let mut reader = walk.open_typed();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
 
     bencher.bench_local(|| {
         let mut consumer = StoreWalkConsumer {
+            worker: std::marker::PhantomData,
             store: &mut store,
             shape: &shape,
             demand: &demand,
@@ -448,9 +464,10 @@ struct NumberedObservation {
 }
 
 impl NumberedConsumer for NumberedObservation {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = ComponentKit;
+    fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = ComponentKit>,
     {
         self.words.extend_from_slice(file.words);
         self.notes
@@ -462,13 +479,13 @@ impl NumberedConsumer for NumberedObservation {
 /// Own the source and the reader's output so all spelling lookups happen after timing.
 pub(crate) struct SingleVisit {
     /// Worker-bound numbered walker.
-    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit>,
+    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
     source: Vec<u8>,
     /// Tree receiving the captured event stream.
-    tree: FileTree,
+    tree: FileTree<ComponentKit>,
     /// File-local symbol table for resolving observed spellings.
     symbols: Symbols,
     /// Outputs captured by the consumer.
@@ -603,7 +620,8 @@ impl SingleVisit {
                 files: HashMap::from([(0_u32, record)]),
                 instruments: kit.clone(),
             },
-            kit,
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let observed = NumberedObservation {
@@ -616,7 +634,7 @@ impl SingleVisit {
                 walk,
                 path,
                 source,
-                tree: FileTree::default(),
+                tree: FileTreeFactory::new(kit.clone()).empty(),
                 symbols: Symbols::default(),
                 observed,
             },
@@ -700,6 +718,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
                 files: std::mem::take(files),
                 instruments: kit.clone(),
             },
+            DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -719,7 +738,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         walk.open_typed()
             .visit(
                 visit,
-                &mut FileTree::default(),
+                &mut FileTreeFactory::new(kit.clone()).empty(),
                 &mut Symbols::default(),
                 &mut observed,
             )

@@ -1,16 +1,16 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail_filler_writes_another_relation.rs:62:13
+  --> tests/ui/fail_filler_writes_another_relation.rs:63:13
    |
-60 |           write_row(
+61 |           write_row(
    |           --------- arguments to this function are incorrect
-61 |               rows,
-62 | /             ScopeRow {
-63 | |                 child: NodeId::from(0_u64),
-64 | |                 parent: NodeId::from(0_u64),
-65 | |                 file: FileId::from(0_u32),
+62 |               rows,
+63 | /             ScopeRow {
+64 | |                 child: NodeId::from(0_u64),
+65 | |                 parent: NodeId::from(0_u64),
+66 | |                 file: FileId::from(0_u32),
 ...  |
-69 | |                 },
-70 | |             },
+70 | |                 },
+71 | |             },
    | |_____________^ expected `FunctionRow`, found `ScopeRow`
    |
 note: function defined here

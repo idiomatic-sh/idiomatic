@@ -22,5 +22,5 @@ pub trait Kernels<S: ryo_table::Tables>: KernelPrepare {
         T: crate::stops::interface::Stops<S>,
         M: instrumentation::Instruments,
         P: crate::run::interface::PlanInputs<S>,
-        R: crate::run::concepts::resources::interface::Resources;
+        R: crate::run::concepts::resources::interface::Resources<Instruments = P::Instruments>;
 }

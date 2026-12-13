@@ -2,6 +2,8 @@
 use crate::test_operations::{calls, schema};
 use instrumentation::Off;
 use ryo_operators::{self as ops, OperatorCatalog as _};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
@@ -369,14 +371,14 @@ impl PrefixInput {
     pub(crate) fn grammar(
         &self,
     ) -> (
-        ryo_symbols::Dictionary,
+        ryo_symbols::Dictionary<Off>,
         crate::tables::TestTable,
         crate::tables::TestTable,
     ) {
         use crate::tables::TestTable;
         use ryo_symbols::Intern as _;
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let mut intern =
             |name: &String| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))).into();
         let grammar_kinds = TestTable::vocabulary(self.kinds.iter().map(&mut intern));
@@ -393,9 +395,9 @@ impl PrefixInput {
     }
 
     /// Rebuild the original root and optional nested call with its argument fields.
-    pub(crate) fn tree(&self) -> ryo_tree::FileTree {
+    pub(crate) fn tree(&self) -> ryo_tree::FileTree<Off> {
         use ryo_tree::TreeWrite as _;
-        let mut tree = ryo_tree::FileTree::default();
+        let mut tree = FileTreeFactory::new(Off).empty();
         {
             let mut writer = ryo_tree::tree_write::service::writer(&mut tree, 8.into());
             match self.query {

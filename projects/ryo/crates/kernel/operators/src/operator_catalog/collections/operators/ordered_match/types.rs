@@ -64,9 +64,9 @@ pub(crate) struct SignedWord(pub i64);
 
 /// How each input row selects the right-hand rows of the same key.
 #[derive(Clone, Copy)]
-pub(crate) enum Pairing<'a> {
+pub(crate) enum Pairing<'a, I> {
     /// Take each strictly later right row at most once.
-    Consume(&'a Dictionary),
+    Consume(&'a Dictionary<I>),
     /// Include all ties at the nearest permitted position.
     Nearest(AsOfBound),
 }

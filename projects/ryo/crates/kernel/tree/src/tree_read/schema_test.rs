@@ -1,11 +1,11 @@
 //! Independent source positions that share an offset retain their insertion order.
 use super::interface::TreeRead as _;
-use super::service::with_indexes;
-use ryo_table::{ByteSpan, IndexBuilder, Position};
+use crate::{FileTreeFactory, FileTrees as _};
+use ryo_table::{ByteSpan, Position};
 
 #[test]
 fn equal_starts_keep_position_order_while_end_queries_use_the_other_column() {
-    let mut tree = with_indexes(IndexBuilder::new(instrumentation::Off));
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     tree.columns.topology.span.extend([
         ByteSpan {
             start: 2.into(),

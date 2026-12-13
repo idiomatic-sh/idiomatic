@@ -6,6 +6,7 @@ use crate::{
     test_dispatch::numeric_shape, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{TableRead as _, table::service::columns};
 
 const PREPARATION: &str = "crates/ryo/crates/derived/src/domain/preparation/service_test.rs";
@@ -40,7 +41,7 @@ fn prepared_and_refused_metadata() {
     service::emit(&mut program, 0.into(), first, 0.into());
     service::emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&program, &[], &mut dictionary)
         .unwrap();

@@ -4,6 +4,7 @@ use crate::{builder as test_worker, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _};
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, table::service::columns};
 
 pub(crate) const ORIGINAL: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/admission_order/test.rs";
@@ -123,7 +124,7 @@ pub(crate) fn admit(
     service::PrepareService::new(test_worker::kernels(Off), Off).prepare(
         &logical,
         &[],
-        &mut ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        &mut DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default()),
     )
 }
 

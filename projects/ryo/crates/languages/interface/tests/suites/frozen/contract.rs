@@ -5,12 +5,14 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
-    FieldRequest, FileId, FileRows, FileTree, LanguageNaming, Lookup as _, NamedRequest,
-    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RowNumber, SourcePath,
-    Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FileId, FileRows, LanguageNaming, Lookup as _, NamedRequest, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId,
+    TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::Off;
+use ryo_language::DictionaryFactory;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
@@ -141,9 +143,10 @@ impl<T> NumberedConsumer for NamedRecorder<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    type Instruments = PointLog;
+    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = PointLog>,
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {
@@ -179,11 +182,20 @@ where
 
 /// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
-    let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
+    let kit = PointLog::default();
+    let walk = NumberedWalk::new(
+        FixtureWalk::new(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("links");
     let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
-    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let (mut tree, mut symbols) = (
+        FileTreeFactory::new(kit.clone()).empty(),
+        Symbols::default(),
+    );
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
         let request = WalkRequest {

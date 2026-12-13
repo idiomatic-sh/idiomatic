@@ -2,7 +2,7 @@
 
 use ryo_language::FileTreeWriter;
 
-fn inspect(writer: &mut FileTreeWriter<'_>) {
+fn inspect(writer: &mut FileTreeWriter<'_, instrumentation::Off>) {
     let _ = &writer.tree;
 }
 

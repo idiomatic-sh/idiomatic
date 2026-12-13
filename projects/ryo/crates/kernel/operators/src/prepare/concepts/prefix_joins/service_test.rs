@@ -7,6 +7,7 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_patterns::service::is_connected;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_tree::Presence;
 
 #[test]
@@ -103,8 +104,8 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
         },
     );
     plan::emit(&mut logical, 0.into(), node, 0.into());
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let prepared = owner.prepare(&logical, &[], &mut dictionary).unwrap();
     assert!(plan::refused(&prepared).is_empty());
     let recording = kit.snapshot().unwrap();

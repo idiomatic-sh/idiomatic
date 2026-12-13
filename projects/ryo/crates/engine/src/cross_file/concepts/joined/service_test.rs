@@ -11,11 +11,13 @@ use ryo_operators::{
     Resources as _, RunPhase,
 };
 use ryo_relations::FileId;
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
 };
-use ryo_tree::FileTree;
+use ryo_tree::FileTrees as _;
 use std::collections::BTreeSet;
 
 type TestStore = Store;
@@ -25,9 +27,9 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = FileTree::default();
+    let empty_tree = ryo_tree::FileTreeFactory::new(instrumentation::Off).empty();
     let admitted = [CellWord::from(0_u64)];
-    let inputs = PhaseInputs::<TestStore> {
+    let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
@@ -38,7 +40,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let paths = [
         FilePath::from(String::new()),
         FilePath::from("a.txt".to_owned()),

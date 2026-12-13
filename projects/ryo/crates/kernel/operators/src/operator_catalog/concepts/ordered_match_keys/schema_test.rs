@@ -2,6 +2,7 @@
 use super::schema::Key;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{PortCall, TestTable};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use std::hash::{BuildHasher as _, BuildHasherDefault};
 
@@ -77,7 +78,8 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
     let output_shape =
         crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
             .expect("valid projection");
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let store = Store::<true>::default();
     for count in [1_u64, 64] {
         let make_table = |offset| {
@@ -94,7 +96,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         let right = make_table(1);
         for pairing in [
             Pairing::Consume(&dictionary),
-            Pairing::Nearest(AsOfBound::After),
+            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let _old = PORTS.replace(Some(Vec::new()));
@@ -143,8 +145,8 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
     use ryo_symbols::Intern as _;
     use ryo_table::{TableWrite as _, Tables as _};
 
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let alpha = u64::from(u32::from(dictionary.intern(b"alpha".as_slice().into())));
     let beta = u64::from(u32::from(dictionary.intern(b"beta".as_slice().into())));
     let shape: Shape = [
@@ -314,7 +316,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
                 order: &order,
             },
             &output,
-            Pairing::Nearest(AsOfBound::After),
+            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
             Some(&excluded),
             &mut writer,
         )
@@ -375,7 +377,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
                 order: &order,
             },
             &n_output,
-            Pairing::Nearest(AsOfBound::After),
+            Pairing::<instrumentation::Off>::Nearest(AsOfBound::After),
             Some(&excluded),
             &mut n_writer,
         )

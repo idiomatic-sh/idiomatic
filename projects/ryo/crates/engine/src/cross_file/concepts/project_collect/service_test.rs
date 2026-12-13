@@ -22,6 +22,8 @@ use ryo_language::{
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, PackTables, RowCount, RowNumber, Shape,
@@ -109,7 +111,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
             kind: CellKind::Symbol,
         },
     ]);
-    let mut src_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut src_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let sym = src_dict.intern(TextBytes::from(&b"pkg"[..]));
     let frozen = ryo_symbols::intern::service::freeze(src_dict);
 
@@ -126,7 +128,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
-    let mut dst_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dst_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let rows = write_packed_slice(
         Some(&packed),
         &[CellKind::File, CellKind::Symbol],
@@ -154,7 +156,8 @@ struct MockLang {
 }
 
 impl LanguagePort for MockLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
 
@@ -253,9 +256,9 @@ impl MissingContribution for StubMissing {
     }
 }
 
-fn empty_joined() -> JoinedHandovers<TestStore> {
+fn empty_joined() -> JoinedHandovers<TestStore, Off> {
     JoinedHandovers {
-        words: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
+        words: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -279,6 +282,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::clone(&missing_calls)),
         Off,
+        DictionaryFactory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -348,6 +352,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
+        DictionaryFactory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -384,11 +389,18 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
 }
 
 fn collect_once<O>(
-    svc: &ProjectCollectService<MockLang, CatalogService, SymbolTableService, StubMissing, Off>,
+    svc: &ProjectCollectService<
+        MockLang,
+        CatalogService,
+        SymbolTableService,
+        StubMissing,
+        Off,
+        DictionaryFactory<Off>,
+    >,
     store: &mut TestStore,
     inputs: &ProjectInputs<'_, O>,
     inv_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<TestStore>,
+    joined: &JoinedHandovers<TestStore, Off>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
 ) -> Result<Arc<CollectedPopulation<<TestStore as PackTables>::Packed>>, FileRefusal>
 where
@@ -416,6 +428,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
+        DictionaryFactory::new(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());

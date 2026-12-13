@@ -3,6 +3,7 @@
 mod recognition;
 use crate::test_tables::TestTable;
 use crate::{Comparator, TreeForm};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 const TREE_PROBE: &str = "crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs";
@@ -292,8 +293,8 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), crate::OperatorFault>
 {
     use ryo_symbols::Intern as _;
-    let mut expected =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut expected = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let _root = expected.intern(b"".as_slice().into());
     let _discarded = expected.intern(b"discarded".as_slice().into());
     let selected = u64::from(u32::from(expected.intern(b"selected".as_slice().into())));
@@ -325,7 +326,8 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     use ryo_tree::TreeWrite as _;
 
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
         .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
@@ -414,7 +416,8 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
         ("child", CellKind::Node),
         ("field", CellKind::Symbol),
     ]);
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let field_words = ["", "body", "name"]
         .iter()
         .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
@@ -490,7 +493,8 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     use ryo_symbols::Intern as _;
     use ryo_tree::TreeWrite as _;
 
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id"]
         .iter()
         .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
@@ -564,7 +568,8 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     use ryo_tree::TreeWrite as _;
 
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
         .iter()
         .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
@@ -723,7 +728,8 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     use ryo_tree::TreeWrite as _;
 
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let mut kind_words = Vec::with_capacity(30);
     for idx in 0..30_usize {
         kind_words.push(u64::from(u32::from(

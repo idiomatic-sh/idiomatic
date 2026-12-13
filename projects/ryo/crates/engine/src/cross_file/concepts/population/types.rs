@@ -185,7 +185,7 @@ where
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
-pub(crate) struct VisitContext {
+pub(crate) struct VisitContext<I> {
     /// Repository root path.
     pub root: RootPath,
     /// Repository authority kind (`Given` or `Disk`).
@@ -199,7 +199,7 @@ pub(crate) struct VisitContext {
     /// Distinct in-visit project relations requested during file visits.
     pub wanted: Vec<Relation>,
     /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
-    pub connections: Vec<LanguageConnection>,
+    pub connections: Vec<LanguageConnection<I>>,
 }
 
 /// Per-file in-visit project read parameters passed to [`ProjectPopulation::read_visit_tables`].
@@ -231,12 +231,12 @@ pub(crate) struct PrecollectedProviderOutput {
 }
 
 /// Mutable build accumulator threaded across relation sets during population construction.
-pub(crate) struct PopulationBuild<K>
+pub(crate) struct PopulationBuild<K, I>
 where
     K: StoredRead + Send + Sync + 'static,
 {
     /// Symbol dictionary collecting spellings from precollected tables.
-    pub words: Dictionary,
+    pub words: Dictionary<I>,
     /// Per-relation population parts accumulated so far.
     pub parts: FxHashMap<Relation, PopulationPart<K>>,
     /// Distinct in-visit relations accumulated across eligible sets.
@@ -288,7 +288,7 @@ where
     /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
     pub(crate) words: FrozenDictionary,
     /// Present when at least one eligible part reads live notes during file visits.
-    pub(crate) visit: Option<VisitContext>,
+    pub(crate) visit: Option<VisitContext<I>>,
     /// Snapshot of relation names and column kinds captured from the injected catalog.
     pub(crate) catalog: PopulationCatalog,
     /// Shared language symbol table reader retained for in-visit project reads.

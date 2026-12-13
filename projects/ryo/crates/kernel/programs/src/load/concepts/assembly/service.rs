@@ -15,6 +15,7 @@ use crate::load::types::{
     PlanLocation, PoolStepIndex, ProgramBase, Programs, ProgramsCount, ProgramsOutcome,
     ProgramsPoint, ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan, SharedPrograms,
 };
+use instrumentation::Instruments as _;
 use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
@@ -23,22 +24,16 @@ use ryo_plan::{
     PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
 };
 use ryo_relations::{DeclaredTerm, HostedRelation, KindVocabularies, Terms};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{Dictionaries, FrozenDictionary, TextBytes, TextId};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-/// Seeded load dictionary and its reserved empty-spelling absent sentinel.
-pub(crate) struct SeededWords {
-    /// Writable load dictionary ready for shared-plan preparation.
-    pub dictionary: Dictionary,
-    /// Reserved empty-spelling NULL identity.
-    pub absent: TextId,
-}
-
 /// Seed the load dictionary with ordinary empty, link words, declared terms, and the absent sentinel.
-pub(crate) fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>) -> SeededWords {
-    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+pub(crate) fn seed_dictionary(
+    dictionary: &mut impl ryo_symbols::Intern,
+    declared_terms: impl Iterator<Item = DeclaredTerm>,
+) -> TextId {
     let _empty = dictionary.intern(TextBytes::from(EMPTY_BYTES));
     for word in LINK_WORDS {
         let _link = dictionary.intern(TextBytes::from(word));
@@ -47,8 +42,7 @@ pub(crate) fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>
         let spelling: &str = term.text.into();
         let _word = dictionary.intern(TextBytes::from(spelling.as_bytes()));
     }
-    let absent = dictionary.reserve(TextBytes::from(EMPTY_BYTES));
-    SeededWords { dictionary, absent }
+    dictionary.reserve(TextBytes::from(EMPTY_BYTES))
 }
 
 /// Convert a prepared graph [`PlanNodeId`] into a [`StepNumber`] index for `PlanEmit` and `Crossing`.
@@ -281,7 +275,9 @@ pub(crate) fn resolve_candidate_slot(
 
 /// Builds one program pool for a collection of parsed packs.
 #[derive(Debug)]
-pub(crate) struct LoadAssembly<L, P, T, I> {
+pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
+    /// Opens a dictionary for each assembly.
+    dictionaries: D,
     /// Shared lowering service used for both catalog and worker plans.
     lower: L,
     /// Binds the merged logical program.
@@ -289,14 +285,21 @@ pub(crate) struct LoadAssembly<L, P, T, I> {
     /// Seeds the load dictionary.
     terms: T,
     /// Classifies rules for the shared batch in request order.
-    admission: CandidateAdmission<I>,
+    admission: CandidateAdmission<D::Instruments>,
     /// Receives the loader's measurements.
-    instruments: I,
+    instruments: D::Instruments,
 }
-impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssembly<L, P, T, I> {
+impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
     /// Construct the assembly owner when the application creates a loader.
-    pub(crate) fn new(lower: L, prepare: P, terms: T, instruments: I) -> Self {
+    pub(crate) fn new(
+        lower: L,
+        prepare: P,
+        terms: T,
+        dictionaries: D,
+        instruments: D::Instruments,
+    ) -> Self {
         Self {
+            dictionaries,
             lower,
             prepare,
             terms,
@@ -376,7 +379,8 @@ impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssemb
         pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
         hosted_declarations: &[HostedRelation],
     ) -> AssembledLoad {
-        let mut seeded = seed_dictionary(self.terms.declared_terms());
+        let mut dictionary = self.dictionaries.layer(&FrozenDictionary::default());
+        let absent = seed_dictionary(&mut dictionary, self.terms.declared_terms());
         let ClassifiedCandidates { slots, workers } =
             self.admission
                 .classify_load_candidates(&plan, order, pre_refused);
@@ -398,7 +402,7 @@ impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssemb
             let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
             let logical =
                 ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
-            let prepared = self.prepare.prepare(&logical, &[], &mut seeded.dictionary);
+            let prepared = self.prepare.prepare(&logical, &[], &mut dictionary);
             drop(logical);
             drop(lists);
             drop(owned_logical);
@@ -446,7 +450,7 @@ impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssemb
             entries.push(entry);
         }
 
-        let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
+        let frozen = ryo_symbols::intern::service::freeze(dictionary);
         let catalogs = vec![compact];
         let reusable_build = shared_build.and_then(|build| {
             let Ok(shared_plan) = build.prepared else {
@@ -472,7 +476,7 @@ impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssemb
         });
         AssembledLoad {
             symbols: frozen,
-            absent: seeded.absent,
+            absent,
             catalogs,
             entries,
             refused,

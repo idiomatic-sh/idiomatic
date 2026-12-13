@@ -5,6 +5,7 @@ use crate::test_worker;
 use crate::{NodeTable, OperatorCall, PlanInput, Prepare as _, ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, WorkerShare};
 
 #[test]
@@ -15,7 +16,7 @@ fn prepared_program_is_send_sync() {
     {
     }
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&service::logical_program(), &[], &mut dictionary)
         .unwrap();
@@ -34,7 +35,7 @@ fn prepared_program_is_send_sync() {
 #[test]
 fn empty_prepared_program_reads_empty() {
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut logical = service::logical_program();
     service::reserve_logical(
         &mut logical,
@@ -139,7 +140,7 @@ fn planned(read: u32, emit: u32) -> Result<crate::PreparedProgram, crate::Operat
         );
     }
     service::emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     service::PrepareService::new(test_worker::kernels(Off), Off).prepare(&logical, &[], &mut words)
 }
 
@@ -256,7 +257,7 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 #[test]
 fn succeeds() {
     let mut empty = service::logical_program();
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let observer = service::PrepareService::new(test_worker::kernels(Off), Off);
     let first = observer.prepare(&empty, &[], &mut words).unwrap();
     let physical =

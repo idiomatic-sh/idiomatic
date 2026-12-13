@@ -14,7 +14,7 @@ use crate::walk::{CountingSink, EmptyHost, ScanWalk, mk_scan_file};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, EnabledRule, FileAnswers, FileLanguage, Handover,
+    AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage, Handover,
     JobRules, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanEnv, ScanInputs,
     ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanService, ScanTarget, ScanWorkers,
     ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners,
@@ -292,11 +292,12 @@ where
 }
 
 /// Runs `ScanService` over two worker shards for split Rule 2 into two authentic [`Handover`]s.
-pub(crate) fn carry_files_into_handovers(
+pub(crate) fn carry_files_into_handovers<I: Instruments>(
     present: &str,
     raw: &[FixtureFile],
     programs: &Programs,
-) -> Result<Vec<Handover<BenchStore>>, ReplayError> {
+    cross_file: &impl CrossFile<Store = BenchStore, Instruments = I>,
+) -> Result<Vec<Handover<BenchStore, I>>, ReplayError> {
     let state = build_scan_state(build_engine_programs(present), raw.to_vec(), Off)?;
     let place = BindingPlace(Count::from(0));
     let enabled = [0_u32, 1].map(|req| EnabledRule {
@@ -319,7 +320,7 @@ pub(crate) fn carry_files_into_handovers(
         [(0_usize, left), (mid, right)]
             .into_iter()
             .map(|(start_idx, slice)| {
-                let mut handover = Handover::<BenchStore>::new(dict, AbsentWord::Missing, &[]);
+                let mut handover = cross_file.handover(dict, AbsentWord::Missing, &[]);
                 for (off, (path, bytes)) in slice.iter().enumerate() {
                     findings.rules.clear();
                     let file = mk_scan_file(

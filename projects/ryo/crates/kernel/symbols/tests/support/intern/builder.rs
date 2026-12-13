@@ -1,10 +1,8 @@
 // Decode a pinned reference dictionary and restore its state outside the measured calls.
 
 use ryo_replay::{Capture, OperationId, ReplayError};
-use ryo_symbols::{
-    Dictionary, FrozenDictionary, Intern as _, TextId,
-    intern::service::{freeze, layer},
-};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextId, intern::service::freeze};
 use std::ops::Range;
 
 /// Shared by the package's Cargo contract and benchmark targets.
@@ -27,7 +25,7 @@ pub(crate) struct CapturedWords {
     /// Number of original slots recorded before any calls.
     pub initial: u64,
     /// Starting layer and frozen base.
-    pub words: Dictionary,
+    pub words: Dictionary<instrumentation::Off>,
     /// Ordered dictionary mutations and hits.
     pub calls: Vec<Call>,
     /// Longest contiguous run of read-only hits.
@@ -66,13 +64,13 @@ pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
         .checked_add(hit_count)
         .filter(|end| *end <= call_count)
         .ok_or_else(|| ReplayError::new("symbol lookup interval exceeds capture"))?;
-    let mut base = layer(&FrozenDictionary::default());
+    let mut base = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for id in 0..base_count {
         if base.intern(spelling(&mut reader)?.into()) != TextId::from(id) {
             return Err(ReplayError::new("noncontiguous captured base"));
         }
     }
-    let mut words = layer(&freeze(base));
+    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&freeze(base));
     for id in 0..own_count {
         if words.intern(spelling(&mut reader)?.into()) != TextId::from(base_count + id) {
             return Err(ReplayError::new("noncontiguous captured layer"));

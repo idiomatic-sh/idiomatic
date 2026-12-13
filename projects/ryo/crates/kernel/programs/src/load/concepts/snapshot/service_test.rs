@@ -26,6 +26,7 @@ use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
 use ryo_symbols::Lookup as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::Count;
 use std::sync::Arc;
 
@@ -33,6 +34,7 @@ use std::sync::Arc;
 struct RealLoadEnv;
 
 impl LoadEnv for RealLoadEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<SyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
@@ -44,6 +46,7 @@ impl LoadEnv for RealLoadEnv {
 struct RealBindEnv;
 
 impl BindEnv for RealBindEnv {
+    type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Catalog = CatalogService;
@@ -79,8 +82,21 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     let prepare_load = PrepareService::new(KernelsService::new(compare.clone(), Off), Off);
     let prepare_bind = PrepareService::new(KernelsService::new(compare, Off), Off);
     (
-        LoadService::new(parse, lower_load, prepare_load, TermsService, Off),
-        BindService::new(lower_bind, prepare_bind, CatalogService, Off),
+        LoadService::new(
+            parse,
+            lower_load,
+            prepare_load,
+            TermsService,
+            DictionaryFactory::new(Off),
+            Off,
+        ),
+        BindService::new(
+            lower_bind,
+            prepare_bind,
+            CatalogService,
+            DictionaryFactory::new(Off),
+            Off,
+        ),
     )
 }
 
@@ -191,7 +207,7 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     }
 
     // Verify Bind::bind hits try_reuse_shared_plan on restored Programs and shares the exact PreparedProgram pointer.
-    let mut words = ryo_symbols::intern::service::layer(symbols(&restored));
+    let mut words = DictionaryFactory::new(Off).layer(symbols(&restored));
     let merge_rules = vec![
         WorkerRule {
             rule: RuleOrdinal::from(0_u32),

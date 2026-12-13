@@ -1,6 +1,6 @@
 use crate::builder::{read, token_file};
 use ryo_tree::{
-    FileTree, TreeRead as _, TreeWrite as _,
+    FileTree, FileTreeFactory, FileTrees as _, TreeRead as _, TreeWrite as _,
     tree_write::service::{finished, writer},
 };
 
@@ -11,7 +11,7 @@ fn tree_reads_cross_no_owned_cell() {
     }
     let _prof = dhat::Profiler::builder().testing().build();
     for n in [256, 1024] {
-        let mut tree = FileTree::<instrumentation::Off>::default();
+        let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
         token_file(&mut tree, n);
         let before = crate::blocks();
         let before_live = crate::live_bytes();
@@ -30,7 +30,10 @@ const CSR_FOUR_N: u32 = 4 * CSR_BASE_N;
 
 /// Write a single-root file with `elements` nodes and tokens spread across `CSR_KINDS` kinds,
 /// stopping right before `finished` builds the per-kind CSR.
-fn write_multi_kind_body(tree: &mut FileTree, elements: u32) -> ryo_tree::FileTreeWriter<'_> {
+fn write_multi_kind_body(
+    tree: &mut FileTree<instrumentation::Off>,
+    elements: u32,
+) -> ryo_tree::FileTreeWriter<'_, instrumentation::Off> {
     let mut sink = writer(tree, usize::from(CSR_KINDS).into());
     sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
     for index in 1_u32..elements {
@@ -48,7 +51,7 @@ fn write_multi_kind_body(tree: &mut FileTree, elements: u32) -> ryo_tree::FileTr
 
 /// Measure cold CSR build allocations, live bytes, and zero-allocation lookups for `elements`.
 fn measure_cold_csr(elements: u32) -> (FileTree<instrumentation::Off>, u64, usize) {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = write_multi_kind_body(&mut tree, elements);
 
     let before_blocks = crate::blocks();

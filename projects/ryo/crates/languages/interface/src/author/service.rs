@@ -21,7 +21,7 @@ use super::types::{
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
+use ryo_symbols::{Dictionaries, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
 use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
 use std::sync::Arc;
@@ -362,15 +362,20 @@ impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
 }
 
 /// Creates the immutable base shared by fact and named-relation dictionaries at link time.
-pub(crate) struct FixedVocabulary<'i, I: Instruments> {
+pub(crate) struct FixedVocabulary<'i, I: Instruments, D> {
+    /// Opens the shared vocabulary layer.
+    dictionaries: &'i D,
     /// Instrument selection of the linking worker.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> FixedVocabulary<'i, I> {
+impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> FixedVocabulary<'i, I, D> {
     /// Borrows the instruments used by the linked language.
-    pub(crate) fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(dictionaries: &'i D, instruments: &'i I) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+        }
     }
 
     /// Assigns the empty spelling to slot zero, then interns the validated names in order.
@@ -378,7 +383,7 @@ impl<'i, I: Instruments> FixedVocabulary<'i, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut words = Dictionary::new(&FrozenDictionary::default(), self.instruments.clone());
+        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let _empty = words.intern(TextBytes::from(EMPTY_STR.as_bytes()));
         for &name in names.as_slice() {
             let text: &str = name.into();

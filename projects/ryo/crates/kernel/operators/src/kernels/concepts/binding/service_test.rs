@@ -5,7 +5,8 @@ use crate::operator_catalog::collections::operators::rows::item::RowsArguments;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 #[test]
 fn maps_identity_binds_items_and_reports_invalid_patterns() {
@@ -17,7 +18,8 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
         .into(),
     );
     assert_eq!(identity(&call), OperatorName::Rows);
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let bound = bind_item(&call, &[], &mut symbols).expect("empty rows bind");
     assert!(matches!(
         bound,

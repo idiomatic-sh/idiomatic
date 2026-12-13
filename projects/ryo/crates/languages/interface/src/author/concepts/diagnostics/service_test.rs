@@ -6,6 +6,8 @@ use super::service::{
     record,
 };
 use super::types::{Diagnostics, SyntaxCompleteness};
+use crate::{Dictionaries as _, DictionaryFactory};
+use crate::{FileTreeFactory, FileTrees as _};
 use ryo_relations::ReportText;
 use ryo_table::{Count, Offset};
 use ryo_tree::tree_write::service::{finished, writer};
@@ -125,7 +127,8 @@ fn completeness_follows_the_impact_of_the_reports() {
         "incomplete impact makes lexical stream incomplete"
     );
 
-    let mut tree: FileTree = FileTree::default();
+    let mut tree: FileTree<instrumentation::Off> =
+        FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.diagnose_with_metadata(
@@ -238,9 +241,10 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     let probe = BatchProbe::default();
     let service = super::service::DiagnosticRowsService::new(&probe);
     let file = ryo_relations::FileId::from(7);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = Kept::default();
-    let mut tree = FileTree::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     service.write_diagnostics(&tree, file, &mut words, &mut rows);
     let mut sink = writer(&mut tree, Count::from(1));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));

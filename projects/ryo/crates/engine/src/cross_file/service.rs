@@ -38,6 +38,7 @@ use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
 use ryo_relations::{Catalog, Description};
+use ryo_symbols::Dictionaries as _;
 use ryo_table::{Count, PackTables, StoreFactory, StoredRead, Tables, WorkerShare};
 use ryo_tree::Locate;
 use std::sync::Arc;
@@ -45,7 +46,11 @@ use std::sync::Arc;
 /// Collaborator environment injected into [`CrossFileService`].
 pub trait CrossFileEnv: Send + Sync {
     /// Static linked-language port used for pre-file and closed project reads.
-    type Language: LanguagePort;
+    type Language: LanguagePort<Instruments = Self::Instruments>;
+    /// Creates the dictionaries used by workers and the coordinator.
+    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    /// Creates the empty semantic tree required by cross-file evaluation.
+    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
     /// Table store factory creating one worker store per shard.
     type Stores: StoreFactory + Send + Sync;
     /// Host table supplier fixed by the composing edge.
@@ -81,6 +86,10 @@ where
 {
     /// Static linked-language port used for pre-file and closed project reads.
     pub language: E::Language,
+    /// Worker dictionary factory.
+    pub dictionaries: E::Dictionaries,
+    /// Worker file tree factory.
+    pub trees: E::Trees,
     /// Table store factory creating one worker store per shard.
     pub stores: E::Stores,
     /// Static catalog metadata.
@@ -126,6 +135,7 @@ type EnvPopulationService<E> = ProjectPopulationService<
     <E as CrossFileEnv>::Symbols,
     <E as CrossFileEnv>::Instruments,
     <E as CrossFileEnv>::Projector,
+    <E as CrossFileEnv>::Dictionaries,
 >;
 
 /// Environment-specialized closed project collection sub-service.
@@ -135,6 +145,7 @@ type EnvProjectCollectService<E> = ProjectCollectService<
     <E as CrossFileEnv>::Symbols,
     <E as CrossFileEnv>::Missing,
     <E as CrossFileEnv>::Instruments,
+    <E as CrossFileEnv>::Dictionaries,
 >;
 
 /// Environment-specialized shard evaluation sub-service.
@@ -146,6 +157,8 @@ type EnvEvaluateService<E> = EvaluateService<
     <E as CrossFileEnv>::Locate,
     <E as CrossFileEnv>::Budget,
     <E as CrossFileEnv>::Instruments,
+    <E as CrossFileEnv>::Trees,
+    <E as CrossFileEnv>::Dictionaries,
 >;
 
 /// Concrete [`CrossFile`] service owning its constructed sub-services and collaborators.
@@ -156,7 +169,9 @@ where
     /// Shared worker store factory.
     stores: Arc<E::Stores>,
     /// Handover suffix finalization and coordinator join sub-service.
-    carry: CarryService<E::Instruments>,
+    carry: CarryService<E::Instruments, E::Dictionaries>,
+    /// Opens worker handovers and replaces the shared coordinator dictionary.
+    dictionaries: E::Dictionaries,
     /// Pre-scan per-file project population sub-service.
     population: EnvPopulationService<E>,
     /// Closed project population collection and caching sub-service.
@@ -314,7 +329,7 @@ where
 }
 
 /// Mutable coordinator context passed when resolving coalesced closed-project population groups.
-struct PopulationCollectContext<'a, S, H, O>
+struct PopulationCollectContext<'a, S, H, O, I>
 where
     S: Tables,
 {
@@ -325,7 +340,7 @@ where
     /// Coordinator store used for packing newly collected project relations.
     coord_store: &'a mut S,
     /// Coordinator-joined handovers supplying per-file notes and manifests.
-    joined: &'a JoinedHandovers<S>,
+    joined: &'a JoinedHandovers<S, I>,
     /// Cross-run cache of retained closed project populations.
     retained: &'a mut ClosedPopulations<S::Packed>,
     /// Output accumulators for the active cross-file run.
@@ -344,7 +359,7 @@ where
         let catalog = Arc::new(parts.catalog);
         let operators = Arc::new(parts.operators);
         let symbols = Arc::new(parts.symbols);
-        let carry = CarryService::new(parts.instruments.clone());
+        let carry = CarryService::new(parts.instruments.clone(), parts.dictionaries.clone());
         let population = ProjectPopulationService::new(
             Arc::clone(&language),
             Arc::clone(&stores),
@@ -353,6 +368,7 @@ where
             Arc::clone(&symbols),
             parts.projector,
             parts.instruments.clone(),
+            parts.dictionaries.clone(),
         );
         let project_collect = ProjectCollectService::new(
             language,
@@ -360,6 +376,7 @@ where
             symbols,
             parts.missing,
             parts.instruments.clone(),
+            parts.dictionaries.clone(),
         );
         let framing = FramingService::new(
             Arc::clone(&catalog),
@@ -374,11 +391,14 @@ where
             parts.locate,
             parts.budget,
             parts.instruments.clone(),
+            parts.dictionaries.clone(),
+            parts.trees,
         );
         let last_reader = LastReaderService::new(parts.instruments.clone());
         Self {
             stores,
             carry,
+            dictionaries: parts.dictionaries,
             population,
             project_collect,
             framing,
@@ -394,7 +414,13 @@ where
     fn resolve_coalesced_group<O>(
         &self,
         mut group: CoalescedCollectionGroup,
-        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
+        ctx: &mut PopulationCollectContext<
+            '_,
+            <E::Stores as StoreFactory>::Store,
+            E::Host,
+            O,
+            E::Instruments,
+        >,
     ) where
         O: FileProject,
     {
@@ -474,7 +500,13 @@ where
     fn collect_group_members_individually<O>(
         &self,
         members: &[RequestIndex],
-        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
+        ctx: &mut PopulationCollectContext<
+            '_,
+            <E::Stores as StoreFactory>::Store,
+            E::Host,
+            O,
+            E::Instruments,
+        >,
     ) where
         O: FileProject,
     {
@@ -518,7 +550,7 @@ where
         &self,
         run: &CrossFileRun<'_, E::Host, O>,
         coord_store: &mut <E::Stores as StoreFactory>::Store,
-        joined: &JoinedHandovers<<E::Stores as StoreFactory>::Store>,
+        joined: &JoinedHandovers<<E::Stores as StoreFactory>::Store, E::Instruments>,
         retained: &mut ClosedPopulations<
             <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
         >,
@@ -635,14 +667,23 @@ where
             .build_project_population(programs, selected, &inputs)
     }
 
-    fn receive(&self, handover: &mut Handover<Self::Store>) {
+    fn handover(
+        &self,
+        prefix: &ryo_symbols::FrozenDictionary,
+        absent: crate::scan::concepts::answers::types::AbsentWord,
+        vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        Handover::new(prefix, absent, vocabularies, &self.dictionaries)
+    }
+
+    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>) {
         self.carry.finalize_handover(handover);
     }
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
+        handed: Handovers<Self::Store, Self::Instruments>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -676,7 +717,8 @@ where
         let share_start = self.instruments.enter(CrossFilePoint::Share.into());
         let shared_words = ryo_symbols::intern::service::freeze(std::mem::replace(
             &mut joined.words,
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+            self.dictionaries
+                .layer(&ryo_symbols::FrozenDictionary::default()),
         ));
         self.instruments.leave(share_start, &[]);
 

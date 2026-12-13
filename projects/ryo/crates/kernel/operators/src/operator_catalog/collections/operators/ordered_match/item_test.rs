@@ -4,6 +4,7 @@ use super::types::Pairing;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorFault, OutputColumn, Side};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableWrite as _};
 
 /// Exercise the actual two-sided join over public column readers and a separate writer.
@@ -11,7 +12,7 @@ pub(crate) fn outcomes(
     left: &[(i64, i64)],
     right: &[(i64, i64)],
     kind: CellKind,
-    pairing: Pairing<'_>,
+    pairing: Pairing<'_, instrumentation::Off>,
     excluded: Option<&[CellWord]>,
 ) -> Result<Vec<(i64, i64)>, OperatorFault> {
     let key_name: ColumnName = "key".to_owned().into();
@@ -95,7 +96,8 @@ fn ordered_match_succeeds() {
 }
 
 fn signed_orders() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -176,7 +178,8 @@ fn signed_orders() {
 }
 
 fn grouped_orders() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
         "input_permutation_has_no_effect",
@@ -253,7 +256,8 @@ fn grouped_orders() {
 
 #[test]
 fn ordered_match_refuses() {
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -328,7 +332,8 @@ fn distinct_ordinals(
         },
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
-    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     crate::test_worker::kernels(instrumentation::Off).pair_rows(
         &Input {
             rows: &lhs.reader(),

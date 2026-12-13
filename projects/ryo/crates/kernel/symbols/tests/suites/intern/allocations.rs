@@ -1,16 +1,15 @@
 //! A cleared dictionary reuses its packed bytes, offsets and membership table.
 
-use ryo_symbols::{
-    FrozenDictionary, Intern as _, Lookup as _, TextLookup,
-    intern::service::{clear, layer},
-};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextLookup, intern::service::clear};
 
 #[test]
 fn intern_allocations_independent_of_n() {
     let input: Vec<Vec<u8>> = (0_u32..4096_u32)
         .map(|n| format!("word-{n}").into_bytes())
         .collect();
-    let mut words = layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     for word in &input {
         let _id = words.intern(word.as_slice().into());
     }

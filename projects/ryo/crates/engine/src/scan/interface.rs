@@ -88,14 +88,15 @@ pub trait CrossFileSink<S: Tables> {
     /// # Errors
     ///
     /// Returns a [`TableError`] if packing or transferring a block fails.
-    fn carry<'t>(
+    fn carry<'t, K>(
         &mut self,
-        source: CarrySource<'_>,
+        source: CarrySource<'_, K>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
     ) -> Result<(), TableError>
     where
+        K: instrumentation::Instruments,
         S::Table: 't;
 
     /// Records one cut rule's frontier for this file and request.

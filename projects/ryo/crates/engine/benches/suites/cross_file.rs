@@ -47,9 +47,10 @@ type BenchStores = Store;
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
-struct BenchLanguagePort(Vec<(u32, u32)>);
-impl LanguagePort for BenchLanguagePort {
-    fn connections(&self) -> &[LanguageConnection] {
+struct BenchLanguagePort<I>(Vec<(u32, u32)>, PhantomData<I>);
+impl<I: Instruments> LanguagePort for BenchLanguagePort<I> {
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<I>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -133,7 +134,7 @@ impl<I> CrossFileEnv for BenchCrossFileEnv<I>
 where
     I: Instruments + Clone,
 {
-    type Language = BenchLanguagePort;
+    type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
     type Catalog = CatalogService;
@@ -151,6 +152,8 @@ where
     type Budget = UnboundedBudget<I>;
     type Missing = BenchMissing;
     type Instruments = I;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
 }
 
 /// Observed totals `(rules, joined_rows, dependencies, reach_whole)` from one [`CrossFileReplay`] run.
@@ -271,7 +274,9 @@ where
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
-        language: BenchLanguagePort(memberships),
+        dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        language: BenchLanguagePort(memberships, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,
@@ -295,7 +300,7 @@ where
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
 fn run_cross_file_pass<I, const REQUESTS: usize>(
     state: &CrossFilePrepared<I>,
-    mut handovers: Vec<Handover<BenchStore>>,
+    mut handovers: Vec<Handover<BenchStore, I>>,
 ) -> CrossFileObserved
 where
     I: Instruments + Clone,
@@ -431,7 +436,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        carry_files_into_handovers(&state.2, &state.3, &state.1).map_or_else(
+        carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0).map_or_else(
             |_| CrossFileObserved::default(),
             |handovers| run_cross_file_pass::<_, REQUESTS>(state, handovers),
         )
@@ -462,7 +467,7 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
     let state = build_cross_file_state("target", files, memberships, Off);
     bencher.bench_local(|| {
-        if let Ok(handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1) {
+        if let Ok(handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0) {
             let _observed = black_box(run_cross_file_pass::<_, 2>(&state, handovers));
         }
     });

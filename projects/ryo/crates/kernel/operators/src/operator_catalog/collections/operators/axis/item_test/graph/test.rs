@@ -5,6 +5,7 @@ use crate::{
     SelectedColumns, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[derive(Clone, Copy)]
@@ -192,7 +193,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         }
         Traversal::Join => steps.push((&joined, join_inputs.as_slice())),
     }
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let kinds = ["", "root", "token"]
         .map(|spelling| u64::from(u32::from(words.intern(spelling.as_bytes().into()))).into());
     let mut worker =

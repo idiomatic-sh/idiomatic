@@ -3,6 +3,7 @@ use super::item::{OrderedDfsArguments, Walk, run, shape};
 use crate::OperatorFault;
 use crate::cases::check;
 use crate::test_tables::{TestTable, TestWriter};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _, TextLookup};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -120,7 +121,8 @@ fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
         &Ok(false),
         &crate::test_dispatch::union_entered("operators.kernel.ordered-dfs"),
     );
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let made = dict.intern(b"made".as_slice().into());
     // The original Name was resolved through its bytes, independently of the made symbol.
     let name_bytes = [b"ma".as_slice(), b"de".as_slice()].concat();

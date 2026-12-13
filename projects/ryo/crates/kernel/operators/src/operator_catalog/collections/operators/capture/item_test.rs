@@ -1,4 +1,5 @@
 //! Compare actual UTF-8 ranges and slash policy with the original capture cases.
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 #[test]
 fn domain_capture_service_test_succeeds() {
     use super::types::{PathFragment, PatternFragment};
@@ -67,8 +68,8 @@ fn capture_resident_dictionary() {
         kind: CellKind::Symbol,
     }]
     .into();
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let resident = vec![b'r'; 1024 * 1024];
     let seed = dictionary.reserve(resident.as_slice().into());
     let archived = include_str!(concat!(

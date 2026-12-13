@@ -2,7 +2,7 @@
 use ryo_tree::*;
 #[test]
 fn tree_text_conforms() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = writer(&mut tree, 3.into());
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "x".into());

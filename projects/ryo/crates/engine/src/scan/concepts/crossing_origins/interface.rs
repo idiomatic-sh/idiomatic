@@ -13,15 +13,16 @@ pub trait ProjectTables: Sync {
     fn reads_in_visit(&self) -> NoteRequest;
 
     /// Writes precollected witness rows for screening checks; `Unavailable` discards tentative rows.
-    fn witness<W>(
+    fn witness<W, K>(
         &self,
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         output: &mut W,
     ) -> WitnessAvailability
     where
+        K: instrumentation::Instruments,
         W: TableFill;
 
     /// Populates each live selected layout relation once per file using path, observer, and notes.
@@ -29,11 +30,12 @@ pub trait ProjectTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
-    fn file_tables<O, W>(
+    fn file_tables<O, W, K>(
         &self,
-        request: FileTablesRequest<'_, O, W>,
+        request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
+        K: instrumentation::Instruments,
         W: TableFill;
 }

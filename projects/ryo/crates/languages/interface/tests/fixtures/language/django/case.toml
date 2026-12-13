@@ -101,6 +101,30 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 
 [[points]]
 operation = "language.connection.fill_and_read"
+point = "tree.numbering.postings"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "tree.write.present"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.numbering.postings"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "tree.write.present"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
 point = "performance::connection_fake::ConnTokenLinkFill.fill"
 calls = 8
 counts = {}
@@ -252,7 +276,7 @@ outcomes = { resolved = 3 }
 [[points]]
 operation = "language.connection.fill_and_read"
 point = "symbols.intern"
-calls = 1
+calls = 21
 counts = {}
 
 [[points]]

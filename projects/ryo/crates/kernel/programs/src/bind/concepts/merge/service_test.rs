@@ -22,6 +22,7 @@ use ryo_plan::{
     WorkerRule,
 };
 use ryo_relations::{CatalogService, Relation};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
 use ryo_table::{ColumnNumber, Count};
 
@@ -81,7 +82,7 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
         n1,
         ColumnNumber::from(0_u32),
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     real.prepare(&graph, &[], &mut dict)
         .unwrap_or_else(|err| panic!("{err}"))
 }
@@ -137,11 +138,12 @@ fn crossings_equal_tip() {
     let [b0, b1] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
     let lang = sample_language();
     let workers = [ordinary_worker(ord0, b0), ordinary_worker(ord1, b1)];
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let bound = BindService::<TestEnv>::new(
         MockLower::empty(),
         MockPrepare::default(),
         CatalogService,
+        DictionaryFactory::new(Off),
         Off,
     )
     .bind(
@@ -346,9 +348,14 @@ fn bound_plan_shares_equal_steps() {
             slice: BindingSlice::FileSlice,
         },
     ];
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let binder =
-        BindService::<TestEnv>::new(lower.clone(), MockPrepare::default(), CatalogService, Off);
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let binder = BindService::<TestEnv>::new(
+        lower.clone(),
+        MockPrepare::default(),
+        CatalogService,
+        DictionaryFactory::new(Off),
+        Off,
+    );
     let req = BindRequest {
         language: BindLanguage::Claimed(&lang),
         bindings: &workers,

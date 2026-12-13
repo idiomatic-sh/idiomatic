@@ -8,20 +8,20 @@ use instrumentation::Instruments;
 use ryo_relations::LanguageName;
 
 /// Receives a validated `NumberedWalk` and `ProjectEngine` from `link!` prior to erasure.
-pub trait LanguageRegistration {
+pub trait LanguageRegistration<I: Instruments> {
     /// Value returned by `link!` for this registrar.
     type Registered;
 
     /// Registers one language's name, build, concrete `NumberedWalk`, and project engine.
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_symbols::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }

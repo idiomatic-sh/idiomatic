@@ -10,7 +10,7 @@ impl fmt::Display for Failing {
 }
 #[test]
 fn property_replaces_only_on_success() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut writer_state = writer(&mut tree, 2.into());
     writer_state
         .node_property_fmt(1.into(), format_args!("{Failing}"))
@@ -30,7 +30,7 @@ fn property_replaces_only_on_success() {
 
 #[test]
 fn diagnostics_borrow_the_original_span_metadata_and_message() {
-    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
     let mut sink = writer(&mut tree, 2.into());
     let metadata = DiagnosticMetadata {
         phase: DiagnosticPhase::Validation,
@@ -51,7 +51,7 @@ fn diagnostics_borrow_the_original_span_metadata_and_message() {
 #[test]
 fn only_populated_property_tables_need_a_search() {
     let recorder = instrumentation::recording::Recorder::default();
-    let mut tree = FileTree::new(recorder.clone());
+    let mut tree = FileTreeFactory::new(recorder.clone()).empty();
     assert_eq!(
         tree.property_of(0.into(), 1.into()),
         PropertyText::Unrecorded

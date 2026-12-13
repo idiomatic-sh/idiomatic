@@ -86,7 +86,7 @@ impl DigestState {
     pub(crate) fn digest_inventory<S, O>(
         inputs: &ProjectInputs<'_, O>,
         inventory_files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, impl Instruments>,
     ) -> InventoryInputsDigest
     where
         S: Tables,
@@ -220,7 +220,7 @@ where
         &self,
         symbols: &Symbols,
         raw_word: CellWord,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
     ) -> CellWord {
         let raw = u64::from(raw_word);
         if raw == NULL_WORD {
@@ -252,7 +252,7 @@ where
         &self,
         collector: ProjectRowCollector,
         target: &VisitDrainTarget<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         fills: &mut [W],
         partials_out: &mut Vec<PartialRead>,
     ) -> Result<Count, FileRefusal>
@@ -391,7 +391,7 @@ pub(crate) fn write_packed_slice<K, W>(
     kinds: &[CellKind],
     source_words: &FrozenDictionary,
     target_file: FileId,
-    words: &mut Dictionary,
+    words: &mut Dictionary<impl Instruments>,
     sink: &mut W,
 ) -> Count
 where
@@ -546,7 +546,7 @@ where
         collector: ProjectRowCollector,
         symbols: &Symbols,
         paths: &[FilePath],
-        words: &mut Dictionary,
+        words: &mut Dictionary<impl Instruments>,
         writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
         partials_out: &mut Vec<CollectedPartial>,
     ) -> Result<(), FileRefusal>
@@ -644,7 +644,7 @@ where
 pub(crate) fn closed_population_key<S, O>(
     inputs: &ProjectInputs<'_, O>,
     inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S>,
+    joined: &JoinedHandovers<S, impl Instruments>,
     wanted: &[Relation],
 ) -> ClosedPopulationKey
 where
@@ -696,7 +696,7 @@ where
 /// Sub-service owning language, catalog, symbol table, missing-contribution lookup, and
 /// instrumentation for closed project population collection and caching.
 #[derive(Debug)]
-pub(crate) struct ProjectCollectService<L, Cat, Sym, M, I> {
+pub(crate) struct ProjectCollectService<L, Cat, Sym, M, I, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Writer service owning the shared catalog and symbol table.
@@ -705,14 +705,17 @@ pub(crate) struct ProjectCollectService<L, Cat, Sym, M, I> {
     missing: M,
     /// Measuring adapter for `cross_file.population.*` points.
     instruments: I,
+    /// Creates worker dictionaries from frozen words.
+    dictionaries: D,
 }
 
-impl<L, Cat, Sym, M, I> ProjectCollectService<L, Cat, Sym, M, I>
+impl<L, Cat, Sym, M, I, D> ProjectCollectService<L, Cat, Sym, M, I, D>
 where
-    L: LanguagePort,
+    L: LanguagePort<Instruments = I>,
     Cat: Catalog,
     Sym: SymbolTable,
     M: MissingContribution,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
     /// Constructs a closed project collection service owning its collaborators.
@@ -722,12 +725,14 @@ where
         symbols: Arc<Sym>,
         missing: M,
         instruments: I,
+        dictionaries: D,
     ) -> Self {
         Self {
             language,
             writers: ProjectWriterService::new(catalog, symbols),
             missing,
             instruments,
+            dictionaries,
         }
     }
 
@@ -743,7 +748,7 @@ where
     pub(crate) fn ensure_closed_population<S, O>(
         &self,
         store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
+        req: &ClosedCollectRequest<'_, S, O, I>,
         retained: &mut ClosedPopulations<S::Packed>,
     ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
     where
@@ -770,7 +775,7 @@ where
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
     fn collect_inventory_inputs<S, O>(
         &self,
-        req: &ClosedCollectRequest<'_, S, O>,
+        req: &ClosedCollectRequest<'_, S, O, I>,
     ) -> InventoryInputs
     where
         S: Tables,
@@ -832,7 +837,7 @@ where
     /// Probes candidate entries and observes their live entry states for one closed collection pass.
     fn probe_and_observe_entries<S, O>(
         &self,
-        req: &ClosedCollectRequest<'_, S, O>,
+        req: &ClosedCollectRequest<'_, S, O, I>,
         inv_inputs: &InventoryInputs,
         wanted: &[Relation],
     ) -> ObservedEntries
@@ -875,7 +880,7 @@ where
     fn collect_closed_once<S, O>(
         &self,
         store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
+        req: &ClosedCollectRequest<'_, S, O, I>,
         wanted: &[Relation],
     ) -> Result<CollectedPopulation<S::Packed>, FileRefusal>
     where
@@ -955,7 +960,7 @@ where
         let mut all_paths = req.inputs.inventory.to_vec();
         all_paths.extend(answer.unlisted);
 
-        let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let mut partials = Vec::new();
         if let Err(err) = self.writers.drain_into_writers::<S>(
             collector,

@@ -2,6 +2,7 @@
 use super::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, StoredRead as _};
 
 pub(crate) fn name(text: &str) -> ColumnName {
@@ -136,7 +137,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     blocks
 }
 /// Reproduce the original seven-column Defines relation and its load dictionary.
-fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Dictionary) {
+fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Dictionary<Off>) {
     use ryo_symbols::Intern as _;
     let schema = [
         ("node", CellKind::Node),
@@ -155,7 +156,7 @@ fn defines(size: usize, repeat: bool) -> (Shape, TestTable, ryo_symbols::Diction
     .collect::<Vec<_>>()
     .into();
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let [kind, n0, n1, n2, n3, _] = ["kind", "n0", "n1", "n2", "n3", "absent"]
         .map(|text| u64::from(u32::from(dictionary.intern(text.as_bytes().into()))));
     let rows = (0..size)

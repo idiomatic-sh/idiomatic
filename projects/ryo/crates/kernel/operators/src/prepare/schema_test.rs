@@ -6,6 +6,7 @@ use crate::{
     SelectedColumns, SourceAlias, StepScope,
 };
 use ryo_symbols::Lookup as _;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 fn glob(column: &str, pattern: &str) -> PlanExpression {
     PlanExpression::Call(FunctionCall {
@@ -50,8 +51,8 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        let mut symbols =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let mut symbols = DictionaryFactory::new(instrumentation::Off)
+            .layer(&ryo_symbols::FrozenDictionary::default());
         let summary = describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
         if expected {
             let [test] = &*summary.tests else {
@@ -87,7 +88,8 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             .to_vec(),
     );
     let catalog = OperatorCatalogService::new(instrumentation::Off);
-    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["second".to_owned().into(), "first".to_owned().into()],

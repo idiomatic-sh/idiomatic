@@ -38,7 +38,7 @@ where
     fn fill(
         _instruments: &impl Instruments,
         file: &mut <Self::Walk as Fillers>::File<'_>,
-        _words: &mut Dictionary,
+        _words: &mut Dictionary<I>,
         rows: &mut impl Rows<TokenLinkRow>,
     ) {
         for &(src, dst) in file.links {
@@ -80,6 +80,7 @@ pub(crate) struct BatchWalk<I> {
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
+    type Instruments = I;
     type File<'f> = WalkFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -88,7 +89,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
     fn token_link(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
@@ -153,7 +154,10 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
 }
 
 /// Writes one corpus file's preorder events into `writer`.
-pub(crate) fn write_file_tree(writer: &mut FileTreeWriter<'_>, events: &[FixtureEvent]) {
+pub(crate) fn write_file_tree(
+    writer: &mut FileTreeWriter<'_, impl Instruments>,
+    events: &[FixtureEvent],
+) {
     for event in events {
         match event {
             FixtureEvent::EnterNode { kind, start } => {
@@ -217,7 +221,7 @@ pub(crate) struct LayerObservation {
 }
 
 /// Capture all ordinary slots only when both forward and reverse lookups agree.
-fn ordinary_slots(words: &Dictionary) -> Option<Vec<Vec<u8>>> {
+fn ordinary_slots(words: &Dictionary<ryo_replay::ComponentKit>) -> Option<Vec<Vec<u8>>> {
     use ryo_symbols::{Lookup as _, TextId, TextLookup};
     (0..u64::from(words.count()))
         .map(|slot| {
@@ -229,12 +233,13 @@ fn ordinary_slots(words: &Dictionary) -> Option<Vec<Vec<u8>>> {
 }
 
 impl ryo_language::NumberedConsumer for LayerObservation {
+    type Instruments = ryo_replay::ComponentKit;
     fn consume<F>(
         &mut self,
-        file: ryo_language::NumberedFile<'_, F>,
+        file: ryo_language::NumberedFile<'_, ryo_replay::ComponentKit, F>,
         _symbols: &mut ryo_language::Symbols,
     ) where
-        F: ryo_language::FactSource,
+        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit>,
     {
         use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
         self.fact = ordinary_slots(file.fact_words);

@@ -1,8 +1,10 @@
 //! Price and verify actual relational row kernels.
 use crate::{builder, tables::TestTable};
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
 use ryo_operators::{self as op, NodeTable};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{Dictionaries as _, Dictionary, DictionaryFactory, FrozenDictionary};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 /// Pass-through wrapper exercising the `Kernels::kernel` trait boundary directly in benches.
 #[derive(Clone, Debug)]
@@ -30,7 +32,7 @@ impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K>
         T: op::stops::interface::Stops<S>,
         M: Instruments,
         P: op::PlanInputs<S>,
-        R: op::Resources,
+        R: op::Resources<Instruments = P::Instruments>,
     {
         self.0.kernel(step, run)
     }
@@ -221,9 +223,7 @@ impl SelectGraph {
         op::prepare::service::emit(&mut logical, 0_u32.into(), node2, 0_u32.into());
         let mut context = builder::Context {
             rendered: std::collections::BTreeMap::new(),
-            dictionary: ryo_symbols::intern::service::layer(
-                &ryo_symbols::FrozenDictionary::default(),
-            ),
+            dictionary: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
             bytes: b"fixture text".to_vec(),
         };
         let kernels = builder::kernels(kit.clone());
@@ -246,7 +246,7 @@ impl SelectGraph {
                 closed: false,
                 file: 0.into(),
                 fail_next_fill: false,
-                tree: ryo_tree::FileTree::default(),
+                tree: FileTreeFactory::new(Off).empty(),
                 grammar_kinds: TestTable::vocabulary([]),
                 grammar_fields: TestTable::vocabulary([]),
                 text_policy: Vec::new(),
@@ -606,7 +606,7 @@ impl<I: Instruments> ReplayCase<I> for AntijoinReplay {
 }
 
 /// Decode one interned symbol word from `dictionary` into UTF-8 text.
-fn decode_symbol(dictionary: &ryo_symbols::Dictionary, word: u64) -> Result<String, ReplayError> {
+fn decode_symbol(dictionary: &Dictionary<Off>, word: u64) -> Result<String, ReplayError> {
     use ryo_symbols::Lookup as _;
     let id = u32::try_from(word).map_err(crate::suites::err)?;
     let bytes: &[u8] = dictionary.text(id.into()).into();
@@ -618,7 +618,7 @@ fn decode_symbol(dictionary: &ryo_symbols::Dictionary, word: u64) -> Result<Stri
 /// Decode one expanded capture output row into its comparable string/integer record.
 fn decode_capture_row(
     row: &[u64],
-    dictionary: &ryo_symbols::Dictionary,
+    dictionary: &Dictionary<Off>,
 ) -> Result<CaptureExpectedRow, ReplayError> {
     let &[id, path_word, file, prefix_word, middle_word, leaf_word] = row else {
         return Err(crate::suites::err("unexpected capture output width"));
@@ -640,7 +640,7 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
     type Prepared = builder::Work<I>;
     type Expected = CaptureExpected;
     type Output<'a>
-        = Result<(NodeTable<TestTable>, &'a ryo_symbols::Dictionary), op::OperatorFault>
+        = Result<(NodeTable<TestTable>, &'a Dictionary<Off>), op::OperatorFault>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -657,8 +657,7 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
             serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
         let expected: CaptureExpected = serde_json::from_slice(capture.file("expected.capture")?)
             .map_err(crate::suites::err)?;
-        let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let mut dictionary = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let shape = ryo_table::Shape::from(vec![
             ryo_table::ShapeColumn {
                 name: "id".to_owned().into(),
@@ -754,7 +753,7 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
 /// Exercise the operation selected by the catalog through Run with warm file-local storage.
 pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::OperatorName) {
     let mut work = crate::suites::checked(
-        crate::test_operations::workload(kind, size, instrumentation::Off),
+        crate::test_operations::workload(kind, size, Off),
         "registered kernel binds",
     );
     let check = crate::suites::checked(builder::execute(&mut work), "registered kernel executes");
@@ -765,9 +764,9 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
     drop(check);
     op::run::service::ended(&mut work.worker);
     let wrapped = op::RunService::new(
-        DirectKernel(builder::kernels(instrumentation::Off)),
-        op::StopsService::new(instrumentation::Off),
-        instrumentation::Off,
+        DirectKernel(builder::kernels(Off)),
+        op::StopsService::new(Off),
+        Off,
     );
     crate::suites::checked(
         op::Run::run(

@@ -6,6 +6,7 @@ use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
 use ryo_table::{CellKind, Shape, ShapeColumn};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn kind_and_field_words_come_from_plan_inputs() {
@@ -227,13 +228,13 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
             .collect(),
     );
     ended(&mut work.worker);
-    work.input.tree = ryo_tree::FileTree::default();
+    work.input.tree = FileTreeFactory::new(Off).empty();
     assert_eq!(test_streams::output(&mut work, 0)?, Vec::<Vec<u64>>::new());
     Ok(())
 }
-fn nested() -> (ryo_tree::FileTree, Vec<u64>) {
+fn nested() -> (ryo_tree::FileTree<Off>, Vec<u64>) {
     use ryo_tree::{TreeRead as _, TreeWrite as _};
-    let mut tree = ryo_tree::FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut sink = ryo_tree::tree_write::service::writer(&mut tree, 6.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
@@ -321,7 +322,7 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
         &posted,
     );
     ended(&mut work.worker);
-    work.input.tree = ryo_tree::FileTree::default();
+    work.input.tree = FileTreeFactory::new(Off).empty();
     let mut root = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
     root.enter_node(0.into(), 0.into(), 0.into());
     root.leave_node(0.into());

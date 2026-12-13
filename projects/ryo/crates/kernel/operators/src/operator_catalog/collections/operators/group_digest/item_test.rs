@@ -4,6 +4,7 @@ use crate::{
     test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const EXEC: &str =
     "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/digest/test.rs";
@@ -177,7 +178,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
     use ryo_symbols::Intern as _;
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
     let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let first_id = u64::from(u32::from(dictionary.intern(b"a".as_slice().into())));
     let second_id = u64::from(u32::from(dictionary.intern(b"b".as_slice().into())));
     let shape = Shape::from(vec![

@@ -13,6 +13,7 @@ use ryo_language::{
     Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
     link,
 };
+use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{StoredRead as _, Tables as _};
@@ -42,7 +43,8 @@ macro_rules! conn_no_fillers_except_token_link {
     };
 }
 
-impl Fillers for ConnWalk {
+impl<I: Instruments> Fillers for ConnWalk<I> {
+    type Instruments = I;
     type File<'f> = ConnFileState;
     type Renderer = Self;
 
@@ -51,11 +53,17 @@ impl Fillers for ConnWalk {
     fn token_link(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled_keyed::<ConnTokenLinkFill>(instruments, file, words, demand, rows)
+        ConnectionService.filled_keyed::<ConnTokenLinkFill<I>>(
+            instruments,
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -307,14 +315,14 @@ where
 
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let context = RenderContext::from("expr".to_owned());
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+    let mut named_words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
     let mut symbols = Symbols::default();
     let mut diag_counter = SyntaxErrorCounter::default();
 
     for (idx, file) in fixture.files.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-        let tree = build_diagnostic_tree(&file.events, fixture.vocab_kinds);
+        let tree = build_diagnostic_tree(kit, &file.events, fixture.vocab_kinds);
         ConnectionService.syntax_error_rows(&tree, file_id, &mut words, &mut diag_counter);
 
         let mut state = ConnFileState {
@@ -322,7 +330,7 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let mut source = ConnectionService.file_source::<ConnWalk, I>(&mut state, kit);
+        let mut source = ConnectionService.file_source::<ConnWalk<_>, I>(&mut state, kit);
 
         let mut sink = store.write_filled(&link_shape);
         let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -403,7 +411,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: ConnWalk,
+        walk: ConnWalk(std::marker::PhantomData),
         project: ConnProject,
         instruments: kit.clone(),
     ) else {
@@ -508,8 +516,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| (idx, idx.saturating_add(1_u32)))
         .collect();
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
+    let mut named_words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let mut state = ConnFileState {
         file: FileId::from(1_u32),
         links,
@@ -519,7 +527,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let mut source = ConnectionService.file_source::<ConnWalk, Off>(&mut state, &Off);
+        let mut source = ConnectionService.file_source::<ConnWalk<_>, Off>(&mut state, &Off);
 
         let mut sink = store.write_filled(&link_shape);
         let _ans = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -551,7 +559,7 @@ pub(crate) struct FillReplay;
 /// Prepared file, word storage, demand and worker kit.
 pub(crate) struct FillInput(
     ConnFileState,
-    Dictionary,
+    Dictionary<ComponentKit>,
     Demand,
     ComponentKit,
     Store<Off>,
@@ -571,7 +579,7 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let mut source = ConnectionService.file_source::<ConnWalk, _>(file, kit);
+        let mut source = ConnectionService.file_source::<ConnWalk<_>, _>(file, kit);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
         (answer, store.filled(sink))
     }
@@ -646,18 +654,12 @@ impl FillInput {
             links: file.links,
         };
         let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
-        let words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let kit = kit.at_point(operation.into());
+        let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
         let mut store = open_worker(Off);
         let shape = store.prepare(&token_link_shape());
         Ok(Preparation {
-            prepared: FillInput(
-                state,
-                words,
-                demand,
-                kit.at_point(operation.into()),
-                store,
-                shape,
-            ),
+            prepared: FillInput(state, words, demand, kit, store, shape),
             expected,
         })
     }
@@ -688,7 +690,10 @@ impl ReplayCase<RecordingKit> for ColumnReplay {
 }
 
 /// Check the linked contract through the public reader and project interfaces.
-fn linked_declarations(connection: &ryo_language::LanguageConnection) -> bool {
+fn linked_declarations<I>(connection: &ryo_language::LanguageConnection<I>) -> bool
+where
+    I: Instruments,
+{
     let walk = connection.walk();
     let path = ryo_language::SourcePath::from("Cargo.toml");
     walk.vocabulary() == WalkVocabulary::default()
@@ -752,7 +757,7 @@ impl ReplayCase<RecordingKit> for RegistrationReplay {
     const OPERATION: OperationId = OperationId::new("language.connection.register");
     type Prepared = Option<crate::connection_fake::Registration>;
     type Expected = String;
-    type Output<'a> = Option<ryo_language::LanguageConnection>;
+    type Output<'a> = Option<ryo_language::LanguageConnection<ComponentKit>>;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,

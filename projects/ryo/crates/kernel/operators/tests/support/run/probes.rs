@@ -6,6 +6,8 @@ use crate::{
     Function, FunctionCall, OperatorCall, PlanExpression, PlanInput, SetArguments, StepInputs,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 type Steps = Vec<(OperatorCall, Vec<PlanInput<'static>>)>;
 pub(crate) fn paired(calls: &Steps, size: usize) -> Work<Off> {
     let names = (0..size.div_ceil(2))
@@ -80,7 +82,7 @@ pub(crate) fn wide_tree() -> Work<Off> {
         ("field", CellKind::Symbol),
         ("file", CellKind::File),
     ]);
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let word = u64::from(u32::from(dict.intern(b"word".as_slice().into())));
     let field = u64::from(u32::from(dict.intern(b"".as_slice().into())));
     let positions = (0..5_101_u64)
@@ -215,7 +217,7 @@ pub(crate) fn indexed_worker(calls: &Steps, names: &[&str], shared: bool) -> Wor
         })
         .to_vec(),
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     for name in ["n1", "n2", "a"] {
         let _key = dict.intern(name.as_bytes().into());
     }
@@ -346,12 +348,12 @@ pub(crate) fn self_pattern() -> OperatorCall {
 /// Build the original file("word",group("word")) over the bytes "abcd".
 /// Build 139 stores nodes before tokens. Recover the historical encounter ordinals
 /// from these four distinct kind/span pairs, independently of the axis under test.
-pub(crate) fn hierarchy() -> (ryo_tree::FileTree, [u32; 4]) {
+pub(crate) fn hierarchy() -> (ryo_tree::FileTree<Off>, [u32; 4]) {
     use ryo_tree::{
         TreeRead as _, TreeWrite as _,
         tree_write::service::{finished, writer},
     };
-    let mut file = ryo_tree::FileTree::default();
+    let mut file = FileTreeFactory::new(Off).empty();
     let mut sink = writer(&mut file, 4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.token(2.into(), 0.into(), 0.into(), 1.into());

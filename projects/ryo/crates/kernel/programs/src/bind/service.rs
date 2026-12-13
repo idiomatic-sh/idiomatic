@@ -25,7 +25,7 @@ use instrumentation::Instruments;
 use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, Lower, RuleCut, StepNodes, WorkerRule};
 use ryo_relations::Catalog;
-use ryo_symbols::{Intern, Lookup};
+use ryo_symbols::{Dictionaries as _, Intern, Lookup};
 use ryo_table::Count;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -38,6 +38,8 @@ pub trait BindEnv: Send + Sync {
     type Prepare: Prepare + Send;
     /// Relations' catalog for scope, tree reading, and fact form lookup.
     type Catalog: Catalog + Send + Sync;
+    /// Opens writable symbol layers with the worker kit.
+    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
     /// The measuring adapter.
     type Instruments: Instruments;
 }
@@ -53,6 +55,8 @@ pub struct BindService<E: BindEnv> {
     classifier: BindingClassifier<E::Catalog, E::Instruments>,
     /// Publishes the outcomes of merged preparation.
     publisher: BindingPublisher<E::Instruments>,
+    /// Opens independent symbol suffixes for binding.
+    dictionaries: E::Dictionaries,
     /// Measuring adapter.
     instruments: E::Instruments,
     /// Weak cache of active loads' `FileSlice` prepared graphs shared across sibling language groups.
@@ -66,11 +70,13 @@ impl<E: BindEnv> BindService<E> {
         lower: E::Lower,
         prepare: E::Prepare,
         catalog: E::Catalog,
+        dictionaries: E::Dictionaries,
         instruments: E::Instruments,
     ) -> Self {
         Self {
             lower,
             prepare,
+            dictionaries,
             classifier: BindingClassifier::new(catalog, instruments.clone()),
             publisher: BindingPublisher::new(instruments.clone()),
             instruments,
@@ -166,7 +172,7 @@ impl<E: BindEnv> BindService<E> {
             return None;
         };
 
-        let mut slice_dict = ryo_symbols::intern::service::seeded(&programs.as_ref().symbols);
+        let mut slice_dict = self.dictionaries.seeded(&programs.as_ref().symbols);
         let seed_count = slice_dict.count();
         let built = self.build_merged_program(compact, &slice_workers, &[], &mut slice_dict);
         if slice_dict.count() != seed_count {

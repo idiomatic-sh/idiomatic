@@ -11,6 +11,7 @@ use ryo_language::{
 struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -91,9 +92,9 @@ impl WalkUseCase for MissingCapabilities {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_>,
+        _: &mut FileTreeWriter<'_, instrumentation::Off>,
         _: &mut Self::Scratch,
-        _: &mut impl FileVisit,
+        _: &mut impl FileVisit<Instruments=Self::Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }

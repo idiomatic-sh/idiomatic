@@ -1,4 +1,5 @@
 //! Check a historical operator observation before emitting its ledger receipt.
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::fmt::Debug;
 
 /// A value or refusal emitted by the destination operator for the original named input.
@@ -167,7 +168,7 @@ pub(crate) fn check_operator<T>(
     assert_eq!(T::shape(args, &shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
     let mut symbols =
-        ryo_symbols::Dictionary::new(&ryo_symbols::FrozenDictionary::default(), kit.clone());
+        DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
     let bound = T::prepare(args, &shapes, &mut symbols).expect("valid operator binding");
     check_recipe(recipe, bound, &symbols);
     if expected == OperatorName::Rows {

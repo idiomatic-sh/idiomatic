@@ -26,6 +26,7 @@ use ryo_tree::{FileTreeWriter, KindBits};
 struct StubWalk;
 
 impl Fillers for StubWalk {
+    type Instruments = Off;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
@@ -91,9 +92,9 @@ impl WalkUseCase for StubWalk {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_>,
+        _: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut (),
-        _: &mut impl FileVisit,
+        _: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -103,6 +104,7 @@ impl WalkUseCase for StubWalk {
 fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk {
         walk: StubWalk,
+        dictionaries: crate::DictionaryFactory::new(Off),
         fields: FieldNames::default(),
         base: FrozenDictionary::default(),
         instruments: Off,

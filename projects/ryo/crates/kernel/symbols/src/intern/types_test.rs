@@ -5,8 +5,8 @@ use crate::lookup::types::{FrozenDictionary, TextCount};
 
 #[test]
 fn dictionary_fields_stay_accessible_within_the_crate() {
-    let mut dictionary: Dictionary = Dictionary {
-        instruments: None,
+    let mut dictionary: Dictionary<instrumentation::Off> = Dictionary {
+        instruments: instrumentation::Off,
         base: FrozenDictionary::default(),
         own: None,
         prefix: ReadPrefix::Base,

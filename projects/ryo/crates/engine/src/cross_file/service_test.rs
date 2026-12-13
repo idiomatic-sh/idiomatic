@@ -47,6 +47,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, LanguageName, RelationName,
     RowWriter,
 };
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{ColumnNumber, Count, Shape, TableFill};
 use ryo_tree::LocateService;
@@ -62,7 +63,12 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W>(&self, _: HostedNumber, _: &mut Dictionary, _: &mut W) -> Result<(), FileRefusal>
+    fn fill<W, K: instrumentation::Instruments>(
+        &self,
+        _: HostedNumber,
+        _: &mut Dictionary<K>,
+        _: &mut W,
+    ) -> Result<(), FileRefusal>
     where
         W: TableFill,
     {
@@ -72,7 +78,8 @@ impl HostTables for TestHost {
 
 struct TestLang;
 impl LanguagePort for TestLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -169,6 +176,8 @@ where
     type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
+    type Dictionaries = DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
 struct TestObs(ProjectSearchScope);
@@ -226,6 +235,8 @@ where
     B: RuleBudget,
 {
     CrossFileService::new(CrossFileParts {
+        dictionaries: DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         language: TestLang,
         stores: Store::default(),
         catalog: CatalogService,
@@ -348,8 +359,12 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ProjectReach::WholeProject
     );
 
-    let mut handover =
-        Handover::<TestStore>::new(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
+    let mut handover = Handover::<TestStore, Off>::new(
+        &FrozenDictionary::default(),
+        AbsentWord::Missing,
+        &[],
+        &DictionaryFactory::new(Off),
+    );
     {
         let mut sink = handover.file();
         sink.frontier(
@@ -427,7 +442,8 @@ struct CountingLang {
 }
 
 impl LanguagePort for CountingLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -495,6 +511,8 @@ impl CrossFileEnv for CountingEnv {
     type Budget = UnboundedBudget<Off>;
     type Missing = TestMissing;
     type Instruments = Off;
+    type Dictionaries = DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
 }
 
 fn make_programs_with_bases(base_names: &[&str]) -> Programs {
@@ -572,6 +590,8 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
+        dictionaries: DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         language: CountingLang {
             calls: std::sync::Arc::clone(&calls),
             refuse_relation,

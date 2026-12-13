@@ -13,6 +13,7 @@ fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
 struct WrongWalk;
 
 impl Fillers for WrongWalk {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

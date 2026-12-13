@@ -61,15 +61,16 @@ impl RuleBudget for SelectiveBudget {
 }
 
 /// Scans one file with a real `ScanService` into a fresh `Handover` via `FileHandover`.
-pub(crate) fn scan_file_into_handover(
+pub(crate) fn scan_file_into_handover<I: instrumentation::Instruments>(
+    svc: &impl crate::subject::CrossFile<Store = CrossFileStore, Instruments = I>,
     programs: &ryo_programs::Programs,
     paths: &[SourcePath<'_>],
     file_id: u32,
     bytes: &[u8],
-) -> Handover<CrossFileStore> {
+) -> Handover<CrossFileStore, I> {
     let scan_svc = scan_service(Off);
     let reqs = ScreenRequirements::for_programs(programs);
-    let conn = demo_connection("alpha");
+    let conn = demo_connection("alpha", Off);
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
@@ -108,7 +109,7 @@ pub(crate) fn scan_file_into_handover(
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
     let absent = ryo_programs::load::service::absent_word(programs);
-    let mut handover = Handover::<CrossFileStore>::new(
+    let mut handover = svc.handover(
         ryo_programs::load::service::symbols(programs),
         AbsentWord::Known(absent),
         &[],

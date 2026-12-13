@@ -534,7 +534,7 @@ where
         &self,
         coverage: &RuleCoverage,
         population: Option<&CollectedPopulation<S::Packed>>,
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, impl Instruments>,
         partial: &mut Vec<CrossFilePartial>,
         incomplete_names: &mut Vec<IncompleteNamed>,
     ) where
@@ -572,7 +572,7 @@ where
         binding: BindingPlace,
         request: RequestPlace,
         files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S>,
+        joined: &JoinedHandovers<S, impl Instruments>,
         partial: &mut Vec<CrossFilePartial>,
         incomplete_names: &mut Vec<IncompleteNamed>,
     ) -> Result<FrontierReadiness, FileRefusal>
@@ -679,7 +679,7 @@ where
     /// Propagates any per-file [`FileRefusal`] carried in a cut frontier.
     pub(crate) fn prepare_request_readiness<S>(
         &self,
-        req: &ReadinessRequest<'_, S>,
+        req: &ReadinessRequest<'_, S, impl Instruments>,
     ) -> Result<ReadinessVerdict, FileRefusal>
     where
         S: Tables,

@@ -34,13 +34,6 @@ impl<I> Dictionary<I>
 where
     I: instrumentation::Instruments,
 {
-    /// Open a file layer over the supplied immutable dictionary, using the worker’s measurement kit.
-    #[must_use = "retain the writable layer to intern and read spellings"]
-    pub fn new(base: &FrozenDictionary, instruments: I) -> Self {
-        let mut layer = writable(base.clone(), ReadPrefix::Base);
-        layer.instruments = Some(instruments);
-        layer
-    }
     /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
     #[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
     pub fn share(&self) -> FrozenDictionary {
@@ -152,21 +145,45 @@ where
     }
 }
 
-/// Start an empty layer sharing all of the base's word IDs.
-#[must_use = "intern new spellings in the returned writable layer"]
-pub fn layer(base: &FrozenDictionary) -> Dictionary {
-    writable(base.clone(), ReadPrefix::Base)
+/// Worker dictionary factory sharing the instruments selected at composition.
+#[derive(Clone, Debug)]
+pub struct DictionaryFactory<I> {
+    /// Instruments cloned into every independent writable suffix.
+    instruments: I,
 }
 
-/// Create a write suffix with one handle to the readable prefix.
-fn writable<I>(base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary<I> {
-    let next = read_prefix(&base, &prefix).count();
-    Dictionary {
-        instruments: None,
-        base,
-        prefix,
-        next,
-        own: None,
+impl<I: instrumentation::Instruments> DictionaryFactory<I> {
+    /// Select the instruments used throughout a file or worker lifetime.
+    #[must_use = "use the factory to open file and worker dictionaries"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Create a write suffix with one handle to the readable prefix.
+    fn writable(&self, base: FrozenDictionary, prefix: ReadPrefix) -> Dictionary<I> {
+        let next = read_prefix(&base, &prefix).count();
+        Dictionary {
+            instruments: self.instruments.clone(),
+            base,
+            prefix,
+            next,
+            own: None,
+        }
+    }
+}
+
+impl<I: instrumentation::Instruments> super::interface::Dictionaries for DictionaryFactory<I> {
+    type Instruments = I;
+
+    fn layer(&self, base: &FrozenDictionary) -> Dictionary<I> {
+        self.writable(base.clone(), ReadPrefix::Base)
+    }
+
+    fn seeded(&self, words: &FrozenDictionary) -> Dictionary<I> {
+        self.writable(
+            FrozenDictionary::default(),
+            ReadPrefix::Frozen(words.clone()),
+        )
     }
 }
 
@@ -222,18 +239,9 @@ pub fn clear<I>(dictionary: &mut Dictionary<I>) {
     }
 }
 
-/// Open a worker with the original IDs and an independent, initially empty write suffix.
-#[must_use = "use the returned dictionary for independent worker writes"]
-pub fn seeded(words: &FrozenDictionary) -> Dictionary {
-    writable(
-        FrozenDictionary::default(),
-        ReadPrefix::Frozen(words.clone()),
-    )
-}
-
 /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
 #[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
-pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
+pub fn share(dictionary: &Dictionary<impl instrumentation::Instruments>) -> FrozenDictionary {
     dictionary.share()
 }
 
@@ -252,7 +260,7 @@ impl<I> Drop for Dictionary<I> {
 
 /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
 #[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
-pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
+pub fn freeze(dictionary: Dictionary<impl instrumentation::Instruments>) -> FrozenDictionary {
     dictionary.freeze()
 }
 
@@ -339,10 +347,7 @@ fn widen(
 
 impl<I: instrumentation::Instruments> Intern for Dictionary<I> {
     fn intern(&mut self, text: TextBytes<'_>) -> TextId {
-        let start = self
-            .instruments
-            .as_ref()
-            .map(|kit| kit.enter(DictionaryPoint::Intern.into()));
+        let start = self.instruments.enter(DictionaryPoint::Intern.into());
         let fingerprint = hash(text);
         let id = match find_in_layer(self, text, fingerprint) {
             TextLookup::Found(id) => id,
@@ -354,9 +359,7 @@ impl<I: instrumentation::Instruments> Intern for Dictionary<I> {
                 id
             }
         };
-        if let (Some(kit), Some(start)) = (&self.instruments, start) {
-            kit.leave(start, &[]);
-        }
+        self.instruments.leave(start, &[]);
         id
     }
 

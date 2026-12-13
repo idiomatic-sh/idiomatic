@@ -41,8 +41,16 @@ pub trait CrossFile: Send + Sync {
     where
         O: FileProject;
 
+    /// Opens one worker handover with the injected dictionary factory.
+    fn handover(
+        &self,
+        prefix: &ryo_symbols::FrozenDictionary,
+        absent: crate::scan::concepts::answers::types::AbsentWord,
+        vocabularies: &[super::concepts::carry::types::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments>;
+
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
-    fn receive(&self, handover: &mut Handover<Self::Store>);
+    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>);
 
     /// Joins worker handovers in file order, collects or reuses closed project populations,
     /// spreads cross-file evaluation across shards, and releases carried tables inside the call.
@@ -54,7 +62,7 @@ pub trait CrossFile: Send + Sync {
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
+        handed: Handovers<Self::Store, Self::Instruments>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where

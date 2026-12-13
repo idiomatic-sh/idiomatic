@@ -80,7 +80,7 @@ pub(crate) struct ParseMemoryReplay;
 impl ReplayCase<RecordingKit> for ParseMemoryReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.parse_memory");
     type Prepared = (
-        LanguageConnection,
+        LanguageConnection<ComponentKit>,
         Vec<u8>,
         ParseMemoryMultiplier,
         [usize; 2],
@@ -153,19 +153,20 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
 
     fn run((linked, source, ceiling, peaks, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(kit).check_multiplier(
-            linked,
-            ParseMemorySample {
-                path: SourcePath::from("contract.fixture"),
-                source: ByteSlice::from(source.as_slice()),
-                max_multiplier: *ceiling,
-            },
-            || {
-                let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
-                calls += 1;
-                HeapBytes::from(bytes)
-            },
-        );
+        let result = ParseMemoryService::new(ryo_language::FileTreeFactory::new(kit.clone()), kit)
+            .check_multiplier(
+                linked,
+                ParseMemorySample {
+                    path: SourcePath::from("contract.fixture"),
+                    source: ByteSlice::from(source.as_slice()),
+                    max_multiplier: *ceiling,
+                },
+                || {
+                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
         (result, calls)
     }
 

@@ -7,7 +7,8 @@ use crate::prepare::service::{PrepareService, emit, input, logical_program, node
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::{OperatorCall, ProjectArguments};
 use instrumentation::Off;
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
@@ -34,7 +35,7 @@ fn binds_logical_projection_graph() {
     emit(&mut logical, 0.into(), n, 0.into());
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let skeleton = prepare
         .build_graph(&logical, &mut symbols)
         .expect("graph builds");
@@ -68,7 +69,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     );
     let mut missing_output = logical_program();
     emit(&mut missing_output, 0.into(), 0.into(), 0.into());
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     for program in [&forward, &missing_output] {
         assert!(matches!(
             service.prepare(program, &[], &mut symbols),

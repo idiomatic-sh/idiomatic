@@ -29,12 +29,13 @@ mod private_language {
     }
 
     struct HiddenFileModel<'f> {
-        _tree: &'f FileTree,
+        _tree: &'f FileTree<instrumentation::Off>,
     }
 
     struct HiddenWalk;
 
     impl Fillers for HiddenWalk {
+    type Instruments = instrumentation::Off;
         type File<'f> = HiddenFileModel<'f>;
         type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -119,9 +120,9 @@ mod private_language {
         fn walk(
             &self,
             _: WalkRequest<'_>,
-            _: &mut FileTreeWriter<'_>,
+            _: &mut FileTreeWriter<'_, instrumentation::Off>,
             _: &mut Self::Scratch,
-            _: &mut impl FileVisit,
+            _: &mut impl FileVisit<Instruments=Self::Instruments>,
         ) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
@@ -155,7 +156,7 @@ mod private_language {
         ryo_language::each_relation!(no_manifests);
     }
 
-    pub fn connection() -> LanguageConnection {
+    pub fn connection() -> LanguageConnection<instrumentation::Off> {
         ryo_language::link!(
             "private-model",
             walk: HiddenWalk,

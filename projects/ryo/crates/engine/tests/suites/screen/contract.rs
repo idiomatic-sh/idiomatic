@@ -20,11 +20,14 @@ use crate::subject::{
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
+use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::Relation;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, Count, Position};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -124,7 +127,7 @@ fn make_projected_file(
     src: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> FakeScreenFile {
-    let mut dict = ryo_symbols::layer(ryo_programs::symbols(programs));
+    let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(programs));
     let words = project_words(&mut dict, src, tokens);
     FakeScreenFile::new(
         build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), tokens),
@@ -401,7 +404,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
-    let mut shared_dict = ryo_symbols::layer(ryo_programs::symbols(&programs));
+    let mut shared_dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
     let hit_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 5_u32)];
     let miss_tokens = [(KIND_FUNC, Some(FIELD_NAME), 0_u32, 6_u32)];
     let hit_words = project_words(&mut shared_dict, b"hit_7", &hit_tokens);
@@ -413,7 +416,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
             build_tree(KIND_ROOT, u32::try_from(src.len()).unwrap_or(0_u32), toks),
             src,
             path,
-            ryo_symbols::layer(&frozen),
+            DictionaryFactory::new(Off).layer(&frozen),
             Some(words),
         )
     };
@@ -442,7 +445,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 
 #[test]
 fn screen_crossings_equal_the_cells_read() {
-    let service = screen_service(instrumentation::Off);
+    let service = screen_service(Off);
     let rule_exact = local_planned_rule(
         0_u32,
         vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
@@ -496,7 +499,7 @@ fn screen_crossings_equal_the_cells_read() {
                 CellWord::from(span),
             ]);
         }
-        let mut dict = ryo_symbols::layer(ryo_programs::symbols(&programs));
+        let mut dict = DictionaryFactory::new(Off).layer(ryo_programs::symbols(&programs));
         let words = project_words(&mut dict, &src, &tokens);
         let mut file = FakeScreenFile::with_counter(
             build_tree(
@@ -632,11 +635,11 @@ fn build_parent_child_tree(
     parent_kind: u16,
     child_kind: u16,
     child_field: u16,
-) -> ryo_tree::FileTree {
+) -> ryo_tree::FileTree<Off> {
     use ryo_table::Offset;
     use ryo_tree::{FieldCode, KindBits, TreeWrite as _};
 
-    let mut tree = ryo_tree::FileTree::default();
+    let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = ryo_tree::writer(&mut tree, Count::from(8_usize));
     writer.enter_node(
         KindBits::from(parent_kind),
@@ -712,7 +715,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         build_parent_child_tree(KIND_FUNC, KIND_CALL, FIELD_NAME),
         b"fn call()",
         "src/match.ext",
-        ryo_symbols::layer(&frozen_owner),
+        DictionaryFactory::new(Off).layer(&frozen_owner),
         None,
     );
     assert_eq!(
@@ -725,7 +728,7 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
         build_parent_child_tree(KIND_FUNC, KIND_CALL, 0_u16),
         b"fn other",
         "src/skip.ext",
-        ryo_symbols::layer(&frozen_owner),
+        DictionaryFactory::new(Off).layer(&frozen_owner),
         None,
     );
     assert_eq!(
@@ -782,7 +785,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         build_tree(KIND_ROOT, 9_u32, &[(KIND_FUNC, None, 0, 9)]),
         b"target_fn",
         "src/match.ext",
-        ryo_symbols::layer(&frozen_owner),
+        DictionaryFactory::new(Off).layer(&frozen_owner),
         None,
     );
     matching_file.set_fact_rows(
@@ -805,7 +808,7 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
         build_tree(KIND_ROOT, 8_u32, &[(KIND_FUNC, None, 0, 8)]),
         b"other_fn",
         "src/miss.ext",
-        ryo_symbols::layer(&frozen_owner),
+        DictionaryFactory::new(Off).layer(&frozen_owner),
         None,
     );
     non_matching_file.set_fact_rows(

@@ -117,7 +117,7 @@ fn project_refused_and_readable_manifests_across_languages() {
     .expect("primary links");
     let second = ryo_language::link!(
         "secondary",
-        walk: SecondWalk,
+        walk: SecondWalk(kit.clone()),
         project: proj_two,
         instruments: kit.clone(),
     )
@@ -198,7 +198,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
     .expect("a links");
     let lang_b = ryo_language::link!(
         "b",
-        walk: SecondWalk,
+        walk: SecondWalk(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
         instruments: kit.clone(),
     )

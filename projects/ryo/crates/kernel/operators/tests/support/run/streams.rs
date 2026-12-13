@@ -7,6 +7,7 @@ use crate::{
     PlanExpression, PlanInput, Resources as _, RowComparison, RowCondition, SourceAlias,
 };
 use instrumentation::Instruments;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
@@ -28,8 +29,8 @@ pub(crate) fn file<'a, I>(
 where
     I: Instruments,
 {
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     for word in vocabulary {
         let _id = dictionary.intern(word.as_bytes().into());
     }
@@ -49,7 +50,7 @@ pub(crate) fn with_definitions<I>(
     calls: &[(OperatorCall, Vec<PlanInput<'static>>)],
     physical: &[[u64; 7]],
     kit: I,
-    dictionary: ryo_symbols::Dictionary,
+    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
 ) -> Result<Work<I>, OperatorFault>
 where
     I: Instruments,
@@ -305,8 +306,8 @@ pub(crate) fn relational(
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     use ryo_symbols::Intern as _;
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     let mut identifier =
         |text: &str| u64::from(u32::from(dictionary.intern(text.as_bytes().into())));
     for text in ["r1", "r2", "a", "b"] {

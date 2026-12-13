@@ -8,6 +8,7 @@ use crate::connection::types::{
     FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
     ProjectUse, VisitRequest, WalkRequest, WordRequest,
 };
+use crate::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::FileId;
 use ryo_symbols::FrozenDictionary;
 use std::path::Path;
@@ -51,7 +52,8 @@ fn connection_types_round_trip_and_format() {
         "FillCompleteness variants are distinct"
     );
 
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words =
+        DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let walk_request = WalkRequest {
         path: SourcePath::from("a.src"),
         file: FileId::from(1_u32),

@@ -5,9 +5,11 @@ use crate::scan::service_test::fake_store::Store;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::CellWord;
-use ryo_tree::FileTree;
+use ryo_tree::FileTrees as _;
 
 type TestStore = Store;
 
@@ -16,9 +18,9 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = FileTree::default();
+    let empty_tree = ryo_tree::FileTreeFactory::new(instrumentation::Off).empty();
     let admitted = [CellWord::from(2_u64)];
-    let inputs = PhaseInputs::<TestStore> {
+    let inputs = PhaseInputs::<TestStore, instrumentation::Off> {
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
@@ -35,7 +37,7 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
             .is_none()
     );
 
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let paths = [FilePath::from("a.txt".to_owned())];
     let res = PhaseResources {
         symbols: &mut dict,

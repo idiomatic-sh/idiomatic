@@ -23,7 +23,8 @@ pub(super) struct Host<'a, const COUNTED: bool = false> {
     pub frontier: HeldRows<TestTable>,
 }
 impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Host<'_, COUNTED> {
-    type Tree = ryo_tree::FileTree;
+    type Instruments = Off;
+    type Tree = ryo_tree::FileTree<Off>;
     fn hosted(&self, number: HostedNumber) -> HeldRows<TestTable> {
         self.calls.set(self.calls.get() + 1);
         self.original.hosted(number)
@@ -44,7 +45,7 @@ impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Host<'_, COUNTED> {
         relation: RelationInput,
         demand: &Demand,
         buffers: &mut FileBuffers<Store<COUNTED>>,
-        symbols: &mut ryo_symbols::Dictionary,
+        symbols: &mut ryo_symbols::Dictionary<Off>,
     ) -> Result<(), OperatorFault> {
         self.original.fill(relation, demand, buffers, symbols)
     }

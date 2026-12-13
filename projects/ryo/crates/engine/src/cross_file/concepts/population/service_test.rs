@@ -26,6 +26,8 @@ use ryo_relations::{
     FactForm, FileId, HostKind, KindVocabularies, NameRef, NodeExtent, Relation, RelationLookup,
     RowScope, RowWriter, TreeCoverage, TreeReading,
 };
+use ryo_symbols::Dictionaries as _;
+use ryo_symbols::DictionaryFactory;
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{
     CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
@@ -51,7 +53,8 @@ where
 struct EmptyLang;
 
 impl LanguagePort for EmptyLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &[]
     }
 
@@ -116,6 +119,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
             Off,
         ),
         Off,
+        DictionaryFactory::new(Off),
     );
     let progs = programs(
         FrozenDictionary::default(),
@@ -147,7 +151,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut fill = ryo_operators::run::service::write_filled(&mut buffers, &prep);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     assert_eq!(
         pop.witness(
             Relation::PackageDependency,
@@ -160,7 +164,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     );
 }
 
-fn sample_visit(files: Vec<FilePath>) -> VisitContext {
+fn sample_visit(files: Vec<FilePath>) -> VisitContext<Off> {
     VisitContext {
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
@@ -210,7 +214,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let mut fills = [ryo_operators::run::service::write_filled(
         &mut buffers,
         &prep,
@@ -249,7 +253,7 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         FilePath::from("b.txt".to_owned()),
     ]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let mut fills = [ryo_operators::run::service::write_filled(
         &mut buffers,
         &prep,
@@ -354,7 +358,7 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let mut fills = [ryo_operators::run::service::write_filled(
         &mut buffers,
         &prep,
@@ -448,6 +452,7 @@ impl ProjectEngine for PanicOnPerFileProjectEngine {
 struct DummyWalkEngine;
 
 impl ryo_language::WalkEngine for DummyWalkEngine {
+    type Instruments = Off;
     fn capabilities(&self) -> Vec<ryo_relations::OptionalCapability> {
         Vec::new()
     }
@@ -472,7 +477,7 @@ impl ryo_language::WalkEngine for DummyWalkEngine {
         &[]
     }
 
-    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader<Instruments = Off> + '_> {
         panic!("open unused in per-file support test");
     }
 
@@ -534,7 +539,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
     visit.connections.push(conn);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let mut fills = [ryo_operators::run::service::write_filled(
         &mut buffers,
         &prep,
@@ -641,10 +646,11 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-struct SingleConnLang(Vec<LanguageConnection>);
+struct SingleConnLang(Vec<LanguageConnection<Off>>);
 
 impl LanguagePort for SingleConnLang {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &self.0
     }
 
@@ -699,6 +705,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
             Off,
         ),
         Off,
+        DictionaryFactory::new(Off),
     );
     let files = [FilePath::from("a.py".to_owned())];
     assert_eq!(

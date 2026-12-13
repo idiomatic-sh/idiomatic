@@ -15,6 +15,7 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenWord, WordMatch, WordScan,
 };
+use instrumentation::Off;
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{Compare as _, CompareService, FrontierPlace, Function};
 use ryo_plan::BindingNumber;
@@ -25,6 +26,7 @@ use ryo_table::{
     StoredRead, TableColumns,
 };
 use ryo_tree::{FileTree, Presence};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::cell::Cell;
 
 #[derive(Clone, Copy)]
@@ -65,7 +67,7 @@ impl TableColumns for EmptyReader {
 }
 
 struct CountingWordFile {
-    tree: FileTree,
+    tree: FileTree<Off>,
     words: Vec<u32>,
     texts: Vec<&'static [u8]>,
     emit_raw_text: Presence,
@@ -74,7 +76,7 @@ struct CountingWordFile {
 }
 
 impl ScreenFile for CountingWordFile {
-    type Tree = FileTree;
+    type Tree = FileTree<Off>;
     type Reader<'r> = EmptyReader;
 
     fn tree(&self) -> &Self::Tree {
@@ -156,7 +158,7 @@ impl ScreenFile for CountingWordFile {
 }
 
 fn compiled_regex_pattern(pattern: &str) -> CompiledPattern {
-    let bound = CompareService::new(instrumentation::Off)
+    let bound = CompareService::new(Off)
         .bind(Function::Matches, TextBytes::from(pattern.as_bytes()))
         .expect("valid regex");
     CompiledPattern {
@@ -192,7 +194,7 @@ fn probe_need(
     file: &CountingWordFile,
     eval: &mut WitnessEvalState,
 ) -> NeedMemoAnswer {
-    FactWordProbe::new(instrumentation::Off).evaluate(
+    FactWordProbe::new(Off).evaluate(
         program,
         FactSlot(0_usize),
         ColumnNumber::from(1_u32),
@@ -213,7 +215,7 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
         words.push(u32::try_from(idx % 2_usize).unwrap_or(0_u32));
     }
     let file = CountingWordFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         words,
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -244,7 +246,7 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
     assert_eq!(file.any_word_calls.get(), 1_usize);
 
     let next_file = CountingWordFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         words: vec![2_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -267,7 +269,7 @@ fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
 fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     let program = make_program(9_u64, &["^alpha$", "^beta$", "^gamma$"]);
     let file = CountingWordFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         words: vec![0_u32, 0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -298,7 +300,7 @@ fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     assert_eq!(file.any_word_calls.get(), 2_usize);
 
     let raw_file = CountingWordFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         words: vec![0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Present,
@@ -354,7 +356,7 @@ impl instrumentation::Instruments for PredicateResults {
 fn predicate_result_precedes_independent_domain_rejection() {
     let program = make_program(7_u64, &["^missing$", "^alpha$"]);
     let file = CountingWordFile {
-        tree: FileTree::default(),
+        tree: FileTreeFactory::new(Off).empty(),
         words: vec![0_u32],
         texts: vec![b"alpha"],
         emit_raw_text: Presence::Absent,

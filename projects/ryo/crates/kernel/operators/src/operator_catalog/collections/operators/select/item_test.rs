@@ -3,6 +3,7 @@ use crate::test_streams::{all_selected, equals, file, join, node, output, projec
 use crate::test_tables::TestTable;
 use crate::{OperatorCall, OperatorFault, PlanInput, test_worker};
 use instrumentation::{Off, recording::Recorder};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 
 /// Count actual opened column postings independently of the recorded kernel event.
 fn selected(call: OperatorCall, expected_rows: &[u64]) -> Result<(bool, usize), OperatorFault> {
@@ -274,7 +275,7 @@ fn text_selections() -> Result<(), OperatorFault> {
     ] {
         use ryo_symbols::Intern as _;
         let mut dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let shape = ryo_table::Shape::from(
             ["class", "package"]
                 .map(|spelling| ryo_table::ShapeColumn {

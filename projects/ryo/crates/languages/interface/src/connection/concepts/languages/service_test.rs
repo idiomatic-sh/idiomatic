@@ -38,18 +38,20 @@ struct ExtWalk {
 struct EmptyReader;
 
 impl NumberedReader for EmptyReader {
+    type Instruments = Off;
     fn visit(
         &mut self,
         _visit: VisitRequest<'_>,
-        _tree: &mut FileTree,
+        _tree: &mut FileTree<Off>,
         _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
+        _consume: &mut dyn FnMut(NumberedFile<'_, Off>, &mut Symbols),
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 impl WalkEngine for ExtWalk {
+    type Instruments = Off;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -68,7 +70,7 @@ impl WalkEngine for ExtWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
+    fn open(&self) -> Box<dyn NumberedReader<Instruments = Self::Instruments> + '_> {
         Box::new(EmptyReader)
     }
     fn projections(&self) -> &'static [Relation] {

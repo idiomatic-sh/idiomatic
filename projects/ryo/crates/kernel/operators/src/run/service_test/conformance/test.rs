@@ -5,6 +5,7 @@ use crate::{
     PlanExpression, cases, test_dispatch, test_streams, test_tables::TestTable, test_worker,
 };
 use instrumentation::Off;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
 
 const BOUNDARY: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/conformance_boundary/test.rs";
@@ -310,7 +311,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         );
         service::emit(&mut logical, 3.into(), id, 0.into());
         let mut words =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
         let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
             .prepare(&logical, &[], &mut words)
             .unwrap();

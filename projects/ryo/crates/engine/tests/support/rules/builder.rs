@@ -14,6 +14,7 @@ use ryo_plan::{
     Plan, PlanEmit, PlanRelation, PlannedRule, RuleCut, RuleEmit, RuleSlice, WorkerRule,
 };
 use ryo_programs::Programs;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape};
 
@@ -393,7 +394,7 @@ fn prepare_split_rule(
     cut: &Cut,
     relations: &[PlanRelation],
     kind_words: &[CellWord],
-    dict: &mut ryo_symbols::Dictionary,
+    dict: &mut ryo_symbols::Dictionary<Off>,
 ) -> PreparedProgram {
     let mut logical = ryo_operators::prepare::service::logical_program();
     let mut declared_rels: Vec<RelationInput> = Vec::new();
@@ -457,7 +458,7 @@ pub(crate) fn build_mixed_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, kind_names);
     let plan = Plan {

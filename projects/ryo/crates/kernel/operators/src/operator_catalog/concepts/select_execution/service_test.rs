@@ -15,7 +15,8 @@ use crate::prepare::types::{PlanInput, PlanNodeId};
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use instrumentation::Off;
-use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_symbols::FrozenDictionary;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, RowHit, Shape, ShapeColumn};
 
 #[test]
@@ -66,7 +67,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let shape = projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
     assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
 
-    let mut symbols = layer(&FrozenDictionary::default());
+    let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);

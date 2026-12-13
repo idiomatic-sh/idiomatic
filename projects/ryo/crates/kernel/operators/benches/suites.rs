@@ -3,7 +3,9 @@ use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as op, NodeTable};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Inputs recorded at the original projection callback.
 #[derive(serde::Deserialize)]
 struct ProjectSource {
@@ -582,8 +584,8 @@ pub(crate) fn partition_work(
         .last()
         .ok_or_else(|| err("missing partition join"))?;
     plan::emit(&mut graph, 0.into(), node, 0.into());
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
     for symbol in input.symbols {
         let _word = dictionary.intern(symbol.as_bytes().into());
     }
@@ -604,7 +606,7 @@ pub(crate) fn partition_work(
             closed: false,
             file: 0.into(),
             fail_next_fill: false,
-            tree: ryo_tree::FileTree::default(),
+            tree: FileTreeFactory::new(instrumentation::Off).empty(),
             grammar_kinds: TestTable::vocabulary([]),
             grammar_fields: TestTable::vocabulary([]),
             text_policy: Vec::new(),

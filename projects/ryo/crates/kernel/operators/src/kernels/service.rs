@@ -398,7 +398,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         match self.resolve_input(run, owner, ordinal, slot)? {
             ResolvedInput::Ready(reader) => Ok(reader),
@@ -434,7 +434,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let mut readers = Vec::with_capacity(handles.len());
         for (ord, slot) in handles.iter().enumerate() {
@@ -454,7 +454,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         if let Some(reader) = run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
@@ -483,7 +483,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         if let Some(id) = self.ensure_primary(run, owner, ordinal, state)? {
             return Ok(Some(KernelProgress::NeedNode(id)));
@@ -1045,7 +1045,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         S: Tables,
         P: PlanInputs<S>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let SelectProbe {
             id,
@@ -1138,7 +1138,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
@@ -1203,7 +1203,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1311,7 +1311,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         use crate::prepare::types::Producer;
         use crate::run::concepts::writers::service::gather_keys_ordered;
@@ -1416,7 +1416,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables + 't,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let st = run.buffers.as_mut();
         let slot = crate::run::concepts::writers::service::ensure_output_slot(
@@ -1452,7 +1452,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let next = if let Some(right_owned) = current {
             let out = {
@@ -1499,7 +1499,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let step_result = if let Some(found) = cached_recipe(run.buffers, frame.id, frame.node) {
             Ok(found)
@@ -1560,7 +1560,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         match probe.stack.last() {
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
@@ -1637,7 +1637,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let step = if let Some(found) = cached_recipe(run.buffers, entry.entry_id, entry.entry_node)
         {
@@ -1713,7 +1713,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         use crate::kernels::concepts::subgraph::interface::PartitionRestriction as _;
         use crate::kernels::concepts::subgraph::schema::SlotAvailability;
@@ -1803,7 +1803,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         loop {
             match probe.phase.take() {
@@ -1920,7 +1920,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         if let Some(probe) = state.pair_probe.as_deref_mut() {
             let outcome = self.advance_pair_probe(run, probe)?;
@@ -1995,7 +1995,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         use crate::run::concepts::native_keyed::service::NativePartner;
         let kept_ord = select_order::kept_ordinal(partner);
@@ -2099,7 +2099,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
@@ -2177,7 +2177,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
         let BoundOperation::Select(select) = &step.data else {
@@ -2288,7 +2288,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let active = state
             .anti_stack
@@ -2381,7 +2381,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
         if let Some(done) = self.ensure_nonempty_primary(run, owner, 0.into(), state)? {
@@ -2473,7 +2473,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
         let count = node.producers.len();
@@ -2561,7 +2561,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         Store: Tables,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         let owner = run.node;
         match execute::classify(&node.call) {
@@ -2721,7 +2721,7 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
         T: Stops<Store>,
         M: Instruments,
         P: PlanInputs<Store>,
-        R: Resources,
+        R: Resources<Instruments = P::Instruments>,
     {
         self.operation_observer().measure_result(
             concat!(module_path!(), stringify!(::kernel)).into(),

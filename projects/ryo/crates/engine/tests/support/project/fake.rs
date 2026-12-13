@@ -55,8 +55,12 @@ impl DemoLanguagePort {
     }
 }
 
-impl LanguagePort for DemoLanguagePort {
-    fn connections(&self) -> &[LanguageConnection] {
+/// Worker-typed view of a shared project fixture.
+pub(crate) struct DemoWorkerLanguage<I>(DemoLanguagePort, PhantomData<I>);
+
+impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<I>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -71,14 +75,14 @@ impl LanguagePort for DemoLanguagePort {
         symbols: &mut Symbols,
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError> {
-        let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
+        let _prev = self.0.calls.fetch_add(1_usize, Ordering::Relaxed);
         let wants_file_package =
             project.wanted.is_empty() || project.wanted.contains(&Relation::FilePackage);
         let wants_module_identity = project.wanted.contains(&Relation::ModuleIdentity);
         for (idx, file_path) in project.files.iter().enumerate() {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if wants_file_package {
-                if self.rows_per_file == 1_usize {
+                if self.0.rows_per_file == 1_usize {
                     Rows::<FilePackageRow>::write(
                         rows,
                         FilePackageRow {
@@ -92,7 +96,7 @@ impl LanguagePort for DemoLanguagePort {
                     } else {
                         FileId::from(0_u32)
                     };
-                    for row_idx in 0_usize..self.rows_per_file {
+                    for row_idx in 0_usize..self.0.rows_per_file {
                         Rows::<FilePackageRow>::write(
                             rows,
                             FilePackageRow {
@@ -148,7 +152,7 @@ impl LanguagePort for DemoLanguagePort {
                 );
             }
         }
-        let observed_entries = if self.corrupt_receipt {
+        let observed_entries = if self.0.corrupt_receipt {
             vec![EntryObservation {
                 path: FilePath::from("tampered.cfg".to_owned()),
                 state: ObservedEntryState::Missing,
@@ -196,7 +200,7 @@ where
     B: RuleBudget,
     I: Instruments + Clone,
 {
-    type Language = DemoLanguagePort;
+    type Language = DemoWorkerLanguage<I>;
     type Stores = ProjectStores;
     type Host = DemoHost;
     type Catalog = CatalogService;
@@ -214,6 +218,8 @@ where
     type Budget = B;
     type Missing = DemoMissing;
     type Instruments = I;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
 }
 
 /// Builds a full real `CrossFileService` wired to `port`, `spread`, `budget`, and `instruments`.
@@ -229,7 +235,9 @@ where
     I: Instruments + Clone,
 {
     CrossFileService::new(CrossFileParts {
-        language: port,
+        dictionaries: ryo_symbols::DictionaryFactory::new(instruments.clone()),
+        trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
+        language: DemoWorkerLanguage(port, PhantomData),
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,

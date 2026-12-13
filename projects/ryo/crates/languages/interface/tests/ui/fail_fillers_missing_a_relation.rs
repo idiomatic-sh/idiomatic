@@ -21,6 +21,7 @@ macro_rules! all_but_function {
 struct Missing;
 
 impl Fillers for Missing {
+    type Instruments = instrumentation::Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
 

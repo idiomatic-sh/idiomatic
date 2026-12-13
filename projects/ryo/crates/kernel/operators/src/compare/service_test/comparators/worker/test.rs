@@ -11,14 +11,15 @@ use crate::{
     SelectSource, SelectedColumns, SourceAlias,
 };
 use instrumentation::Off;
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, intern::service::layer};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
 
 /// Insert names in their file's order and retain the genuine symbol words.
-pub(in super::super) fn dictionary(names: &[&str]) -> (Dictionary, Vec<u64>) {
-    let mut words = layer(&FrozenDictionary::default());
+pub(in super::super) fn dictionary(names: &[&str]) -> (Dictionary<Off>, Vec<u64>) {
+    let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let ids = names
         .iter()
         .map(|text| u64::from(u32::from(words.intern(text.as_bytes().into()))))
@@ -146,12 +147,12 @@ fn decides_once_for_each_distinct_name() {
 }
 #[test]
 fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() {
-    let mut base_builder = layer(&FrozenDictionary::default());
+    let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let base_skip = u64::from(u32::from(base_builder.intern(b"skip".as_slice().into())));
     let base_main = u64::from(u32::from(base_builder.intern(b"main".as_slice().into())));
     let frozen_base = ryo_symbols::intern::service::freeze(base_builder);
 
-    let mut file_one = layer(&frozen_base);
+    let mut file_one = DictionaryFactory::new(Off).layer(&frozen_base);
     let local_one = u64::from(u32::from(file_one.intern(b"other".as_slice().into())));
     let text = String::from("text");
     let source = Shape::from(vec![ShapeColumn {
@@ -224,7 +225,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     );
 
     // File 2 reuses the same base IDs (0 evaluations) and assigns a different spelling to the local ID.
-    let mut file_two = layer(&frozen_base);
+    let mut file_two = DictionaryFactory::new(Off).layer(&frozen_base);
     let local_two = u64::from(u32::from(file_two.intern(b"stranger".as_slice().into())));
     assert_eq!(local_two, local_one);
     *work.context.symbols() = file_two;
