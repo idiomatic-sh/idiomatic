@@ -1,4 +1,4 @@
-//! The `node` service: implementation of `NodeProjection` over a walked file.
+//! The `node_projection` service: implementation of `NodeProjection` over a walked file.
 
 use super::interface::{
     IndexNodes, NodeIdentity, NodePositions, NodeProjection, NodeRows, NodeWords, SemanticNodes,

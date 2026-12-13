@@ -175,7 +175,7 @@ fn subject(ask: Input) -> Value {
                 PythonParserSettings::default(),
                 observer.clone(),
                 crate::node_fields(observer.clone()),
-                crate::python_nodes(&QuietKit),
+                crate::python_nodes(&observer),
             );
             let trees = FileTreeFactory::new(observer.clone());
             let parsed = elements_in(&configured, trees.empty(), "def good():\n    pass\n");

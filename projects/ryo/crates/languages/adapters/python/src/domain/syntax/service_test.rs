@@ -38,12 +38,16 @@ fn subject(input: Input) -> Value {
 /// Checks every syntax kind's bit round-trip and name uniqueness.
 fn kinds_roundtrip() -> Value {
     let syntax = SyntaxService::new(crate::fixtures::contract::QuietKit);
+    let vocabulary = syntax.names();
     let mut seen_names = BTreeSet::new();
     let mut seen_bits = BTreeSet::new();
     for kind in kinds() {
         let bits = kind_bits(kind);
         if kind_of(bits) != kind {
             return format!("kind {kind:?} did not round-trip bits {bits:?}");
+        }
+        if vocabulary.0.get(usize::from(u16::from(bits))) != Some(&kind_name(kind)) {
+            return format!("registered syntax vocabulary disagrees with {kind:?} at {bits:?}");
         }
         let name = <&str>::from(kind_name(kind));
         if name.is_empty() {

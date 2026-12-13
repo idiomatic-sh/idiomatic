@@ -1,4 +1,4 @@
-//! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
+//! The `node_projection` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 
 use super::interface::{
     IndexNodes as _, NodeLookup as _, NodeProjection as _, NodeTraversal as _, NodeWords as _,
@@ -9,7 +9,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{AnyNodeRef, Expr, Stmt};
-use ryo_language::Position;
+use ryo_language::{CellWord, Cells, CellsService, FileId, NodeId, Position};
 
 /// What a case asks.
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +112,35 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 
+/// Swap the two halves of the standard node representation so both reads
+/// and writes have to use the supplied codec.
+#[derive(Clone, Copy)]
+struct SwappedCells;
+
+impl Cells for SwappedCells {
+    fn to_bits(&self, value: ryo_language::Value) -> CellWord {
+        CellsService.to_bits(value)
+    }
+    fn decode(&self, kind: ryo_language::CellKind, word: CellWord) -> ryo_language::Value {
+        CellsService.decode(kind, word)
+    }
+    fn node_id(&self, file: FileId, position: Position) -> NodeId {
+        NodeId::from(u64::from(CellsService.node_id(file, position)).rotate_left(32))
+    }
+    fn node_file(&self, node: NodeId) -> FileId {
+        CellsService.node_file(NodeId::from(u64::from(node).rotate_right(32)))
+    }
+    fn node_position(&self, node: NodeId) -> Position {
+        CellsService.node_position(NodeId::from(u64::from(node).rotate_right(32)))
+    }
+    fn diagnostic_id(&self, file: FileId, ordinal: ryo_language::ChildOrdinal) -> NodeId {
+        NodeId::from(u64::from(CellsService.diagnostic_id(file, ordinal)).rotate_left(32))
+    }
+    fn location(&self, span: ryo_language::ByteSpan) -> ryo_language::Locatedness {
+        CellsService.location(span)
+    }
+}
+
 /// A small vocabulary with an identifier at code one.
 #[derive(Clone, Copy)]
 struct SelectedLabels;
@@ -144,10 +173,9 @@ impl crate::domain::labels::interface::OrderedFieldNames for SelectedLabels {
 fn projections() {
     use super::interface::{NodeIdentity as _, NodePositions as _, NodeRows as _};
     use crate::domain::labels::interface::OrderedFieldNames as _;
-    use ryo_language::{CellWord, FileId};
     let labels = SelectedLabels;
     let reader = super::service::NodeProjectionService::new(
-        ryo_language::CellsService,
+        SwappedCells,
         labels,
         crate::fixtures::contract::QuietKit,
     );
@@ -173,7 +201,14 @@ fn projections() {
             ..*file
         };
         let id = reader.node_cell(&numbered, position);
-        assert_eq!(u64::from(id), (12_u64 << 32_u32) | 1_u64);
+        assert_eq!(u64::from(id), (1_u64 << 32_u32) | 12_u64);
+        let native = crate::python_nodes(&crate::fixtures::contract::QuietKit);
+        let standard = native.node_cell(&numbered, position);
+        assert_eq!(u64::from(standard), (12_u64 << 32_u32) | 1_u64);
+        assert_eq!(
+            reader.keyed_id(numbered.file, CellWord::from(u64::from(standard))),
+            None
+        );
         let key = CellWord::from(u64::from(id));
         assert_eq!(reader.keyed_id(numbered.file, key), Some(position));
         assert_eq!(reader.keyed_id(file.file, key), None);

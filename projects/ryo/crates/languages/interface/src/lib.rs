@@ -151,7 +151,7 @@ pub use ryo_relations::terms::service::{
 pub use ryo_relations::{
     AbsenceCause, Catalog, CatalogMembership, CatalogService, Cells, CellsService, Column,
     DeclarationKind, DependencyKind, DependencyOrigin, Expansions, FileId, Flag, Integer,
-    LanguageName, MappingKind, Missing, NO_FILE, NO_SPAN, NO_SYMBOL, NameRef, NodeId,
+    LanguageName, Locatedness, MappingKind, Missing, NO_FILE, NO_SPAN, NO_SYMBOL, NameRef, NodeId,
     OptionalCapability, Optionality, ParameterKind, ReasonName, Relation, RelationsItem,
     ReportText, RowKind, RowWriter, Rows, Symbol, Term, Terms, TermsService, UnknownName,
     UnknownReason, Value, ValueKind, each_relation,
