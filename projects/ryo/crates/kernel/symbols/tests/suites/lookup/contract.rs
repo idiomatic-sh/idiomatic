@@ -42,3 +42,31 @@ fn root_contract() {
     );
     assert_eq!(freeze(worker).text(id), text);
 }
+
+/// Verify the real worker lookup's call count, enclosing clock and production source.
+#[test]
+fn measured_worker_lookup_enters_the_dictionary_once() -> Result<(), ryo_replay::ReplayError> {
+    use ryo_replay::{Capture, OperationId, RecordingKit};
+    let capture = Capture::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/intern/dagster/case.toml"),
+    )?;
+    let operation = OperationId::new("symbols.lookup.hit");
+    let recorder = RecordingKit::default();
+    let mut words = DictionaryFactory::new(recorder.at_point("symbols.find"))
+        .layer(&FrozenDictionary::default());
+    let spelling = TextBytes::from(b"word".as_slice());
+    let id = words.intern(spelling);
+    assert!(recorder.verify_points(&capture, operation).is_err());
+    assert_eq!(words.find(spelling), TextLookup::Found(id));
+    recorder.verify_points(&capture, operation)?;
+    assert_eq!(
+        words.find(TextBytes::from(b"absent".as_slice())),
+        TextLookup::Missing
+    );
+    let error = recorder
+        .verify_points(&capture, operation)
+        .expect_err("duplicate lookup");
+    assert!(error.to_string().contains("observed 2"), "{error}");
+    Ok(())
+}

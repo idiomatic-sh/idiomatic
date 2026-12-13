@@ -273,24 +273,32 @@ fn leaf_does_not_consume_the_enclosing_component_dispatch() {
 #[test]
 fn only_the_dispatched_fill_owns_the_worker_dictionary_calls() {
     use instrumentation::Instruments as _;
-    use ryo_symbols::{
-        Dictionaries as _, DictionaryFactory, FrozenDictionary, Lookup as _, TextBytes, TextLookup,
-    };
+    // A child uses ordinary measurement even when setup and the fill share the same kit.
+    struct Dictionary(ComponentKit);
+    impl Dictionary {
+        fn find(&self, spelling: &[u8]) -> Option<usize> {
+            self.0.measure("symbols.find".into(), || {
+                [b"known".as_slice()]
+                    .iter()
+                    .position(|word| *word == spelling)
+            })
+        }
+    }
 
     let recorder = crate::RecordingKit::default();
     let kit = recorder.lending();
-    let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
-    let lookup = || words.find(TextBytes::from(&b"absent"[..]));
+    let words = Dictionary(kit.clone());
+    let lookup = || words.find(b"absent");
     let dispatch = || kit.measure_component("item.fill".into(), &[], lookup);
 
     recorder.begin_sample();
-    assert_eq!(lookup(), TextLookup::Missing);
+    assert_eq!(lookup(), None);
     assert!(
         recorder.observations().is_err(),
         "setup cannot stand in for a fill"
     );
-    assert_eq!(dispatch(), TextLookup::Missing);
-    assert_eq!(lookup(), TextLookup::Missing);
+    assert_eq!(dispatch(), None);
+    assert_eq!(lookup(), None);
     let observed = recorder
         .observations()
         .expect("one fill with one child lookup");
@@ -305,7 +313,7 @@ fn only_the_dispatched_fill_owns_the_worker_dictionary_calls() {
             1
         );
     }
-    assert_eq!(dispatch(), TextLookup::Missing);
+    assert_eq!(dispatch(), None);
     let Err(failure) = recorder.observations() else {
         panic!("duplicate fill accepted");
     };
