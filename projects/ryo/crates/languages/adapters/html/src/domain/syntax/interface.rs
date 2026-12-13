@@ -6,11 +6,13 @@ use ryo_language::{FieldCode, NameText, PropertyId};
 
 /// Dense field codes shared by the vocabulary and tree writer.
 pub(crate) trait FieldCodes {
-    /// The numeric role stored in the file tree.
+    /// The numeric role stored in the file tree. Each grammar implementation must assign
+    /// each code from zero to the field count (exclusive) exactly once. These codes are
+    /// private constants independent of the file being parsed.
     fn field_bits(&self, field: Field) -> FieldCode;
 }
 
-/// Grammar vocabulary and coverage for a linked worker.
+/// Grammar vocabulary, text carriage and parse completeness for a linked worker.
 pub(crate) trait Syntax: FieldCodes {
     /// Classify the finished tree from its parser diagnostic count.
     fn completeness(&self, errors: ryo_language::Count) -> ryo_language::FileCompleteness;
@@ -25,7 +27,7 @@ pub(crate) trait Syntax: FieldCodes {
 
 /// Complete vocabulary exposed by the walk.
 pub(crate) trait WalkNames {
-    /// Reader used for element and file classification.
+    /// Reader used for vocabulary, text carriage and parse completeness.
     type Grammar: Syntax;
     /// The bound reader.
     fn grammar(&self) -> &Self::Grammar;

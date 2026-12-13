@@ -17,6 +17,19 @@ where
     let writer = super::adapters::swc_html_parser::writer::service::LexicalWriterService::new(
         instruments.clone(),
     );
+    build_syntax_with(instruments, grammar, writer)
+}
+
+/// Bind the chosen lexical projection to the provider's document readers.
+#[must_use = "returns the parser with the chosen lexical writer"]
+pub(crate) fn build_syntax_with<I>(
+    instruments: I,
+    grammar: impl Attributes + Properties + Send + Sync,
+    writer: impl super::adapters::swc_html_parser::writer::service::WriteLexical + Send + Sync,
+) -> impl SyntaxPort
+where
+    I: Instruments,
+{
     super::factory::swc_html_parser(
         instruments.clone(),
         writer,

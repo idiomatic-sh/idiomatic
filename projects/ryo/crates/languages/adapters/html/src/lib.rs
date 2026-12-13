@@ -11,7 +11,7 @@ use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::language::service::LanguageService;
 use crate::domain::relations::interface::ReadFile;
-use crate::domain::syntax::interface::{Attributes, Syntax};
+use crate::domain::syntax::interface::{Attributes, Properties, Syntax};
 use crate::domain::syntax::service::SyntaxService;
 use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
@@ -76,28 +76,33 @@ fn build_walk<I>(
 where
     I: Instruments,
 {
-    let grammar = SyntaxService::new(instruments.clone());
-    let view = ProviderView::new(
-        ryo_language::CellsService,
-        instruments.clone(),
-        grammar.clone(),
-    );
     walk_with(
         instruments.clone(),
-        build_syntax(instruments, grammar.clone()),
-        view,
-        grammar,
+        SyntaxService::new(instruments),
+        build_syntax,
+        std::convert::identity,
     )
 }
 
-/// Bind the selected syntax port and relation readers for this provider.
-fn walk_with<S, I, V, A>(instruments: I, syntax: S, view: V, grammar: A) -> ProviderWalk<S, I, V, A>
+/// Bind the parser, DOM reader and relation readers to one grammar.
+fn walk_with<S, I, V, A>(
+    instruments: I,
+    grammar: A,
+    parser: impl FnOnce(I, A) -> S,
+    decorate: impl FnOnce(ProviderView<I, A>) -> V,
+) -> ProviderWalk<S, I, V, A>
 where
     S: SyntaxPort,
     I: Instruments,
     V: FileView<Instruments = I> + Clone,
-    A: Attributes + Syntax + Clone,
+    A: Attributes + Properties + Syntax + Clone,
 {
+    let syntax = parser(instruments.clone(), grammar.clone());
+    let view = decorate(ProviderView::new(
+        ryo_language::CellsService,
+        instruments.clone(),
+        grammar.clone(),
+    ));
     let readers = FileReaders {
         view: view.clone(),
         values: WalkedValuesService::new(view.clone(), instruments.clone(), grammar.clone()),

@@ -292,20 +292,14 @@ impl<V: FileView> FileView for RecordingView<V> {
 #[test]
 fn selected_view_reaches_direct_and_nested_relation_reads() {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let view = RecordingView {
-        inner: crate::ProviderView::new(
-            ryo_language::CellsService,
-            QuietKit,
-            crate::SyntaxService::new(QuietKit),
-        ),
-        seen: std::sync::Arc::clone(&seen),
-    };
-    let grammar = crate::domain::syntax::service::SyntaxService::new(QuietKit);
     let walk = crate::walk_with(
         QuietKit,
-        crate::build_syntax(QuietKit, grammar.clone()),
-        view,
-        grammar,
+        crate::SyntaxService::new(QuietKit),
+        crate::build_syntax,
+        |inner| RecordingView {
+            inner,
+            seen: std::sync::Arc::clone(&seen),
+        },
     );
     for (relation, expected_rows) in [(Relation::Comment, 1_usize), (Relation::Reference, 2_usize)]
     {
@@ -418,16 +412,12 @@ fn selected_attributes_control_both_dom_targets_and_reference_rows() {
     let grammar = CustomLinks {
         grammar: crate::SyntaxService::new(QuietKit),
     };
-    let view = RecordingView {
-        inner: crate::ProviderView::new(ryo_language::CellsService, QuietKit, grammar.clone()),
-        seen: std::sync::Arc::clone(&seen),
-    };
-    let walk = crate::walk_with(
-        QuietKit,
-        crate::build_syntax(QuietKit, grammar.clone()),
-        view,
-        grammar,
-    );
+    let walk = crate::walk_with(QuietKit, grammar, crate::build_syntax, |inner| {
+        RecordingView {
+            inner,
+            seen: std::sync::Arc::clone(&seen),
+        }
+    });
     let names = walk.vocabulary();
     let expected_kinds = crate::domain::syntax::service::kinds()
         .map(crate::domain::syntax::service::kind_name)

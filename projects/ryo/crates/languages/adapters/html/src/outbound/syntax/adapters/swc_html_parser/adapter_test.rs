@@ -291,20 +291,16 @@ impl super::writer::service::WriteLexical for CommentWriter {
 /// Select the alternate lexical writer at the parser adapter boundary.
 fn selected_last_token() -> Result<String, String> {
     use crate::fixtures::contract::QuietKit;
-    let parser = super::adapter::SyntaxSwcHtmlParserAdapter::new(
+    let walk = crate::walk_with(
         QuietKit,
-        CommentWriter,
         crate::SyntaxService::new(QuietKit),
-        crate::domain::bases::service::BasesService::new(
-            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
-                QuietKit,
-            ),
-            ryo_language::TargetsService,
-            QuietKit,
-        ),
-        ryo_language::SourceTextService::owned(QuietKit),
+        |kit, grammar| {
+            crate::outbound::syntax::composition::build_syntax_with(kit, grammar, CommentWriter)
+        },
+        std::convert::identity,
     );
-    let elements = elements_of(&parser, "abc").map_err(|err| format!("walk failed: {err:?}"))?;
+    let elements =
+        elements_of(&walk.ports.syntax, "abc").map_err(|err| format!("walk failed: {err:?}"))?;
     let (token, text) = elements.last().expect("lexical leaf");
     assert_eq!(text, "abc");
     Ok(<&str>::from(kind_name(*token)).to_owned())

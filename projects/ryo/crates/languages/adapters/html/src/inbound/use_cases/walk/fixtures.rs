@@ -68,12 +68,12 @@ where
     I: Instruments,
 {
     let grammar = crate::SyntaxService::new(instruments.clone());
-    let view = crate::ProviderView::new(
-        ryo_language::CellsService,
-        instruments.clone(),
-        grammar.clone(),
-    );
-    crate::walk_with(instruments, FailingSyntax, view, grammar)
+    crate::walk_with(
+        instruments,
+        grammar,
+        |_, _| FailingSyntax,
+        std::convert::identity,
+    )
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.

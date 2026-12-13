@@ -286,15 +286,18 @@ impl<G: crate::domain::syntax::interface::Declarations>
 
 /// Return the diagnostics retained by the adapter when its writer rejects a stylesheet.
 fn rejected_diagnostics() -> usize {
-    use super::adapter::SyntaxCssparserAdapter;
+    use crate::fixtures::contract::QuietKit;
     use ryo_language::{SyntaxAcceptance, TreeText as _};
-    let adapter = SyntaxCssparserAdapter::new(
-        crate::fixtures::contract::QuietKit,
-        DiagnosingSheet(crate::SyntaxService::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+    let walk = crate::walk_with(
+        QuietKit,
+        ryo_language::TargetsService,
+        ryo_language::SourceTextService::owned(QuietKit),
+        crate::SyntaxService::new(QuietKit),
+        |kit, _, _, _, grammar| {
+            crate::outbound::syntax::factory::cssparser(kit, DiagnosingSheet(grammar))
+        },
     );
-    crate::outbound::syntax::fixtures::contract::with_table(&adapter, "a {}", |tree| {
+    crate::outbound::syntax::fixtures::contract::with_table(&walk.ports.syntax, "a {}", |tree| {
         assert_eq!(tree.acceptance_of(), SyntaxAcceptance::Rejected);
         usize::from(tree.syntax_error_count())
     })

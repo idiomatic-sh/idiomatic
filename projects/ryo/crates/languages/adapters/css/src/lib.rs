@@ -54,6 +54,15 @@ impl<V: FileView, W: WalkedTargets, D: ryo_language::DiagnosticRows> ReadFile
 
 /// File access selected at the provider root.
 type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
+/// Target resolution shared by the stylesheet writer and relation readers.
+type ProviderTargets<V, I, T> = WalkedTargetsService<
+    V,
+    NodesService<V, I>,
+    TokensService<V, I>,
+    T,
+    ryo_language::TermsService,
+    I,
+>;
 /// Bound walk used by registration, linking and contract tests.
 type ProviderWalk<S, I, V, T = ryo_language::TargetsService, G = SyntaxService<I>> = CssWalk<
     WalkPorts<S, domain::language::service::LanguageService<I>, V, CssVocabularyService<I, G>>,
@@ -63,14 +72,7 @@ type ProviderWalk<S, I, V, T = ryo_language::TargetsService, G = SyntaxService<I
         ryo_language::CatalogService,
         FileReaders<
             V,
-            WalkedTargetsService<
-                V,
-                NodesService<V, I>,
-                TokensService<V, I>,
-                T,
-                ryo_language::TermsService,
-                I,
-            >,
+            ProviderTargets<V, I, T>,
             ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
         >,
     >,
@@ -86,17 +88,20 @@ where
         ryo_language::TargetsService,
         ryo_language::SourceTextService::owned(instruments.clone()),
         SyntaxService::new(instruments),
+        build_parser,
     )
 }
 
 /// Share the selected URL policy between parser callbacks and relation readers.
-fn walk_with<I, T, S, G>(
+fn walk_with<I, T, S, G, P>(
     instruments: I,
     policy: T,
     source: S,
     grammar: G,
-) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>, T, G>
+    parser: impl FnOnce(I, ProviderView<I>, ProviderTargets<ProviderView<I>, I, T>, S, G) -> P,
+) -> ProviderWalk<P, I, ProviderView<I>, T, G>
 where
+    P: SyntaxPort<I>,
     I: Instruments,
     G: Syntax + Declarations + Clone + Send + Sync + 'static,
     S: ryo_language::Trees + Send + Sync + 'static,
@@ -126,7 +131,7 @@ where
         ports: WalkPorts {
             vocabulary: CssVocabularyService::new(instruments.clone(), grammar.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: build_parser(instruments.clone(), view.clone(), targets, source, grammar),
+            syntax: parser(instruments.clone(), view.clone(), targets, source, grammar),
             opener: view,
         },
         instruments,

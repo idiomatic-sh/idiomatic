@@ -210,6 +210,7 @@ fn selected_readers_handle_source_import_and_both_url_forms() {
         policy.clone(),
         ryo_language::SourceTextService::owned(reads.clone()),
         SyntaxService::new(QuietKit),
+        crate::build_parser,
     );
     let source = br#"@import "base.css"; a { background: url(img.svg), url("bg.png"); }"#;
     let relation = ryo_language::Relation::Reference;
@@ -316,6 +317,7 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
             fields: Arc::clone(&fields),
             closers: Arc::clone(&closers),
         },
+        crate::build_parser,
     );
     let names = walk.vocabulary();
     let expected_kinds = crate::domain::syntax::service::kinds()
