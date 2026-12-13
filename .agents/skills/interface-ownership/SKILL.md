@@ -1,38 +1,31 @@
 ---
 name: interface-ownership
-description: Decide where data, decisions, and operations belong across a boundary, and enforce single-path design with compiler-checked Rust patterns.
+description: Decide where data, decisions and operations belong across a Rust boundary. Apply constructor injection and edge composition to Ryo services, adapters and collections.
 ---
 
 # Interface ownership
 
-Keep logic with the code that needs it, and give shared concepts a small interface for what callers actually share.
+## Compose at the edge
 
-## The abstraction drives; adapters plug in only leaf primitives
+The composition root selects concrete implementations, configuration and the instrumentation kit. Wire dependencies once through constructors or typed parts. Store them privately and use them through `self`. Ordinary operations take the data for that call. Keep kits and configuration out of operation parameters, globals and service locators.
 
-- **Wrapper / abstraction** owns 100% of the driving logic, routing, gating, lifecycle, containment, caching, and error policy — **ONCE**.
-- **Adapters** plug in ONLY the tiniest leaf-specific primitives (e.g., *"which paths do I recognize?"*, *"parse these bytes into a `FileTree`"*, *"fill this one relation"*).
-- **Never leak policy or hint parameters down to adapters.** If an implementor shouldn't have a choice, delete the parameter from the trait — never hand `needs`, `naming`, `demand`, or raw unvalidated paths to N implementors and hope they agree.
-- **Caller** owns its filters, intermediate choices, and requested output fields; call concrete functions directly when no shared boundary exists.
+Require the kit even when the root chooses `Off`. Propagate the root’s choice through nested services and workers. For per-file state, inject a factory that owns the kit. A worker calls `self.dictionaries.layer(base)`. A generic default, `None` or a new recorder inside the worker would silently replace that choice.
 
-## Rust patterns that necessarily enforce one path
+## Apply the contract by role
 
-1. **Template-method wrapper over a narrow leaf trait:** Put routing (`Detected` vs `Named`), gating (`wanted` intersection), lifecycle, and error mapping in one concrete wrapper (e.g., `TypedWalkReader::visit`, `ProjectEngine::project`) that calls a minimal leaf trait (`recognizes(path)`, `walk(bytes, writer)`).
-2. **Parse, don't validate — private-constructor capability newtypes:** Construct validated proofs ONCE at the boundary (`ContainedPath`, `RepoPath`, `VersionText`, `ManifestPlan`) and make every port method accept the proof. No sibling method can forget a check (e.g., `stats()`/`digests()` bypassing `read()`'s containment).
-3. **Mandatory lifecycle trait bounds:** Bind reusable scratch to an explicit trait (`type Scratch: WorkerScratch` with `fn reset(&mut self, cap: ScratchCap)`) and invoke it unconditionally from the wrapper on every return path (including `Err`). Never split `clear()` vs `clear_and_shrink()`.
-4. **Static capabilities / `Option<&dyn SubPort>` over runtime stubs:** Model optional capabilities statically instead of asking non-supporting adapters to hand-write `NotApplicable` / `Unsupported` / fake `Ok(empty)` stubs that drift across siblings.
-5. **Fallible boundaries, zero silent defaults:** I/O, serialization, path-joining, and security boundaries return `Result` — never infallible types or `Option`s that pressure callers into `.unwrap_or_default()` (silently wiping locks, corrupting stores, or rewriting `..` escapes to root).
-6. **One shared request constructor + exhaustive contract tests:** Engine and tests construct requests through the exact same function (never `needs = &[]` / `Unwanted` test-only paths). Every port's `fixtures/contract.rs` exercises **every** trait method on real non-empty workloads, error/security edges, and high-water shrink — with zero adapter-masking `if` branches.
+- Every `service.rs`, including a nested concept, provides a concrete `*Service` implementing its business trait. Call through the trait even with one implementation. Prefer static dispatch. Reuse a contract owned elsewhere when appropriate.
+- Use cases implement inbound contracts. Adapters implement ports. Executable collection items implement the collection trait, including macro-generated items. Keep shared policy in the owner. Provide the selected kit through the constructed implementation or its bound worker.
+- CLI and SDK own composition. Keep handlers thin by delegating assembly to their edge’s `composition.rs`. Workflows coordinate injected ports. Pure private helpers can live beside the service. Keep plain data and declaration-only items passive. A free function must never bypass the contract or choose dependencies.
 
-## Keep contracts complete and unified
+## Keep one execution path
 
-- Make all parameters, fields, dependencies, and return values required in contracts we own. Model meaningful absence as a named domain outcome (e.g. `Pending | Settled(date)`), not sentinels or mode flags.
-- Inject dependencies at construction from the composition root — never hide them in globals or service locators.
-- Commit to **one unified execution path** — no optional dual backends, no opt-in fast/slow modes, no compatibility shims, deprecated tombstones, or forwarding re-exports. Update callers and delete the old API.
+- Let the caller own filters and requested output. Put routing, gating, caching, containment, lifecycle and error policy in the shared wrapper. Give adapters only leaf operations. Keep policy and hint parameters out of adapters. Remove ignored hints and duplicated decisions across implementations.
+- Restrict constructors and build validated values such as `ContainedPath` once at the boundary. Require them in every related port method. Report I/O, serialization and path failures through `Result`. Never turn a failure into `None` or a default value.
+- Require one lifecycle trait method for scratch reset and shrink. The wrapper calls it on success and failure. Expose an optional capability explicitly through `Option<&dyn SubPort>` where dynamic dispatch is allowed. Never stub it with `NotApplicable`, `Unsupported` or a fake `Ok(empty)`. Require every parameter, field, dependency and return value in contracts we own. Use named outcomes for meaningful absence.
+- Migrate callers and delete the old API. Leave no compatibility shims, forwarding re-exports, deprecated aliases, fallback stubs or parallel implementations of the same policy.
 
-## Evolve interfaces systematically
+## Enforce the pattern
 
-- Before adding a parameter or method to a trait, ask: *can the wrapper do this once instead?* If yes, keep it out of the trait.
-- Whenever you see `_param` ignored by most implementors, or N adapters repeating the same `if` check, stop and pull that policy up into the owning abstraction immediately.
-- Whenever you change one instance of a family (adapters, operators, workflows, checks), enforce the invariant across every registered instance via the owning trait and shared contract suite.
+Enforce ownership through shared specs that discover roles. Test omissions and bypasses, including a missing trait implementation, a default collaborator and a kit passed per call. Verify generated implementations with compiled contracts. Exercise a real run with a distinctive recorder and prove disconnecting a child fails.
 
-For shared behavioral suites, per-instance regressions and replay enforcement, see [Testing contracts](../testing-contracts/SKILL.md).
+Use one shared request constructor in production and tests. Ban test-only paths such as `needs = &[]` or `Unwanted`. Let fixtures choose the kit once. Every port’s `fixtures/contract.rs` must exercise every trait method on every implementation with real nonempty inputs, errors, security and containment cases, and high-water shrink checks. Never branch by adapter to skip assertions. Keep behavioral assertions separate from wiring and timing checks. See [Testing contracts](../testing-contracts/SKILL.md).
