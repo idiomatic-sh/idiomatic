@@ -420,6 +420,9 @@ fn syntax_only_reads() {
 
 /// One quoted annotation has one host and one embedded root. Both relations must agree on their cells.
 fn annotation_cells() {
+    use crate::domain::{
+        extras::types::Extra, nodes::types::Node, syntax::types::Kind, tokens::types::Token,
+    };
     use ryo_language::TreeRead as _;
     let walk = crate::fixtures::contracts::walk();
     with_parsed(&walk, "x: 'Widget'\n", |file| {
@@ -431,12 +434,17 @@ fn annotation_cells() {
         let mut words = crate::fixtures::walking::walk_words(&walk).expect("fixed vocabulary");
         let before = file.built;
         // The native annotation comprises the string, its literal part and its physical token.
-        let native: Vec<_> = (0..u32::from(segment.root))
-            .map(Position::from)
-            .filter(|&id| file.table.span_of(id) == file.table.span_of(segment.host))
-            .map(|id| CellWord::from(u64::from(CellsService.node_id(file.file_id, id))))
-            .collect();
-        assert_eq!(native.len(), 3);
+        let positions = [3_u32, 4, 8].map(Position::from);
+        assert_eq!(
+            positions.map(|id| crate::domain::syntax::service::kind_of(file.table.kind_of(id))),
+            [
+                Kind::Node(Node::Constant),
+                Kind::Extra(Extra::StringPart),
+                Kind::Token(Token::String)
+            ]
+        );
+        let native =
+            positions.map(|id| CellWord::from(u64::from(CellsService.node_id(file.file_id, id))));
         assert_eq!(native.first(), Some(&host));
         for (relation, ids, roots) in [
             (Relation::EmbeddedExpression, &[root][..], &[host][..]),
