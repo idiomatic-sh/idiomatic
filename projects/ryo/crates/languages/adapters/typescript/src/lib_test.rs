@@ -1,5 +1,6 @@
 //! Unit tests for the public `ryo_typescript` crate root entrypoints and point vocabulary.
 
+use crate::domain::manifests::interface::Manifests as _;
 use crate::types::TypescriptPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
@@ -607,7 +608,7 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
         crate::PackagesService::new(kit, names.clone(), crate::MergeDeclarations),
         core::convert::identity,
     );
-    let readers = project.row_readers().clone();
+    let readers = project.ports.manifests.readers().clone();
     let project = LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, kit, readers);
     let files = &[
         ("package.json", r#"{"dependencies":{"alias":"npm:core@1"}}"#),
@@ -784,7 +785,7 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
             links: Selected(trace.clone()),
         },
     );
-    let readers = project.row_readers().clone();
+    let readers = project.ports.manifests.readers().clone();
     let project =
         LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, trace.clone(), readers);
     let files = &[

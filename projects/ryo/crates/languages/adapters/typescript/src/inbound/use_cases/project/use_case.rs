@@ -63,7 +63,7 @@ pub(crate) struct ProjectContract<I, Ports> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
-    ports: Ports,
+    pub(crate) ports: Ports,
 }
 
 impl<I, Ports> ProjectContract<I, Ports> {
@@ -71,16 +71,6 @@ impl<I, Ports> ProjectContract<I, Ports> {
     #[must_use = "returns a value that should be used by the caller"]
     pub(crate) const fn new(instruments: I, ports: Ports) -> Self {
         Self { instruments, ports }
-    }
-}
-
-impl<I, R, N, M, P, C, L, X, F> ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
-where
-    M: Manifests,
-{
-    /// Borrow the row policies this project binds to its manifest dispatcher.
-    pub(crate) fn row_readers(&self) -> &M::Readers {
-        self.ports.manifests.readers()
     }
 }
 

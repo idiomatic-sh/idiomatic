@@ -28,7 +28,7 @@ use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
-use crate::domain::manifests::interface::{RowParts, RowReaders};
+use crate::domain::manifests::interface::{Manifests as _, RowParts, RowReaders};
 use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath};
@@ -508,7 +508,7 @@ where
         ),
         core::convert::identity,
     );
-    let readers = project.row_readers().clone();
+    let readers = project.ports.manifests.readers().clone();
     ryo_language::link!(
         NAME,
         walk: walk,
@@ -544,7 +544,7 @@ where
         ),
         core::convert::identity,
     );
-    let readers = project.row_readers().clone();
+    let readers = project.ports.manifests.readers().clone();
     ryo_language::link!(
         NAME,
         walk: walk,

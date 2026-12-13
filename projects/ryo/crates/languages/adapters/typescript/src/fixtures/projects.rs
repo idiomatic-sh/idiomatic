@@ -4,6 +4,7 @@ use super::contract::QuietKit;
 use super::contracts;
 use crate::QuietReaders;
 use crate::domain::links::types::Linked;
+use crate::domain::manifests::interface::Manifests as _;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,
@@ -243,7 +244,7 @@ where
         };
         let mut symbols = Symbols::default();
         (Item::READER.read)(
-            project.row_readers(),
+            project.ports.manifests.readers(),
             &ManifestInput {
                 request,
                 derived: &resolved.derived,

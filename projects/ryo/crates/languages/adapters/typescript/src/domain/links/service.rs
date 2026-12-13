@@ -228,7 +228,7 @@ impl<I: ryo_language::Instruments, P: PackageLocations> ResolveLinks for LinksSe
                 module_path!(),
                 stringify!(::),
                 // Retain the public measurement name after consolidating resolver state.
-                "LinkResolver.linked"
+                stringify!(LinkResolver.linked)
             )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {

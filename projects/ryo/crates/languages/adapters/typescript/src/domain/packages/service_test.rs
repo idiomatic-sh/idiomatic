@@ -13,7 +13,11 @@ impl super::interface::CombineDeclarations for KeepPrimary {
     }
 }
 
-type Input = (&'static str, &'static str, &'static str);
+#[derive(Clone, Copy)]
+enum Input {
+    Relative(&'static str, &'static str, &'static str),
+    SecondaryManifest,
+}
 type Value = bool;
 type Failure = ();
 
@@ -22,7 +26,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("sibling_reference"),
         word: Word::Succeeds,
         input: || {
-            (
+            Input::Relative(
                 "packages/util",
                 "../core/tsconfig.json",
                 "packages/core/tsconfig.json",
@@ -34,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("current_directory_reference"),
         word: Word::Succeeds,
         input: || {
-            (
+            Input::Relative(
                 "packages/core",
                 "./tsconfig.json",
                 "packages/core/tsconfig.json",
@@ -42,9 +46,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value(true),
     },
+    Case {
+        name: CaseName("selected_combiner_controls_workspace_members_from_secondary_manifests"),
+        word: Word::Succeeds,
+        input: || Input::SecondaryManifest,
+        expect: Expect::Value(true),
+    },
 ];
 
-fn subject((base, path, expected): Input) -> Value {
+fn subject(input: Input) -> Value {
+    let Input::Relative(base, path, expected) = input else {
+        return selected_combiner_controls_workspace_members();
+    };
     crate::fixtures::packages()
         .relative(
             super::types::Directory(base),
@@ -108,8 +121,7 @@ fn succeeds() {
     );
 }
 
-#[test]
-fn selected_combiner_controls_workspace_members_from_secondary_manifests() {
+fn selected_combiner_controls_workspace_members() -> Value {
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::projects::{project, request};
     use crate::fixtures::workspaces::PNPM_MEMBERS;
@@ -119,18 +131,16 @@ fn selected_combiner_controls_workspace_members_from_secondary_manifests() {
         crate::PackagesService::new(QuietKit, ryo_language::SymbolTableService, KeepPrimary),
         core::convert::identity,
     );
-    let () = request(PNPM_MEMBERS, vec![ryo_language::Relation::WorkspaceMember]).with_request(
-        |input| {
-            let merged = project().resolve(input).expect("merge workspace");
-            let kept = primary.resolve(input).expect("primary only");
-            let packages = crate::fixtures::packages();
-            assert_eq!(
-                packages
-                    .members(input.files, &merged.derived.packages)
-                    .len(),
-                1
-            );
-            assert_eq!(packages.members(input.files, &kept.derived.packages), []);
-        },
-    );
+    request(PNPM_MEMBERS, vec![ryo_language::Relation::WorkspaceMember]).with_request(|input| {
+        let merged = project().resolve(input).expect("merge workspace");
+        let kept = primary.resolve(input).expect("primary only");
+        let packages = crate::fixtures::packages();
+        packages
+            .members(input.files, &merged.derived.packages)
+            .len()
+            == 1
+            && packages
+                .members(input.files, &kept.derived.packages)
+                .is_empty()
+    })
 }
