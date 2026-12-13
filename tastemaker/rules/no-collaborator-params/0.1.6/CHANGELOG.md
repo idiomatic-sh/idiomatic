@@ -2,7 +2,7 @@
 
 ## 0.1.6
 
-Read Cargo manifests alongside Rust sources to resolve worker types by their library name or an explicit dependency alias.
+Read Cargo manifests alongside Rust sources to resolve worker types by their library name, explicit dependency alias or public library reexport. Track which fields and forwarded associated types expose a value. A known generic trait that uses a slot solely for incoming data can constrain a helper without providing that type to it.
 
 Check how a helper uses each generic bound in its parameter types, generic declarations and where clauses. Unknown wrappers in stored fields and accessor results no longer imply private storage. A type argument used only in a worker payload or an associated type equality can describe call data. Match argument positions to stored fields, including enum variants and aliases. Keep diagnostics for directly supplied collaborators, accessible wrappers, mixed uses and unknown holders. Check production methods on storage structs in their own package and production trait declarations for access to a generic field or an associated type. Check the visibility of the selected field and resolve holders and supertraits by package. Follow associated type definitions, inherited accessors, callback arguments (including generic and where bounds) and public slots on returned bundles. Ignore accessors in test files, benchmarks, fixtures and blocks guarded by `#[cfg(test)]`. Keep enum and alias storage analysis separate from service discovery.
 
