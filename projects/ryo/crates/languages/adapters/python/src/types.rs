@@ -1,4 +1,4 @@
-//! Measurement points declared by the Python language provider.
+//! Measurement points and semantic stage binding of the Python language provider.
 
 use crate::domain::language::constants::{
     POINT_PROJECT_CONTEXT, POINT_PROJECT_MANIFEST, POINT_WALK_FINISHED, POINT_WALK_MODEL,
@@ -32,3 +32,12 @@ impl From<PythonPoint> for PointName {
         }
     }
 }
+
+/// Static type selection for the linked provider's borrowed semantic stages.
+pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Builder stored on the walk and lent to file views.
+    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+}
+
+/// Python provider's linked pass selection.
+pub(crate) struct PythonSemantics;

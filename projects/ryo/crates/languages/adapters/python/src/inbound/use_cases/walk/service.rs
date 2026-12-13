@@ -9,7 +9,6 @@ use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
-use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -35,6 +34,7 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
+use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
     FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Instruments, KindBits, Relation,

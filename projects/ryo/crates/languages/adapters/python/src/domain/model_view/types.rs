@@ -203,12 +203,3 @@ pub(crate) struct ModelBuilder<I, L, C, D, R, S, F, N, A> {
     /// Provider kit.
     pub(crate) instruments: I,
 }
-
-/// Static type selection for the linked provider's borrowed semantic stages.
-pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
-    /// Builder stored on the walk and lent to file views.
-    type Builder: super::interface::BuildModel<Instruments = I>;
-}
-
-/// Python provider's linked pass selection.
-pub(crate) struct PythonSemantics;

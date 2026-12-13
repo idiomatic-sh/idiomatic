@@ -9,7 +9,7 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
-use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
+use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::types::QualifiedPath;
 

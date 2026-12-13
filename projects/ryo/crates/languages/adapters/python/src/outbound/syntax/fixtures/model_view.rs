@@ -5,7 +5,7 @@ use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::BuildModel as _;
-use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
+use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};

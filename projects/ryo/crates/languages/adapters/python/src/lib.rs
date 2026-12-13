@@ -10,8 +10,8 @@ mod types;
 
 use domain::binding_facts::interface::BindingFacts as _;
 use domain::lexical_facts::interface::LexicalFacts as _;
-use domain::model_view::types::{PythonSemantics, SemanticProvider};
 pub use types::PythonPoint;
+use types::{PythonSemantics, SemanticProvider};
 
 #[cfg(test)]
 pub(crate) mod cases;

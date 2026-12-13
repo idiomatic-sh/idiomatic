@@ -7,8 +7,11 @@ use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::FileId;
 
 /// The parts asked for, in order.
+type Input = Request;
+
+/// Requested passes and the provider used to satisfy them.
 #[derive(Clone, Copy, Debug)]
-enum Input {
+enum Request {
     /// Use the linked walk's ordinary schedule.
     Standard(&'static [ModelPart]),
     /// Substitute an empty schedule and demand flow twice.
@@ -35,13 +38,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("asking_for_nothing_builds_nothing"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::Nothing]),
+        input: || Request::Standard(&[ModelPart::Nothing]),
         expect: Expect::Value((PENDING, 0)),
     },
     Case {
         name: CaseName("the_lexical_part_is_built_without_the_flow"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::Lexical]),
+        input: || Request::Standard(&[ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -53,7 +56,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_resolution_is_built_only_when_asked_for"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::Resolution]),
+        input: || Request::Standard(&[ModelPart::Resolution]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -66,7 +69,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_flow_part_builds_the_lexical_part_first"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::Flow, ModelPart::Lexical]),
+        input: || Request::Standard(&[ModelPart::Flow, ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -79,7 +82,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_reads_are_listed_by_name_only_when_one_name_is_asked_for"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::ReadsByName]),
+        input: || Request::Standard(&[ModelPart::ReadsByName]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -93,7 +96,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_shadows_are_listed_by_binding_only_when_one_binding_is_asked_for"),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::Flow, ModelPart::ShadowsByBinding]),
+        input: || Request::Standard(&[ModelPart::Flow, ModelPart::ShadowsByBinding]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -109,7 +112,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "the_reads_are_listed_by_name_expression_only_when_the_path_of_one_read_is_asked_for",
         ),
         word: Word::Succeeds,
-        input: || Input::Standard(&[ModelPart::ReadsByNode]),
+        input: || Request::Standard(&[ModelPart::ReadsByNode]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -123,7 +126,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_selected_schedule_controls_flow_and_runs_only_once_per_file"),
         word: Word::Succeeds,
-        input: || Input::EmptySchedule,
+        input: || Request::EmptySchedule,
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -137,7 +140,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_unmatched_end_alternative_leaves_flow_incomplete"),
         word: Word::Succeeds,
-        input: || Input::BrokenSchedule,
+        input: || Request::BrokenSchedule,
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -154,9 +157,9 @@ fn subject(input: Input) -> Value {
     use crate::domain::model::types::BindingAction;
     use crate::domain::model_flow::types::FlowState;
     let parts = match input {
-        Input::Standard(parts) => parts,
-        Input::EmptySchedule => return with_schedule(None, FlowState::Complete),
-        Input::BrokenSchedule => {
+        Request::Standard(parts) => parts,
+        Request::EmptySchedule => return with_schedule(None, FlowState::Complete),
+        Request::BrokenSchedule => {
             return with_schedule(Some(BindingAction::EndAlternatives), FlowState::Incomplete);
         }
     };
