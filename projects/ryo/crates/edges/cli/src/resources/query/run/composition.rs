@@ -52,7 +52,7 @@ use super::connections::{
 };
 
 /// Concrete store factory backed by `ryo_store`.
-pub(super) type CliStores<I> = WorkerStores<Stores<ColumnPoolService<I>, I, TableWorker<I>>, I>;
+type CliStores<I> = WorkerStores<Stores<ColumnPoolService<I>, I, TableWorker<I>>, I>;
 /// Project rows and report partials through the same worker kit.
 type CliProjector<I> = ryo_relations::form::service::FormService<
     ryo_relations::cells::service::RowEncoder<I>,

@@ -1778,10 +1778,15 @@ fn rejects() {
 
 /// Verify the actual worker graph chosen by this composition root. Every
 /// handle borrowing worker storage must stay on the worker that owns it.
-type LocalStore = <super::composition::SdkStores<InstrumentsOff> as ryo_table::StoreFactory>::Store;
+type LocalStore = <<super::composition::SdkScanEnv<InstrumentsOff> as ryo_engine::ScanEnv>::Stores as ryo_table::StoreFactory>::Store;
 static_assertions::assert_not_impl_any!(LocalStore: Send);
 static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::PackTables>::Table: Send);
 static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Reader<'static>: Send);
 static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Writer: Send);
 static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Filler: Send);
 static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Prepared: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Validated: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::DistinctKeys: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Pieces<'static>: Send);
+static_assertions::assert_impl_all!(<LocalStore as ryo_table::PackTables>::Packed: Send, Sync);
+static_assertions::assert_impl_all!(<LocalStore as ryo_table::Tables>::Answers: Send, Sync);

@@ -295,7 +295,7 @@ impl<U: QueryUseCase, K: Instruments> QueryUseCase for Measured<U, K> {
 }
 
 /// Concrete SDK store factory backed by `ryo_store`.
-pub(super) type SdkStores<K> = WorkerStores<Stores<ColumnPoolService<K>, K, TableWorker<K>>, K>;
+type SdkStores<K> = WorkerStores<Stores<ColumnPoolService<K>, K, TableWorker<K>>, K>;
 
 /// Project rows and report partials through the same worker kit.
 type SdkProjector<I> = ryo_relations::form::service::FormService<
