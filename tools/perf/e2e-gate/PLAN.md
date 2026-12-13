@@ -10,6 +10,18 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### Typed worker composition
+
+The CLI and SDK choose the worker instruments, table and tree factories and project population builder. The worker carries the selected types through the language reader, scan and handover. This requires changing the contracts and their callers together. The concrete project population return type remains a constraint on substituting implementations.
+
+| Check | Evidence on this branch |
+|---|---|
+| Workspace architecture | At `a1b5d11cc`, the full scan had 5,587 findings with no additions against `09ba51231`. That clears 22 from the earlier 5,609. The zero-finding gate is closed. |
+| Worker recovery | Opus identified lost symbol storage on unwind. A new test failed before the change and passed after it. The guard restores the tree and clears reusable symbols, retaining the oversized-file discard policy. The engine-only check reported the same 658 findings before and after. The oversized unwind case lacks a separate test. |
+| Benchmark scope | Opus caught a change that excluded worker scans from the timed pass. Both replay and Divan now time population, fresh scans, handover receipt and evaluation in production order. Divan retains its coordinator across iterations as on the PR parent. Each evaluation creates its own store and receives fresh handovers. Moving scans back to setup failed 392 checks on the four restored fixtures. |
+| Local verification | On `d15d8afa6`, strict all-target Clippy, formatting and 2,469 library tests passed. All 1,769 replays passed with wrong-answer controls and all 1,549 baseline comparisons against #786 remained available. Five instrumentation contract tests passed. The end-to-end runner compiled. EditorConfig and Taplo passed. |
+| Remote evidence | Require a fresh run on this branch. No profiling or tuning until the full architecture gate passes. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
