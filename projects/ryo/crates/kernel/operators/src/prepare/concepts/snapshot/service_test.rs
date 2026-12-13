@@ -489,15 +489,26 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let selected = prepared_snapshots(recorder.clone());
     let mut bad_regex_pool = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
     assert_eq!(
-        prepared_snapshots(Off)
-            .restore_prepared(bad_regex_pool)
-            .unwrap_err(),
+        selected.restore_prepared(bad_regex_pool).unwrap_err(),
         PreparedRestoreFault::InvalidPoolIndex
     );
 
+    let recording = recorder.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix"]
+            .outcomes["Failed"],
+        1
+    );
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::snapshot::service::restore_prepared"].outcomes["Failed"],
+        1
+    );
     let mut bad_regex = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex.regexes = vec![PatternString("[unclosed".to_owned())];
     assert_eq!(

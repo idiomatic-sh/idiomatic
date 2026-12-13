@@ -442,7 +442,11 @@ impl SelectionPlanTarget for Partitions {
 pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
 impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionPlanReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (crate::kernels::SelectGraph, ryo_replay::ComponentKit);
+    type Prepared = (
+        crate::kernels::SelectGraph,
+        ryo_replay::ComponentKit,
+        ops::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+    );
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<
         (
@@ -456,14 +460,15 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (graph, expected) = crate::kernels::SelectGraph::decode(capture, Self::OPERATION)?;
+        let observer = kit.at_point(T::POINT);
         Ok(Preparation {
-            prepared: (graph, kit.at_point(T::POINT)),
+            prepared: (graph, observer.clone(), prepared_snapshots(observer)),
             expected,
         })
     }
-    fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((graph, kit, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
         let mut work = graph.bind(kit.clone(), T::nodes())?;
-        let snapshot = prepared_snapshots(kit.clone()).snapshot_prepared(&work.plan);
+        let snapshot = snapshots.snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

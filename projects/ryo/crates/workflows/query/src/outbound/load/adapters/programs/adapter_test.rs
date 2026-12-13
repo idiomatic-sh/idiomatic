@@ -564,6 +564,10 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let restores = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let loader = MockLoad::default();
+    let snapshots = ryo_programs::ProgramSnapshotService::new(
+        crate::outbound::load::factory::prepared_snapshots(recorder.clone()),
+        recorder.clone(),
+    );
     let adapter = LoadProgramsAdapter::with_cache(
         loader.clone(),
         PackCachePolicy::Enabled(PackCacheLocation {
@@ -576,11 +580,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
             |snapshot| {
                 let _previous = restores.fetch_add(1, Ordering::SeqCst);
-                ryo_programs::ProgramSnapshotService::new(
-                    crate::outbound::load::factory::prepared_snapshots(recorder.clone()),
-                    recorder.clone(),
-                )
-                .restore_programs(snapshot)
+                snapshots.restore_programs(snapshot)
             },
             recorder.clone(),
         )),
@@ -779,12 +779,12 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let ordinary = FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        |snapshot| {
-            ryo_programs::ProgramSnapshotService::new(
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::factory::prepared_snapshots(Off),
                 Off,
-            )
-            .restore_programs(snapshot)
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
     );

@@ -187,21 +187,22 @@ fn load_case(
     Ok((inputs, expected))
 }
 
+/// The same format checks the captured plan outside the measured operation.
+type ReplaySnapshots = ryo_programs::ProgramSnapshotService<
+    ryo_operators::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+    ryo_replay::ComponentKit,
+>;
 /// Extract the refusal-free program pool and verify the restored rule projections.
 pub(crate) struct SnapshotReplay;
 
 impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (
-        ryo_programs::Programs,
-        ryo_programs::ProgramSnapshotService<
-            ryo_operators::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
-            ryo_replay::ComponentKit,
-        >,
-    );
+    type Prepared = (ryo_programs::Programs, ReplaySnapshots);
     type Expected = LoadExpected;
-    type Output<'a> = Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
-
+    type Output<'a> = (
+        Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
+        &'a ReplaySnapshots,
+    );
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
@@ -224,14 +225,15 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     }
 
     fn run((programs, encoder): &mut Self::Prepared) -> Self::Output<'_> {
-        encoder.snapshot_programs(programs)
+        (encoder.snapshot_programs(programs), encoder)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let snapshot = match actual {
+        let (result, snapshots) = actual;
+        let snapshot = match result {
             Ok(snapshot) => snapshot,
             Err(fault) => {
                 return checks.check(
@@ -253,9 +255,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
                 )),
             );
         }
-        let programs = match ryo_programs::ProgramSnapshotService::new(prepared_snapshots(Off), Off)
-            .restore_programs(snapshot)
-        {
+        let programs = match snapshots.restore_programs(snapshot) {
             Ok(programs) => programs,
             Err(fault) => {
                 return checks.check(

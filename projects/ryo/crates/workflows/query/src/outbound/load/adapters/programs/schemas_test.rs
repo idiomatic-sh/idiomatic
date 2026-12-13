@@ -215,12 +215,12 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        |snapshot| {
-            ryo_programs::ProgramSnapshotService::new(
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::factory::prepared_snapshots(Off),
                 Off,
-            )
-            .restore_programs(snapshot)
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
     )
@@ -381,12 +381,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let programs = FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        |snapshot| {
-            ryo_programs::ProgramSnapshotService::new(
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
                 crate::outbound::load::factory::prepared_snapshots(Off),
                 Off,
-            )
-            .restore_programs(snapshot)
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
         },
         Off,
     )
