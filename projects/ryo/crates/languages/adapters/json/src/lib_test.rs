@@ -249,21 +249,16 @@ fn selected_decoder_formats_object_and_array_floats() {
 use crate::domain::syntax::interface::Syntax;
 use crate::domain::syntax::types::{Field, Kind};
 
-/// Marks the selected field vocabulary and counts classifications on a real walk.
+/// Changes field codes and excludes string values from entry projection.
 #[derive(Clone)]
 struct GrammarProbe {
     /// Production grammar for kind names and field classification.
     grammar: crate::SyntaxService<QuietKit>,
-    /// Shared across the vocabulary and parser bindings.
-    visits: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Syntax for GrammarProbe {
     fn names(&self) -> ryo_language::WalkKinds {
         self.grammar.names()
-    }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        [Field::Name, Field::Value, Field::None].into_iter()
     }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Value {
@@ -283,10 +278,8 @@ impl Syntax for GrammarProbe {
     }
 
     fn is_value(&self, kind: Kind) -> crate::domain::syntax::types::Valueness {
-        if kind == Kind::Token(crate::domain::tokens::types::Token::Number) {
-            let _previous = self
-                .visits
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if kind == Kind::Token(crate::domain::tokens::types::Token::String) {
+            return crate::domain::syntax::types::Valueness::Other;
         }
         self.grammar.is_value(kind)
     }
@@ -295,19 +288,22 @@ impl Syntax for GrammarProbe {
 #[test]
 fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language::WalkError> {
     use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::service::kind_of;
+    use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
     use crate::domain::tokens::types::Token;
     use crate::outbound::syntax::fixtures::contract::with_table;
     use ryo_language::Fillers as _;
     use ryo_language::TreeRead as _;
 
-    let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let grammar = GrammarProbe {
         grammar: crate::SyntaxService::new(QuietKit),
-        visits: Arc::clone(&visits),
     };
     let walk = crate::walk_with(QuietKit, ryo_language::DecodedService, grammar);
     let names = walk.vocabulary();
+    assert_eq!(names.kinds.0.len(), kinds().count());
+    for kind in kinds() {
+        let code = usize::from(u16::from(kind_bits(kind)));
+        assert_eq!(names.kinds.0.get(code), Some(&kind_name(kind)));
+    }
     assert_eq!(
         names.fields.0,
         ["name", "selected-value", "none"].map(NameText::from),
@@ -317,31 +313,44 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
     let result = fill_with(
         &walk,
         SourcePath::from("values.json"),
+        SyntaxSource(br#"{"n":7,"label":"ignored"}"#),
+        Entry::relation(),
+        &all_columns(Count::from(Entry::columns().len())),
+    )?;
+    assert_eq!(
+        usize::from(result.rows),
+        1,
+        "only the numeric member is a value"
+    );
+
+    let elements = fill_with(
+        &walk,
+        SourcePath::from("values.json"),
         SyntaxSource(b"[7]"),
         SequenceElement::relation(),
         &all_columns(Count::from(SequenceElement::columns().len())),
     )?;
-    assert_eq!(usize::from(result.rows), 1, "one populated relation row");
-    assert_eq!(
-        visits.load(std::sync::atomic::Ordering::Relaxed),
-        2,
-        "the parser and the ordinal pass each classify the number once"
-    );
+    assert_eq!(usize::from(elements.rows), 1, "one populated array element");
 
     // Inspect the stored codes from the document root through each child.
     with_table(
         &walk.ports.syntax,
-        r#"{"n":7}"#,
+        r#"{"n":7,"label":"ignored"}"#,
         crate::domain::syntax::types::Dialect::Strict,
         |tree| {
             let expected = [
                 (Kind::Node(Node::JsonText), 2_u16),
                 (Kind::Node(Node::Object), 1_u16),
                 (Kind::Node(Node::Member), 2_u16),
+                (Kind::Node(Node::Member), 2_u16),
                 (Kind::Token(Token::BeginObject), 2_u16),
                 (Kind::Token(Token::String), 0_u16),
                 (Kind::Token(Token::NameSeparator), 2_u16),
                 (Kind::Token(Token::Number), 1_u16),
+                (Kind::Token(Token::ValueSeparator), 2_u16),
+                (Kind::Token(Token::String), 0_u16),
+                (Kind::Token(Token::NameSeparator), 2_u16),
+                (Kind::Token(Token::String), 2_u16),
                 (Kind::Token(Token::EndObject), 2_u16),
             ];
             assert_eq!(usize::from(tree.element_count()), expected.len());

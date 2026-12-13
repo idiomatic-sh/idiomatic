@@ -5,7 +5,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
-use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
@@ -61,9 +60,5 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
     fn field_name(&self, field: Field) -> NameText<'static> {
         let text: &'static str = field.into();
         NameText::from(text)
-    }
-
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
     }
 }

@@ -220,9 +220,6 @@ impl<R: Vocabulary> Vocabulary for ObservedGrammar<R> {
     fn names(&self) -> ryo_language::WalkKinds {
         self.reader.names()
     }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        [Field::SimpleKey, Field::Val, Field::Key, Field::None].into_iter()
-    }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Val {
             NameText::from("selected-value")

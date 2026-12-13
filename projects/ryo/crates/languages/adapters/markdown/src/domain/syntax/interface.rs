@@ -4,14 +4,13 @@ use ryo_language::{FieldCode, NameText, WalkKinds, WalkVocabulary};
 
 /// Grammar policy selected for one provider.
 pub(crate) trait Syntax {
-    /// The ordered names of all node, token and extra kinds.
+    /// Return the generated kind names at their fixed `kind_bits` positions.
+    /// Field selection must preserve this shared encoding for readers and writers.
     fn names(&self) -> WalkKinds;
     /// The numeric code written to the file tree.
     fn field_bits(&self, field: Field) -> FieldCode;
     /// The spelling published at this field code.
     fn field_name(&self, field: Field) -> NameText<'static>;
-    /// The fields in numeric code order.
-    fn fields(&self) -> impl Iterator<Item = Field>;
     /// The role of a child in its open parent.
     fn field_between(&self, parent: Kind, element: Kind) -> Field;
 }

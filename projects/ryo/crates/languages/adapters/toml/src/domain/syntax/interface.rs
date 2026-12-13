@@ -22,11 +22,10 @@ pub(crate) trait Syntax {
 }
 
 /// Names in grammar order for a provider.
-pub(crate) trait Vocabulary {
-    /// Grammar names by kind code.
+pub(crate) trait Vocabulary: Syntax {
+    /// Return the generated kind names at their fixed `kind_bits` positions.
+    /// Field selection must preserve this shared encoding for readers and writers.
     fn names(&self) -> WalkKinds;
-    /// Every field in numeric order.
-    fn fields(&self) -> impl Iterator<Item = Field>;
     /// Public name of a role.
     #[must_use = "returns the kebab-case name for a TOML field role"]
     fn field_name(&self, field: Field) -> NameText<'static>;

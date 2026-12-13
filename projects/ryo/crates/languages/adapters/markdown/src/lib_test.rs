@@ -352,9 +352,6 @@ impl Syntax for GrammarProbe {
     fn names(&self) -> ryo_language::WalkKinds {
         self.grammar.names()
     }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        [Field::Checked, Field::Value, Field::Children, Field::None].into_iter()
-    }
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         if field == Field::Value {
             ryo_language::NameText::from("selected-value")
@@ -387,7 +384,7 @@ impl Syntax for GrammarProbe {
 fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language::WalkError> {
     use crate::domain::extras::types::Extra;
     use crate::domain::nodes::types::Node;
-    use crate::domain::syntax::service::kind_of;
+    use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
     use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
     use crate::outbound::syntax::fixtures::contract::with_table;
     use crate::outbound::syntax::types::SyntaxSource;
@@ -403,6 +400,11 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
     };
     let walk = crate::bind_walk(QuietKit, crate::LabelsService::new(QuietKit), grammar);
     let names = walk.vocabulary();
+    assert_eq!(names.kinds.0.len(), kinds().count());
+    for kind in kinds() {
+        let code = usize::from(u16::from(kind_bits(kind)));
+        assert_eq!(names.kinds.0.get(code), Some(&kind_name(kind)));
+    }
     assert_eq!(
         names.fields.0,
         ["checked", "selected-value", "children", "none"].map(ryo_language::NameText::from),

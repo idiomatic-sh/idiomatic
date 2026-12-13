@@ -11,12 +11,13 @@ use crate::domain::relations::collections::relations::{
 };
 use crate::domain::syntax::interface::{Vocabulary, WalkNames};
 use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
     RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
+use strum::{EnumCount as _, IntoEnumIterator as _};
 
 use ryo_language::require_fill_rows;
 
@@ -50,15 +51,26 @@ impl<I: ryo_language::Instruments, G: Vocabulary> WalkNames for TomlVocabularySe
         // point remains nested inside it for the independent kind-name replay.
         self.instruments.measure(
             concat!(module_path!(), stringify!(::vocabulary)).into(),
-            || WalkVocabulary {
-                kinds: self.grammar.names(),
-                fields: FieldNames(
-                    self.grammar
-                        .fields()
-                        .map(|field| self.grammar.field_name(field))
-                        .collect(),
-                ),
-                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            || {
+                // The enum defines membership. The selected writer defines numeric order.
+                let mut slots = [None; Field::COUNT];
+                for field in Field::iter() {
+                    let index = usize::from(u16::from(self.grammar.field_bits(field)));
+                    if let Some(slot) = slots.get_mut(index) {
+                        *slot = Some(self.grammar.field_name(field));
+                    }
+                }
+                let fields = FieldNames(slots.into_iter().flatten().collect());
+                assert_eq!(
+                    fields.0.len(),
+                    Field::COUNT,
+                    "field codes must be dense and unique"
+                );
+                WalkVocabulary {
+                    kinds: self.grammar.names(),
+                    fields,
+                    fixed: FixedNames(Vec::<NameText<'static>>::new()),
+                }
             },
         )
     }

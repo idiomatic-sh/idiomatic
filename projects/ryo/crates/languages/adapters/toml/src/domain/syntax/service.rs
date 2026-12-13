@@ -5,7 +5,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, ValueKind};
-use strum::IntoEnumIterator as _;
 
 // Kind codes and their ordered names are generated from the fixed TOML enums.
 // Writers and readers share this encoding across all provider selections.
@@ -105,10 +104,5 @@ impl<I: ryo_language::Instruments> Vocabulary for SyntaxService<I> {
     /// A role's name, in kebab case: text that leaves the engine.
     fn field_name(&self, field: Field) -> NameText<'static> {
         NameText::from(<&'static str>::from(field))
-    }
-
-    /// Every role, in the order of their numbers.
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
     }
 }

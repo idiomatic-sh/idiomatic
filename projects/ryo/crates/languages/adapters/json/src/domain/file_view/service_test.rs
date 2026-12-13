@@ -5,12 +5,11 @@ use super::service::FileViewService;
 use super::types::{DecodedString, Decodings, JsonSyntax};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
-};
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _, finished, writer};
 
 /// Input token source and decoded text pair.
 type Input = (&'static str, &'static str);
@@ -29,6 +28,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Writes a single string token into a `FileTree`, records its decoded text, and reads it back.
 fn subject((raw, decoded_text): Input) -> Value {
+    let grammar = crate::SyntaxService::new(crate::fixtures::contract::QuietKit);
     let view = FileViewService::new(
         ryo_language::CellsService,
         crate::fixtures::contract::QuietKit,
@@ -40,12 +40,12 @@ fn subject((raw, decoded_text): Input) -> Value {
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
         kind_bits(Kind::Node(Node::JsonText)),
-        FieldCode::from(0_u16),
+        grammar.field_bits(Field::None),
         Offset::from(0_u32),
     );
     sink.token(
         kind_bits(Kind::Token(Token::String)),
-        FieldCode::from(0_u16),
+        grammar.field_bits(Field::Value),
         Offset::from(0_u32),
         end,
     );

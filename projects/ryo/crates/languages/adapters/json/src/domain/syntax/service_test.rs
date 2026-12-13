@@ -1,10 +1,12 @@
 //! The `syntax` service's cases.
 
 use super::service::{kind_bits, kind_name, kind_of, kinds};
+use super::types::Field;
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::interface::Syntax as _;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -70,8 +72,7 @@ fn subject(question: Input) -> Value {
             .filter(|kind| matches!(kind, Kind::Extra(_)))
             .count()
             .to_string(),
-        Question::Roles => grammar
-            .fields()
+        Question::Roles => Field::iter()
             .map(|field| {
                 format!(
                     "{}:{}",

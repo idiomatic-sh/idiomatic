@@ -2,12 +2,14 @@
 
 use super::interface::{Syntax as _, Values as _, Vocabulary as _};
 use super::service::{SyntaxService, kind_bits, kind_name, kind_of, kinds};
+use super::types::Field;
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use std::borrow::Cow;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -95,8 +97,7 @@ fn subject(question: Input) -> Value {
                 .to_string(),
         ),
         Question::Roles => Cow::Owned(
-            grammar
-                .fields()
+            Field::iter()
                 .map(|field| {
                     format!(
                         "{}:{}",

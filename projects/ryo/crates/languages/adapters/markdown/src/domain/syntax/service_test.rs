@@ -1,9 +1,11 @@
 //! The `syntax` service's cases.
 
 use super::service::{kind_bits, kind_name, kind_of, kinds};
+use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::interface::Syntax as _;
 use std::borrow::Cow;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -48,8 +50,7 @@ fn subject(question: Input) -> Value {
             });
             format!("{round} {}", kinds().count())
         }
-        Question::Roles => grammar
-            .fields()
+        Question::Roles => Field::iter()
             .map(|field| {
                 format!(
                     "{}:{}",

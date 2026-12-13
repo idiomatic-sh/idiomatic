@@ -6,11 +6,12 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Decodings, JsonSyntax};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
+    ByteSlice, Count, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
     TreeWrite as _, finished, share, writer,
 };
 use std::borrow::Cow;
@@ -73,12 +74,8 @@ fn subject((token_kind, raw): Input) -> Value {
     let kit = crate::fixtures::contract::QuietKit;
     let view =
         crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
-    let values = WalkedValuesService::new(
-        view,
-        ryo_language::DecodedService,
-        kit,
-        crate::SyntaxService::new(kit),
-    );
+    let grammar = crate::SyntaxService::new(kit);
+    let values = WalkedValuesService::new(view, ryo_language::DecodedService, kit, grammar.clone());
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -86,12 +83,18 @@ fn subject((token_kind, raw): Input) -> Value {
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
         kind_bits(Kind::Node(Node::JsonText)),
-        FieldCode::from(0_u16),
+        grammar.field_bits(Field::None),
         Offset::from(0_u32),
     );
     sink.token(
         kind_bits(token_kind),
-        FieldCode::from(0_u16),
+        grammar.field_bits(
+            if grammar.is_value(token_kind) == crate::domain::syntax::types::Valueness::Value {
+                Field::Value
+            } else {
+                Field::None
+            },
+        ),
         Offset::from(0_u32),
         end,
     );

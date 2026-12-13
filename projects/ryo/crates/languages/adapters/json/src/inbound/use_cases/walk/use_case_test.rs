@@ -6,7 +6,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::JsonScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -224,14 +223,8 @@ where
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
                         == Some(&kind_name(kind))
             });
-            let grammar = crate::domain::syntax::service::SyntaxService::new(QuietKit);
-            let fields_ok = grammar.fields().all(|field| {
-                names
-                    .fields
-                    .0
-                    .get(usize::from(u16::from(grammar.field_bits(field))))
-                    == Some(&grammar.field_name(field))
-            });
+            let fields_ok =
+                names.fields.0 == ["none", "name", "value"].map(ryo_language::NameText::from);
             if kinds_ok && fields_ok {
                 "aligned"
             } else {

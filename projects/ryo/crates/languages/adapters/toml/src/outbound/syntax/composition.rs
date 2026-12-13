@@ -1,7 +1,5 @@
 //! TOML provider composition for the parser and its per-file tree writer.
 
-use super::adapters::toml_parser::walk::service::WalkService;
-use super::adapters::toml_parser::writer::service::TomlWriterService;
 use super::interface::SyntaxPort;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::syntax::interface::Syntax;
@@ -17,6 +15,9 @@ pub(crate) fn build_parser<I>(
 where
     I: Instruments,
 {
+    use super::adapters::toml_parser::walk::service::WalkService;
+    use super::adapters::toml_parser::writer::service::TomlWriterService;
+
     let walk = WalkService::new(instruments.clone(), recorder, grammar);
     let source = ryo_language::SourceTextService::owned(instruments.clone());
     let writer = TomlWriterService::new(instruments.clone(), source, walk);

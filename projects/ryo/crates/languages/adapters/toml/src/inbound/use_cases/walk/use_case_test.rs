@@ -390,6 +390,14 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         ["simple-key", "selected-value", "key", "none"].map(ryo_language::NameText::from)
     );
     assert_eq!(instance.vocabulary(), names);
+    assert_eq!(names.kinds.0.len(), kinds().count());
+    for kind in kinds() {
+        let code = usize::from(u16::from(kind_bits(kind)));
+        assert_eq!(
+            names.kinds.0.get(code),
+            Some(&crate::domain::syntax::service::kind_name(kind))
+        );
+    }
     assert_eq!(
         vocabulary.spells(kind_bits(Kind::Token(Token::Integer))),
         TextCarriage::Carries
