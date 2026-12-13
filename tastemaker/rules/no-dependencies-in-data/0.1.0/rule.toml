@@ -1,0 +1,343 @@
+description = "Operation inputs cannot carry collaborators or callbacks in data records."
+why = "Construct the owner with its collaborators. Inspect the records passed to operations, following written fields, enum payloads, aliases and transparent containers within a source root. Track generic positions that carry values, leaving markers and opaque containers alone. Resolve direct imports by leaf name. This syntax check does not expand macros or perform compiler name resolution."
+
+query = '''
+param dependencies: set<string>;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "" and not glob_any(file, "{**/*_test.rs,**/tests/**,**/fixtures/**,**/fixtures.rs,**/benches/**}");
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let live = antijoin(left=children, right=test-only, left-on=["id"], right-on=["id"]);
+let types = select l.parent as owner, l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let paths = select l.owner as owner, l.ty as ty, l.path as path, r.target as target from types as l join "reference" as r on l.path = r.occurrence;
+let segments = select l.ty as ty, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
+let arg-lists = select l.ty as ty, r.id as list from segments as l join children as r on l.segment = r.parent where r.kind = "generic-arg-list";
+let args = select l.ty as ty, r.id as arg, r.pos as pos from arg-lists as l join children as r on l.list = r.parent where glob_any(r.kind, "{type-arg,const-arg}");
+let generic-lists = select parent as owner, id as list from children where kind = "generic-param-list";
+let params = select l.owner as owner, r.id as param, r.pos as pos from generic-lists as l join children as r on l.list = r.parent where r.kind = "type-param";
+let names = select l.owner as owner, l.param as param, r.id as ident from params as l join children as r on l.param = r.parent where r.kind = "name";
+let words = select l.owner as owner, l.param as param, r.child as token from names as l join "syntax-child" as r on l.ident = r.parent;
+let generics = select l.owner as owner, l.param as subject, r.text as name from words as l join "syntax-tree" as r on l.token = r.id;
+let lists = select parent as impl, id as list from children where kind = "assoc-item-list";
+let methods = select l.impl as impl, r.id as id from lists as l join live as r on l.list = r.parent where r.kind = "fn";
+let parameters = select l.parent as id, r.id as slot, r.kind as kind from children as l join live as r on l.id = r.parent where l.kind = "param-list";
+let receivers = select id from parameters where kind = "self-param";
+let results = select l.parent as id, r.ty as ty, r.target as target from children as l join paths as r on l.id = r.owner where l.kind = "ret-type";
+let later = select l.arg as arg from args as l join args as r on l.ty = r.ty where l.pos > r.pos;
+let first = antijoin(left=args, right=later, left-on=["arg"], right-on=["arg"]);
+let wrapped = select l.id as id, r.arg as arg from results as l join first as r on l.ty = r.ty where matches(l.target, "(^|::)(Option|Result)\z");
+let successes = select l.id as id, r.target as target from wrapped as l join paths as r on l.arg = r.owner;
+let direct = select id, target from results;
+let returns = union(left=direct, right=successes);
+
+let fn-items = select id, file, span from nodes where kind = "fn";
+let nested-tests = axis(from=fn-items, relation="syntax-child", direction=ancestor, domain=test-only);
+let production = antijoin(left=fn-items, right=nested-tests, left-on=["id"], right-on=["id"]);
+let functions = antijoin(left=production, right=test-only, left-on=["id"], right-on=["id"]);
+let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
+let associated-results = select l.id as id, l.impl as impl, r.target as target from static as l join returns as r on l.id = r.id;
+let self-returns = select id from associated-results where target = "Self";
+let impls = select id from nodes where kind = "impl";
+let for-kw = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let inherent = antijoin(left=impls, right=for-kw, left-on=["id"], right-on=["id"]);
+let own-targets = select l.id as impl, r.target as target from inherent as l join paths as r on l.id = r.owner;
+let right-sides = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and r.kind = "path-type";
+let implemented-types = select l.impl as impl, r.target as target from right-sides as l join paths as r on l.ty = r.ty;
+let self-types = union(left=own-targets, right=implemented-types);
+let nominal-returns = select l.id as id from associated-results as l join self-types as r on l.impl = r.impl and l.target = r.target;
+let constructors = union(left=self-returns, right=nominal-returns);
+let operations = antijoin(left=functions, right=constructors, left-on=["id"], right-on=["id"]);
+let slots = select l.id as fn, r.slot as slot from operations as l join parameters as r on l.id = r.id where r.kind = "param";
+let local = select fn, fn as scope from slots;
+let inherited = select l.fn as fn, r.impl as scope from slots as l join methods as r on l.fn = r.id;
+let scopes = union(left=local, right=inherited);
+
+let clauses = select l.parent as owner, r.id as subject from children as l join children as r on l.id = r.parent where l.kind = "where-clause" and r.kind = "where-pred";
+let predicates = select l.owner as owner, l.subject as subject, r.target as name from clauses as l join paths as r on l.subject = r.owner;
+let inline = select owner, subject, name from generics;
+let subjects = union(left=inline, right=predicates);
+let bounds = select l.parent as subject, r.id as bound from children as l join children as r on l.id = r.parent where l.kind = "type-bound-list" and r.kind = "type-bound";
+let constraints = select l.subject as subject, r.ty as ty from bounds as l join paths as r on l.bound = r.owner;
+let bounded = select l.owner as owner, l.name as name, r.ty as ty from subjects as l join constraints as r on l.subject = r.subject;
+
+let raw = select l.ty as ty, l.target as target, r.file as file from paths as l join nodes as r on l.ty = r.id;
+let imported = select l.ty as ty, r.target as target, l.file as file from raw as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let local-paths = antijoin(left=raw, right=imported, left-on=["ty"], right-on=["ty"]);
+let resolved = union(left=local-paths, right=imported);
+let leaves = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
+let refs = replace(from=leaves, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let records = select id, file, kind from nodes where glob_any(kind, "{struct,enum,type-alias,union}");
+let in-tests = axis(from=records, relation="syntax-child", direction=ancestor, domain=test-only);
+let active = antijoin(left=records, right=in-tests, left-on=["id"], right-on=["id"]);
+let associated = select r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "type-alias";
+let standalone = antijoin(left=active, right=associated, left-on=["id"], right-on=["id"]);
+let declarations = antijoin(left=standalone, right=test-only, left-on=["id"], right-on=["id"]);
+let identifiers = select l.id as owner, l.file as file, r.id as ident from declarations as l join children as r on l.id = r.parent where r.kind = "name";
+let tokens = select l.owner as owner, l.file as file, r.child as token from identifiers as l join "syntax-child" as r on l.ident = r.parent;
+let labels = select l.owner as owner, l.file as file, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
+let catalog = replace(from=labels, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let holders = select l.ty as ty, r.owner as owner from refs as l join catalog as r on l.root = r.root and l.leaf = r.name;
+let variants = select l.parent as owner, r.id as part from children as l join live as r on l.id = r.parent where l.kind = "variant-list" and r.kind = "variant";
+let bodies = select id as owner, id as part from declarations;
+let parts = union(left=bodies, right=variants);
+let field-lists = select l.owner as owner, r.id as list from parts as l join children as r on l.part = r.parent where glob_any(r.kind, "{record-field-list,tuple-field-list}");
+let fields = select l.owner as owner, r.id as field from field-lists as l join live as r on l.list = r.parent where glob_any(r.kind, "{record-field,tuple-field}");
+let aliases = select id as owner, id as field from declarations where kind = "type-alias";
+let sources = union(left=fields, right=aliases);
+let type-nodes = select id from nodes where glob_any(kind, "{path-type,ref-type,paren-type,tuple-type,array-type,slice-type,ptr-type,for-type,impl-trait-type,dyn-trait-type,fn-ptr-type}");
+let type-children = select l.parent as parent, r.id as ty from children as l join type-nodes as r on l.id = r.id;
+let stored = select l.owner as owner, r.ty as ty from sources as l join type-children as r on l.field = r.parent;
+let inputs = select l.fn as fn, l.slot as slot, r.ty as ty from slots as l join type-children as r on l.slot = r.parent;
+
+let transparent = select ty from refs where glob_any(leaf, "{Option,Result,Box,Arc,Rc,Vec,VecDeque,BTreeMap,HashMap,BTreeSet,HashSet,Cell,RefCell,OnceCell,OnceLock,Mutex,RwLock,Pin,Cow,Weak}");
+let arguments = select l.ty as ty, l.arg as arg, r.ty as value from args as l join type-children as r on l.arg = r.parent;
+let containers = select l.ty as src, r.value as dst from transparent as l join arguments as r on l.ty = r.ty;
+let wrappers = select l.id as src, r.ty as dst from nodes as l join type-children as r on l.id = r.parent where glob_any(l.kind, "{ref-type,paren-type,tuple-type,array-type,slice-type,ptr-type,for-type}");
+let transparent-edges = union(left=wrappers, right=containers);
+let unwrap = closure(edges=transparent-edges, source="src", destination="dst");
+let inner-fields = select l.owner as owner, r.dst as ty from stored as l join unwrap as r on l.ty = r.src;
+let values = union(left=stored, right=inner-fields);
+let inner-inputs = select l.fn as fn, l.slot as slot, r.dst as ty from inputs as l join unwrap as r on l.ty = r.src;
+let exposed = union(left=inputs, right=inner-inputs);
+
+let preceding = select l.param as param, r.param as earlier from params as l join params as r on l.owner = r.owner where r.pos <= l.pos;
+let positions = group-count(from=preceding, keys=["param"], count="rank", distinct="earlier");
+let formal = select l.owner as owner, l.param as param, r.rank as rank from params as l join positions as r on l.param = r.param;
+let previous = select l.arg as arg, r.arg as earlier from args as l join args as r on l.ty = r.ty where r.pos <= l.pos;
+let ranks = group-count(from=previous, keys=["arg"], count="rank", distinct="earlier");
+let actual = select l.ty as ty, l.value as value, r.rank as rank from arguments as l join ranks as r on l.arg = r.arg;
+let sites = select l.ty as ty, l.owner as owner, r.value as value, r.rank as rank from holders as l join actual as r on l.ty = r.ty;
+let matched = select l.ty as ty, l.value as value, r.param as param from sites as l join formal as r on l.owner = r.owner and l.rank = r.rank;
+let direct-names = select l.owner as owner, r.target as name from values as l join paths as r on l.ty = r.ty;
+let carried = select r.subject as param from direct-names as l join generics as r on l.owner = r.owner and l.name = r.name;
+let inner-args = select l.ty as ty, r.dst as value, l.param as param from matched as l join unwrap as r on l.value = r.src;
+let passed = union(left=matched, right=inner-args);
+let forwarded = select l.owner as owner, r.param as param, r.value as value from values as l join passed as r on l.ty = r.ty;
+let forwarding = select l.owner as owner, l.param as param, r.target as name from forwarded as l join paths as r on l.value = r.ty;
+let delegation = select r.subject as src, l.param as dst from forwarding as l join generics as r on l.owner = r.owner and l.name = r.name;
+let chain = closure(edges=delegation, source="src", destination="dst");
+let indirect = select l.src as param from chain as l join carried as r on l.dst = r.param;
+let carrying = union(left=carried, right=indirect);
+let payloads = select l.ty as src, l.value as dst from matched as l join carrying as r on l.param = r.param;
+let storage = union(left=transparent-edges, right=payloads);
+let nested = closure(edges=storage, source="src", destination="dst");
+let field-content = select l.owner as owner, r.dst as ty from stored as l join nested as r on l.ty = r.src;
+let content = union(left=stored, right=field-content);
+let argument-content = select l.fn as fn, r.dst as ty from inputs as l join nested as r on l.ty = r.src;
+let scoped-args = select l.scope as owner, r.ty as ty from scopes as l join argument-content as r on l.fn = r.fn;
+let uses = union(left=content, right=scoped-args);
+let references = select l.owner as owner, l.ty as ty, r.target as name from uses as l join paths as r on l.ty = r.ty;
+let generic-edges = select l.ty as src, r.ty as dst from references as l join bounded as r on l.owner = r.owner and l.name = r.name;
+let object-edges = select l.id as src, r.ty as dst from nodes as l join constraints as r on l.id = r.subject where glob_any(l.kind, "{dyn-trait-type,impl-trait-type}");
+let members = select l.impl as owner, r.id as id from lists as l join live as r on l.list = r.parent where r.kind = "type-alias";
+let member-names = select l.owner as owner, l.id as id, r.name as name from members as l join "defines" as r on l.id = r.id;
+let member-bounds = select l.owner as owner, l.name as name, r.ty as ty from member-names as l join constraints as r on l.id = r.subject;
+let member-values = select l.owner as owner, l.name as name, r.ty as ty from member-names as l join type-children as r on l.id = r.parent;
+let member-types = union(left=member-bounds, right=member-values);
+let self-edges = select l.ty as src, r.ty as dst from references as l join member-types as r on l.owner = r.owner where l.name = concat("Self::",r.name);
+let traits = select id, file, name from "defines" where kind = "trait";
+let traits-by-root = replace(from=traits, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let trait-uses = select l.ty as ty, r.id as id from refs as l join traits-by-root as r on l.root = r.root and l.leaf = r.name;
+let carriers = select l.owner as owner, l.name as name, r.id as id from bounded as l join trait-uses as r on l.ty = r.ty;
+let projections = select l.owner as owner, l.name as prefix, r.name as member, r.ty as ty from carriers as l join member-types as r on l.id = r.owner;
+let projected-edges = select l.ty as src, r.ty as dst from references as l join projections as r on l.owner = r.owner where l.name = concat(r.prefix,"::",r.member);
+let associated-edges = union(left=self-edges, right=projected-edges);
+let bound-edges = union(left=generic-edges, right=object-edges);
+let contextual = union(left=bound-edges, right=associated-edges);
+let supertraits = select l.ty as src, r.ty as dst from trait-uses as l join constraints as r on l.id = r.subject;
+let constraints-edges = union(left=contextual, right=supertraits);
+let record-edges = select l.ty as src, r.ty as dst from holders as l join stored as r on l.owner = r.owner;
+let typed-edges = union(left=storage, right=constraints-edges);
+let graph = union(left=typed-edges, right=record-edges);
+let reach = closure(edges=graph, source="src", destination="dst");
+
+let roles = select ty from refs where glob_any(leaf, $dependencies) or glob_any(leaf, "{Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
+let callbacks = select id as ty from nodes where kind = "fn-ptr-type";
+let explicit = union(left=roles, right=callbacks);
+let owners = select impl from implemented-types where glob_any(target, "{*Service,*Adapter,*UseCase}");
+let implements = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
+let contracts = select l.ty as ty from implements as l join owners as r on l.impl = r.impl;
+let service-uses = select l.ty as ty from references as l join catalog as r on l.owner = r.owner where glob_any(r.name, "{*Service,*Adapter,*UseCase}");
+let stored-bounds = select r.dst as ty from service-uses as l join generic-edges as r on l.ty = r.src;
+let receiver-traits = select l.impl as id from methods as l join receivers as r on l.id = r.id;
+let behavior = select l.ty as ty from trait-uses as l join receiver-traits as r on l.id = r.id;
+let stored-contracts = select l.ty as ty from stored-bounds as l join behavior as r on l.ty = r.ty;
+let inferred = union(left=contracts, right=stored-contracts);
+let discovered = select l.leaf as leaf, l.root as root from refs as l join inferred as r on l.ty = r.ty where not glob_any(l.leaf, "{Clone,Debug,Default,Drop,Copy,PartialEq,Eq,Display,From,TryFrom}");
+let structural = select l.ty as ty from refs as l join discovered as r on l.root = r.root and l.leaf = r.leaf;
+let dependencies-in-code = union(left=explicit, right=structural);
+let contaminated = select l.src as ty from reach as l join dependencies-in-code as r on l.dst = r.ty;
+let requests = select l.slot as slot, l.ty as ty from exposed as l join holders as r on l.ty = r.ty;
+let violations = select l.slot as slot from requests as l join contaminated as r on l.ty = r.ty;
+let findings = select r.file as file, r.span as span from violations as l join nodes as r on l.slot = r.id;
+emit findings subject "file" key("span");
+'''
+
+[params.dependencies]
+type = "set<string>"
+description = "Type and trait leaf names or glob patterns identifying configured dependencies."
+
+[diagnostic]
+primary = "span"
+message = "an operation input carries a collaborator or callback"
+help = "Pass only the data for this call. Inject the collaborator when constructing the operation's owner."
+
+[given]
+include = ["**/*.rs"]
+params = { dependencies = ["*OutboundPort", "*ServicePort", "*Item", "*UseCase", "*Service", "*Adapter", "*Factory", "*Settings", "*Writer", "*Reader", "Instruments"] }
+
+[[scenarios]]
+id = "ordinary-inputs"
+scenario = "A phantom type, opaque buffer, associated data projection and constructor wiring carry no per-call behavior."
+given.files.'src/lib.rs' = '''
+struct Frame<I: Instruments> { data: Vec<u8>, marker: PhantomData<I>, opaque: Buffer<I>, stats: I::Stats }
+struct Parts { channel: RadioAdapter }
+impl Worker {
+    fn assemble(parts: Parts) -> Result<Self, Error> { todo!() }
+    fn run<I: Instruments>(&self, rows: Frame<I>, other: &mut Buffer<I>) {}
+}
+#[cfg(test)]
+fn fixture(input: Parts) {}
+'''
+
+[[scenarios]]
+id = "nested"
+scenario = "Imports, nested aliases, tuples, enum payloads and containers cannot hide dependencies."
+given.files.'src/types.rs' = '''
+use crate::library::QuartzOutboundPort as Surface;
+type Pinpoint = Arc<dyn Surface>;
+enum Entry { Idle, Busy { data: Vec<(u64, Pinpoint)> } }
+struct Bundle(Option<Box<Entry>>);
+type Message = Bundle;
+'''
+given.files.'src/interface.rs' = '''
+trait Load {
+    fn read(&self, arg: &[crate::types::Message]);
+}
+'''
+then.findings = [{ path = "src/interface.rs", line = 2 }]
+
+[[scenarios]]
+id = "callbacks"
+scenario = "Stored pointers and callable bounds supply behavior, including through aliases."
+given.files.'src/lib.rs' = '''
+type Hook = fn(&str) -> bool;
+struct Event(Hook);
+struct Task<F: FnOnce()>(F);
+struct Run(Box<dyn FnMut(u8)>);
+fn a(x: Event) {}
+fn b<F>(x: Task<F>) {}
+fn c(x: Run) {}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "generics"
+scenario = "Bounds on records, methods and implementations apply to stored positions, ignoring lifetimes and markers."
+given.files.'src/lib.rs' = '''
+struct Record<'a, X, Y>(&'a X, PhantomData<Y>);
+type Parcel<'a, T> = Record<'a, T, u8>;
+struct State<C> where C: FluxServicePort { edge: Option<Arc<C>> }
+impl<T: LeafItem> Handler<T> {
+    fn one(&self, x: Parcel<'_, T>) {}
+    fn two(&self, x: Record<'_, u8, T>) {}
+    fn three<C>(&self, x: State<C>) {}
+    fn four<X>(&self, x: Record<'_, X, T>) where X: FrameFactory {}
+}
+fn plain<T>(x: Parcel<'_, T>) {}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "discovery"
+scenario = "A service implementation identifies its contract even with unfamiliar names."
+given.files.'src/lib.rs' = '''
+impl Aurora for OrbitService {}
+struct Input<X: Aurora>(X);
+fn run<X>(x: Input<X>) {}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "projected"
+scenario = "Constrained associated types carry dependencies. Other projections of the same trait can carry data."
+given.files.'src/lib.rs' = '''
+trait World { type Out: StreamWriter; type Key; }
+struct Row<E: World>(E::Key);
+struct Reply<E: World>(E::Out);
+struct Envelope<T>(T);
+trait Render {
+    type Channel: PacketReader;
+    fn first(&self, x: Envelope<Self::Channel>);
+    fn second<E: World>(&self, x: Reply<E>);
+    fn third<E: World>(&self, x: Row<E>);
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 7 },
+  { path = "src/lib.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "scoped"
+scenario = "A trait used to constrain a stored collaborator has a structural role. Identically named types in another crate stay independent."
+given.files.'first/src/types.rs' = '''
+trait Chime { fn ring(&self); }
+struct BellService<T: Chime>(T);
+struct Row<T: Chime> { data: T }
+fn process<T>(x: Row<T>) {}
+'''
+given.files.'second/src/types.rs' = '''
+struct Row<T: Chime> { data: T }
+fn process<T>(x: Row<T>) {}
+'''
+then.findings = [{ path = "first/src/types.rs", line = 4 }]
+
+[[scenarios]]
+id = "composition"
+scenario = "A custom dependency vocabulary applies inside request aliases without imposing other clients' vocabulary."
+given.params = { dependencies = ["*Clock"] }
+given.files.'src/lib.rs' = '''
+struct One { at: LocalClock }
+struct Two { note: TempSettings }
+fn read(x: One) {}
+fn write(x: Two) {}
+'''
+then.findings = [{ path = "src/lib.rs", line = 3 }]
+
+[[scenarios]]
+id = "visibility"
+scenario = "A foreign buffer with private instrumentation is opaque, while local records storing the same generic supply it to the operation."
+given.files.'buffers/src/types.rs' = '''
+pub struct Storage<I> { recorder: I, bytes: Vec<u8> }
+'''
+given.files.'core/src/types.rs' = '''
+use buffers::Storage;
+struct Packet<I> { buffer: Storage<I> }
+struct Extra<I>(Option<Arc<I>>);
+struct Extended<I> { inner: Extra<I> }
+trait Route<I: Instruments> {
+    fn process(&self, data: Packet<I>);
+    fn overreach(&self, data: Extended<I>);
+}
+'''
+then.findings = [{ path = "core/src/types.rs", line = 7 }]
+
+[[scenarios]]
+id = "supertrait"
+scenario = "A local subtrait or a renamed trait can still expose an external role."
+given.files.'src/lib.rs' = '''
+use library::SignalOutboundPort as Interface;
+trait Source: Interface {}
+trait SourceExt: Source {}
+struct Config<T>(T) where T: SourceExt;
+fn read<T>(x: Config<T>) {}
+'''
+then.findings = [{ path = "src/lib.rs", line = 5 }]
