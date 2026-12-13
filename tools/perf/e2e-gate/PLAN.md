@@ -355,3 +355,15 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Local verification | Full TM at `61166d3b6` removed five findings from #797 with no additions, leaving 4,863. The production change passed 2,480 workspace library tests, 62 contracts, 14 workflow scenarios, query and SDK point tests, seven command-line tests, and all three CLI install and packaging checks. The final revision passed formatting, strict workspace Clippy, 52 CLI library tests and Claude Opus review. |
 | Lifecycle | A one-worker CLI query returns exactly the two included Rust files and records one open, one dictionary setup and two walks. The engine contract separately verifies the same counts before and after scanning. The existing fresh-reader-per-file replay keeps its captured operation counts and is now explicitly named. All 440 engine, SDK, language and query replay captures passed with wrong-answer controls. |
 | Outstanding | Remote checks start on publication. Record remote results separately from the worker integration branch. Architecture cleanup remains a prerequisite to profiling. |
+
+### Selected operator and scalar bindings · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Parent | [#798](https://github.com/idiomatic-sh/idiomatic/pull/798) at `8c7081dbf`. |
+| Ownership | The CLI and SDK select the operator catalog and scalar items. Kernel construction borrows the catalog and inherits the comparison binder's selection. The stop policy receives a clone of the same selection. These are closed vocabularies. A replacement can select or delegate registered operations. |
+| Contracts | Substitution tests check graph shapes, accepted and rejected recipes, stop decisions, row results, glob alternatives and measurement identity. A regex and a glob using the same symbol retain separate cached results. |
+| Local scan | At `8b39a7436`, the full workspace scan cleared 67 service contract findings and two construction findings against the parent. No findings were added. This branch still has 4,794 findings. The broader integration has a separate count. |
+| Local verification | Formatting, workspace Clippy with warnings denied, 2,483 workspace library tests, seven operator allocation tests, 17 operator contracts and 23 operator doctests passed. The audit verified 1,773 replay captures and wrong-answer controls. All three CLI smoke tests passed on the same production code at `b8b0d2a87`. |
+| Review | Claude Opus reviewed the cumulative change and follow-ups. The final review passed after the binder test proved that glob lists use the selected callback. |
+| Outstanding | Check the PR head on GitHub before claiming remote success. Full architecture cleanup still precedes profiling and timing comparisons. |
