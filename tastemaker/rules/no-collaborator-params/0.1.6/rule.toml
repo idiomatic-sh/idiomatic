@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait through a direct or wrapped parameter, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves via crate or a sibling module to a local data struct, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow associated implementation aliases, transitive public fields on returned bundles, inherited trait returns and callback inputs declared inline or through generic bounds. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves via crate or a sibling module to a local data struct, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -537,7 +537,17 @@ let helper-arg-ranks = group-count(from=helper-type-predecessors, keys=["ptype"]
 let helper-all-sites = select l."ptype" as "ptype", r."parent" as "list" from slot-parents as l join "syntax-child" as r on l."arg" = r."child";
 let helper-arg-segs = select l."ptype" as "ptype", r."parent" as "seg" from helper-all-sites as l join "syntax-child" as r on l."list" = r."child";
 let helper-arg-types = select l."ptype" as "ptype", r."ptype" as "holder" from helper-arg-segs as l join ptype-segs as r on l."seg" = r."seg";
-let supertrait-paths = select l."impl_id" as "owner", r."ptype" as "ptype" from owner-children as l join blist-ptypes as r on l."child" = r."blist";
+let impl-wc = select l."impl_id" as "impl_id", r."id" as "wc" from owner-children as l join where-clauses as r on l."child" = r."id";
+let impl-wp-edges = select l."impl_id" as "impl_id", r."child" as "child" from impl-wc as l join "syntax-child" as r on l."wc" = r."parent";
+let impl-wps = select l."impl_id" as "impl_id", r."id" as "wp" from impl-wp-edges as l join where-preds as r on l."child" = r."id";
+let impl-wp-children = select l."impl_id" as "impl_id", l."wp" as "wp", r."child" as "child" from impl-wps as l join "syntax-child" as r on l."wp" = r."parent";
+let impl-wp-ptypes = select l."impl_id" as "impl_id", l."wp" as "wp", r."leaf_name" as "param_name" from impl-wp-children as l join ptype-leaf as r on l."child" = r."ptype";
+let impl-wp-blists = select l."impl_id" as "impl_id", l."wp" as "wp", r."id" as "blist" from impl-wp-children as l join bound-lists as r on l."child" = r."id";
+let self-constraints = select * from impl-wp-ptypes where param_name = "Self";
+let self-lists = select l."impl_id" as "owner", r."blist" as "blist" from self-constraints as l join impl-wp-blists as r on l."wp" = r."wp";
+let where-supers = select l."owner" as "owner", r."ptype" as "ptype" from self-lists as l join blist-ptypes as r on l."blist" = r."blist";
+let direct-supers = select l."impl_id" as "owner", r."ptype" as "ptype" from owner-children as l join blist-ptypes as r on l."child" = r."blist";
+let supertrait-paths = union(left=direct-supers, right=where-supers);
 let supertrait-types = select l."ptype" as "ptype", l."ptype" as "holder" from supertrait-paths as l;
 let referenced-holders = union(left=helper-arg-types, right=supertrait-types);
 let holder-paths = select l."ptype" as "ptype", l."holder" as "holder", r."leaf_name" as "sname", r."target" as "target" from referenced-holders as l join ptype-leaf as r on l."holder" = r."ptype";
@@ -609,49 +619,50 @@ let field-struct-slots = select l."ptype" as "ptype", l."tp" as "tp" from helper
 let public-delegations = select l."tp" as "from", r."tp" as "to" from public-uses as l join field-struct-slots as r on l."ptype" = r."ptype";
 let immediate-fields = antijoin(left=public-uses, right=field-struct-slots, left-on=["ptype"], right-on=["ptype"]);
 let direct-public = project(from=immediate-fields, columns=["tp"]);
-let public-reach = closure(edges=public-delegations, source="from", destination="to");
-let indirect-public = select l."from" as "tp" from public-reach as l join direct-public as r on l."to" = r."tp";
-let public-slots = union(left=direct-public, right=indirect-public);
-let public-args = select l."ptype" as "ptype", l."sid" as "sid" from helper-matches as l join public-slots as r on l."tp" = r."tp";
-let opaque-storage = antijoin(left=external-storage, right=public-args, left-on=["ptype","sid"], right-on=["ptype","sid"]);
-let helper-exposed = antijoin(left=helper-stored, right=opaque-storage, left-on=["ptype", "sid"], right-on=["ptype", "sid"]);
-let nominal-args = select l."ptype" as "ptype", l."arg" as "id", r."sid" as "sid" from nominal-parents as l join helper-matches as r on l."ptype" = r."ptype";
-let nominal-fields = select l."ptype" as "ptype", l."id" as "id", l."sid" as "sid" from nominal-args as l join prod-structs as r on l."sid" = r."sid";
-let private-args = antijoin(left=nominal-fields, right=public-args, left-on=["ptype","sid"], right-on=["ptype","sid"]);
-let private-arg-types = axis(from=private-args, relation="syntax-child", direction=descendant, domain=path-types);
-let private-nodes = select l."related" as "node" from private-arg-types as l;
-let hidden-nodes = union(left=private-nodes, right=phantom-nodes);
-let visible-accessor-types = antijoin(left=accessor-types, right=hidden-nodes, left-on=["related"], right-on=["node"]);
 let assoc-owners = select l."ptype" as "ptype", r."id" as "owner" from helper-holders as l join accessor-trait-packages as r on l."sname" = r."trait_name" and l."package" = r."package";
 let assoc-keys = select l."ptype" as "ptype", l."owner" as "owner", r."name" as "name" from assoc-owners as l join assoc-names as r on l."ptype" = r."ptype";
 let parent-edges = select l."owner" as "from", r."owner" as "to" from supertrait-paths as l join assoc-owners as r on l."ptype" = r."ptype";
 let inherited-owners = closure(edges=parent-edges, source="from", destination="to");
 let alias-owners = select l."impl_id" as "owner", r."sid" as "sid", r."sname" as "name" from impl-fn-edges as l join storage-declarations as r on l."fn" = r."sid";
-let known-associated = select l."ptype" as "ptype", r."sid" as "sid" from assoc-keys as l join alias-owners as r on l."owner" = r."owner" and l."name" = r."name";
+let inherited-aliases = select l."from" as "owner", r."sid" as "sid", r."name" as "name" from inherited-owners as l join alias-owners as r on l."to" = r."owner";
+let available-aliases = union(left=alias-owners, right=inherited-aliases);
+let known-associated = select l."ptype" as "ptype", r."sid" as "slot" from assoc-keys as l join available-aliases as r on l."owner" = r."owner" and l."name" = r."name";
+let target-slots = select l."owner" as "owner", l."name" as "name", r."tp" as "slot" from impl-target-names as l join helper-matches as r on l."ptype" = r."ptype" and l."sid" = r."sid";
+let trait-param-names = select l."impl_id" as "owner", l."param_name" as "name", l."tp" as "slot" from impl-tp-names as l join accessor-traits as r on l."impl_id" = r."id";
+let parameter-slots = union(left=target-slots, right=trait-param-names);
+let alias-types = select l."owner" as "owner", l."sid" as "slot", r."ty" as "ty" from alias-owners as l join extra-all as r on l."sid" = r."sid";
+let alias-values = antijoin(left=alias-types, right=phantom-nodes, left-on=["ty"], right-on=["node"]);
+let alias-names = select l."owner" as "owner", l."slot" as "slot", r."target" as "name" from alias-values as l join ptype-refs as r on l."ty" = r."ptype";
+let alias-edges = select r."slot" as "from", l."slot" as "to" from alias-names as l join parameter-slots as r on l."owner" = r."owner" and l."name" = r."name";
+let visible-accessor-types = antijoin(left=accessor-types, right=phantom-nodes, left-on=["related"], right-on=["node"]);
 let returned-types = select l."owner" as "owner", r."related" as "ty" from owner-rets as l join visible-accessor-types as r on l."ret" = r."id";
-let owner-ret-types = antijoin(left=returned-types, right=known-associated, left-on=["ty"], right-on=["ptype"]);
-let forwarded-types = select l."owner" as "owner", l."ty" as "ty", r."sid" as "slot" from returned-types as l join known-associated as r on l."ty" = r."ptype";
-let forwarded-names = select l."owner" as "owner", l."slot" as "slot", r."leaf_name" as "name" from forwarded-types as l join ptype-leaf as r on l."ty" = r."ptype";
-let forwarded-edges = select r."sid" as "from", l."slot" as "to" from forwarded-names as l join alias-owners as r on l."owner" = r."owner" and l."name" = r."name";
-let forwarding = closure(edges=forwarded-edges, source="from", destination="to");
-let raw-return-names = select l."owner" as "owner", r."leaf_name" as "returned" from owner-ret-types as l join ptype-leaf as r on l."ty" = r."ptype";
-let raw-return-slots = select r."sid" as "id" from raw-return-names as l join alias-owners as r on l."owner" = r."owner" and l."returned" = r."name";
-let forwarded-slots = select l."from" as "id" from forwarding as l join raw-return-slots as r on l."to" = r."id";
-let forwarded-returns = select r."owner" as "owner", r."name" as "returned" from forwarded-slots as l join alias-owners as r on l."id" = r."sid";
-let direct-ret-names = union(left=raw-return-names, right=forwarded-returns);
-let projected-returns = select l."owner" as "owner", r."leaf_name" as "name" from owner-ret-types as l join ptype-leaf as r on l."ty" = r."ptype" where starts_with(r."target", "Self::");
-let selected-aliases = select l."owner" as "owner", r."sid" as "sid" from projected-returns as l join alias-owners as r on l."owner" = r."owner" and l."name" = r."name";
-let alias-candidates = select l."owner" as "owner", r."ty" as "ty" from selected-aliases as l join extra-all as r on l."sid" = r."sid";
-let alias-slots = antijoin(left=alias-candidates, right=phantom-nodes, left-on=["ty"], right-on=["node"]);
-let alias-returns = select l."owner" as "owner", r."leaf_name" as "returned" from alias-slots as l join ptype-leaf as r on l."ty" = r."ptype";
-let accessor-returns = union(left=direct-ret-names, right=alias-returns);
-let accessor-args = select l."sid" as "sid", l."ptype" as "ptype" from impl-target-names as l join accessor-returns as r on l."owner" = r."owner" and l."name" = r."returned";
-let inherited-returns = select l."from" as "owner", r."returned" as "returned" from inherited-owners as l join accessor-returns as r on l."to" = r."owner";
-let available-returns = union(left=accessor-returns, right=inherited-returns);
+let returned-paths = select l."owner" as "owner", l."ty" as "ty", r."target" as "target", r."leaf_name" as "name" from returned-types as l join ptype-leaf as r on l."ty" = r."ptype";
+let returned-self = select * from returned-paths where starts_with(target, "Self::");
+let returned-aliases = select l."ty" as "ty", r."sid" as "slot" from returned-self as l join available-aliases as r on l."owner" = r."owner" and l."name" = r."name";
+let returned-params = select l."ty" as "ty", r."slot" as "slot" from returned-paths as l join parameter-slots as r on l."owner" = r."owner" and l."target" = r."name";
+let return-slots = union(left=returned-aliases, right=returned-params);
+let nominal-fields = select l."arg" as "id", r."tp" as "slot" from nominal-parents as l join field-struct-slots as r on l."ptype" = r."ptype";
+let nominal-content = axis(from=nominal-fields, relation="syntax-child", direction=descendant, domain=path-types);
+let returned-arguments = select r."related" as "ptype", l."slot" as "slot" from nominal-fields as l join nominal-content as r on l."id" = r."id";
+let forwarded-arguments = union(left=known-associated, right=returned-arguments);
+let direct-returns = antijoin(left=return-slots, right=forwarded-arguments, left-on=["ty"], right-on=["ptype"]);
+let return-edges = select l."slot" as "from", r."slot" as "to" from return-slots as l join forwarded-arguments as r on l."ty" = r."ptype";
+let field-links = union(left=public-delegations, right=alias-edges);
+let exposure-edges = union(left=field-links, right=return-edges);
+let exposure-reach = closure(edges=exposure-edges, source="from", destination="to");
+let direct-accessors = select l."slot" as "tp" from direct-returns as l;
+let direct-exposure = union(left=direct-public, right=direct-accessors);
+let indirect-exposure = select l."from" as "tp" from exposure-reach as l join direct-exposure as r on l."to" = r."tp";
+let exposed-slots = union(left=direct-exposure, right=indirect-exposure);
+let public-args = select l."ptype" as "ptype", l."sid" as "sid" from helper-matches as l join exposed-slots as r on l."tp" = r."tp";
+let opaque-storage = antijoin(left=external-storage, right=public-args, left-on=["ptype","sid"], right-on=["ptype","sid"]);
+let helper-exposed = antijoin(left=helper-stored, right=opaque-storage, left-on=["ptype", "sid"], right-on=["ptype", "sid"]);
+let exposed-aliases = select l."owner" as "owner", l."name" as "returned" from available-aliases as l join exposed-slots as r on l."sid" = r."tp";
+let exposed-parameters = select l."owner" as "owner", l."name" as "returned" from trait-param-names as l join exposed-slots as r on l."slot" = r."tp";
+let available-returns = union(left=exposed-aliases, right=exposed-parameters);
 let exposed-assoc = select l."ptype" as "ptype" from assoc-keys as l join available-returns as r on l."owner" = r."owner" and l."name" = r."returned";
 let opaque-assoc = antijoin(left=assoc-keys, right=exposed-assoc, left-on=["ptype"], right-on=["ptype"]);
 let helper-associated = project(from=opaque-assoc, columns=["ptype"]);
-let exposed-slots = select l."tp" as "tp" from helper-matches as l join accessor-args as r on l."ptype" = r."ptype" and l."sid" = r."sid";
 let opaque-matches = antijoin(left=helper-matches, right=exposed-slots, left-on=["tp"], right-on=["tp"]);
 let helper-data = antijoin(left=opaque-matches, right=helper-exposed, left-on=["ptype"], right-on=["ptype"]);
 let helper-data-args = project(from=helper-data, columns=["ptype"]);
@@ -704,12 +715,6 @@ let impl-tp-blists = select l."impl_id" as "impl_id", l."tp" as "tp", r."id" as 
 let impl-tp-traits = select l."impl_id" as "impl_id", l."tp" as "tp", r."trait_name" as "trait_name" from impl-tp-blists as l join blist-traits as r on l."blist" = r."blist";
 let impl-tp-collab = select l."impl_id" as "impl_id", l."tp" as "tp", l."trait_name" as "trait_name" from impl-tp-traits as l join collaborators as r on l."trait_name" = r."trait_name";
 let inline-collab-params = select l."impl_id" as "impl_id", l."param_name" as "param_name", r."trait_name" as "trait_name" from impl-tp-names as l join impl-tp-collab as r on l."impl_id" = r."impl_id" and l."tp" = r."tp";
-let impl-wc = select l."impl_id" as "impl_id", r."id" as "wc" from owner-children as l join where-clauses as r on l."child" = r."id";
-let impl-wp-edges = select l."impl_id" as "impl_id", r."child" as "child" from impl-wc as l join "syntax-child" as r on l."wc" = r."parent";
-let impl-wps = select l."impl_id" as "impl_id", r."id" as "wp" from impl-wp-edges as l join where-preds as r on l."child" = r."id";
-let impl-wp-children = select l."impl_id" as "impl_id", l."wp" as "wp", r."child" as "child" from impl-wps as l join "syntax-child" as r on l."wp" = r."parent";
-let impl-wp-ptypes = select l."impl_id" as "impl_id", l."wp" as "wp", r."leaf_name" as "param_name" from impl-wp-children as l join ptype-leaf as r on l."child" = r."ptype";
-let impl-wp-blists = select l."impl_id" as "impl_id", l."wp" as "wp", r."id" as "blist" from impl-wp-children as l join bound-lists as r on l."child" = r."id";
 let impl-wp-traits = select l."impl_id" as "impl_id", l."wp" as "wp", r."trait_name" as "trait_name" from impl-wp-blists as l join blist-traits as r on l."blist" = r."blist";
 let impl-wp-collab = select l."impl_id" as "impl_id", l."wp" as "wp", l."trait_name" as "trait_name" from impl-wp-traits as l join collaborators as r on l."trait_name" = r."trait_name";
 let where-collab-params = select l."impl_id" as "impl_id", l."param_name" as "param_name", r."trait_name" as "trait_name" from impl-wp-ptypes as l join impl-wp-collab as r on l."impl_id" = r."impl_id" and l."wp" = r."wp";
@@ -2141,10 +2146,17 @@ edition = "2024"
 '''
 given.files.'worker/src/types.rs' = '''
 pub struct Scratch<I, D> { pub(crate) meter: I, pub(crate) other: D }
+pub struct Forward<I>(I);
 pub struct Guarded<I>(pub(crate) std::sync::Mutex<I>);
 '''
 given.files.'worker/src/service.rs' = '''
 use crate::types::Scratch;
+trait Read { type Meter; fn meter(&self) -> &Self::Meter; }
+trait Open { type Meter; fn open(&self) -> Box<dyn Read<Meter = Self::Meter>>; }
+impl<I> Open for crate::types::Forward<I> {
+    type Meter = I;
+    fn open(&self) -> Box<dyn Read<Meter = Self::Meter>> { unimplemented!() }
+}
 pub trait Input { type Meter; type Other; fn meter(&self) -> &Self::Meter; }
 impl<X, Y> Input for Scratch<X, Y> {
     type Meter = X;
@@ -2172,15 +2184,17 @@ use worker::types::Scratch;
 fn access<I: Instruments>(_: &Scratch<I, u8>) {}
 fn data<I: Instruments>(_: &Scratch<u8, I>) {}
 fn wrapped<I: Instruments>(_: &worker::types::Guarded<I>) {}
+fn forwarded<I: Instruments>(_: &worker::types::Forward<I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 3 },
   { path = 'reader/src/service.rs', line = 5 },
+  { path = 'reader/src/service.rs', line = 6 },
 ]
 
 [[scenarios]]
 id = 'nominal-accessor-result'
-scenario = 'Only the public field that exports the selected type argument exposes it. Private payloads and unrelated public fields remain data.'
+scenario = 'Public fields can lead to another public field or an inner accessor across multiple holders. Private fields and unrelated public fields leave the selected slot opaque.'
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["worker", "reader"]
@@ -2197,6 +2211,15 @@ version = "0.1.0"
 edition = "2024"
 '''
 given.files.'worker/src/types.rs' = '''
+pub struct Worker<I>(I);
+impl<I> Worker<I> { pub fn inner(&self) -> &I { &self.0 } }
+pub struct Bridge<I>(pub Worker<I>);
+pub struct Outer<I>(pub Bridge<I>);
+pub struct Plain<I>(pub I);
+pub struct Mid<I>(pub Plain<I>);
+pub struct Top<I>(pub Mid<I>);
+pub struct Hidden<I>(pub(crate) Bridge<I>);
+pub trait Source { type Meter; fn open(&self) -> Outer<Self::Meter>; }
 pub struct Scratch<I, D> { bundle: Bundle<I, D> }
 pub struct Bundle<I, D> { pub meter: I, data: D }
 impl<X, Y> Scratch<X, Y> {
@@ -2219,10 +2242,19 @@ fn parts<I: Instruments>(_: &Scratch<I, u8>) {}
 fn private<I: Instruments>(_: &Scratch<u8, I>) {}
 fn payload<I: Instruments>(_: &Bundle<u8, I>) {}
 fn exposed<I: Instruments>(_: &Bundle<I, u8>) {}
+fn inner<I: Instruments>(_: &worker::types::Bridge<I>) {}
+fn outer<I: Instruments>(_: &worker::types::Outer<I>) {}
+fn transitive<I: Instruments>(_: &worker::types::Top<I>) {}
+fn hidden<I: Instruments>(_: &worker::types::Hidden<I>) {}
+fn returned<I: Instruments>(_: &impl worker::types::Source<Meter = I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 3 },
   { path = 'reader/src/service.rs', line = 6 },
+  { path = 'reader/src/service.rs', line = 7 },
+  { path = 'reader/src/service.rs', line = 8 },
+  { path = 'reader/src/service.rs', line = 9 },
+  { path = 'reader/src/service.rs', line = 11 },
 ]
 
 [[scenarios]]
@@ -2478,7 +2510,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'worker-type-reexport'
-scenario = 'A public library reexport names the underlying worker in its dependency. Private imports and unresolved paths cannot establish the same exemption.'
+scenario = 'A public library reexport or renamed reexport names the underlying worker in its dependency. Private and restricted imports cannot establish that exemption.'
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["impls","facade","reader"]
@@ -2508,6 +2540,8 @@ impls = { path = "../impls" }
 given.files.'facade/src/lib.rs' = '''
 pub use impls::types::Dictionary;
 use impls::types::Hidden;
+pub use impls::types::Dictionary as Words;
+pub(crate) use impls::types::Hidden as Restricted;
 '''
 given.files.'reader/Cargo.toml' = '''
 [package]
@@ -2524,15 +2558,18 @@ struct Work<'a, I> { words: &'a Dictionary<I> }
 fn words<I: Instruments>(_: &Work<'_, I>) {}
 fn hidden<I: Instruments>(_: &facade::Hidden<I>) {}
 fn unknown<I: Instruments>(_: &other::Dictionary<I>) {}
+fn aliased<I: Instruments>(_: &facade::Words<I>) {}
+fn restricted<I: Instruments>(_: &facade::Restricted<I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 5 },
   { path = 'reader/src/service.rs', line = 6 },
+  { path = 'reader/src/service.rs', line = 8 },
 ]
 
 [[scenarios]]
 id = 'returned-associated-payload'
-scenario = 'Returning a known reader with a constrained associated type does not hand out that type. An accessor on the returned reader makes it reachable.'
+scenario = 'A reader exposes the selected associated type through inherited accessors. A projection on another type parameter does not refer to the slot on Self.'
 given.files.'src/work/service.rs' = '''
 use crate::instruments::interface::Instruments;
 struct Worker<I>(I);
@@ -2543,9 +2580,15 @@ trait Work { type Meter; fn open(&self) -> Box<dyn Reader<Meter = Self::Meter>>;
 trait Expose { type Meter; fn open(&self) -> Box<dyn Raw<Meter = Self::Meter>>; }
 fn data<I: Instruments>(_: &impl Work<Meter = I>) {}
 fn access<I: Instruments>(_: &impl Expose<Meter = I>) {}
+trait Sub: Raw {}
+trait Nested { type Meter; fn open(&self) -> Box<dyn Sub<Meter = Self::Meter>>; }
+trait Other<E: Raw> { type Meter; fn open(&self) -> Box<dyn Raw<Meter = E::Meter>>; }
+fn nested<I: Instruments>(_: &impl Nested<Meter = I>) {}
+fn different<I: Instruments, E: Raw>(_: &impl Other<E, Meter = I>) {}
 '''
 then.findings = [
   { path = 'src/work/service.rs', line = 9 },
+  { path = 'src/work/service.rs', line = 13 },
 ]
 
 [[scenarios]]
@@ -2563,9 +2606,12 @@ fn apply<I: Instruments>(_: &impl Input<I>) {}
 fn supply<I: Instruments, T: Supply<I>>(_: &T) {}
 fn callback<I: Instruments>(_: &impl Call<I>) {}
 fn indirect<I: Instruments>(_: &impl Sub<I>) {}
+trait Bounded<T> where Self: Supply<T> { fn input(&self, data: Data<T>); }
+fn bounded<I: Instruments>(_: &impl Bounded<I>) {}
 '''
 then.findings = [
   { path = 'src/work/service.rs', line = 9 },
   { path = 'src/work/service.rs', line = 10 },
   { path = 'src/work/service.rs', line = 11 },
+  { path = 'src/work/service.rs', line = 13 },
 ]
