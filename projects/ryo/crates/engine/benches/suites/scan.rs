@@ -1,8 +1,8 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::ScanService`].
 
 use crate::corpus::{
-    Branch, FixtureFile, PublishedRows, check_all, check_ops, decode_capture, expected_rows,
-    synthetic_file,
+    Branch, FixtureFile, ProjectionAnswers, PublishedRows, check_all, check_ops, decode_capture,
+    expected_rows, synthetic_file,
 };
 use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
@@ -421,10 +421,10 @@ where
             let published =
                 u64::try_from(rows[0].len()).map_err(|err| ReplayError::new(err.to_string()))?;
             return Ok(Preparation {
-                expected: (
-                    [1, published, 1, 1, 0, 0, 0],
-                    vec![(file.path.clone(), rows)],
-                ),
+                expected: ProjectionAnswers {
+                    counts: [1, published, 1, 1, 0, 0, 0],
+                    rows: vec![(file.path.clone(), rows)],
+                },
                 prepared: build_scan_state(build_engine_programs(&word), vec![file], kit)?,
             });
         }
@@ -450,10 +450,10 @@ where
                 fixture.files,
                 kit,
             )?,
-            expected: (
-                [exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]],
+            expected: ProjectionAnswers {
+                counts: [exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]],
                 rows,
-            ),
+            },
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -472,10 +472,10 @@ where
             "scan-carried-frontiers",
             "scan-carried-blocks",
         ];
-        check_all(checks, &NAMES, &expected.0, &actual.0);
+        check_all(checks, &NAMES, &expected.counts, &actual.0);
         checks.check(
             "scan-projected-rows",
-            verify_rows::<N>(&expected.1, &actual.1),
+            verify_rows::<N>(&expected.rows, &actual.1),
         );
     }
 }
@@ -491,7 +491,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// The pinned batch totals and per-file projection from the original syntax events.
-pub(crate) type ScanExpected = ([u64; 7], Vec<(String, PublishedRows)>);
+type ScanExpected = ProjectionAnswers<PublishedRows, 7>;
 
 /// One file with both local projections certified or the filtered projection skipped.
 pub(crate) fn branch_case(
@@ -510,7 +510,10 @@ pub(crate) fn branch_case(
             return Err(ReplayError::new("scan walk declares complete syntax"));
         }
     };
-    let expected = (counts, vec![(file.path.clone(), rows)]);
+    let expected = ProjectionAnswers {
+        counts,
+        rows: vec![(file.path.clone(), rows)],
+    };
     Ok(Preparation {
         prepared: build_scan_state(build_engine_programs(&word), vec![file], kit)?,
         expected,
@@ -530,7 +533,10 @@ pub(crate) fn folded_case(
         .map_err(|err| ReplayError::new(err.to_string()))?;
     let counts = [1, published, 1, 3, 0, 1, 1];
     Ok(Preparation {
-        expected: (counts, vec![(file.path.clone(), rows)]),
+        expected: ProjectionAnswers {
+            counts,
+            rows: vec![(file.path.clone(), rows)],
+        },
         prepared: build_scan_state(
             crate::programs::build_folded_programs(&word),
             vec![file],

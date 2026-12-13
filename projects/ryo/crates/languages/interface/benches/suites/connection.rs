@@ -774,3 +774,9 @@ impl ReplayCase<RecordingKit> for RegistrationReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<ConnectionReplay> for ConnectionObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<ConnectionReplay>::change(&mut self.rendered)
+    }
+}

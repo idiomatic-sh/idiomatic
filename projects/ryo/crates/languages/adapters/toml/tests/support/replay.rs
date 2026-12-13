@@ -112,3 +112,14 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
         }
     }
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        if let Self::Node(id) = self {
+            *id ^= 1;
+        } else {
+            *self = Self::Node(0);
+        }
+        Ok(())
+    }
+}

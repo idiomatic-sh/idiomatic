@@ -182,3 +182,13 @@ impl ReplayCase<ryo_replay::RecordingKit> for FindReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<LookupReplay> for TextLookup {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match *self {
+            Self::Missing => Self::Found(0_u32.into()),
+            Self::Found(_) => Self::Missing,
+        };
+        Ok(())
+    }
+}

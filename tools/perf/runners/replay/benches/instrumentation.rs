@@ -14,18 +14,20 @@ struct OffSample {
     workload: IndexSpan<Off>,
     /// Verified input shared by the audit and the timed call.
     input: CapturedIndexBuild,
+    /// Observe the actual dispatch independently of the expected silence.
+    recorder: RecordingKit,
 }
 
 impl ReplayCase<RecordingKit> for SpanReplay {
     const OPERATION: OperationId = index_span::OFF_REPLAY;
     type Prepared = OffSample;
-    type Expected = RecordingKit;
-    type Output<'a> = ();
+    type Expected = bool;
+    type Output<'a> = &'a RecordingKit;
 
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
-    ) -> Result<Preparation<OffSample, RecordingKit>, ReplayError> {
+    ) -> Result<Preparation<OffSample, bool>, ReplayError> {
         let span = index_span::restore(capture)?;
         IndexSpan::new(kit.clone()).dispatch(&span);
         kit.verify_points(capture, index_span::REFERENCE)?;
@@ -33,18 +35,28 @@ impl ReplayCase<RecordingKit> for SpanReplay {
             prepared: OffSample {
                 workload: IndexSpan::new(Off),
                 input: span,
+                recorder: kit,
             },
-            expected: kit,
+            expected: true,
         })
     }
-    fn run(state: &mut OffSample) {
+    fn run(state: &mut OffSample) -> &RecordingKit {
         state.workload.dispatch(std::hint::black_box(&state.input));
+        &state.recorder
     }
-    fn verify<'a>(expected: &RecordingKit, (): (), checks: &mut ryo_replay::OracleChecks)
+    fn verify<'a>(expected: &bool, actual: &'a RecordingKit, checks: &mut ryo_replay::OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        checks.check("off-emitted-no-observations", expected.verify_quiet());
+        let quiet = actual.verify_quiet();
+        let verdict = if *expected {
+            quiet
+        } else if quiet.is_ok() {
+            Err(ReplayError::new("expected an observation, got silence"))
+        } else {
+            Ok(())
+        };
+        checks.check("off-emitted-no-observations", verdict);
     }
 }
 

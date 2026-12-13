@@ -618,3 +618,10 @@ pub(crate) fn partition_work(
         node,
     })
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Oracle {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        Ok(())
+    }
+}

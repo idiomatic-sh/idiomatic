@@ -190,3 +190,17 @@ impl<I: Instruments> ReplayCase<I> for RetainedPoolReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<ColumnPoolReplay> for Count {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (usize::from(*self) ^ 1).into();
+        Ok(())
+    }
+}
+
+impl ryo_replay::Counterexample<RetainedPoolReplay> for Count {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (usize::from(*self) ^ 1).into();
+        Ok(())
+    }
+}

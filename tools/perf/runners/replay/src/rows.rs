@@ -69,7 +69,10 @@ pub trait RowSelection {
 #[derive(Debug)]
 pub struct CapturedRows<S>(PhantomData<S>);
 
-impl<S: RowSelection> ReplayCase<RecordingKit> for CapturedRows<S> {
+impl<S: RowSelection> ReplayCase<RecordingKit> for CapturedRows<S>
+where
+    <S::Provider as RowProvider>::Cell: crate::Counterexample<Self>,
+{
     const OPERATION: OperationId = S::OPERATION;
     type Prepared = (<S::Provider as RowProvider>::Port, Vec<u8>);
     type Expected = Vec<Vec<<S::Provider as RowProvider>::Cell>>;

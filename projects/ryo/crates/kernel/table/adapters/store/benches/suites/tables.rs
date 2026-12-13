@@ -1,9 +1,9 @@
 //! Replay workloads for the table service.
 
 use crate::builder::{
-    SourceRows, TablesFixture, captured_table, check_operation_count, decode_capture,
-    file_word_shape, pack_file, postings, source_rows, source_with_probes, verify_file_rows,
-    verify_rows, write_rows,
+    PopulationInput, PopulationOracle, SourceRows, TablesFixture, captured_table,
+    check_operation_count, decode_capture, file_word_shape, pack_file, postings,
+    prepare_population, source_rows, verify_file_rows, verify_rows, write_rows,
 };
 
 use instrumentation::Instruments;
@@ -387,49 +387,6 @@ impl ReplayCase<RecordingKit> for ShortPackReplay {
     }
 }
 
-/// One populated file with independent keys for hits, misses and repeated lookups.
-type PopulationInput = (
-    MeasuredStore,
-    ryo_store::PreparedShape,
-    PackedTable,
-    Vec<CellWord>,
-);
-/// Original file order and independently recorded or enumerated postings.
-type PopulationOracle = (Vec<u64>, Vec<Vec<RowNumber>>);
-
-/// Restore a packed file and extend the recorded probes with every populated key.
-/// The Ruff and VS Code traces only recorded misses.
-fn prepare_population(
-    capture: &Capture,
-    operation: OperationId,
-    kit: ComponentKit,
-) -> Result<Preparation<PopulationInput, PopulationOracle>, ReplayError> {
-    let (source, probes) = source_with_probes(capture, operation, kit)?;
-    let mut table = write_rows(&source);
-    let packed = pack_file(&mut table, 1_u64).map_err(|err| ReplayError::new(err.to_string()))?;
-    let (mut store, original) = table;
-    store.release(original);
-    let step = store.prepare(&file_word_shape());
-    let mut all_keys = std::collections::BTreeMap::<u64, Vec<u32>>::new();
-    for (row, &key) in (0_u32..).zip(&source.1) {
-        all_keys.entry(key).or_default().push(row);
-    }
-    let (keys, replies) = probes
-        .into_iter()
-        .chain(all_keys)
-        .map(|(key, rows)| {
-            (
-                CellWord::from(key),
-                rows.into_iter().map(RowNumber::from).collect(),
-            )
-        })
-        .unzip();
-    Ok(Preparation {
-        prepared: (store, step, packed, keys),
-        expected: (source.1, replies),
-    })
-}
-
 /// Use either the whole-population index or the file-local posting list.
 macro_rules! population_case {
     ($name:ident,$point:literal,$piece:literal) => {
@@ -776,5 +733,37 @@ impl ReplayCase<RecordingKit> for MatchReplay {
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("incorrect file-relative row ordinals")),
         );
+    }
+}
+
+impl ryo_replay::Counterexample<KeptIndexReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}
+
+impl ryo_replay::Counterexample<MatchReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for TablesExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.distinct_keys ^= 1;
+        Ok(())
+    }
+}
+
+impl ryo_replay::Counterexample<ShortPackReplay> for TableError {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = if matches!(self, Self::MissingPublicNull) {
+            Self::UnequalColumnLengths
+        } else {
+            Self::MissingPublicNull
+        };
+        Ok(())
     }
 }

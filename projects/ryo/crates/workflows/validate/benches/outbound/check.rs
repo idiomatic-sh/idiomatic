@@ -1,7 +1,7 @@
 //! Replay the `check` outbound port (`check`, `summary`, `locate`) across all four corpora.
 
 use crate::inbound::use_cases::validate::{
-    BenchCheckEnv, check_service, expected_lines, load_inputs, matches_rows,
+    BenchCheckEnv, RuleAnswers, check_service, expected_lines, load_inputs, matches_rows,
 };
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -25,14 +25,6 @@ pub(crate) struct CheckInput<I: Instruments> {
     probe_word: String,
 }
 
-/// Expected oracle rows for [`CheckReplay`].
-pub(crate) struct CheckExpected {
-    /// Expected `CHECK` rows.
-    rows: Vec<String>,
-    /// Rule identifiers matching `requests`.
-    rule_ids: Vec<String>,
-}
-
 /// Per-rule output of checking, summarizing, and locating.
 pub(crate) struct CheckOutcome {
     /// Summary collected after check succeeds.
@@ -48,7 +40,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
         "validate.check"
     });
     type Prepared = CheckInput<I>;
-    type Expected = CheckExpected;
+    type Expected = RuleAnswers;
     type Output<'a>
         = Vec<Result<CheckOutcome, CheckError>>
     where
@@ -91,7 +83,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for CheckReplay
                 requests: inputs.check_requests,
                 probe_word,
             },
-            expected: CheckExpected {
+            expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
             },

@@ -1,7 +1,8 @@
 //! Replay the `judge` outbound port (`judge`) across all four corpora.
 
 use crate::inbound::use_cases::validate::{
-    BenchLowerEnv, check_service, expected_lines, load_inputs, lower_service, matches_rows,
+    BenchLowerEnv, RuleAnswers, check_service, expected_lines, load_inputs, lower_service,
+    matches_rows,
 };
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, LowerService, PlanError};
@@ -27,14 +28,6 @@ pub(crate) struct JudgeInput<I: Instruments> {
     kinds: KindVocabularies,
 }
 
-/// Expected oracle rows for [`JudgeReplay`].
-pub(crate) struct JudgeExpected {
-    /// Expected `JUDGE` rows.
-    rows: Vec<String>,
-    /// Rule identifiers matching `checked`.
-    rule_ids: Vec<String>,
-}
-
 impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for JudgeReplay<I, SINGLE> {
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "validate.judge.plan"
@@ -42,7 +35,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for JudgeReplay
         "validate.judge"
     });
     type Prepared = JudgeInput<I>;
-    type Expected = JudgeExpected;
+    type Expected = RuleAnswers;
     type Output<'a>
         = Vec<Result<JudgedQuery, PlanError>>
     where
@@ -84,7 +77,7 @@ impl<I: Instruments + 'static, const SINGLE: bool> ReplayCase<I> for JudgeReplay
                 checked,
                 kinds: inputs.kinds,
             },
-            expected: JudgeExpected {
+            expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
             },

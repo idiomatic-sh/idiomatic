@@ -396,3 +396,13 @@ fn project_input(
         expected,
     })
 }
+
+impl ryo_replay::Counterexample<FormReplay> for RowScope {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::File => Self::Project,
+            Self::Project => Self::File,
+        };
+        Ok(())
+    }
+}

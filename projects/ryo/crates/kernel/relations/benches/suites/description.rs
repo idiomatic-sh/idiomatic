@@ -206,3 +206,14 @@ impl ReplayCase<RecordingKit> for ColumnsReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<DescriptionReplay> for Class {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = if matches!(self, Self::Code) {
+            Self::Document
+        } else {
+            Self::Code
+        };
+        Ok(())
+    }
+}

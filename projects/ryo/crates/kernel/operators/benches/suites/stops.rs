@@ -123,3 +123,13 @@ impl<I: Instruments> ReplayCase<I> for StopsReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<StopsReplay> for ryo_operators::StopAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::Empty => Self::Proceed,
+            Self::Proceed => Self::Empty,
+        };
+        Ok(())
+    }
+}

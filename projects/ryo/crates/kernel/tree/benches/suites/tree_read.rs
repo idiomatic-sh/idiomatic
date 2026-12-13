@@ -425,3 +425,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for OffsetReplay {
         );
     }
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Element {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 ^= 1;
+        Ok(())
+    }
+}

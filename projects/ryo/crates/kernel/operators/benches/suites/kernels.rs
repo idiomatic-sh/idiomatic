@@ -787,3 +787,10 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
         op::run::service::ended(&mut work.worker);
     });
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for CaptureExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        Ok(())
+    }
+}

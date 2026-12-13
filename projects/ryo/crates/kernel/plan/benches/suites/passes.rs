@@ -316,6 +316,25 @@ pub(crate) struct ProbeExpected {
     probes: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ProbeExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let probe = self
+            .probes
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("no probe side"))?;
+        let (step, side) = probe
+            .split_once(':')
+            .ok_or_else(|| ReplayError::new("missing probe side"))?;
+        let opposite = match side {
+            "0" => "1",
+            "1" => "0",
+            _ => return Err(ReplayError::new("invalid probe side")),
+        };
+        *probe = format!("{step}:{opposite}");
+        Ok(())
+    }
+}
+
 /// Price only the semijoin analysis within the production pass sequence.
 pub(crate) struct SemijoinsReplay;
 

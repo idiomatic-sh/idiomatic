@@ -376,6 +376,23 @@ use ryo::query::{Cell, ColumnName, EmittedColumn, EmittedRow, Place, QueryReport
 /// Exercise the public lint entry, including the injected session and round guard.
 struct LintReplay;
 
+impl ryo_replay::Counterexample<LintReplay> for QueryReport {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let row = self
+            .rows
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("empty lint report"))?;
+        let column = row
+            .columns
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("missing lint path column"))?;
+        let mut name = column.name.as_ref().to_owned();
+        ryo_replay::Counterexample::<LintReplay>::change(&mut name)?;
+        column.name = ColumnName::from(name);
+        Ok(())
+    }
+}
+
 impl ReplayCase<RecordingKit> for LintReplay {
     const OPERATION: OperationId = OperationId::new("sdk.linter.lint");
     type Prepared = (Linter, Vec<QueryRequest>);

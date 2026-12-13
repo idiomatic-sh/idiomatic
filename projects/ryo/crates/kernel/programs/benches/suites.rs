@@ -361,3 +361,23 @@ pub(crate) fn matches_rows(
         },
     );
 }
+
+/// Keep every rule and its identity but change which worker can execute the first rule.
+fn change_rule_cut(rows: &mut [String]) -> Result<(), ReplayError> {
+    let row = rows
+        .first_mut()
+        .ok_or_else(|| ReplayError::new("no admitted rule to challenge"))?;
+    let (before, after) = row
+        .split_once("\tcut=")
+        .ok_or_else(|| ReplayError::new("missing program cut"))?;
+    let (cut, rest) = after
+        .split_once('\t')
+        .ok_or_else(|| ReplayError::new("missing rule fields"))?;
+    let wrong = if cut == "file-local" {
+        "project-only"
+    } else {
+        "file-local"
+    };
+    *row = format!("{before}\tcut={wrong}\t{rest}");
+    Ok(())
+}

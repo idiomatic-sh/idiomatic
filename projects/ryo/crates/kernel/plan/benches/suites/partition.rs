@@ -107,6 +107,16 @@ pub(crate) struct PartitionExpected {
     inputs: CorpusInputs,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PartitionExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_cut(
+            self.rows
+                .first_mut()
+                .ok_or_else(|| ReplayError::new("no captured rule cut"))?,
+        )
+    }
+}
+
 /// Prepare captured per-rule steps for a partition replay operation.
 fn prepare_partition<I>(
     capture: &Capture,

@@ -3,16 +3,15 @@
 use crate::language_capture::{
     FixtureManifest, LanguageFixture, check_operation_count, decode_capture,
 };
+use crate::project_requests::{OwnedRequest, build_request};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FileId, FilePath, GivenProjectInventory, LanguagePort as _,
-    LanguagePortService, Languages, LinkedProject, ManifestDispatcher, ManifestFile, ManifestInput,
-    ManifestItem as _, ManifestRoute, ManifestText, ObservedEntries, ProjectEngine as _,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope,
-    ProjectToRead, Relation, Repository, Resolved, RootPath, Rows as _, Symbols,
-    WorkspaceMemberRow,
+    AbsenceCause, Bytes, Coverage, FileId, FilePath, LanguagePort as _, LanguagePortService,
+    Languages, LinkedProject, ManifestDispatcher, ManifestInput, ManifestItem as _, ManifestRoute,
+    ObservedEntries, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows, Relation,
+    Resolved, Rows as _, Symbols, WorkspaceMemberRow,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -36,52 +35,6 @@ pub(crate) struct ProjectObserved {
     coverage_ok: bool,
 }
 
-/// Owned backing storage for a borrowed `ProjectRequest<'_>` in benchmarks.
-struct OwnedRequest {
-    /// Repository root directory.
-    root: RootPath,
-    /// Repository source mode.
-    repository: Repository,
-    /// Declared search scope.
-    search_scope: ProjectSearchScope,
-    /// Host-supplied repository inventory.
-    given_inventory: GivenProjectInventory,
-    /// Observed candidate entries.
-    observed_entries: ObservedEntries,
-    /// Manifest files supplied to the project reader.
-    manifests: Vec<ManifestFile>,
-    /// Files listed in the run.
-    files: Vec<FilePath>,
-    /// Requested project relations.
-    wanted: Vec<Relation>,
-}
-
-impl OwnedRequest {
-    /// Append one nonadjacent duplicate to challenge candidate handling.
-    fn repeat_first_manifest(&mut self) -> Result<(), ReplayError> {
-        let Some(first) = self.manifests.first() else {
-            return Err(ReplayError::new("missing project manifest"));
-        };
-        self.manifests.push(first.clone());
-        Ok(())
-    }
-
-    /// Borrows this owned backing storage as a zero-clone `ProjectRequest<'_>`.
-    fn as_request(&self) -> ProjectRequest<'_> {
-        ProjectRequest {
-            root: &self.root,
-            repository: self.repository,
-            search_scope: &self.search_scope,
-            given_inventory: &self.given_inventory,
-            observed_entries: &self.observed_entries,
-            manifests: &self.manifests,
-            files: &self.files,
-            notes: &[],
-            wanted: &self.wanted,
-        }
-    }
-}
-
 /// Prepared state for one `ProjectReplay` iteration.
 pub(crate) struct ProjectPrepared<I>
 where
@@ -93,26 +46,6 @@ where
     request: OwnedRequest,
     /// Number of manifests in the fixture.
     manifest_count: usize,
-}
-
-/// Builds an `OwnedRequest` from decoded corpus manifests and files.
-fn build_request(manifests: &[FixtureManifest], files: &[FilePath]) -> OwnedRequest {
-    OwnedRequest {
-        root: RootPath::from("/repo".to_owned()),
-        repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: manifests
-            .iter()
-            .map(|manifest| ManifestFile {
-                path: FilePath::from(manifest.path.clone()),
-                text: ManifestText::from(String::new()),
-            })
-            .collect(),
-        files: files.to_vec(),
-        wanted: vec![Relation::WorkspaceMember, Relation::PackageDependency],
-    }
 }
 
 /// Replay `ProjectUseCase` + `LinkedProject` manifest reads, entries, and `file_rows` across all four corpora.
@@ -386,10 +319,31 @@ pub(crate) struct PerFileInput {
     rows: ProjectFileRows,
 }
 
+/// Keep every member row and its manifest observation together.
+pub(crate) struct FileReceipt {
+    /// Ordered workspace membership from the independent capture.
+    rows: ProjectFileRows,
+    /// Entry the project must have observed.
+    observed: EntryObservation,
+}
+
+impl ryo_replay::Counterexample<FileRowsReplay> for FileReceipt {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.observed.state = match self.observed.state {
+            ObservedEntryState::File => ObservedEntryState::Directory,
+            ObservedEntryState::Directory
+            | ObservedEntryState::Other
+            | ObservedEntryState::Missing
+            | ObservedEntryState::Unknown => ObservedEntryState::File,
+        };
+        Ok(())
+    }
+}
+
 impl ReplayCase<RecordingKit> for FileRowsReplay {
     const OPERATION: OperationId = OperationId::new("language.project.file_rows");
     type Prepared = PerFileInput;
-    type Expected = (ProjectFileRows, EntryObservation);
+    type Expected = FileReceipt;
     type Output<'a> = (&'a ProjectFileRows, Result<Resolved, ProjectError>);
     fn prepare(
         capture: &Capture,
@@ -452,7 +406,7 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
                 symbols: Symbols::default(),
                 rows: ProjectFileRows::new(),
             },
-            expected: (rows, observed),
+            expected: FileReceipt { rows, observed },
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -473,11 +427,11 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
     {
         let (rows, resolution) = actual;
         for (name, matched) in [
-            ("workspace-members", rows == &expected.0),
+            ("workspace-members", rows == &expected.rows),
             (
                 "project-receipt",
                 resolution.as_ref().is_ok_and(|out| {
-                    out.observed_entries.as_slice() == std::slice::from_ref(&expected.1)
+                    out.observed_entries.as_slice() == std::slice::from_ref(&expected.observed)
                 }),
             ),
             (
@@ -520,7 +474,9 @@ impl ReplayCase<RecordingKit> for EntriesReplay {
         EntryInput::prepare(Self::OPERATION, capture, &kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.port.project_entries(&state.borrowed())
+        state
+            .port
+            .project_entries(&state.request.as_project(&state.notes))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -570,22 +526,6 @@ impl EntryInput {
             },
             expected,
         })
-    }
-
-    /// Borrow the captured manifest and file inventory for one port request.
-    fn borrowed(&self) -> ProjectToRead<'_> {
-        let request = &self.request;
-        ProjectToRead {
-            root: &request.root,
-            repository: request.repository,
-            search_scope: &request.search_scope,
-            given_inventory: &request.given_inventory,
-            observed_entries: &request.observed_entries,
-            manifests: &request.manifests,
-            files: &request.files,
-            notes: &self.notes,
-            wanted: &request.wanted,
-        }
     }
 }
 
@@ -670,7 +610,9 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
         })
     }
     fn run((input, sink, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        let result = input.port.project(&input.borrowed(), symbols, sink);
+        let result = input
+            .port
+            .project(&input.request.as_project(&input.notes), symbols, sink);
         (sink, result)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -787,3 +729,34 @@ impl ReplayCase<RecordingKit> for AppendReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<ProjectReplay> for ProjectObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<ProjectReplay>::change(&mut self.workspace_rows)
+    }
+}
+
+impl ryo_replay::Counterexample<DeliveryReplay> for FileId {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = Self::from(u32::from(*self) ^ 1);
+        Ok(())
+    }
+}
+
+/// Challenge each entry-list verifier without changing its path count.
+macro_rules! challenge_path {
+    ($(@const $flag:ident: bool,)? $owner:ty) => {
+        impl$(<const $flag: bool>)? ryo_replay::Counterexample<$owner> for FilePath {
+            fn change(&mut self) -> Result<(), ReplayError> {
+                let mut path = self.as_ref().to_owned();
+                ryo_replay::Counterexample::<$owner>::change(&mut path)?;
+                *self = Self::from(path);
+                Ok(())
+            }
+        }
+    };
+}
+
+challenge_path!(EntriesReplay);
+challenge_path!(@const DEMAND: bool, CandidateReplay<DEMAND>);
+challenge_path!(AppendReplay);

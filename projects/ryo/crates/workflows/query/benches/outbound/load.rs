@@ -67,6 +67,12 @@ pub(crate) struct LoadExpected {
     summary: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<Owner>::change(&mut self.summary)
+    }
+}
+
 /// Inspect the returned programs before reporting the number of admissions.
 fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<String, ReplayError> {
     let [group] = loaded else {

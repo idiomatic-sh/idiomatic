@@ -29,6 +29,12 @@ pub(crate) struct ExpectedWalk {
     pub(crate) missing: String,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ExpectedWalk {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<Owner>::change(&mut self.summary)
+    }
+}
+
 /// All results associated with the same discovered file.
 struct ReadFile {
     /// Discovery path and initial stamp.

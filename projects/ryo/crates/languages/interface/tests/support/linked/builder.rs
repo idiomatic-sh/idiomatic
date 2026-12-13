@@ -73,3 +73,15 @@ pub(crate) fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, Repla
     }
     Ok(expected)
 }
+
+impl<const MANIFEST: bool> ryo_replay::Counterexample<FileRoleReplay<MANIFEST>>
+    for PrimaryFileRole
+{
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match self {
+            Self::Source => Self::Configuration,
+            Self::Configuration => Self::Source,
+        };
+        Ok(())
+    }
+}

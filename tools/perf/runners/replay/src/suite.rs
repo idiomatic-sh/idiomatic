@@ -70,7 +70,7 @@ impl<W: Write> ReplaySuite<W> {
     /// Construct a suite from validated options without inspecting the process environment.
     fn with_options(options: ReplayOptions, output: W) -> Self {
         let report = match options.mode {
-            OutputMode::List | OutputMode::Sample => Transcript::new(output),
+            OutputMode::List | OutputMode::Sample | OutputMode::Audit => Transcript::new(output),
             OutputMode::Bmf => Transcript::silent(output),
         };
         Self {
@@ -256,6 +256,13 @@ impl<W: Write> ReplaySuite<W> {
         if !report.verified() {
             return Ok(());
         }
+        if matches!(self.options.mode, OutputMode::Audit) {
+            let mut audit = OracleChecks::default();
+            let result =
+                guarded(|| crate::audit::challenge::<C>(capture)).and_then(std::convert::identity);
+            audit.record(String::from("audit.wrong-answer"), result);
+            return Ok(report.points(audit)?);
+        }
         self.measurements(
             C::OPERATION,
             corpus,
@@ -361,7 +368,7 @@ impl<W: Write> ReplaySuite<W> {
         }
         match self.options.mode {
             OutputMode::List => Ok(()),
-            OutputMode::Sample => self.report.finish(),
+            OutputMode::Sample | OutputMode::Audit => self.report.finish(),
             OutputMode::Bmf => {
                 let mut writer = self.report.into_writer_if_passed()?;
                 self.bmf.write_json(&mut writer)?;

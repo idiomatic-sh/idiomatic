@@ -64,6 +64,30 @@ impl OracleChecks {
             Err(ReplayError::new(errors.join("; ")))
         }
     }
+    /// A challenge must run all original comparisons once. A missing or duplicate
+    /// decision, a panic or a new error label is not evidence of a wrong answer.
+    pub(crate) fn rejected_outputs(
+        &self,
+        expected: &crate::artifacts::ExpectedOutputs,
+    ) -> Result<Vec<&str>, ReplayError> {
+        let names = self
+            .rows
+            .iter()
+            .map(|row| &row.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        if names.len() != self.rows.len() || !names.into_iter().eq(&expected.0) {
+            return Err(ReplayError::new(
+                "challenge changed the named output contract",
+            ));
+        }
+        Ok(self
+            .rows
+            .iter()
+            .filter(|row| row.result.is_err())
+            .map(|row| row.name.as_str())
+            .collect())
+    }
+
     /// A passing subset cannot replace the complete output contract of this capture.
     pub(crate) fn require_outputs(&mut self, expected: &crate::artifacts::ExpectedOutputs) {
         for name in &expected.0 {

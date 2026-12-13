@@ -1,7 +1,9 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::CrossFileService`].
 
 use super::scan::carry_files_into_handovers;
-use crate::corpus::{FixtureFile, check_all, check_ops, decode_capture, synthetic_file};
+use crate::corpus::{
+    FixtureFile, ProjectionAnswers, check_all, check_ops, decode_capture, synthetic_file,
+};
 use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::build_run_service;
@@ -382,7 +384,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.cross_file.receive_and_evaluate");
     type Prepared = CrossFilePrepared<I>;
-    type Expected = ([u64; 4], Vec<(String, [u64; 5])>);
+    type Expected = ProjectionAnswers<[u64; 5], 4>;
     type Output<'a>
         = CrossFileObserved
     where
@@ -402,8 +404,8 @@ where
                 fixture.memberships,
                 kit,
             ),
-            expected: (
-                if REQUESTS == 1 {
+            expected: ProjectionAnswers {
+                counts: if REQUESTS == 1 {
                     [
                         1,
                         u64::try_from(rows.len())
@@ -415,7 +417,7 @@ where
                     [exp[12], exp[13], exp[14], exp[15]]
                 },
                 rows,
-            ),
+            },
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -434,10 +436,10 @@ where
             "cross-file-dependencies",
             "cross-file-reach-whole",
         ];
-        check_all(checks, &NAMES, &expected.0, &actual.0);
+        check_all(checks, &NAMES, &expected.counts, &actual.0);
         checks.check(
             "cross-file-joined-answers",
-            verify_join::<REQUESTS>(&expected.1, actual.1),
+            verify_join::<REQUESTS>(&expected.rows, actual.1),
         );
     }
 }

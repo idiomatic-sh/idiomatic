@@ -260,3 +260,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for TranslateReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<ColumnNumberReplay> for ColumnNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}

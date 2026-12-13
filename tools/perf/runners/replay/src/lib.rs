@@ -1,6 +1,9 @@
 //! Run verified captures through production Ryo operations.
 mod arguments;
 mod artifacts;
+mod audit;
+#[cfg(test)]
+mod audit_test;
 #[cfg(feature = "paired-inputs")]
 pub mod benches;
 mod capture;
@@ -28,6 +31,7 @@ mod suite_test;
 
 pub use arguments::{list_conformance, selected_from_args};
 pub use artifacts::CorpusManifest;
+pub use audit::Counterexample;
 pub use capture::{Capture, standard_corpora};
 pub use case::{Preparation, ReplayCase};
 pub use collector::{Elapsed, Timed, sample};

@@ -1,7 +1,7 @@
 //! Replay and synthetic growth workloads for `walk`.
 
 use crate::language_capture::{
-    FixtureEvent, FixtureFile, LanguageFixture, check_operation_count, decode_capture,
+    FixtureFile, LanguageFixture, check_operation_count, decode_capture,
 };
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
@@ -342,51 +342,6 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
     }
 }
 
-/// Builds a synthetic `FixtureFile` for Divan growth batch visits.
-fn synthetic_walk_file(idx: u32) -> FixtureFile {
-    let source = b"fn alpha(beta, gamma) { return delta }".to_vec();
-    let events = vec![
-        FixtureEvent::EnterNode {
-            kind: 0_u16,
-            start: 0_u32,
-        },
-        FixtureEvent::EnterNode {
-            kind: 1_u16,
-            start: 0_u32,
-        },
-        FixtureEvent::Token {
-            kind: 2_u16,
-            start: 3_u32,
-            end: 8_u32,
-        },
-        FixtureEvent::Token {
-            kind: 2_u16,
-            start: 9_u32,
-            end: 13_u32,
-        },
-        FixtureEvent::Token {
-            kind: 2_u16,
-            start: 15_u32,
-            end: 20_u32,
-        },
-        FixtureEvent::Token {
-            kind: 2_u16,
-            start: 31_u32,
-            end: 36_u32,
-        },
-        FixtureEvent::LeaveNode { end: 38_u32 },
-        FixtureEvent::LeaveNode { end: 38_u32 },
-    ];
-    FixtureFile {
-        path: format!("src/mod_{idx:04}.py"),
-        source,
-        events,
-        targets: Vec::new(),
-        floats: Vec::new(),
-        links: vec![(2_u32, 3_u32), (3_u32, 4_u32), (4_u32, 5_u32)],
-    }
-}
-
 /// Divan growth workload timing `NumberedWalk` single-parse visits across `count` files
 /// into reused `FileTree`, `Symbols`, and local pooled mock `TableFill`.
 pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
@@ -394,7 +349,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let mut files_map = HashMap::with_capacity(file_count);
     let mut inputs = Vec::with_capacity(file_count);
     for idx in 0_u32..count {
-        let file = synthetic_walk_file(idx);
+        let file = crate::walk_requests::synthetic_walk_file(idx);
         inputs.push((file.path.clone(), file.source.clone()));
         let _prev = files_map.insert(idx, file);
     }
@@ -696,10 +651,24 @@ impl ReplayCase<RecordingKit> for TokenWordsReplay {
 
 /// Freeze a linked grammar's base and observe the exact slots exposed to a real file visit.
 pub(crate) struct VocabularyReplay;
+/// Slot zero is the empty symbol. Challenge a real spelling without shifting the slots.
+pub(crate) struct FrozenSlots(Vec<Vec<u8>>);
+
+impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let spelling = self
+            .0
+            .iter_mut()
+            .find(|word| !word.is_empty())
+            .ok_or_else(|| ReplayError::new("no frozen spelling to challenge"))?;
+        ryo_replay::Counterexample::<VocabularyReplay>::change(spelling)
+    }
+}
+
 impl ReplayCase<RecordingKit> for VocabularyReplay {
     const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
     type Prepared = (HashMap<u32, FixtureFile>, ComponentKit, String, Vec<u8>);
-    type Expected = Vec<Vec<u8>>;
+    type Expected = FrozenSlots;
     type Output<'a> = Result<crate::numbered_fake::LayerObservation, ReplayError>;
     fn prepare(
         capture: &Capture,
@@ -721,7 +690,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             .collect();
         Ok(Preparation {
             prepared: (HashMap::from([(0, record)]), kit, path, source),
-            expected,
+            expected: FrozenSlots(expected),
         })
     }
     fn run((files, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
@@ -765,13 +734,13 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
                 "fact-slots",
                 actual
                     .as_ref()
-                    .is_ok_and(|layers| layers.fact.as_ref() == Some(expected)),
+                    .is_ok_and(|layers| layers.fact.as_ref() == Some(&expected.0)),
             ),
             (
                 "named-slots",
                 actual
                     .as_ref()
-                    .is_ok_and(|layers| layers.named.as_ref() == Some(expected)),
+                    .is_ok_and(|layers| layers.named.as_ref() == Some(&expected.0)),
             ),
             (
                 "private-file-spelling",
@@ -785,5 +754,11 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
                 }),
             );
         }
+    }
+}
+
+impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<WalkReplay>::change(&mut self.token_words)
     }
 }

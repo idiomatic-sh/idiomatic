@@ -108,6 +108,18 @@ fn resident_bytes(capture: &Capture) -> Result<u64, ReplayError> {
 /// Independently runnable replay for either observed return path of the budget guard.
 pub(crate) struct BudgetCheckReplay<const OVER_LIMIT: bool>;
 
+impl<const OVER_LIMIT: bool> ryo_replay::Counterexample<BudgetCheckReplay<OVER_LIMIT>>
+    for BudgetCheck
+{
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = match *self {
+            Self::Fits => Self::Exceeds,
+            Self::Exceeds => Self::Fits,
+        };
+        Ok(())
+    }
+}
+
 impl<I, const OVER_LIMIT: bool> ReplayCase<I> for BudgetCheckReplay<OVER_LIMIT>
 where
     I: Instruments + 'static,

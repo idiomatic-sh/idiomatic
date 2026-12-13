@@ -411,3 +411,17 @@ impl ReplayCase<ryo_replay::RecordingKit> for PublishReplay {
         );
     }
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ExpectedHistory {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.misses ^= 1;
+        Ok(())
+    }
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Call {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.expected = (u32::from(self.expected) ^ 1).into();
+        Ok(())
+    }
+}

@@ -208,6 +208,12 @@ struct Expected {
     calls: Arc<AtomicUsize>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<Owner>::change(&mut self.frame)
+    }
+}
+
 impl Expected {
     /// Verify the persisted effect even when a load returns the correct in-memory program.
     fn persisted(&self, start: Start) -> Result<(), ReplayError> {

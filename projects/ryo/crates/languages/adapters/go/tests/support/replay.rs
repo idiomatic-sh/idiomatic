@@ -239,3 +239,14 @@ fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayEr
     );
     Ok(())
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        if let Self::Node(id) = self {
+            *id ^= 1;
+        } else {
+            *self = Self::Node(0);
+        }
+        Ok(())
+    }
+}

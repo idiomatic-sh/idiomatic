@@ -64,10 +64,25 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 /// The original affix contract's positive and negative cases, priced against build 139.
 pub(crate) struct CompareReplay;
 
+/// A scalar verdict has a stable check name even when its answer changes.
+pub(crate) struct NamedVerdict {
+    /// Original comparison label.
+    name: String,
+    /// Independently recorded answer.
+    holds: bool,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for NamedVerdict {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.holds = !self.holds;
+        Ok(())
+    }
+}
+
 impl<I: Instruments> ReplayCase<I> for CompareReplay {
     const OPERATION: OperationId = OperationId::new("compare-prefix");
     type Prepared = (CompareService<I>, Vec<[String; 3]>);
-    type Expected = Vec<(String, bool)>;
+    type Expected = Vec<NamedVerdict>;
     type Output<'a>
         = Result<Vec<(String, bool)>, ryo_operators::OperatorFault>
     where
@@ -86,7 +101,10 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
                 let (name, result) = line
                     .split_once('\t')
                     .ok_or_else(|| err("bad original scalar answer"))?;
-                Ok((name.to_owned(), result.parse::<bool>().map_err(err)?))
+                Ok(NamedVerdict {
+                    name: name.to_owned(),
+                    holds: result.parse::<bool>().map_err(err)?,
+                })
             })
             .collect::<Result<Vec<_>, ReplayError>>()?;
         if u64::try_from(rows.len()).map_err(err)?
@@ -128,8 +146,8 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
                 );
                 for (want, got) in expected.iter().zip(rows) {
                     checks.check(
-                        &want.0,
-                        if want == &got {
+                        &want.name,
+                        if want.name == got.0 && want.holds == got.1 {
                             Ok(())
                         } else {
                             Err(err("answer differs from the original executor"))

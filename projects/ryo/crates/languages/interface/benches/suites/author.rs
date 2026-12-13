@@ -691,7 +691,7 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
     });
     type Prepared = (Vec<u8>, ComponentKit);
     type Output<'a> = &'a str;
-    type Expected = Vec<u8>;
+    type Expected = String;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
@@ -702,7 +702,8 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
                 capture.file("source.bin")?.to_vec(),
                 kit.at_point("language.source.prefix"),
             ),
-            expected: capture.file("prefix.txt")?.to_vec(),
+            expected: String::from_utf8(capture.file("prefix.txt")?.to_vec())
+                .map_err(|err| ReplayError::new(err.to_string()))?,
         })
     }
     fn run((bytes, kit): &mut Self::Prepared) -> Self::Output<'_> {
@@ -717,7 +718,7 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
     {
         checks.check(
             "prefix-bytes",
-            (actual.as_bytes() == expected)
+            (actual.as_bytes() == expected.as_bytes())
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("UTF-8 prefix differs")),
         );
@@ -783,5 +784,11 @@ impl ReplayCase<RecordingKit> for KeyReplay {
             "representatives",
             crate::language_capture::verify_keys(classes, expected),
         );
+    }
+}
+
+impl ryo_replay::Counterexample<AuthorReplay> for AuthorObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<AuthorReplay>::change(&mut self.elements)
     }
 }

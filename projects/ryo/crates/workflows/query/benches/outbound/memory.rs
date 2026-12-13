@@ -83,6 +83,15 @@ where
 /// One budget request without the separate process probe.
 pub(crate) struct ExactBudgetReplay<const UNBOUNDED: bool>;
 
+impl<const UNBOUNDED: bool> ryo_replay::Counterexample<ExactBudgetReplay<UNBOUNDED>>
+    for MemoryBytes
+{
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 ^= 1;
+        Ok(())
+    }
+}
+
 impl<I: Instruments, const UNBOUNDED: bool> ReplayCase<I> for ExactBudgetReplay<UNBOUNDED> {
     const OPERATION: OperationId = OperationId::new(if UNBOUNDED {
         "query.memory.unbounded"

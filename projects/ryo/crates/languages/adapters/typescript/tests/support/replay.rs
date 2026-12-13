@@ -277,3 +277,14 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
     );
     Ok(())
 }
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Cell {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        if let Self::Node(id) = self {
+            *id ^= 1;
+        } else {
+            *self = Self::Node(0);
+        }
+        Ok(())
+    }
+}

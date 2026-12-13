@@ -19,7 +19,7 @@ pub trait ReplayCase<I: Instruments> {
     /// Inputs and mutable state restored before each sample.
     type Prepared;
     /// Independent observations from the reference.
-    type Expected;
+    type Expected: crate::Counterexample<Self>;
     /// Completed output, possibly borrowed from prepared state.
     type Output<'a>
     where

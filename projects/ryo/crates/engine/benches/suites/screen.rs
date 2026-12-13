@@ -213,6 +213,22 @@ fn prepare_file(
 #[derive(Default)]
 pub(crate) struct ScreenObserved([u64; 5], Vec<[Verdict; 2]>, Vec<Relation>);
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ScreenObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        let verdicts = self
+            .1
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("empty screening reference"))?;
+        verdicts[0] = match verdicts[0] {
+            Verdict::Skip => Verdict::Run,
+            Verdict::Absent | Verdict::DeferredEmpty | Verdict::ExactCandidate | Verdict::Run => {
+                Verdict::Skip
+            }
+        };
+        Ok(())
+    }
+}
+
 /// Prepared state `(service, programs, bound, store, dict, empty_table, files)` for `ScreenReplay`.
 pub(crate) struct ScreenPrepared<I>(
     ScreenService<BenchScreenEnv<I>>,

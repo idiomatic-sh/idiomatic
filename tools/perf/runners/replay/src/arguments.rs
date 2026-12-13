@@ -12,6 +12,8 @@ pub(crate) enum OutputMode {
     List,
     /// Execute and verify selected cases in the default human-readable format.
     Sample,
+    /// Challenge the verifier with altered reference data after a clean run.
+    Audit,
     /// Execute and verify selected cases and emit Asymptote BMF JSON.
     Bmf,
 }
@@ -90,8 +92,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOpti
         samples: NonZeroUsize::MIN.saturating_add(2),
         mode: OutputMode::Sample,
     };
+    let mut audit = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--audit" => audit = true,
             "--list" => options.mode = OutputMode::List,
             "--bmf" => {
                 if !matches!(options.mode, OutputMode::List) {
@@ -115,6 +119,15 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOpti
             _ => return Err(ReplayError::new(format!("unknown replay option {flag}"))),
         }
     }
+    if audit {
+        if !matches!(options.mode, OutputMode::Sample) {
+            return Err(ReplayError::new(
+                "--audit cannot be combined with --bmf or --list",
+            ));
+        }
+        options.mode = OutputMode::Audit;
+        options.samples = NonZeroUsize::MIN;
+    }
     Ok(options)
 }
 
@@ -124,7 +137,7 @@ pub fn selected_from_args(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> 
     args.into_iter().any(|argument| {
         matches!(
             argument.as_ref().to_str(),
-            Some("--case" | "--samples" | "--list" | "--bmf")
+            Some("--audit" | "--case" | "--samples" | "--list" | "--bmf")
         )
     })
 }

@@ -204,3 +204,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for FirstRowsReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<FromCellsReplay> for CellWord {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u64::from(*self) ^ 1).into();
+        Ok(())
+    }
+}

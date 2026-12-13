@@ -220,6 +220,23 @@ pub(crate) fn synthetic_file(idx: u32, present_word: &str) -> FixtureFile {
     }
 }
 
+/// Captured totals and the file identity of each scan or join projection.
+pub(crate) struct ProjectionAnswers<T, const N: usize> {
+    /// Aggregate counts checked separately from the projected values.
+    pub(crate) counts: [u64; N],
+    /// File paths with the values expected from each file.
+    pub(crate) rows: Vec<(String, T)>,
+}
+
+impl<Owner: ?Sized, T, const N: usize> ryo_replay::Counterexample<Owner>
+    for ProjectionAnswers<T, N>
+{
+    fn change(&mut self) -> Result<(), ReplayError> {
+        // Change a path without touching its cells, the row count or any totals.
+        ryo_replay::Counterexample::<Owner>::change(&mut self.rows)
+    }
+}
+
 /// Each file has an all-token projection, a literal filter, and a carried rule.
 pub(crate) type PublishedRows = [Vec<[u64; 5]>; 3];
 

@@ -47,6 +47,12 @@ pub(crate) struct LoadExpected {
     rule_names: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_rule_cut(&mut self.rules)
+    }
+}
+
 impl<I: Instruments> ReplayCase<I> for LoadReplay<I> {
     const OPERATION: OperationId = OperationId::new("programs.load");
     type Prepared = LoadState<I>;

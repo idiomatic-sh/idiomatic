@@ -21,6 +21,9 @@ mod linked_fake;
 /// Adapter for captured numbered walks.
 #[path = "../tests/support/numbered/fake.rs"]
 mod numbered_fake;
+/// Project request backing storage for replay and growth workloads.
+#[path = "../tests/support/project/builder.rs"]
+mod project_requests;
 /// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
 #[expect(
     clippy::panic,

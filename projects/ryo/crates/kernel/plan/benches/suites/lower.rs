@@ -46,6 +46,12 @@ pub(crate) struct LowerExpected {
     rule_ids: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LowerExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_cut(&mut self.capture)
+    }
+}
+
 impl<I> ReplayCase<I> for LowerReplay<I>
 where
     I: Instruments,
@@ -136,6 +142,12 @@ pub(crate) struct LogicalExpected {
     rows: Vec<String>,
     /// Step counts for each bound rule in binding order.
     step_counts: Vec<usize>,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LogicalExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_merged_nodes(&mut self.rows)
+    }
 }
 
 impl<I> ReplayCase<I> for LogicalReplay<I>
@@ -265,6 +277,12 @@ pub(crate) struct JudgeExpected {
     rows: Vec<String>,
     /// Rule identifiers matching query order.
     rule_ids: Vec<String>,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for JudgeExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_heading(&mut self.rows)
+    }
 }
 
 impl<T: JudgeTarget> ReplayCase<ryo_replay::RecordingKit> for JudgeReplay<T> {
@@ -414,6 +432,16 @@ pub(crate) struct PrimaryExpected {
     rule: Vec<String>,
     /// Archived cut, slice and scope counts.
     partition: Vec<String>,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PrimaryExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_cut(
+            self.rule
+                .first_mut()
+                .ok_or_else(|| ReplayError::new("no captured rule cut"))?,
+        )
+    }
 }
 
 /// Restore inputs and independent archive rows for the primary workload.
@@ -717,7 +745,8 @@ pub(crate) struct NormalizeSelectReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
     const OPERATION: OperationId = OperationId::new("plan.normalize-select");
     type Prepared = LowerInput<ryo_replay::ComponentKit>;
-    type Expected = (ryo_plan::expansion::types::Steps, Vec<String>, Vec<String>);
+    // Challenge the normalized answer. The pre-pass graph is supporting evidence.
+    type Expected = (Vec<String>, Vec<String>, ryo_plan::expansion::types::Steps);
     type Output<'a> = Plan;
     fn prepare(
         capture: &Capture,
@@ -735,9 +764,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
                 ),
             },
             expected: (
-                before,
-                expected_lines(capture, "DIRECT-INPUT\t")?,
                 expected_lines(capture, "DIRECT-OUTPUT\t")?,
+                expected_lines(capture, "DIRECT-INPUT\t")?,
+                before,
             ),
         })
     }
@@ -752,7 +781,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
             [rule] => rule.steps.as_slice(),
             _ => &[],
         };
-        let (before, input, output) = expected;
+        let (output, input, before) = expected;
         verify_scan(
             "written-scan",
             "DIRECT-INPUT",

@@ -21,7 +21,7 @@ struct FunctionFile;
 impl<I: Instruments> ReplayCase<I> for FunctionFile {
     const OPERATION: OperationId = OperationId::new("function-file");
     type Prepared = (Option<FunctionFacts>, I);
-    type Expected = ();
+    type Expected = u64;
     type Output<'a>
         = Result<ops::NodeTable<TestTable>, ops::OperatorFault>
     where
@@ -50,13 +50,13 @@ impl<I: Instruments> ReplayCase<I> for FunctionFile {
                 ),
                 kit,
             ),
-            expected: (),
+            expected: 0,
         })
     }
     fn run((facts, kit): &mut Self::Prepared) -> Self::Output<'_> {
         execute(facts.take().ok_or(ops::OperatorFault::NotRun)?, kit.clone())
     }
-    fn verify<'a>((): &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
@@ -64,7 +64,7 @@ impl<I: Instruments> ReplayCase<I> for FunctionFile {
             "distinct-file",
             match actual {
                 Ok(ops::NodeTable::Materialized(table))
-                    if table.names().eq(["f"]) && table.rows_as_words() == [vec![0]] =>
+                    if table.names().eq(["f"]) && table.rows_as_words() == [vec![*expected]] =>
                 {
                     Ok(())
                 }

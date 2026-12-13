@@ -197,3 +197,48 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         );
     }
 }
+
+/// Builds a synthetic `FixtureFile` for Divan growth batch visits.
+pub(crate) fn synthetic_walk_file(idx: u32) -> FixtureFile {
+    let source = b"fn alpha(beta, gamma) { return delta }".to_vec();
+    let events = vec![
+        FixtureEvent::EnterNode {
+            kind: 0_u16,
+            start: 0_u32,
+        },
+        FixtureEvent::EnterNode {
+            kind: 1_u16,
+            start: 0_u32,
+        },
+        FixtureEvent::Token {
+            kind: 2_u16,
+            start: 3_u32,
+            end: 8_u32,
+        },
+        FixtureEvent::Token {
+            kind: 2_u16,
+            start: 9_u32,
+            end: 13_u32,
+        },
+        FixtureEvent::Token {
+            kind: 2_u16,
+            start: 15_u32,
+            end: 20_u32,
+        },
+        FixtureEvent::Token {
+            kind: 2_u16,
+            start: 31_u32,
+            end: 36_u32,
+        },
+        FixtureEvent::LeaveNode { end: 38_u32 },
+        FixtureEvent::LeaveNode { end: 38_u32 },
+    ];
+    FixtureFile {
+        path: format!("src/mod_{idx:04}.py"),
+        source,
+        events,
+        targets: Vec::new(),
+        floats: Vec::new(),
+        links: vec![(2_u32, 3_u32), (3_u32, 4_u32), (4_u32, 5_u32)],
+    }
+}

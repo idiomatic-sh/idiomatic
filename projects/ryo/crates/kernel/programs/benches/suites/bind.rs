@@ -153,6 +153,12 @@ pub(crate) struct BindExpected {
     rule_names: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for BindExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_rule_cut(&mut self.rules)
+    }
+}
+
 impl<T: BindTarget> ReplayCase<ryo_replay::RecordingKit> for BindReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = BindState<T::Kit>;

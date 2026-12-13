@@ -103,6 +103,12 @@ pub(crate) struct PackExpected {
     rule_ids: Vec<String>,
 }
 
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PackExpected {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        super::change_heading(&mut self.headings)
+    }
+}
+
 impl ReplayCase<RecordingKit> for ExpandPackReplay {
     const OPERATION: OperationId = OperationId::new("plan.expand-pack");
     type Prepared = PackInput<RecordingKit>;

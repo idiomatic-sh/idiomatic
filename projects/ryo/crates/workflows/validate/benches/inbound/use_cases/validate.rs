@@ -569,18 +569,24 @@ pub(crate) struct ValidateInput<I: Instruments> {
     requests: Vec<ValidateRequest>,
 }
 
-/// Expected oracle rows for [`ValidateReplay`].
-pub(crate) struct ValidateExpected {
-    /// Expected `VALIDATE` rows.
-    rows: Vec<String>,
+/// One independently captured output row per requested validation rule.
+pub(crate) struct RuleAnswers {
+    /// Ordered rows for the current validation stage.
+    pub(crate) rows: Vec<String>,
     /// Rule identifiers in request order.
-    rule_ids: Vec<String>,
+    pub(crate) rule_ids: Vec<String>,
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for RuleAnswers {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        ryo_replay::Counterexample::<Owner>::change(&mut self.rows)
+    }
 }
 
 impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
     const OPERATION: OperationId = OperationId::new("validate.validate");
     type Prepared = ValidateInput<I>;
-    type Expected = ValidateExpected;
+    type Expected = RuleAnswers;
     type Output<'a>
         = Vec<Result<ValidateReport, ValidateError>>
     where
@@ -617,7 +623,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
                 kit,
                 requests,
             },
-            expected: ValidateExpected {
+            expected: RuleAnswers {
                 rows,
                 rule_ids: inputs.rule_ids,
             },
@@ -737,7 +743,7 @@ pub(crate) struct SingleValidationReplay;
 impl ReplayCase<RecordingKit> for SingleValidationReplay {
     const OPERATION: OperationId = OperationId::new("validate.single");
     type Prepared = ValidateInput<ComponentKit>;
-    type Expected = ValidateExpected;
+    type Expected = RuleAnswers;
     type Output<'a> = Vec<Result<ValidateReport, ValidateError>>;
 
     fn prepare(

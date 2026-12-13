@@ -222,3 +222,17 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
         );
     }
 }
+
+impl ryo_replay::Counterexample<BuildReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}
+
+impl ryo_replay::Counterexample<GetReplay> for RowNumber {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = (u32::from(*self) ^ 1).into();
+        Ok(())
+    }
+}

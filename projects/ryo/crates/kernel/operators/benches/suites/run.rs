@@ -175,6 +175,8 @@ physical_operation!(
 pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
 impl<T: ReplayCase<ryo_replay::ComponentKit>, Scope: PhysicalOperation<T>>
     ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T, Scope>
+where
+    T::Expected: ryo_replay::Counterexample<Self>,
 {
     const OPERATION: OperationId = Scope::ISOLATED;
     type Prepared = T::Prepared;
@@ -784,5 +786,12 @@ impl<const RESTRICT: bool> ReplayCase<ryo_replay::RecordingKit> for PartitionRep
         Self::Prepared: 'a,
     {
         crate::suites::verify(expected, actual, checks);
+    }
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for WorkerAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        Ok(())
     }
 }
