@@ -538,7 +538,23 @@ let local-holder-refs = select * from scoped-holders where not glob_any(target, 
 let local-holders = project(from=local-holder-refs, columns=["ptype","sname","package"]);
 let foreign-holder-refs = antijoin(left=scoped-holders, right=local-holder-refs, left-on=["ptype"], right-on=["ptype"]);
 let imported-holders = replace(from=foreign-holder-refs, text="target", pattern="::.*$", replacement="", output="binding");
-let foreign-holders = select l."ptype" as "ptype", l."sname" as "sname", r."target" as "package" from imported-holders as l join "package-dependency" as r on l."package" = r."source" and l."binding" = r."binding";
+let documents = select * from tree-nodes where kind = "toml";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded"]);
+let lib-keys = select * from entries where key = "lib";
+let lib-roots = select l."occurrence" as "entry", l."file" as "manifest" from lib-keys as l join documents as r on l."owner" = r."id";
+let lib-tables = select l."manifest" as "manifest", r."id" as "table" from lib-roots as l join "mapping" as r on l."entry" = r."owner";
+let names = select * from entries where key = "name";
+let libs = select l."manifest" as "manifest", r."decoded" as "lib" from lib-tables as l join names as r on l."table" = r."owner";
+let deps = project(from="package-dependency", columns=["source","target","package","binding"]);
+let library-imports = select l."source" as "source", l."target" as "target", r."lib" as "binding" from deps as l join libs as r on l."target" = r."manifest" where l."binding" = l."package";
+let named-deps = select * from deps where binding = package;
+let renamed-deps = select * from deps where binding != package;
+let default-deps = antijoin(left=named-deps, right=libs, left-on=["target"], right-on=["manifest"]);
+let manifest-imports = union(left=default-deps, right=renamed-deps);
+let rust-bindings = replace(from=manifest-imports, text="binding", pattern="-", replacement="_", output="krate");
+let default-imports = select l."source" as "source", l."target" as "target", l."krate" as "binding" from rust-bindings as l;
+let dependency-imports = union(left=library-imports, right=default-imports);
+let foreign-holders = select l."ptype" as "ptype", l."sname" as "sname", r."target" as "package" from imported-holders as l join dependency-imports as r on l."package" = r."source" and l."binding" = r."binding";
 let helper-holders = union(left=local-holders, right=foreign-holders);
 let assoc-kids = select l."ptype" as "ptype", r."child" as "child" from assoc-uses as l join "syntax-child" as r on l."arg" = r."parent";
 let assoc-refs = select l."ptype" as "ptype", r."id" as "name" from assoc-kids as l join name-refs as r on l."child" = r."id";
@@ -698,7 +714,7 @@ message = "function `{fn_name}` passes or takes injected collaborator `{trait_na
 help = "Inject collaborators through a constructed service struct (`Service::new(...)`) and keep behavior as `&self` methods on that service instead of drilling collaborator traits, facade traits, or `self`-capturing closures through helper functions."
 
 [given]
-include = ['**/*.rs']
+include = ['**/*.rs', '**/Cargo.toml']
 files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -1931,10 +1947,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-worker = { path = "../worker" }
+renamed-worker = { package = "worker", path = "../worker" }
 '''
 given.files.'reader/src/service.rs' = '''
-use worker::types::{Scratch, Bundle};
+use renamed_worker::types::{Scratch, Bundle};
 use fixture::instruments::interface::Instruments;
 enum Event<I> { Data(Scratch<I>) }
 enum Leak<I> { Meter { inner: I } }
@@ -1946,6 +1962,7 @@ fn alias<I: Instruments>(_: &Alias<I>) {}
 fn leak<I: Instruments>(_: &Leak<I>) {}
 struct Handle<I>(Alias<I>);
 fn handle<I: Instruments>(_: &Handle<I>) {}
+fn unresolved<I: Instruments>(_: &worker::types::Scratch<I>) {}
 '''
 then.findings = [
   { path = 'worker/src/service.rs', line = 3 },
@@ -1953,6 +1970,7 @@ then.findings = [
   { path = 'reader/src/service.rs', line = 9 },
   { path = 'reader/src/service.rs', line = 10 },
   { path = 'reader/src/service.rs', line = 12 },
+  { path = 'reader/src/service.rs', line = 13 },
 ]
 
 [[scenarios]]
@@ -2223,9 +2241,12 @@ edition = "2024"
 '''
 given.files.'worker/Cargo.toml' = '''
 [package]
-name = "worker"
+name = "source-runtime"
 version = "0.1.0"
 edition = "2024"
+
+[lib]
+name = "worker"
 '''
 given.files.'worker/src/types.rs' = '''
 pub struct MutexGuard<I>(core::marker::PhantomData<I>);
@@ -2238,7 +2259,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-worker = { path = "../worker" }
+source-runtime = { path = "../worker" }
 '''
 given.files.'reader/src/service.rs' = '''
 use fixture::instruments::interface::Instruments;
@@ -2248,11 +2269,13 @@ fn imported<I: Instruments>(_: &MutexGuard<I>) {}
 fn external<I: Instruments>(_: &foreign::MutexGuard<I>) {}
 fn external_trait<I: Instruments>(_: &impl foreign::Input<Meter = I>) {}
 fn local<I: Instruments>(_: &Known<I>) {}
+fn fake<I: Instruments>(_: &source_runtime::MutexGuard<I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 4 },
   { path = 'reader/src/service.rs', line = 5 },
   { path = 'reader/src/service.rs', line = 6 },
+  { path = 'reader/src/service.rs', line = 8 },
 ]
 
 [[scenarios]]

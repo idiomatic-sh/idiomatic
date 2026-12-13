@@ -1,5 +1,7 @@
 ## 0.3.2
 
+Read Cargo manifests alongside Rust sources to resolve worker types by their library name or an explicit dependency alias.
+
 Use `no-collaborator-params@0.1.6` to distinguish generic worker data from helper arguments that supply collaborators.
 
 ## 0.3.1
