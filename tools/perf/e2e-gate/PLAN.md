@@ -367,3 +367,15 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Local verification | Formatting, workspace Clippy with warnings denied, 2,483 workspace library tests, seven operator allocation tests, 17 operator contracts and 23 operator doctests passed. The audit verified 1,773 replay captures and wrong-answer controls. All three CLI smoke tests passed on the same production code at `b8b0d2a87`. |
 | Review | Claude Opus reviewed the cumulative change and follow-ups. The final review passed after the binder test proved that glob lists use the selected callback. |
 | Outstanding | Check the PR head on GitHub before claiming remote success. Full architecture cleanup still precedes profiling and timing comparisons. |
+
+### Plan expansion and decoding · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Parent | [#799](https://github.com/idiomatic-sh/idiomatic/pull/799) at `8d1c557ba`. |
+| Ownership | The CLI and SDK choose the argument reader, row and capture parser, text builder and operator expansion. SDK headings reuse the selected checker and lowering graph. The run and validate roots each own their concrete choices. |
+| Contracts | Substitution tests exercise successful and refused decoding with the selected readers. Four decoding replays verify outputs and point counts. Most arguments are fixed, so these cases test contracts and cannot establish workload speed. |
+| Local scan | At `88eb4c96c`, Tastemaker cleared 26 service operations, four concrete service findings and 17 construction findings. Zero additions. The published line has 4,747 remaining findings. |
+| Local verification | Formatting, strict workspace Clippy, 2,485 workspace library tests, plan tests, operator doctests, engine, SDK and plan contracts, workflow scenarios, point tests and CLI tests passed. The audit verified 1,777 captures and their wrong-answer controls. |
+| Review | Claude Opus passed the cumulative code diff after the SDK wiring and fixture fixes. |
+| Outstanding | The PR head still needs remote checks. Worker integration has separate evidence. Keep profiling and performance work on hold pending architecture cleanup. |
